@@ -1,0 +1,8 @@
+.env
+deploy/.env
+lab/inventory.yaml
+*.key
+*.pfx
+*.p12
+node_modules/
+.venv/

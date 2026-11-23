@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./deploy/.env)",
+      "Read(./lab/inventory.yaml)"
+    ]
+  }
+}
