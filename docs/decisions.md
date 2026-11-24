@@ -13,5 +13,5 @@
 | 開發用 TLS 憑證 | nginx 首次啟動時，若 `nginx_tls` volume 內沒有憑證，自動產生自簽憑證（EC P-256，CN=localhost） | repo 內不放任何私鑰；正式環境改掛入正式憑證 |
 | 轉發標頭信任範圍 | api 用 uvicorn `--forwarded-allow-ips=${CRX_INGRESS_SUBNET}`；nginx 覆寫（不附加）X-Forwarded-For 與 X-Real-IP | 對應 design.md「來源 IP 判定」：只信任 crx_ingress 上 nginx 的轉發標頭 |
 | 設定傳遞 | Compose 以 `environment:` 插值傳入，不用 `env_file:` | 可用 `--env-file` 指定任意檔案啟動，也避免把 .env 內所有變數都塞進每個容器 |
-| 版本號來源 | release-please `simple` 類型，manifest 起始 `0.0.0`、`bump-minor-pre-major: true`；以 generic 標記同步 `backend/app/__init__.py` 的 `__version__`（/health 回傳此版本） | 前後端與映像共用一個系統版本號；`pyproject.toml` 與 `package.json` 的版本不對外使用，維持 0.0.0 |
+| 版本號來源 | release-please `simple` 類型，manifest 起始 `0.0.0`、`initial-version: 0.1.0`（尚無 release tag 時，首版預設為 1.0.0）、`bump-minor-pre-major: true`；以 generic 標記同步 `backend/app/__init__.py` 的 `__version__`（/health 回傳此版本） | 前後端與映像共用一個系統版本號；`pyproject.toml` 與 `package.json` 的版本不對外使用，維持 0.0.0 |
 | /health | 只做 liveness，不檢查資料庫與佇列 | 容器健康檢查與測試都不依賴外部服務；readiness 檢查之後再加 |
