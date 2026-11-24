@@ -1,0 +1,159 @@
+# CertRoboX development stack.
+# Usage: cp deploy/.env.example deploy/.env  (edit passwords), then
+#        docker compose -f deploy/docker-compose.yml up -d --build
+#
+# Rules (see CLAUDE.md / docs/design.md "容器與 Docker 網路"):
+# - Only nginx publishes a port, and only on 127.0.0.1 (Docker bypasses UFW).
+# - No container mounts docker.sock.
+# - Subnets come from .env; they are required here and have no defaults.
+
+name: certrobox
+
+x-backend-env: &backend-env
+  CRX_LOG_LEVEL: ${CRX_LOG_LEVEL:-INFO}
+  CRX_DB_HOST: postgres
+  CRX_DB_PORT: "5432"
+  CRX_DB_NAME: ${POSTGRES_DB:?set POSTGRES_DB in deploy/.env}
+  CRX_DB_USER: ${POSTGRES_USER:?set POSTGRES_USER in deploy/.env}
+  CRX_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+  CRX_VALKEY_HOST: valkey
+  CRX_VALKEY_PORT: "6379"
+
+x-backend: &backend
+  image: certrobox/backend:dev
+  build:
+    context: ../backend
+  restart: unless-stopped
+  environment: *backend-env
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in deploy/.env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      # PostgreSQL 18 images keep PGDATA under /var/lib/postgresql/18/docker.
+      - pgdata:/var/lib/postgresql
+    networks: [crx_internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:9
+    restart: unless-stopped
+    volumes:
+      - valkeydata:/data
+    networks: [crx_internal]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: apply database migrations, then exit.
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    networks: [crx_internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command:
+      - uvicorn
+      - app.main:app
+      - --host=0.0.0.0
+      - --port=8000
+      - --proxy-headers
+      # Trust X-Forwarded-* only from crx_ingress (where nginx lives).
+      - --forwarded-allow-ips=${CRX_INGRESS_SUBNET:?set CRX_INGRESS_SUBNET in deploy/.env}
+    networks: [crx_ingress, crx_internal]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Push / probe / check / notify. In all-in-one mode the crx-agent runs here.
+  worker:
+    <<: *backend
+    command: ["arq", "app.worker.WorkerSettings"]
+    networks: [crx_internal, crx_egress]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+
+  # Exactly one instance.
+  scheduler:
+    <<: *backend
+    command: ["python", "-m", "app.scheduler"]
+    networks: [crx_internal]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+
+  nginx:
+    image: certrobox/nginx:dev
+    build:
+      context: ..
+      dockerfile: deploy/nginx/Dockerfile
+    restart: unless-stopped
+    ports:
+      # Development: loopback only. Never 0.0.0.0.
+      - "127.0.0.1:8443:443"
+    volumes:
+      - nginx_tls:/etc/nginx/tls
+    networks: [crx_ingress]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+networks:
+  crx_ingress:
+    name: crx_ingress
+    ipam:
+      config:
+        - subnet: ${CRX_INGRESS_SUBNET:?set CRX_INGRESS_SUBNET in deploy/.env}
+  crx_internal:
+    name: crx_internal
+    internal: true
+    ipam:
+      config:
+        - subnet: ${CRX_INTERNAL_SUBNET:?set CRX_INTERNAL_SUBNET in deploy/.env}
+  crx_egress:
+    name: crx_egress
+    ipam:
+      config:
+        - subnet: ${CRX_EGRESS_SUBNET:?set CRX_EGRESS_SUBNET in deploy/.env}
+
+volumes:
+  pgdata:
+  valkeydata:
+  nginx_tls:

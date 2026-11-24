@@ -1,0 +1,15 @@
+# Build context for deploy/nginx/Dockerfile is the repository root.
+.git
+.github
+.claude
+.env
+**/.env
+lab/
+docs/
+backend/
+**/node_modules
+**/dist
+**/.venv
+**/*.key
+**/*.pfx
+**/*.p12
