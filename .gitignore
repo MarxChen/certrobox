@@ -12,3 +12,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
+
+# Personal editor settings (shared recommendations such as .vscode/extensions.json may be committed)
+.vscode/settings.json
