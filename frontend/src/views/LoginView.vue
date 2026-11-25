@@ -1,0 +1,189 @@
+<script setup lang="ts">
+import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NText } from 'naive-ui'
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
+
+import { authApi } from '@/api/auth'
+import { useApiError } from '@/composables/useApiError'
+import { useAuthStore } from '@/stores/auth'
+
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+const describe = useApiError()
+
+const username = ref('')
+const password = ref('')
+const code = ref('')
+const challengeToken = ref<string | null>(null)
+const error = ref<string | null>(null)
+const busy = ref(false)
+
+/** Only same-origin paths are accepted as a post-login target (no open redirect). */
+function redirectTarget(): string {
+  const value = route.query.redirect
+  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/'
+}
+
+async function finish(): Promise<void> {
+  const me = await auth.refresh()
+  if (me?.restriction === 'totp_enrollment_required') {
+    await router.replace({ name: 'totp-setup' })
+  } else if (me?.restriction === 'password_change_required') {
+    await router.replace({ name: 'account' })
+  } else {
+    await router.replace(redirectTarget())
+  }
+}
+
+async function submitPassword(): Promise<void> {
+  if (!username.value || !password.value) return
+  busy.value = true
+  error.value = null
+  try {
+    const result = await authApi.login(username.value, password.value)
+    password.value = ''
+    if (result.status === 'totp_required' && result.challenge_token) {
+      challengeToken.value = result.challenge_token
+    } else {
+      await finish()
+    }
+  } catch (e) {
+    error.value = describe(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function submitCode(): Promise<void> {
+  if (!challengeToken.value || code.value.length !== 6) return
+  busy.value = true
+  error.value = null
+  try {
+    await authApi.loginTotp(challengeToken.value, code.value)
+    await finish()
+  } catch (e) {
+    // The challenge may be spent or expired; start over from the password step.
+    error.value = describe(e)
+    challengeToken.value = null
+  } finally {
+    code.value = ''
+    busy.value = false
+  }
+}
+
+function back(): void {
+  challengeToken.value = null
+  code.value = ''
+  error.value = null
+}
+</script>
+
+<template>
+  <div class="login-page">
+    <n-card
+      class="login-card"
+      :title="challengeToken ? t('login.totpTitle') : t('login.title')"
+    >
+      <n-alert
+        v-if="error"
+        type="error"
+        :show-icon="false"
+        class="login-error"
+      >
+        {{ error }}
+      </n-alert>
+
+      <n-form
+        v-if="!challengeToken"
+        @submit.prevent="submitPassword"
+      >
+        <n-form-item :label="t('login.username')">
+          <n-input
+            v-model:value="username"
+            autocomplete="username"
+            :input-props="{ autocapitalize: 'off', spellcheck: false }"
+          />
+        </n-form-item>
+        <n-form-item :label="t('login.password')">
+          <n-input
+            v-model:value="password"
+            type="password"
+            show-password-on="click"
+            autocomplete="current-password"
+          />
+        </n-form-item>
+        <n-button
+          type="primary"
+          attr-type="submit"
+          block
+          :loading="busy"
+          :disabled="!username || !password"
+        >
+          {{ t('login.submit') }}
+        </n-button>
+      </n-form>
+
+      <n-form
+        v-else
+        @submit.prevent="submitCode"
+      >
+        <n-text depth="3">
+          {{ t('login.totpHint') }}
+        </n-text>
+        <n-form-item
+          :label="t('login.code')"
+          class="code-item"
+        >
+          <n-input
+            v-model:value="code"
+            :maxlength="6"
+            autocomplete="one-time-code"
+            :input-props="{ inputmode: 'numeric', pattern: '[0-9]*' }"
+          />
+        </n-form-item>
+        <n-space vertical>
+          <n-button
+            type="primary"
+            attr-type="submit"
+            block
+            :loading="busy"
+            :disabled="code.length !== 6"
+          >
+            {{ t('login.verify') }}
+          </n-button>
+          <n-button
+            text
+            block
+            @click="back"
+          >
+            {{ t('login.back') }}
+          </n-button>
+        </n-space>
+      </n-form>
+    </n-card>
+  </div>
+</template>
+
+<style scoped>
+.login-page {
+  display: flex;
+  justify-content: center;
+  padding-top: 8vh;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 380px;
+}
+
+.login-error {
+  margin-bottom: 16px;
+}
+
+.code-item {
+  margin-top: 12px;
+}
+</style>
