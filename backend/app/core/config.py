@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     # How recent a TOTP re-verification must be for sensitive actions.
     reauth_max_age_minutes: int = Field(default=5, ge=1)
 
+    # Upper bound on rows in one audit log CSV export; larger exports must narrow the filters.
+    audit_export_max_rows: int = Field(default=100_000, ge=1)
+
     @field_validator("trusted_proxies", mode="before")
     @classmethod
     def _parse_networks(cls, value: object) -> object:
