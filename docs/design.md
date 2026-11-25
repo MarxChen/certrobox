@@ -1,6 +1,8 @@
-# CertRoboX 憑證派送與檢測平台 — Workflow 與系統元件設計 v2
+# CertRoboX 憑證派送與檢測平台 — Workflow 與系統元件設計 v3
 
 Nov 5, 2026 · @Marx
+
+**版本 v3**（2026-11-25）：新增外部身分登入（SAML 2.0、OIDC 含 Google）：客戶層級 IdP 設定、email 網域綁定、帳號綁定與選配自動建立、MFA 與信任 IP 規則、緊急本機帳號；資料模型新增 tenant\_idp、user\_identity；分期開發 P1 加入外部身分登入。
 
 **版本 v2**（2026-11-06）：新增派送代理 crx-agent 與三種部署模式、appliance VM + Docker、系統維運（一鍵更新、備份、稽核 Log）、容器與 Docker 網路（crx-docker、預設 10.77.77.0/24）、帳號信任 IP；統一命名：crx-runner → crx-agent、原 crx-agent → crx-docker、crx\_edge → crx\_ingress。
 
@@ -133,6 +135,8 @@ crx-agent 與中控台之間只傳「工作指令與結果」，不提供網路�
 | audit\_log | 時間、使用者、來源 IP、動作、物件、理由、前一筆雜湊 | 只增不改 |
 | trust\_store | 平台、版本日期、根憑證指紋清單 | 檢測用 |
 | user\_trusted\_ip | 帳號、IP 或網段（CIDR）、備註、建立者、建立時間 | 每個帳號最多 10 筆（可調）；為空表示不限制 |
+| tenant\_idp | tenant（空值表示系統層級）、類型（saml / oidc）、名稱、IdP metadata 或 issuer、client id、加密的 client secret、允許的 email 網域、自動建立開關與預設角色、是否另要求 TOTP、啟用狀態 | 客戶的外部身分來源設定 |
+| user\_identity | 帳號、tenant\_idp、外部識別（NameID / sub）、email、最後登入時間 | 帳號與外部身分的綁定；同一個 IdP 的識別值不可重複 |
 | agent | 客戶、對應 Site、模式（A / B / C）、用戶端憑證指紋、公鑰、允許的公網 IP、連線方式、版本、最後連線時間、狀態 | 派送代理；binding 加一個「由哪個 agent 執行」欄位 |
 
 ## Workflow A：憑證匯入、保管、檢視與下載
@@ -368,6 +372,30 @@ Dashboard 的狀態以「實測」為準：定期掃描連到每個綁定的確�
 - **稽核與通知**：信任 IP 的新增 / 修改 / 刪除、因來源不符被拒的登入都寫入稽核 Log；同一帳號短時間內多次被拒會開事件通知
 - **備份**：隨設定備份一起備份與還原
 
+### 外部身分登入（SAML / OIDC）
+
+除了本機帳號密碼，支援客戶用自己的身分系統登入：**SAML 2.0**（Entra ID、Google Workspace、IDExpert 等）與 **OIDC**（Google 帳號、Entra ID、Okta 等）。Google 登入以通用 OIDC 實作，不寫死單一廠商。
+
+| 項目 | 規則 |
+| --- | --- |
+| IdP 設定層級 | 每個客戶（tenant）各自設定 IdP，可設多個；另有一組系統層級 IdP 給內部人員 |
+| 帳號對應 | 以 IdP 回傳的唯一識別（SAML NameID / OIDC sub）綁定帳號，email 只用於首次比對；email 網域必須屬於該客戶登記的網域，避免 A 客戶的身分登入到 B 客戶 |
+| 帳號建立 | 預設由管理員先建帳號，使用者首次 SSO 登入時綁定；可依客戶開啟「首次登入自動建立」，預設角色為唯讀 |
+| MFA | SSO 帳號沿用 IdP 的 MFA；可依客戶設定是否再要求本機 TOTP |
+| 信任 IP | SSO 登入回來後一樣檢查帳號信任 IP，不符就拒絕 |
+| 緊急帳號 | 系統管理員永遠保留本機登入（密碼 + TOTP），不可關閉；IdP 故障時用它登入 |
+| 離線 appliance | SAML 只需使用者瀏覽器連得到 IdP，平台不必連外；OIDC 需要平台主機連到 IdP 的 token 端點（Google 需連網），離線設備只能用 SAML 或本機登入 |
+| 停用 | IdP 端停用後下次登入即失敗；平台端停用優先，已登入的工作階段依逾時結束 |
+| 稽核 | SSO 登入成功與失敗都寫稽核，記錄 IdP 名稱、識別值與失敗原因 |
+
+實作注意：
+
+- SAML 要驗證回應簽章、Audience、Destination、時間範圍與 InResponseTo，並防止重放；需要 xmlsec 系統套件，裝在 api 映像內
+- SAML SP 簽章憑證與 IdP 憑證的到期日，也納入平台自己的到期通知
+- OIDC 使用 Authorization Code + PKCE，驗證 state、nonce 與 ID Token 簽章；client secret 以 vault 加密保存
+- 回呼網址以管理入口的對外網址為準（經 Cloudflare 時用對外網域）
+- 登入流程做成可擴充的 provider 介面（local / saml / oidc，日後可加 LDAP）
+
 ## 系統維運：部署、一鍵更新、備份與稽核 Log
 
 維運功能都集中在一個主機端指令 `crx`（更新、備份、還原、健康檢查），WebUI 只顯示狀態與觸發備份；每一個維運動作都寫入稽核 Log。
@@ -513,7 +541,7 @@ WebUI 顯示目前版本與是否有新版（含更新說明），並列出要�
 
 | 階段 | 範圍 | 驗收條件 |
 | --- | --- | --- |
-| P1 基礎 + 檢測 | 客戶 / Site / RBAC / 登入（多租戶與單租戶模式）、帳號信任 IP、憑證庫（匯入、自簽、CSR、下載、稽核）、TLS Probe、檢測頁（線上 + 檔案）、信任庫管理 | 以 gis.moa.gov.tw 等實例檢測結果與 TWCA 工具一致 |
+| P1 基礎 + 檢測 | 客戶 / Site / RBAC / 登入（多租戶與單租戶模式）、帳號信任 IP、外部身分登入（SAML / OIDC）、憑證庫（匯入、自簽、CSR、下載、稽核）、TLS Probe、檢測頁（線上 + 檔案）、信任庫管理 | 以 gis.moa.gov.tw 等實例檢測結果與 TWCA 工具一致 |
 | P2 推送框架 + 低風險目標 | Job 狀態機、確認與回滾（以 crx-agent 實作，模式 A 內建）、Ubuntu、AlmaLinux、Proxmox VE、FortiGate management | 三種情境皆通過 |
 | P3 業務服務目標 | FortiGate SSL VPN / captive portal、Palo Alto、FortiWeb、FortiADC；模式 B 客戶端 crx-agent（註冊、WebSocket + HTTPS 備援、自我更新、客戶公網 IP 限制） | 同上，加 Palo Alto partial commit / revert |
 | P4 其餘目標 | FortiAnalyzer、FortiClient EMS、Aruba MM & MD、ClearPass | 同上，加 EMS HA、MM/MD 層級選擇與 ClearPass 叢集節點驗證 |
@@ -543,6 +571,7 @@ Nov 5, 2026 確認的決策如下，影響已同步到各章節。
 | 部署模式 | 保留全合一 appliance，另加中控台 + 派送代理 | 三種模式 A / B / C 共用程式碼；推送與確認從第一版起就以 crx-agent 實作 |
 | 代理連線入口 | 直連中控台，依客戶公網 IP 限制 | 管理畫面經 Cloudflare；代理入口 DNS only + mTLS；防火牆與程式兩層 IP 限制 |
 | 代理連線方式 | WebSocket 為主、HTTPS 定時詢問為備援；虛擬網路也要能支援 | 連線層可替換；第一版做 WebSocket + HTTPS 備援，WireGuard / Headscale 列為後期選配 |
+| 外部身分登入 | 支援 SAML 與 OIDC（含 Google 帳號） | 客戶層級 IdP、email 網域綁定、預設不自動建帳號、系統管理員保留本機登入；本機登入與管理畫面完成後實作；見「外部身分登入」 |
 
 **仍待確認**
 
