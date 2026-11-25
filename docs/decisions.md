@@ -11,7 +11,98 @@
 | 資料庫遷移 | 一次性 `migrate` 容器執行 `alembic upgrade head`；api、worker、scheduler 等它成功結束才啟動 | 對應 design.md「容器與 Docker 網路」的 migrate 容器；避免多個容器同時遷移 |
 | Scheduler | 用 APScheduler（AsyncIOScheduler），獨立容器、只跑一份 | 依 design.md「系統與元件清單」；工作本身之後交給 arq worker 執行 |
 | 開發用 TLS 憑證 | nginx 首次啟動時，若 `nginx_tls` volume 內沒有憑證，自動產生自簽憑證（EC P-256，CN=localhost） | repo 內不放任何私鑰；正式環境改掛入正式憑證 |
-| 轉發標頭信任範圍 | api 用 uvicorn `--forwarded-allow-ips=${CRX_INGRESS_SUBNET}`；nginx 覆寫（不附加）X-Forwarded-For 與 X-Real-IP | 對應 design.md「來源 IP 判定」：只信任 crx_ingress 上 nginx 的轉發標頭 |
+| 轉發標頭信任範圍 | ~~api 用 uvicorn `--forwarded-allow-ips=${CRX_INGRESS_SUBNET}`~~（M1a 起改由 app 判斷，見下方「來源 IP 判定」）；nginx 覆寫（不附加）X-Forwarded-For 與 X-Real-IP | 對應 design.md「來源 IP 判定」：只信任 crx_ingress 上 nginx 的轉發標頭 |
 | 設定傳遞 | Compose 以 `environment:` 插值傳入，不用 `env_file:` | 可用 `--env-file` 指定任意檔案啟動，也避免把 .env 內所有變數都塞進每個容器 |
 | 版本號來源 | release-please `simple` 類型，manifest 起始 `0.0.0`、`initial-version: 0.1.0`（尚無 release tag 時，首版預設為 1.0.0）、`bump-minor-pre-major: true`；以 generic 標記同步 `backend/app/__init__.py` 的 `__version__`（/health 回傳此版本） | 前後端與映像共用一個系統版本號；`pyproject.toml` 與 `package.json` 的版本不對外使用，維持 0.0.0 |
 | /health | 只做 liveness，不檢查資料庫與佇列 | 容器健康檢查與測試都不依賴外部服務；readiness 檢查之後再加 |
+
+## M1a 帳號與權限（2026-11-25）
+
+範圍：tenant → site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、audit_log。外部身分登入（SAML / OIDC）只預留結構，於 M1c 實作。
+
+### 身分與登入
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 登入流程架構 | 拆成「主要驗證 provider」（`app/auth/providers/`，本次只有 local）加上共用後段 `app/auth/login_flow.py`：帳號狀態 → 信任 IP → 主要驗證結果 → TOTP 政策 → 建立 session → 稽核 | design.md「登入流程做成可擴充的 provider 介面」；M1c 只需新增 saml / oidc provider 與回呼路由，所有 provider 共用同一套規則 |
+| 緊急本機帳號 | 系統管理員永遠可用 local provider 登入（密碼 + TOTP）；M1c 不得提供關閉選項 | design.md「緊急帳號…不可關閉」 |
+| 預留 SSO 結構 | 建立 `user_identity`（`provider_type`、`provider_id` 可空、`subject`、`email`、`last_login_at`；`(provider_type, provider_id, subject)` 以 `NULLS NOT DISTINCT` 唯一）；`app_user` 加 `email`（citext，可空；同 tenant 內、平台帳號間各自唯一）；`password_hash` 可空（純 SSO 帳號） | `tenant_idp` 與 `provider_id` 的外鍵留到 M1c |
+| 失敗回應 | 所有登入失敗都回同一個 401 `login_failed`；真正原因只寫入稽核 | design.md「畫面只顯示登入失敗，不透露原因」 |
+| 時間差 | 每次登入嘗試都跑一次 argon2：未知帳號、停用、鎖定、來源 IP 不符時對 dummy hash 驗證 | 回應時間不洩漏是哪一項檢查失敗 |
+| 鎖定 | 密碼或 TOTP 連續錯誤 5 次鎖 15 分鐘（`CRX_LOGIN_MAX_FAILURES`、`CRX_LOGIN_LOCKOUT_MINUTES`），寫稽核 `account.locked` | 防暴力破解 |
+| 信任 IP 被拒不計次 | 因來源不在信任清單而被拒的登入**不累加** `failed_login_count`、不觸發鎖定，只寫稽核 | 避免外部來源故意輸錯把帳號鎖住 |
+| TOTP | RFC 6238（30 秒、6 位數、SHA-1），容許前後各 1 個時間步；記錄最後使用的時間步，同一組碼不能重用；兩段式登入的 challenge 5 分鐘有效、綁定來源 IP | 與一般驗證器 App 相容；防重放 |
+| `require_admin_totp` | 適用 **system_admin、tenant_admin、site_admin**；開啟後未綁 TOTP 的管理員登入只拿到「限綁定 TOTP」的受限 session，且不能自行停用 TOTP | design.md「管理員強制 TOTP」；operator / readonly / auditor 不受此政策影響 |
+| 必須改密碼 | 管理員建立或重設的密碼一律標 `must_change_password`；改完前 session 只能改密碼 | 初始密碼經人轉交 |
+| 密碼政策 | argon2id（argon2-cffi 預設參數），12–1024 字元；參數升級時登入成功即重新雜湊 | 上限避免超長輸入拖慢雜湊 |
+| 敏感動作重新驗證 | `POST /api/auth/reauth` 以 TOTP 更新 session 的 `totp_verified_at`；`require_recent_totp()` 依賴（預設 5 分鐘內）供之後下載私鑰等使用 | design.md「下載私鑰、檢視設備帳密需重新驗證 TOTP」 |
+| 首位系統管理員 | CLI `python -m app.cli create-admin`；不提供未登入即可建立管理員的網頁流程 | 避免初始化頁面被搶先使用 |
+
+### Session 與 Cookie
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| Session 儲存 | 伺服器端 session 存 PostgreSQL（`user_session`），cookie 只帶不透明隨機 token，資料庫只存 SHA-256；閒置 30 分鐘、絕對 12 小時 | 可即時撤銷（JWT 做不到），也可稽核 |
+| Cookie 屬性集中 | `app/auth/cookies.py` 的 `CookiePolicy` 是唯一設定 / 清除 cookie 的地方；session cookie：HttpOnly、Secure、SameSite=Strict、Path=/api；CSRF cookie：非 HttpOnly、Path=/ | M1c 的 SAML 回呼可能需要 `SameSite=Lax`，只需改 `CRX_SESSION_COOKIE_SAMESITE` |
+| CSRF | session 建立時一併產生 CSRF token（資料庫存 hash），所有非 GET 請求必須以 `X-CSRF-Token` 標頭送回；不符寫稽核 `security.csrf_rejected` | 即使改用 Lax 仍有保護 |
+| 撤銷所有 session | 停用帳號、本人改密碼、管理員重設密碼、角色新增 / 移除、重設 TOTP、CLI 清空信任 IP 時，撤銷該帳號**所有** session（本人改密碼時含目前這個） | 權限或憑證改變後，舊 session 不應沿用 |
+| 停用的解讀 | design.md「停用：平台端停用優先，已登入的工作階段依逾時結束」解讀為：**IdP 端**停用時平台無從得知，session 依逾時結束；**平台端**停用帳號則立即撤銷所有 session | 平台能做到立即撤銷就不該等逾時 |
+| 每次請求檢查 | 驗證 session → 帳號啟用 → 來源 IP 在信任清單內（不符即撤銷 session 並寫稽核 `session.ip_rejected`）→ CSRF | design.md「已登入的工作階段每次請求也檢查，來源不符就登出」 |
+
+### 來源 IP 判定
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 由 app 判斷 | uvicorn 改 `--no-proxy-headers`；`app/auth/client_ip.py` 只在 TCP 對端屬於 `CRX_TRUSTED_PROXIES` 時採用 nginx 設定的 `X-Real-IP`，其他來源的 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 一律忽略；標頭不合法時用對端位址 | 判斷只在一處，可用測試證明偽造標頭無效 |
+| 只信任 nginx 一個位址 | nginx 在 crx_ingress 上用固定位址 `CRX_NGINX_IP`（預設 10.77.77.62），`CRX_TRUSTED_PROXIES` 只設這個位址，而非整個 crx_ingress 網段 | 實測發現主機經由 crx_ingress 的閘道位址（10.77.77.33）可直接連到 api；若信任整個網段，主機上的程式可直連 api 並偽造 `X-Real-IP` |
+| IPv4-mapped IPv6 | `::ffff:a.b.c.d` 一律正規化為 IPv4 再比對 | 避免同一來源因表示法不同而比對失敗 |
+| Cloudflare | `CF-Connecting-IP`（模式 B、C）留到模式 B 里程碑，屆時在 nginx 以 realip 模組處理 | 本里程碑只有模式 A |
+
+### 租戶隔離與 RBAC
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 權限定義 | 角色 → 權限對照表寫在程式（`app/auth/rbac.py`），不放資料庫；先定義之後才會用到的 `cert.*`、`push.execute` | 每次修改都經 code review 與測試（`test_rbac.py` 逐格比對） |
+| 範圍語意 | 平台指派（tenant 為 NULL）＝全部；tenant 指派＝該 tenant 全部；site 指派＝該 site，以及其 tenant 層級的唯讀資訊 | design.md「依客戶 / Site 指派」 |
+| site_admin 不管理帳號 | 帳號與角色只由 system_admin、tenant_admin 管理 | design.md 未明寫；Site 管理員管的是 Site 內的憑證與目標 |
+| 稽核員 | 平台稽核員看全部，tenant 稽核員看自己 tenant 的紀錄；沒有其他讀取權限 | design.md「稽核員只看稽核紀錄」 |
+| 查詢過濾 | 所有 tenant 相關查詢都經 `Principal.tenant_filter()` / `site_filter()`；路由不得直接 `select()` 業務資料表而不加過濾（code review 規則） | 先用程式層過濾，暫不使用 PostgreSQL RLS（連線池需每筆交易設定 session 變數，複雜度高；日後可再加為縱深防禦） |
+| 跨租戶回應 | 範圍外的物件一律回 404（與不存在相同）；範圍內但權限不足回 403；指派角色時「site 不存在」與「site 屬於別的 tenant」回同一個錯誤碼 | 不洩漏其他客戶物件是否存在 |
+| role_assignment 雙重保護 | 指派的 tenant 一律等於帳號的 tenant（API 不讓呼叫端指定）。資料庫：① CHECK 依角色限制範圍；② 複合外鍵 `(site_id, tenant_id) → site(id, tenant_id)`；③ trigger 要求 `tenant_id` 等於帳號的 tenant；④ trigger 禁止變更 `app_user.tenant_id`。程式：`validate_assignment_scope()` 做同樣檢查並回 422 | 即使程式有漏洞，平台帳號也拿不到 tenant 角色、tenant 帳號也拿不到 system_admin |
+| 最後一個系統管理員 | 停用、移除 system_admin 角色、刪除帳號前，以 advisory lock 序列化後確認仍有其他啟用中的 system_admin，否則 409 `last_system_admin`；另外不能停用或刪除自己 | 兩位管理員同時互相降級時只會成功一個 |
+| `require_admin_trusted_ip` | 開啟前檢查所有啟用中的系統管理員都已有信任 IP；開啟後系統管理員的清單不可清空，也不能把 system_admin 指派給沒有清單的帳號 | design.md「系統設定可要求系統管理員帳號必須設定信任 IP」，且避免開啟當下鎖住管理員 |
+| 信任 IP 驗證 | 單一 IP 或 CIDR，主機位元必須為 0（`10.0.0.5/24` 拒絕）；不可重複；筆數上限預設 10（系統設定可調 1–100）；修改自己的清單且新清單不含目前來源時回 409，需帶 `confirm_lockout` | 避免含糊的網段寫法與自己鎖住自己 |
+| 信任 IP 自行修改 | 帳號旗標 `can_edit_own_trusted_ips`（預設關）；有 `trusted_ip.manage` 權限者也可改自己的 | design.md「一般使用者可否自行修改為可勾選的權限」 |
+
+### 稽核 Log
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 防竊改 | 每筆存前一筆雜湊與 `sha256(prev_hash \| 本筆標準化 JSON)`；寫入以 advisory lock 序列化；trigger 拒絕 UPDATE / DELETE / TRUNCATE；`python -m app.cli audit verify` 驗證整條鏈 | design.md「只增不改，每筆帶前一筆雜湊」 |
+| 成功與失敗都寫 | `Auditor.action()`：成功時與業務變更同一交易寫入；任何例外（含權限不足、驗證失敗、找不到物件）先 rollback，再以**獨立交易**寫失敗紀錄 | 失敗紀錄不會跟著 rollback 消失 |
+| 不記敏感資料 | `details` 寫入前依鍵名遮蔽（password、secret、token、code、otp、key… 等字詞）；`reason` 只寫錯誤碼，不寫例外原文 | 例外訊息可能帶有輸入值 |
+| 讀取不稽核 | 一般 GET 查詢不寫稽核；之後的私鑰下載、檢測等會另外記錄 | 避免稽核量被瀏覽操作淹沒；design.md 的稽核類別不含一般瀏覽 |
+| 稽核資料表無外鍵 | `audit_log` 的 tenant、site、使用者欄位不設外鍵 | 稽核紀錄要比它提到的物件活得久 |
+| 追蹤編號 | 每個請求產生 `trace_id`，寫入稽核並以 `X-Trace-Id` 回應標頭回傳 | design.md「稽核 Log 與作業 Log 以同一個追蹤編號串起來」 |
+
+### Vault、資料庫與測試
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| Vault 格式 | `app/vault`：每筆隨機 DEK（AES-256-GCM）加密內容，DEK 再由主金鑰（AES-256-GCM）包起來；blob 帶 magic、版本、主金鑰 ID（主金鑰 SHA-256 前 8 bytes）；呼叫端給的用途字串（如 `user.totp:<id>`）綁進兩層的 AAD | 密文被搬到別的欄位或帳號就解不開；金鑰 ID 讓日後可輪替主金鑰 |
+| 主金鑰位置 | 檔案 `deploy/secrets/master.key`（base64 的 32 bytes），以 Compose secret 掛到 api、worker 的 `/run/secrets/crx_master_key`（`CRX_MASTER_KEY_FILE`）；設定了但讀不到時 api 啟動失敗 | design.md「主金鑰不放資料庫」；HashiCorp Vault / HSM 留待之後 |
+| 主鍵 | PostgreSQL 18 `uuidv7()` | 依時間排序、不可列舉 |
+| 列舉欄位 | VARCHAR + CHECK，不用 PostgreSQL 原生 enum | 新增值不需 `ALTER TYPE` |
+| 帳號名稱 | citext，全系統唯一、不分大小寫 | 避免 `Admin` / `admin` 兩個帳號 |
+| 測試資料庫 | 以 Docker SDK 啟動 `postgres:18`（只綁 127.0.0.1、不掛 docker.sock），遷移後的資料庫當範本，每個測試 `CREATE DATABASE … TEMPLATE` 一份；可用 `CRX_TEST_DATABASE_URL` 改用既有伺服器 | 稽核的失敗紀錄走獨立交易、且資料表禁止刪除，無法用「交易 rollback」隔離測試；同時測到 Alembic 遷移。不用 testcontainers，因為它無法只綁 loopback，且預設的 Ryuk 會掛 docker.sock |
+| 前端範圍 | 本次只做登入（密碼 → TOTP）、TOTP 綁定、我的帳號（改密碼、TOTP、自己的信任 IP）；QR Code 在瀏覽器本地產生 | 客戶 / Site / 使用者 / 稽核管理畫面留到下一個里程碑 |
+
+### 延後項目
+
+- **SAML / OIDC 與 `tenant_idp` 於 M1c**（含 xmlsec、回呼網址、email 網域綁定、首次登入自動建立帳號）
+- API token（design.md「API token 同樣套用所屬帳號的清單」）
+- LDAP / AD
+- 同一帳號短時間內多次因來源不符被拒時開事件通知（等 incident 模組）
+- Cloudflare `CF-Connecting-IP`（模式 B）
+- 稽核 Log 的 CSV 匯出、Syslog / CEF 外送、保存期限與歸檔
+- 客戶 / Site / 使用者 / 稽核的管理畫面
