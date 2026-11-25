@@ -6,9 +6,10 @@ role change, TOTP reset) revoke all of that account's sessions.
 """
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, status
-from sqlalchemy import select
+from fastapi import APIRouter, Query, status
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -29,6 +30,7 @@ from app.api.schemas import (
     TrustedIPOut,
     TrustedIPReplace,
     UserCreate,
+    UserListItem,
     UserOut,
     UserUpdate,
 )
@@ -89,14 +91,48 @@ async def _guard_last_admin(db: AsyncSession, user: User) -> None:
         raise conflict("last_system_admin") from None
 
 
-@router.get("", response_model=list[UserOut])
+@router.get("", response_model=list[UserListItem])
 async def list_users(
-    principal: CurrentPrincipal, db: DB, tenant_id: uuid.UUID | None = None
-) -> list[User]:
+    principal: CurrentPrincipal,
+    db: DB,
+    tenant_id: uuid.UUID | None = None,
+    # Only platform accounts (tenant NULL); visible to platform scope only.
+    platform: bool = False,
+    # Substring of username, display name or email.
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    is_active: bool | None = None,
+) -> list[UserListItem]:
     query = select(User).where(principal.tenant_filter(P.USER_READ, User.tenant_id))
     if tenant_id is not None:
         query = query.where(User.tenant_id == tenant_id)
-    return list(await db.scalars(query.order_by(User.username)))
+    if platform:
+        query = query.where(User.tenant_id.is_(None))
+    if q:
+        query = query.where(
+            or_(
+                User.username.icontains(q, autoescape=True),
+                User.display_name.icontains(q, autoescape=True),
+                User.email.icontains(q, autoescape=True),
+            )
+        )
+    if is_active is not None:
+        query = query.where(User.is_active.is_(is_active))
+    users = list(await db.scalars(query.order_by(User.username)))
+    roles: dict[uuid.UUID, list[RoleAssignment]] = {u.id: [] for u in users}
+    if users:
+        # Assignments always carry the account's own tenant, so they are as visible as it is.
+        for assignment in await db.scalars(
+            select(RoleAssignment)
+            .where(RoleAssignment.user_id.in_(roles))
+            .order_by(RoleAssignment.created_at)
+        ):
+            roles[assignment.user_id].append(assignment)
+    return [
+        UserListItem.model_validate(u).model_copy(
+            update={"roles": [RoleAssignmentOut.model_validate(r) for r in roles[u.id]]}
+        )
+        for u in users
+    ]
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)

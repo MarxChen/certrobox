@@ -65,6 +65,8 @@ class GrantOut(BaseModel):
     role: Role
     tenant_id: uuid.UUID | None
     site_id: uuid.UUID | None
+    # Permissions this grant gives within its scope (lets the UI mirror Principal checks).
+    permissions: list[str] = []
 
 
 class MeResponse(BaseModel):
@@ -121,6 +123,10 @@ class RoleAssignmentOut(ORMModel):
     tenant_id: uuid.UUID | None
     site_id: uuid.UUID | None
     created_at: datetime
+
+
+class UserListItem(UserOut):
+    roles: list[RoleAssignmentOut] = []
 
 
 class RoleAssignmentCreate(BaseModel):

@@ -24,7 +24,7 @@ from app.audit.auditor import Auditor
 from app.auth import totp
 from app.auth.mfa import VaultUnavailableError, open_secret, seal_secret, verify_user_code
 from app.auth.passwords import hash_password, validate_new_password, verify_password
-from app.auth.rbac import ADMIN_ROLES
+from app.auth.rbac import ADMIN_ROLES, ROLE_PERMISSIONS
 from app.auth.sessions import revoke_user_sessions, utcnow
 from app.auth.trusted_ip import load_entries
 from app.services.system_settings import load_settings
@@ -51,7 +51,12 @@ async def me(principal: AnyPrincipal, ctx: Ctx) -> MeResponse:
         must_change_password=user.must_change_password,
         can_edit_own_trusted_ips=user.can_edit_own_trusted_ips,
         roles=[
-            GrantOut(role=g.role, tenant_id=g.tenant_id, site_id=g.site_id)
+            GrantOut(
+                role=g.role,
+                tenant_id=g.tenant_id,
+                site_id=g.site_id,
+                permissions=sorted(ROLE_PERMISSIONS[g.role]),
+            )
             for g in principal.grants
         ],
         permissions=sorted(principal.permissions()),

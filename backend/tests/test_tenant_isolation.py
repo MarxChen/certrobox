@@ -105,6 +105,15 @@ async def test_audit_log_is_tenant_scoped(client_a: AsyncClient, world: World) -
             assert "secret B" not in str(item)
 
 
+async def test_user_search_and_roles_stay_in_tenant(client_a: AsyncClient, world: World) -> None:
+    for query in ("?q=b", "?q=admin", "?platform=true", "?q=root", "?is_active=true"):
+        response = await client_a.get(f"/api/users{query}")
+        assert response.status_code == 200, query
+        for user in response.json():
+            assert user["tenant_id"] == str(world.a.id), (query, user)
+            assert all(r["tenant_id"] == str(world.a.id) for r in user["roles"]), user
+
+
 async def test_audit_export_and_scopes_are_tenant_scoped(
     client_a: AsyncClient, world: World
 ) -> None:
