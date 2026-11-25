@@ -3,10 +3,11 @@
 import asyncio
 from logging.config import fileConfig
 
-from sqlalchemy import pool
+from sqlalchemy import URL, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import app.models  # noqa: F401  (registers all tables on Base.metadata)
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
@@ -19,10 +20,16 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def database_url() -> URL:
+    """Tests pass an explicit URL via ``config.attributes``; otherwise use CRX_DB_* settings."""
+    url = config.attributes.get("database_url")
+    return url if isinstance(url, URL) else get_settings().database_url
+
+
 def run_migrations_offline() -> None:
     """Emit SQL to stdout without connecting."""
     context.configure(
-        url=get_settings().database_url.render_as_string(hide_password=False),
+        url=database_url().render_as_string(hide_password=False),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -38,7 +45,7 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    engine = create_async_engine(get_settings().database_url, poolclass=pool.NullPool)
+    engine = create_async_engine(database_url(), poolclass=pool.NullPool)
     async with engine.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await engine.dispose()

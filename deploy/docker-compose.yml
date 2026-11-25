@@ -1,5 +1,6 @@
 # CertRoboX development stack.
-# Usage: cp deploy/.env.example deploy/.env  (edit passwords), then
+# Usage: cp deploy/.env.example deploy/.env  (edit passwords),
+#        create the vault master key (see README "Vault master key"), then
 #        docker compose -f deploy/docker-compose.yml up -d --build
 #
 # Rules (see CLAUDE.md / docs/design.md "容器與 Docker 網路"):
@@ -18,6 +19,8 @@ x-backend-env: &backend-env
   CRX_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
   CRX_VALKEY_HOST: valkey
   CRX_VALKEY_PORT: "6379"
+  CRX_SESSION_IDLE_MINUTES: ${CRX_SESSION_IDLE_MINUTES:-30}
+  CRX_SESSION_ABSOLUTE_HOURS: ${CRX_SESSION_ABSOLUTE_HOURS:-12}
 
 x-backend: &backend
   image: certrobox/backend:dev
@@ -73,9 +76,16 @@ services:
       - app.main:app
       - --host=0.0.0.0
       - --port=8000
-      - --proxy-headers
-      # Trust X-Forwarded-* only from crx_ingress (where nginx lives).
-      - --forwarded-allow-ips=${CRX_INGRESS_SUBNET:?set CRX_INGRESS_SUBNET in deploy/.env}
+      # The app itself decides the client IP (app/auth/client_ip.py): it honours X-Real-IP
+      # only from CRX_TRUSTED_PROXIES. uvicorn must not rewrite the peer address first.
+      - --no-proxy-headers
+    environment:
+      <<: *backend-env
+      # Only nginx (fixed address) may report the real client address. Not the whole
+      # crx_ingress subnet: the host reaches containers via the bridge gateway inside it.
+      CRX_TRUSTED_PROXIES: ${CRX_NGINX_IP:?set CRX_NGINX_IP in deploy/.env}
+      CRX_MASTER_KEY_FILE: /run/secrets/crx_master_key
+    secrets: [crx_master_key]
     networks: [crx_ingress, crx_internal]
     depends_on:
       migrate:
@@ -96,6 +106,10 @@ services:
   worker:
     <<: *backend
     command: ["arq", "app.worker.WorkerSettings"]
+    environment:
+      <<: *backend-env
+      CRX_MASTER_KEY_FILE: /run/secrets/crx_master_key
+    secrets: [crx_master_key]
     networks: [crx_internal, crx_egress]
     depends_on:
       migrate:
@@ -125,7 +139,10 @@ services:
       - "127.0.0.1:8443:443"
     volumes:
       - nginx_tls:/etc/nginx/tls
-    networks: [crx_ingress]
+    networks:
+      crx_ingress:
+        # Fixed so the api can trust forwarding headers from this one address only.
+        ipv4_address: ${CRX_NGINX_IP:?set CRX_NGINX_IP in deploy/.env}
     depends_on:
       api:
         condition: service_healthy
@@ -152,6 +169,11 @@ networks:
     ipam:
       config:
         - subnet: ${CRX_EGRESS_SUBNET:?set CRX_EGRESS_SUBNET in deploy/.env}
+
+# The vault master key never goes into the database, .env or an image layer.
+secrets:
+  crx_master_key:
+    file: ./secrets/master.key
 
 volumes:
   pgdata:
