@@ -1,5 +1,6 @@
 .env
 deploy/.env
+deploy/secrets/
 lab/inventory.yaml
 *.key
 *.pfx

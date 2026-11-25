@@ -1,0 +1,185 @@
+"""The signed-in account: profile, password, TOTP enrolment and own trusted IP list."""
+
+from fastapi import APIRouter, HTTPException, Response, status
+
+from app.api.deps import (
+    DB,
+    AnyPrincipal,
+    Ctx,
+    CurrentPrincipal,
+    conflict,
+    restriction_of,
+)
+from app.api.schemas import (
+    GrantOut,
+    MeResponse,
+    PasswordChangeRequest,
+    TotpCodeRequest,
+    TotpSetupResponse,
+    TrustedIPList,
+    TrustedIPOut,
+    TrustedIPReplace,
+)
+from app.audit.auditor import Auditor
+from app.auth import totp
+from app.auth.mfa import VaultUnavailableError, open_secret, seal_secret, verify_user_code
+from app.auth.passwords import hash_password, validate_new_password, verify_password
+from app.auth.rbac import ADMIN_ROLES
+from app.auth.sessions import revoke_user_sessions, utcnow
+from app.auth.trusted_ip import load_entries
+from app.services.system_settings import load_settings
+from app.services.trusted_ips import can_edit_trusted_ips, replace_trusted_ips
+from app.vault import VaultError
+
+router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+def vault_unavailable() -> HTTPException:
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "vault_unavailable")
+
+
+@router.get("", response_model=MeResponse)
+async def me(principal: AnyPrincipal, ctx: Ctx) -> MeResponse:
+    user = principal.user
+    return MeResponse(
+        id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        email=user.email,
+        tenant_id=user.tenant_id,
+        totp_enabled=user.totp_enabled,
+        must_change_password=user.must_change_password,
+        can_edit_own_trusted_ips=user.can_edit_own_trusted_ips,
+        roles=[
+            GrantOut(role=g.role, tenant_id=g.tenant_id, site_id=g.site_id)
+            for g in principal.grants
+        ],
+        permissions=sorted(principal.permissions()),
+        restriction=restriction_of(principal),
+        client_ip=None if ctx.client_ip is None else str(ctx.client_ip),
+    )
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    body: PasswordChangeRequest, principal: AnyPrincipal, response: Response, db: DB, ctx: Ctx
+) -> None:
+    user = principal.user
+    async with Auditor(ctx, principal).action(
+        db, "user.password_change", object_type="user", object_id=user.id
+    ):
+        if not verify_password(user.password_hash, body.current_password):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_password")
+        error = validate_new_password(body.new_password)
+        if error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error)
+        if body.new_password == body.current_password:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "password_unchanged")
+        user.password_hash = hash_password(body.new_password)
+        user.must_change_password = False
+        await revoke_user_sessions(db, user.id, "password_changed")
+    ctx.cookies.clear(response)
+
+
+# --- TOTP ------------------------------------------------------------------------------
+
+
+@router.post("/totp/setup", response_model=TotpSetupResponse)
+async def totp_setup(principal: AnyPrincipal, db: DB, ctx: Ctx) -> TotpSetupResponse:
+    """Start enrolment: returns a new secret; it becomes active only after /totp/confirm."""
+    user = principal.user
+    async with Auditor(ctx, principal).action(
+        db, "totp.setup", object_type="user", object_id=user.id
+    ):
+        if user.totp_enabled:
+            raise conflict("totp_already_enabled")
+        secret = totp.new_secret()
+        try:
+            user.totp_pending_secret_enc = seal_secret(ctx.vault, user.id, secret, pending=True)
+        except VaultUnavailableError:
+            raise vault_unavailable() from None
+    return TotpSetupResponse(
+        secret=secret, otpauth_uri=totp.provisioning_uri(secret, user.username)
+    )
+
+
+@router.post("/totp/confirm", status_code=status.HTTP_204_NO_CONTENT)
+async def totp_confirm(body: TotpCodeRequest, principal: AnyPrincipal, db: DB, ctx: Ctx) -> None:
+    user = principal.user
+    async with Auditor(ctx, principal).action(
+        db, "totp.enroll", object_type="user", object_id=user.id
+    ):
+        if user.totp_enabled:
+            raise conflict("totp_already_enabled")
+        if user.totp_pending_secret_enc is None:
+            raise conflict("totp_setup_not_started")
+        try:
+            secret = open_secret(ctx.vault, user.id, user.totp_pending_secret_enc, pending=True)
+        except VaultUnavailableError:
+            raise vault_unavailable() from None
+        except VaultError:
+            raise conflict("totp_setup_not_started") from None
+        step = totp.verify(secret, body.code, None)
+        if step is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_totp")
+        user.totp_secret_enc = seal_secret(ctx.vault, user.id, secret, pending=False)
+        user.totp_pending_secret_enc = None
+        user.totp_enabled = True
+        user.totp_last_step = step
+        if principal.session is not None:
+            principal.session.totp_verified_at = utcnow()
+
+
+@router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
+async def totp_disable(body: TotpCodeRequest, principal: AnyPrincipal, db: DB, ctx: Ctx) -> None:
+    user = principal.user
+    async with Auditor(ctx, principal).action(
+        db, "totp.disable", object_type="user", object_id=user.id
+    ):
+        if not user.totp_enabled:
+            raise conflict("totp_not_enabled")
+        policy = await load_settings(db)
+        if policy.require_admin_totp and principal.roles & ADMIN_ROLES:
+            raise conflict("totp_required_by_policy")
+        if not verify_user_code(ctx.vault, user, body.code):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_totp")
+        user.totp_enabled = False
+        user.totp_secret_enc = None
+        user.totp_last_step = None
+
+
+# --- trusted IPs -----------------------------------------------------------------------
+
+
+@router.get("/trusted-ips", response_model=TrustedIPList)
+async def my_trusted_ips(principal: AnyPrincipal, db: DB, ctx: Ctx) -> TrustedIPList:
+    policy = await load_settings(db)
+    rows = await load_entries(db, principal.user_id)
+    return TrustedIPList(
+        entries=[TrustedIPOut.model_validate(r) for r in rows],
+        max_entries=policy.trusted_ip_max_per_user,
+        can_edit=can_edit_trusted_ips(principal, principal.user),
+        client_ip=None if ctx.client_ip is None else str(ctx.client_ip),
+    )
+
+
+@router.put("/trusted-ips", response_model=TrustedIPList)
+async def replace_my_trusted_ips(
+    body: TrustedIPReplace, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> TrustedIPList:
+    user = principal.user
+    async with Auditor(ctx, principal).action(
+        db, "trusted_ip.replace", object_type="user", object_id=user.id
+    ) as rec:
+        if not can_edit_trusted_ips(principal, user):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "forbidden")
+        await replace_trusted_ips(
+            db,
+            ctx,
+            principal,
+            user,
+            [(e.network, e.note) for e in body.entries],
+            confirm_lockout=body.confirm_lockout,
+            rec=rec,
+        )
+    return await my_trusted_ips(principal, db, ctx)

@@ -1,0 +1,144 @@
+"""FastAPI dependencies: DB session, request context and the authenticated principal.
+
+Every authenticated request re-checks the account's trusted IP list; a mismatch revokes the
+session (the user is logged out) and is audited. State-changing requests must carry the CSRF
+token that was issued with the session.
+"""
+
+from collections.abc import AsyncIterator, Callable, Coroutine
+from datetime import timedelta
+from typing import Annotated, Any
+
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit.auditor import Auditor
+from app.auth.cookies import CSRF_HEADER
+from app.auth.principal import Principal
+from app.auth.sessions import find_active_session, load_grants, revoke_session, utcnow
+from app.auth.tokens import token_matches
+from app.auth.trusted_ip import is_allowed, load_networks
+from app.core.context import AppResources, RequestContext, get_request_context
+from app.models import AuditResult, User
+
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+LAST_SEEN_RESOLUTION = timedelta(seconds=60)
+
+RESTRICTION_TOTP_ENROLLMENT = "totp_enrollment_required"
+RESTRICTION_PASSWORD_CHANGE = "password_change_required"  # noqa: S105 - a code, not a secret
+
+
+async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
+    resources: AppResources = request.app.state.resources
+    async with resources.sessionmaker() as db:
+        yield db
+
+
+DB = Annotated[AsyncSession, Depends(get_db)]
+Ctx = Annotated[RequestContext, Depends(get_request_context)]
+
+
+def unauthenticated() -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, "not_authenticated")
+
+
+async def get_any_principal(request: Request, db: DB, ctx: Ctx) -> Principal:
+    """Authenticated principal, including restricted sessions (TOTP enrolment / password change)."""
+    token = request.cookies.get(ctx.cookies.session_name)
+    if not token:
+        raise unauthenticated()
+    session = await find_active_session(db, ctx, token)
+    if session is None:
+        raise unauthenticated()
+    user = await db.get(User, session.user_id)
+    if user is None or not user.is_active:
+        await revoke_session(db, session.id, "account_disabled")
+        await db.commit()
+        raise unauthenticated()
+
+    if not is_allowed(await load_networks(db, user.id), ctx.client_ip):
+        await revoke_session(db, session.id, "source_ip_not_trusted")
+        await Auditor(ctx).record(
+            db,
+            "session.ip_rejected",
+            AuditResult.FAILURE,
+            actor=user,
+            object_type="session",
+            object_id=session.id,
+            reason="source_ip_not_trusted",
+        )
+        await db.commit()
+        raise unauthenticated()
+
+    if request.method not in SAFE_METHODS:
+        header = request.headers.get(CSRF_HEADER)
+        if not header or not token_matches(header, session.csrf_token_hash):
+            await Auditor(ctx).record_independent(
+                "security.csrf_rejected",
+                AuditResult.FAILURE,
+                actor=user,
+                object_type="session",
+                object_id=session.id,
+                reason="csrf_token_mismatch",
+                details={"method": request.method, "path": request.url.path},
+            )
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "csrf_failed")
+
+    now = utcnow()
+    if now - session.last_seen_at >= LAST_SEEN_RESOLUTION:
+        session.last_seen_at = now
+        await db.commit()
+
+    return Principal(user=user, session=session, grants=await load_grants(db, user.id))
+
+
+def restriction_of(principal: Principal) -> str | None:
+    session = principal.session
+    if session is not None and session.totp_enrollment_only and not principal.user.totp_enabled:
+        return RESTRICTION_TOTP_ENROLLMENT
+    if principal.user.must_change_password:
+        return RESTRICTION_PASSWORD_CHANGE
+    return None
+
+
+AnyPrincipal = Annotated[Principal, Depends(get_any_principal)]
+
+
+async def get_principal(principal: AnyPrincipal) -> Principal:
+    """Fully authenticated principal (no pending TOTP enrolment or password change)."""
+    restriction = restriction_of(principal)
+    if restriction is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": restriction})
+    return principal
+
+
+CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
+
+
+def require_recent_totp() -> Callable[[Principal, RequestContext], Coroutine[Any, Any, Principal]]:
+    """Dependency factory for sensitive actions (private key download, credential view...)."""
+
+    async def dependency(principal: CurrentPrincipal, ctx: Ctx) -> Principal:
+        verified = principal.session.totp_verified_at if principal.session else None
+        max_age = timedelta(minutes=ctx.settings.reauth_max_age_minutes)
+        if verified is None or utcnow() - verified > max_age:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": "reauth_required"})
+        return principal
+
+    return dependency
+
+
+def not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "not_found")
+
+
+def forbidden(code: str = "forbidden") -> HTTPException:
+    return HTTPException(status.HTTP_403_FORBIDDEN, code)
+
+
+def conflict(code: str) -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, code)
+
+
+def unprocessable(code: str) -> HTTPException:
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, code)

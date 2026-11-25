@@ -2,7 +2,7 @@ import pytest
 
 from app.core.config import Settings
 
-PASSWORD = "s3cr3t-p@ss/word"  # noqa: S105 - test-only value
+PASSWORD = "s3cr3t-p@ss/word"
 
 
 @pytest.fixture

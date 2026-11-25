@@ -4,6 +4,7 @@
 .claude
 .env
 **/.env
+deploy/secrets/
 lab/
 docs/
 backend/

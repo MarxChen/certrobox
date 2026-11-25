@@ -2,8 +2,8 @@
 
 憑證派送與檢測平台：集中保管憑證，推送到設備、連線確認，失敗自動換回；另附線上站台與憑證檔檢測工具。
 
-> 目前為 **M0 專案骨架**：只有可建置、可測試、可用 Docker Compose 啟動的空殼，尚無業務功能。
-> 完整設計見 [docs/design.md](docs/design.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
+> 目前進度：**M1a 帳號與權限**——客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log。
+> 憑證、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
 
@@ -37,27 +37,65 @@ lab/        實驗室設備清單（inventory.yaml 不進版控）
 ```bash
 cp deploy/.env.example deploy/.env
 # 編輯 deploy/.env：至少把 POSTGRES_PASSWORD 改成隨機值
+
+# 產生 vault 主金鑰（見下方「Vault 主金鑰」）
+install -d -m 0700 deploy/secrets
+(umask 022; openssl rand -base64 32 > deploy/secrets/master.key)
+
 docker compose -f deploy/docker-compose.yml up -d --build
+
+# 建立第一個系統管理員（互動輸入密碼；--trusted-ip 可重複，省略表示不限制來源）
+docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-admin admin
 ```
 
-開啟 <https://127.0.0.1:8443>。首次啟動 nginx 會自動產生開發用自簽憑證，瀏覽器會出現警告。API 健康檢查：`curl -k https://127.0.0.1:8443/health`。
+開啟 <https://127.0.0.1:8443> 登入。首次啟動 nginx 會自動產生開發用自簽憑證，瀏覽器會出現警告。API 健康檢查：`curl -k https://127.0.0.1:8443/health`。新建的帳號第一次登入必須先改密碼；兩步驟驗證（TOTP）在「我的帳號」設定。
 
 停止並清除資料：`docker compose -f deploy/docker-compose.yml down -v`
 
 開發環境的 nginx 只綁 `127.0.0.1:8443`。Docker 發布的埠會繞過 UFW，所以不要改成 `0.0.0.0`。
+
+### Vault 主金鑰
+
+TOTP secret（之後還有憑證私鑰、設備帳密）以 AES-256-GCM 信封加密後才寫入資料庫；主金鑰不放在資料庫、`.env` 或映像內，而是 `deploy/secrets/master.key`（base64 編碼的 32 bytes），以 Compose secret 掛到 api 與 worker 的 `/run/secrets/crx_master_key`。
+
+- `deploy/secrets/` 已列入 `.gitignore`，**不可 commit**。目錄設 0700 保護；檔案本身需可被容器內的非 root 使用者讀取，所以用 `umask 022` 產生。
+- 主金鑰遺失＝已加密的資料無法解開（TOTP 需全部重新綁定）。請與資料庫備份**分開**保管。
+- 未設定主金鑰時 API 仍可啟動，但無法設定 TOTP（回 `vault_unavailable`）。
+
+### 維運指令（在 api 容器內執行）
+
+| 指令 | 用途 |
+| --- | --- |
+| `python -m app.cli create-admin <帳號> [--email E] [--trusted-ip CIDR ...]` | 建立系統管理員 |
+| `python -m app.cli user trusted-ip-reset <帳號> [--reason 原因]` | 救援：清空帳號的信任 IP 清單並登出其所有工作階段（日後由主機 `crx user trusted-ip reset` 包裝） |
+| `python -m app.cli audit verify` | 驗證稽核 Log 的雜湊鏈 |
+
+每個指令都會寫入稽核 Log（執行者 `system:cli`）。密碼只從互動輸入或 `--password-stdin` 讀取，不放在命令列參數。
 
 ## 後端
 
 ```bash
 cd backend
 uv sync                                   # 安裝相依套件
-uv run pytest                             # 測試
+uv run pytest                             # 測試（需要 Docker，見下）
 uv run ruff check . && uv run mypy app    # 靜態檢查
 uv run ruff format .                      # 格式化
 uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:8000）
 ```
 
-設定一律從環境變數讀取（前綴 `CRX_`，例如 `CRX_DB_HOST`、`CRX_DB_PASSWORD`、`CRX_VALKEY_HOST`），見 `backend/app/core/config.py`。
+設定一律從環境變數讀取（前綴 `CRX_`），見 `backend/app/core/config.py`。主要變數：
+
+| 變數 | 預設 | 說明 |
+| --- | --- | --- |
+| `CRX_DB_HOST` / `CRX_DB_PASSWORD` … | — | 資料庫連線 |
+| `CRX_TRUSTED_PROXIES` | 空 | 可提供 `X-Real-IP` 的來源（逗號分隔 IP / CIDR）；Compose 設為 nginx 的固定位址。空值＝一律採用 TCP 對端位址 |
+| `CRX_MASTER_KEY_FILE` | 空 | vault 主金鑰檔路徑 |
+| `CRX_SESSION_IDLE_MINUTES` / `CRX_SESSION_ABSOLUTE_HOURS` | 30 / 12 | 工作階段閒置逾時與絕對時限 |
+| `CRX_SESSION_COOKIE_SECURE` | `true` | 只在純 HTTP 的本機開發才可設 `false` |
+| `CRX_SESSION_COOKIE_SAMESITE` | `strict` | 所有 cookie 屬性集中在 `app/auth/cookies.py` |
+| `CRX_LOGIN_MAX_FAILURES` / `CRX_LOGIN_LOCKOUT_MINUTES` | 5 / 15 | 密碼或 TOTP 連續錯誤幾次鎖定、鎖多久 |
+
+測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
 資料庫遷移：`uv run alembic revision --autogenerate -m "..."` 建立，`uv run alembic upgrade head` 套用。Compose 啟動時由一次性的 `migrate` 容器自動套用。
 
@@ -80,12 +118,14 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 | 網路 | 變數 | 預設網段 | 成員 |
 | --- | --- | --- | --- |
 | docker0 | —（由 Docker daemon 設定） | 10.77.77.0/27 | 不使用 |
-| crx_ingress | `CRX_INGRESS_SUBNET` | 10.77.77.32/27 | nginx、api |
+| crx_ingress | `CRX_INGRESS_SUBNET` | 10.77.77.32/27 | nginx（固定 `CRX_NGINX_IP`，預設 10.77.77.62）、api |
 | crx_internal（internal，無法對外） | `CRX_INTERNAL_SUBNET` | 10.77.77.64/27 | api、worker、scheduler、migrate、postgres、valkey |
 | crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker |
 | 保留 | — | 10.77.77.128/25 | 日後擴充 |
 
 所有容器都不掛 `docker.sock`；日後的 Docker 操作只經主機上的 crx-docker。
+
+**來源 IP**：api 只採信 `CRX_NGINX_IP` 這一個位址送來的 `X-Real-IP`（nginx 每次都覆寫此標頭），其他來源帶的 `X-Forwarded-For`、`X-Real-IP`、`Forwarded` 一律忽略。不信任整個 crx_ingress 網段，因為主機是經由該網段的閘道位址連進容器的。
 
 ## pre-commit
 
@@ -106,4 +146,4 @@ uvx pre-commit run --all-files
 
 - 每個里程碑開 `feat/<里程碑>` 分支，經 PR 合併，不直接推 main。
 - Commit 與 PR 標題採 Conventional Commits，說明用繁體中文。
-- 不 commit `.env`、`lab/inventory.yaml`、任何金鑰、憑證私鑰或密碼。
+- 不 commit `.env`、`deploy/secrets/`、`lab/inventory.yaml`、任何金鑰、憑證私鑰或密碼。
