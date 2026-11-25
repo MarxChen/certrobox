@@ -11,22 +11,21 @@ import {
   NSpace,
   NTag,
   NText,
-  useDialog,
   useMessage,
 } from 'naive-ui'
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
-import { authApi, type TrustedIPInput, type TrustedIPList } from '@/api/auth'
-import { ApiError } from '@/api/client'
+import { authApi } from '@/api/auth'
+import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import { useApiError } from '@/composables/useApiError'
+import type { TrustedIpSource } from '@/composables/useTrustedIpEditor'
 import { useAuthStore } from '@/stores/auth'
 
 const i18n = useI18n()
 const { t } = i18n
 const router = useRouter()
-const dialog = useDialog()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
@@ -89,78 +88,10 @@ async function disableTotp(): Promise<void> {
 
 // --- trusted IPs -----------------------------------------------------------------------
 
-interface Row {
-  network: string
-  note: string
+const trustedSource: TrustedIpSource = {
+  load: () => authApi.trustedIps(),
+  save: (entries, confirmLockout) => authApi.replaceTrustedIps(entries, confirmLockout),
 }
-
-const trusted = ref<TrustedIPList | null>(null)
-const rows = ref<Row[]>([])
-const ipError = ref<string | null>(null)
-const ipBusy = ref(false)
-
-function load(list: TrustedIPList): void {
-  trusted.value = list
-  rows.value = list.entries.map((e) => ({ network: e.network, note: e.note ?? '' }))
-}
-
-async function loadTrusted(): Promise<void> {
-  try {
-    load(await authApi.trustedIps())
-  } catch (e) {
-    ipError.value = describe(e)
-  }
-}
-
-function addRow(network = ''): void {
-  rows.value.push({ network, note: '' })
-}
-
-function removeRow(index: number): void {
-  rows.value.splice(index, 1)
-}
-
-const canAdd = computed(() => trusted.value !== null && rows.value.length < trusted.value.max_entries)
-
-function payload(): TrustedIPInput[] {
-  return rows.value
-    .filter((r) => r.network.trim() !== '')
-    .map((r) => ({ network: r.network.trim(), note: r.note.trim() || null }))
-}
-
-async function save(confirmLockout = false): Promise<void> {
-  ipBusy.value = true
-  ipError.value = null
-  try {
-    load(await authApi.replaceTrustedIps(payload(), confirmLockout))
-    message.success(t('trustedIp.saved'))
-    if (confirmLockout) {
-      // This session is now outside the list; the next request will be refused.
-      auth.clear()
-      await router.replace({ name: 'login' })
-    }
-  } catch (e) {
-    if (e instanceof ApiError && e.code === 'lockout_confirmation_required') {
-      askLockoutConfirmation()
-    } else {
-      ipError.value = describe(e)
-    }
-  } finally {
-    ipBusy.value = false
-  }
-}
-
-function askLockoutConfirmation(): void {
-  dialog.warning({
-    title: t('trustedIp.lockoutTitle'),
-    content: t('trustedIp.lockoutBody', { ip: trusted.value?.client_ip ?? t('trustedIp.unknownIp') }),
-    positiveText: t('trustedIp.lockoutConfirm'),
-    negativeText: t('trustedIp.cancel'),
-    onPositiveClick: () => save(true),
-  })
-}
-
-onMounted(loadTrusted)
 </script>
 
 <template>
@@ -321,107 +252,10 @@ onMounted(loadTrusted)
     </n-card>
 
     <n-card
-      v-if="!mustChangePassword && trusted"
+      v-if="!mustChangePassword"
       :title="t('trustedIp.title')"
     >
-      <n-space vertical>
-        <n-text depth="3">
-          {{ t('trustedIp.description') }}
-        </n-text>
-        <n-text>
-          {{ t('trustedIp.currentIp', { ip: trusted.client_ip ?? t('trustedIp.unknownIp') }) }}
-          · {{ t('trustedIp.limit', { max: trusted.max_entries }) }}
-        </n-text>
-        <n-alert
-          v-if="ipError"
-          type="error"
-          :show-icon="false"
-        >
-          {{ ipError }}
-        </n-alert>
-
-        <template v-if="!trusted.can_edit">
-          <n-alert
-            type="info"
-            :show-icon="false"
-          >
-            {{ t('trustedIp.readOnly') }}
-          </n-alert>
-          <n-text
-            v-if="!trusted.entries.length"
-            depth="3"
-          >
-            {{ t('trustedIp.empty') }}
-          </n-text>
-          <n-space
-            v-else
-            vertical
-            size="small"
-          >
-            <n-text
-              v-for="entry in trusted.entries"
-              :key="entry.id"
-            >
-              <code>{{ entry.network }}</code>
-              <span v-if="entry.note"> — {{ entry.note }}</span>
-            </n-text>
-          </n-space>
-        </template>
-
-        <template v-else>
-          <n-text
-            v-if="!rows.length"
-            depth="3"
-          >
-            {{ t('trustedIp.empty') }}
-          </n-text>
-          <div
-            v-for="(row, index) in rows"
-            :key="index"
-            class="ip-row"
-          >
-            <n-input
-              v-model:value="row.network"
-              :placeholder="t('trustedIp.network')"
-              class="ip-network"
-            />
-            <n-input
-              v-model:value="row.note"
-              :placeholder="t('trustedIp.note')"
-              :maxlength="200"
-              class="ip-note"
-            />
-            <n-button
-              quaternary
-              @click="removeRow(index)"
-            >
-              {{ t('trustedIp.remove') }}
-            </n-button>
-          </div>
-          <n-space>
-            <n-button
-              :disabled="!canAdd"
-              @click="addRow()"
-            >
-              {{ t('trustedIp.add') }}
-            </n-button>
-            <n-button
-              v-if="trusted.client_ip"
-              :disabled="!canAdd"
-              @click="addRow(trusted.client_ip)"
-            >
-              {{ t('trustedIp.addCurrent') }}
-            </n-button>
-            <n-button
-              type="primary"
-              :loading="ipBusy"
-              @click="save()"
-            >
-              {{ t('trustedIp.save') }}
-            </n-button>
-          </n-space>
-        </template>
-      </n-space>
+      <trusted-ip-editor :source="trustedSource" />
     </n-card>
   </n-space>
 </template>
@@ -437,19 +271,5 @@ onMounted(loadTrusted)
 
 .gap {
   margin-bottom: 12px;
-}
-
-.ip-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.ip-network {
-  flex: 0 0 240px;
-}
-
-.ip-note {
-  flex: 1 1 auto;
 }
 </style>
