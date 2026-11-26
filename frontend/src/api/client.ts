@@ -13,13 +13,28 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  /** Codes listed with the error, e.g. broken password rules or looser policy fields. */
+  readonly items: readonly string[]
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, items: readonly string[] = []) {
     super(code)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.items = items
   }
+}
+
+/** `violations` (password rules) or `fields` (policy floor) from a structured error detail. */
+function errorItems(body: unknown): string[] {
+  if (!body || typeof body !== 'object' || !('detail' in body)) return []
+  const detail = body.detail
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return []
+  for (const key of ['violations', 'fields'] as const) {
+    const value = (detail as Record<string, unknown>)[key]
+    if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string')
+  }
+  return []
 }
 
 type UnauthorizedHandler = () => void
@@ -94,7 +109,7 @@ async function send(path: string, options: RequestOptions, accept: string): Prom
 async function fail(response: Response, options: RequestOptions): Promise<never> {
   const body: unknown = await response.json().catch(() => null)
   if (response.status === 401 && !options.skipAuthRedirect) onUnauthorized?.()
-  throw new ApiError(response.status, errorCode(response.status, body))
+  throw new ApiError(response.status, errorCode(response.status, body), errorItems(body))
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {

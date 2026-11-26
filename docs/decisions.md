@@ -29,12 +29,12 @@
 | 預留 SSO 結構 | 建立 `user_identity`（`provider_type`、`provider_id` 可空、`subject`、`email`、`last_login_at`；`(provider_type, provider_id, subject)` 以 `NULLS NOT DISTINCT` 唯一）；`app_user` 加 `email`（citext，可空；同 tenant 內、平台帳號間各自唯一）；`password_hash` 可空（純 SSO 帳號） | `tenant_idp` 與 `provider_id` 的外鍵留到 M1c |
 | 失敗回應 | 所有登入失敗都回同一個 401 `login_failed`；真正原因只寫入稽核 | design.md「畫面只顯示登入失敗，不透露原因」 |
 | 時間差 | 每次登入嘗試都跑一次 argon2：未知帳號、停用、鎖定、來源 IP 不符時對 dummy hash 驗證 | 回應時間不洩漏是哪一項檢查失敗 |
-| 鎖定 | 密碼或 TOTP 連續錯誤 5 次鎖 15 分鐘（`CRX_LOGIN_MAX_FAILURES`、`CRX_LOGIN_LOCKOUT_MINUTES`），寫稽核 `account.locked` | 防暴力破解 |
+| 鎖定 | 密碼或 TOTP 連續錯誤 5 次鎖 15 分鐘（~~`CRX_LOGIN_MAX_FAILURES`、`CRX_LOGIN_LOCKOUT_MINUTES`~~，M1d 起改由密碼政策決定），寫稽核 `account.locked` | 防暴力破解 |
 | 信任 IP 被拒不計次 | 因來源不在信任清單而被拒的登入**不累加** `failed_login_count`、不觸發鎖定，只寫稽核 | 避免外部來源故意輸錯把帳號鎖住 |
 | TOTP | RFC 6238（30 秒、6 位數、SHA-1），容許前後各 1 個時間步；記錄最後使用的時間步，同一組碼不能重用；兩段式登入的 challenge 5 分鐘有效、綁定來源 IP | 與一般驗證器 App 相容；防重放 |
 | `require_admin_totp` | 適用 **system_admin、tenant_admin、site_admin**；開啟後未綁 TOTP 的管理員登入只拿到「限綁定 TOTP」的受限 session，且不能自行停用 TOTP | design.md「管理員強制 TOTP」；operator / readonly / auditor 不受此政策影響 |
 | 必須改密碼 | 管理員建立或重設的密碼一律標 `must_change_password`；改完前 session 只能改密碼 | 初始密碼經人轉交 |
-| 密碼政策 | argon2id（argon2-cffi 預設參數），12–1024 字元；參數升級時登入成功即重新雜湊 | 上限避免超長輸入拖慢雜湊 |
+| 密碼政策 | argon2id（argon2-cffi 預設參數），~~12–1024 字元~~（M1d 起最短長度由密碼政策決定，1024 字元上限不變）；參數升級時登入成功即重新雜湊 | 上限避免超長輸入拖慢雜湊 |
 | 敏感動作重新驗證 | `POST /api/auth/reauth` 以 TOTP 更新 session 的 `totp_verified_at`；`require_recent_totp()` 依賴（預設 5 分鐘內）供之後下載私鑰等使用 | design.md「下載私鑰、檢視設備帳密需重新驗證 TOTP」 |
 | 首位系統管理員 | CLI `python -m app.cli create-admin`；不提供未登入即可建立管理員的網頁流程 | 避免初始化頁面被搶先使用 |
 
@@ -196,4 +196,66 @@
 | TOTP | 已啟用 → `valid`、未啟用 → `unknown` |
 
 角色、「本人」等非狀態的標籤維持中性 tag。
+
+## M1d 密碼政策（2026-11-26）
+
+範圍：design.md「密碼政策」——`password_policy`、`password_history`、政策管理畫面、套用層級、改密碼與重設時的檢查、到期與提醒、鎖定規則改由政策決定、重設時自動產生密碼。另含稽核 Log 表格與 CSV 匯出的欄位設定（共用元件）。
+
+> 以下標 ★ 的項目屬於設計面的變更或補充，需同步回設計文件：tenant 政策的下限、登入時檢查現有密碼、CSV 欄位可選（M1b 原為固定 18 欄）、表格欄位偏好。
+
+### 政策與套用
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 資料表 | `password_policy`：`tenant_id`（NULL＝系統層級，CASCADE）、名稱（同層級唯一）、各項規則、`is_default`（partial unique index，每層級最多一個預設）；各項範圍由 CHECK 限制（最短 8–128、各類字元 0–32 且加總 ≤ 最短長度、有效 0–3650 天、提醒 0–90 天且小於有效天數、歷史 0–24、鎖定 1–100 次 / 1–1440 分鐘）。`app_user` 加 `password_policy_id`（RESTRICT）、`password_changed_at` | design.md 資料模型 |
+| 系統預設 | migration 0003 建立「NIST SP 800-63B」（12 / 不要求字元組成 / 不限期限 / 歷史 0 / 5 次鎖 15 分鐘 / 檢查弱密碼）。系統預設只能改由另一個系統政策取代（409 `system_default_required`），不可刪除 | 永遠有一組政策可套用 |
+| 套用順序 | 帳號 `password_policy_id` → 客戶預設 → 系統預設 | design.md「越細的優先」 |
+| 可指定的政策 | 帳號只能使用系統政策或自己客戶的政策：API 檢查（別的客戶的政策與不存在的政策回同一個 422 `policy_not_available`），DB trigger 再擋一次；政策的 `tenant_id` 不可變更（trigger） | 跨租戶不可見；也因此刪除客戶時，政策的 CASCADE 不會被其他客戶或平台帳號的 RESTRICT 卡住 |
+| 權限 | 新增 `password_policy.manage`，給 system_admin 與 tenant_admin。系統政策只有平台範圍能改；tenant_admin 看得到系統政策（唯讀）並可指派給自己客戶的帳號；其他客戶的政策一律 404 | 客戶管理員管自己的政策 |
+| ★ tenant 政策下限 | 非平台範圍的呼叫者建立、修改的政策，每一項都不得比目前的系統預設寬鬆（最短長度、各類字元、歷史筆數不可更小；有效天數在系統預設有期限時必須介於 1 到系統值；鎖定次數不可更多、鎖定時間不可更短；系統預設檢查弱密碼時不可關閉），違反回 422 `policy_below_system_default` 並列出欄位。指派比系統預設寬鬆的系統政策也一樣被擋。system_admin 不受此限 | 客戶管理員不能放寬平台的最低要求 |
+| ★ 下限在執行時也成立 | 系統預設之後調嚴，既有的客戶政策不會被改寫，但檢查密碼、計算到期、鎖定時逐項取客戶政策與系統預設中較嚴的值（到期提醒會縮到有效天數 −1）；清單、編輯畫面、使用者詳細頁顯示「比系統預設寬鬆」 | 調嚴系統預設立即生效，不必逐一修改客戶政策 |
+| SSO 帳號 | 沒有本機密碼（`password_hash` 為 NULL）即為 SSO 帳號，不套用密碼政策（不檢查、不到期、不檢查合規）；TOTP 連錯的鎖定沿用系統預設政策的鎖定規則 | design.md「SSO 帳號不套用」 |
+| 稽核 | `password_policy.create/update/delete`（含修改前後差異與被拒原因）、`user.password_policy_assign`、`password.expired`、`password.noncompliant`。`details` 中名稱含 `password` 的鍵會被稽核遮蔽（M1a），因此用 `require_change`、`changed_at` 這類鍵名 | design.md「政策變更、套用、密碼到期都寫稽核」 |
+
+### 密碼檢查
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 檢查項目 | 長度（1024 上限不變）、各類字元（符號＝ASCII 標點）、不可含帳號名稱（不分大小寫；帳號含 `@` 時也檢查前半段；3 字元以下的帳號不檢查）、弱密碼清單（不分大小寫）、密碼歷史。一次回傳所有違規：422 `{"code": "password_policy_violation", "violations": [...]}`，稽核只記代碼 | 使用者一次看到全部要改的地方 |
+| 弱密碼清單 | SecLists 固定 commit 的 `100k-most-used-passwords-NCSC.txt`（MIT），篩掉 8 字元以下、轉小寫去重後 gzip 內建於 `app/auth/data/`；來源、commit、SHA-256 記在同目錄 README | 離線 appliance 也能檢查；原本計畫的 `10-million-password-list-top-100000.txt` 在該 commit 已不存在 |
+| 密碼歷史 | `password_history` 存含目前密碼在內最近 N 筆 argon2 雜湊，每次設定密碼後只保留 N 筆（N=0 全刪）；比對在 thread 執行，不阻塞 event loop。管理員重設也檢查歷史 | design.md「只存 argon2 雜湊」 |
+| 套用時機 | 改密碼、管理員重設、建立帳號、CLI `create-admin`（系統預設）都依有效政策檢查 | 「改密碼與重設時的檢查」 |
+| 前端提示 | 輸入時即時顯示瀏覽器能判斷的規則（長度、字元組成、帳號名稱），規則與後端相同；弱密碼與歷史只由後端判斷 | 提示只是方便，後端才是權威 |
+
+### 到期、合規與鎖定
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 到期計算 | 到期日 = `password_changed_at` + 有效天數；依新規則已過期者，下次登入時須先改密碼。migration 把既有帳號的 `password_changed_at` 設為升級當下，升級本身不會讓任何人到期 | 使用者確認；design.md「下次改密碼或到期時才套用」 |
+| 到期時的處理 | 本機登入成功（含 TOTP）後若已到期：設 `must_change_password`，session 受限到改完密碼為止；寫一筆 `password.expired`（已在須改密碼狀態時不重複） | 沿用既有的受限 session，不另設流程 |
+| ★ 登入時檢查現有密碼 | 本機密碼驗證成功後，local provider 用當下的明文依有效政策（含下限）檢查長度、字元組成、帳號名稱、弱密碼清單（不檢查歷史）；明文只在 provider 內使用，只把違規代碼往後傳（有 TOTP 時暫存在 `login_challenge.password_violations`，第二步成功才套用）。不符合時與到期相同：設 `must_change_password`、受限 session；寫 `password.noncompliant`（`details` 只有違規代碼），同一帳號在改密碼前只記一次（以 `password_changed_at` 之後是否已有紀錄判斷）。密碼錯誤或第二步失敗時不套用 | 調嚴政策後，舊的弱密碼不必等到期就會被要求更換 |
+| 提醒 | `/api/me` 回傳 `password_expires_at`、`password_expiry_reminder`（進入提醒期間）；畫面在每頁頂端顯示提醒並連到「我的帳號」。通知管道（Email 等）留到通知里程碑 | 目前沒有通知功能 |
+| 鎖定 | 連錯次數與鎖定時間改由有效政策決定；移除 `CRX_LOGIN_MAX_FAILURES` / `CRX_LOGIN_LOCKOUT_MINUTES`（設定 `extra="ignore"`，舊 .env 留著也不會出錯）。`account.locked` 的 `details` 記錄當時的次數與分鐘數 | design.md「鎖定規則由政策決定」 |
+| 下次登入須更換 | 修改政策時可勾選，受此政策管轄的本機帳號一律設 `must_change_password`；指派政策給單一帳號時也可勾選。因為每次請求都會檢查這個旗標，已登入的工作階段也會立即受限 | design.md「可勾選下次登入須更換」 |
+
+### 重設密碼與自動產生
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| API | `POST /api/users/{id}/password` 的 body 為 `{new_password}` 或 `{generate: true}` 擇一，另有 `require_password_change`（預設 true，畫面預設勾選）；回應改為 200 `{generated_password}`（手動輸入時為 null），`Cache-Control: no-store` | 產生的密碼要回給管理員 |
+| 產生規則 | `secrets` 產生，長度 max(最短長度, 20)，排除易混淆字元，保證各類字元最少碼數，再用同一套規則檢查 | 符合該帳號的政策 |
+| 不留痕跡 | 產生的密碼只出現在這次回應：不存明文、不寫稽核（`details` 只有 `generated`、`require_change`、`policy_id`）、程式不記錄 request / response body；測試以 caplog（DEBUG）與刻意製造的錯誤路徑確認 log、例外追蹤與稽核都不含密碼。日後若加入會擷取區域變數的錯誤追蹤（如 Sentry），必須關閉區域變數擷取 | design.md「只顯示一次、不寫進稽核」 |
+| 工作階段 | 不論手動或產生、是否勾選須更換，一律撤銷該帳號所有 session | 沿用 M1a |
+| 畫面 | 產生後只顯示一次並可複製，關閉對話框即從記憶體清除 | 避免留在畫面上 |
+
+### 表格欄位設定（共用元件）
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 偏好存放 | `app_user.preferences.tables.<清單>` = `{columns: [{key, visible, export}], widths: {key: px}}`；最多 20 個清單、每清單 64 欄、寬度 40–2000。PATCH 依清單合併，值為 null 表示還原預設；讀取時逐清單驗證，不合格的那個清單丟棄。不寫稽核（沿用 M1e 偏好的例外） | 之後其他清單可直接沿用 |
+| 對應欄位定義 | 前端以欄位定義為準：已存的設定中未知的欄位丟棄、新增的欄位接在最後並用預設值；至少要有一個表格欄與一個匯出欄 | 升級後已存的設定不會壞 |
+| 稽核 Log 欄位 | 可選欄位就是 CSV 的 18 欄，預設順序與 CSV 相同；表格預設顯示的欄位與 M1b 相同，原本合併的「客戶 / Site」、「對象」拆成各自的欄；CSV 預設 18 欄全選（含雜湊）。順序共用，「表格」與「CSV」分開勾選（使用者確認）。查詢 API 的每筆紀錄新增 `prev_hash`、`hash` | 使用者確認 |
+| ★ CSV 欄位可選 | `GET /api/audit-logs/export.csv` 新增 `columns`（逗號分隔、依輸出順序，須為 18 欄的子集、不可重複；省略為全部）；不合法回 422 `invalid_columns` 並寫失敗紀錄；`audit.export` 的 `details` 記錄 `columns`。少了驗證雜湊所需的欄位（雜湊範圍內的欄位與 `prev_hash`、`hash`）時，欄位面板提示「無法離線驗證」 | 歸檔用途仍可用預設匯出 |
+| 互動 | 面板：拖拉把手排序，另有上移 / 下移按鈕供鍵盤操作，「還原預設」清除顯示、順序與寬度。表頭可直接拖拉到另一欄排序；表頭右緣拖拉調整寬度（最小 60px），雙擊還原該欄預設寬度，聚焦時可用左右方向鍵調整。變更立即套用，停止操作 500ms 後一次存回帳號 | 需求 |
+| 寬度實作 | 自製表頭把手（pointer events），不使用 Naive UI 的 `resizable` | Naive UI 把拖拉後的寬度存在內部狀態，外部無法還原成預設寬度 |
 

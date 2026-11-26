@@ -437,6 +437,9 @@ class AuditLogOut(ORMModel):
     reason: str | None
     trace_id: str | None
     details: dict[str, Any]
+    # Hash chain (also in the CSV export) so the table can show it.
+    prev_hash: str
+    hash: str
     # Current names (None once the tenant / site is deleted); not part of the hashed record.
     tenant_name: str | None = None
     site_name: str | None = None

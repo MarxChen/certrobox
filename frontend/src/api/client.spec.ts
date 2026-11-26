@@ -42,6 +42,27 @@ describe('api', () => {
     vi.stubGlobal('fetch', respond(409, '{"detail":"tenant_not_empty"}'))
     await expect(api('/api/x')).rejects.toMatchObject({ status: 409, code: 'tenant_not_empty' })
   })
+
+  it('keeps the listed violations or fields of a structured error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      respond(
+        422,
+        '{"detail":{"code":"password_policy_violation","violations":["too_short","needs_digit"]}}',
+      ),
+    )
+    await expect(api('/api/x')).rejects.toMatchObject({
+      code: 'password_policy_violation',
+      items: ['too_short', 'needs_digit'],
+    })
+    vi.stubGlobal(
+      'fetch',
+      respond(422, '{"detail":{"code":"policy_below_system_default","fields":["min_length"]}}'),
+    )
+    await expect(api('/api/x')).rejects.toMatchObject({ items: ['min_length'] })
+    vi.stubGlobal('fetch', respond(409, '{"detail":"conflict"}'))
+    await expect(api('/api/x')).rejects.toMatchObject({ items: [] })
+  })
 })
 
 describe('download', () => {

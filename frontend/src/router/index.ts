@@ -54,6 +54,12 @@ export const router = createRouter({
       meta: { permission: 'user.read' },
     },
     {
+      path: '/admin/password-policies',
+      name: 'password-policies',
+      component: () => import('@/views/admin/PasswordPoliciesView.vue'),
+      meta: { permission: 'password_policy.manage' },
+    },
+    {
       path: '/admin/audit',
       name: 'audit',
       component: () => import('@/views/admin/AuditLogView.vue'),

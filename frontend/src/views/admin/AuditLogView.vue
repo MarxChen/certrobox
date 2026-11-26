@@ -19,10 +19,9 @@ import {
   NText,
   NTooltip,
   useMessage,
-  type DataTableColumns,
   type SelectOption,
 } from 'naive-ui'
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
@@ -35,6 +34,11 @@ import {
   type AuditScopes,
 } from '@/api/audit'
 import StatusBadge from '@/components/StatusBadge.vue'
+import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
+import {
+  useTableColumns,
+  type TableColumnDef,
+} from '@/components/table-columns/useTableColumns'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 
@@ -186,7 +190,7 @@ function onlyActor(row: AuditLog): void {
 async function exportCsv(): Promise<void> {
   exporting.value = true
   try {
-    const name = await auditApi.exportCsv(applied.value)
+    const name = await auditApi.exportCsv(applied.value, columnsCtl.exportKeys.value)
     message.success(t('audit.exportDone', { name }))
   } catch (e) {
     message.error(describe(e), { duration: 6000 })
@@ -206,40 +210,102 @@ function scopeText(row: AuditLog): string {
   return row.site_id ? `${tenant} / ${row.site_name ?? row.site_id}` : tenant
 }
 
-const columns = computed<DataTableColumns<AuditLog>>(() => [
-  { title: t('audit.time'), key: 'ts', width: 190, render: (row) => labels.dateTime(row.ts) },
-  { title: t('audit.tenant'), key: 'scope', ellipsis: { tooltip: true }, render: scopeText },
-  {
-    title: t('audit.actor'),
-    key: 'actor_label',
-    render: (row) => (row.actor_user_id ? row.actor_label : t('audit.system')),
-  },
-  {
-    title: t('audit.action'),
-    key: 'action',
-    render: (row) =>
-      h(NTooltip, null, {
-        trigger: () => labels.action(row.action),
-        default: () => row.action,
-      }),
-  },
-  { title: t('audit.object'), key: 'object', ellipsis: { tooltip: true }, render: objectText },
-  {
-    title: t('audit.result'),
-    key: 'result',
-    width: 100,
-    render: (row) =>
-      row.result === 'success'
-        ? h(StatusBadge, { status: 'valid', label: t('audit.success') })
-        : h(StatusBadge, { status: 'urgent', label: t('audit.failure') }),
-  },
-  { title: t('audit.reason'), key: 'reason', ellipsis: { tooltip: true } },
-  {
-    title: t('audit.sourceIp'),
-    key: 'source_ip',
-    render: (row) => (row.source_ip ? h('span', { class: 'crx-mono' }, row.source_ip) : null),
-  },
-])
+// --- columns (shared order; table and CSV visibility chosen separately) ----------------
+
+/** Monospace value, truncated by the cell; the full value is in the tooltip. */
+function mono(value: string | number | null): VNodeChild {
+  if (value === null || value === '') return null
+  return h(NTooltip, null, {
+    trigger: () => h('span', { class: 'crx-mono' }, String(value)),
+    default: () => String(value),
+  })
+}
+
+function plain(value: string | null): string {
+  return value ?? ''
+}
+
+/** Same columns, in the same default order, as the CSV export (app/audit/access.py). */
+const columnDefs = (): TableColumnDef<AuditLog>[] => [
+  col('id', t('audit.columns.id'), false, 80, (r) => mono(r.id)),
+  col('ts', t('audit.time'), true, 180, (r) => labels.dateTime(r.ts)),
+  col('tenant_id', t('audit.columns.tenantId'), false, 200, (r) => mono(r.tenant_id)),
+  col('tenant_name', t('audit.tenant'), true, 150, (r) =>
+    r.tenant_id === null ? t('audit.platformRecord') : (r.tenant_name ?? r.tenant_id),
+  ),
+  col('site_id', t('audit.columns.siteId'), false, 200, (r) => mono(r.site_id)),
+  col('site_name', t('audit.site'), true, 130, (r) =>
+    r.site_id === null ? '' : (r.site_name ?? r.site_id),
+  ),
+  col('actor_user_id', t('audit.columns.actorUserId'), false, 200, (r) => mono(r.actor_user_id)),
+  col('actor_label', t('audit.actor'), true, 140, (r) =>
+    r.actor_user_id ? r.actor_label : t('audit.system'),
+  ),
+  col('source_ip', t('audit.sourceIp'), true, 140, (r) => mono(r.source_ip)),
+  col('action', t('audit.action'), true, 200, (r) =>
+    h(NTooltip, null, { trigger: () => labels.action(r.action), default: () => r.action }),
+  ),
+  col('object_type', t('audit.columns.objectType'), true, 110, (r) => plain(r.object_type)),
+  col('object_id', t('audit.columns.objectId'), true, 180, (r) => mono(r.object_id)),
+  col('result', t('audit.result'), true, 100, (r) =>
+    r.result === 'success'
+      ? h(StatusBadge, { status: 'valid', label: t('audit.success') })
+      : h(StatusBadge, { status: 'urgent', label: t('audit.failure') }),
+  ),
+  col('reason', t('audit.reason'), true, 180, (r) => plain(r.reason), true),
+  col('trace_id', t('audit.traceId'), false, 220, (r) => mono(r.trace_id)),
+  col('details', t('audit.details'), false, 260, (r) => JSON.stringify(r.details), true),
+  col('prev_hash', t('audit.columns.prevHash'), false, 180, (r) => mono(r.prev_hash)),
+  col('hash', t('audit.columns.hash'), false, 180, (r) => mono(r.hash)),
+]
+
+function col(
+  key: string,
+  title: string,
+  visible: boolean,
+  width: number,
+  render: (row: AuditLog) => VNodeChild,
+  ellipsis = false,
+): TableColumnDef<AuditLog> {
+  // Every column is in the CSV export by default (hash columns included, for archiving).
+  return {
+    key,
+    title,
+    defaultVisible: visible,
+    defaultExport: true,
+    defaultWidth: width,
+    render,
+    ellipsis,
+  }
+}
+
+const columnsCtl = useTableColumns<AuditLog>('audit_log', columnDefs, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
+
+/** Columns a CSV needs so its hash chain can be verified offline. */
+const VERIFY_COLUMNS = [
+  'ts',
+  'tenant_id',
+  'site_id',
+  'actor_user_id',
+  'actor_label',
+  'source_ip',
+  'action',
+  'object_type',
+  'object_id',
+  'result',
+  'reason',
+  'trace_id',
+  'details',
+  'prev_hash',
+  'hash',
+]
+
+const exportWarnings = computed(() => {
+  const exported = new Set(columnsCtl.exportKeys.value)
+  return VERIFY_COLUMNS.every((k) => exported.has(k)) ? [] : [t('audit.exportNotVerifiable')]
+})
 
 // --- details drawer --------------------------------------------------------------------
 
@@ -268,12 +334,18 @@ onMounted(async () => {
 <template>
   <n-card :title="t('audit.title')">
     <template #header-extra>
-      <n-button
-        :loading="exporting"
-        @click="exportCsv"
-      >
-        {{ t('audit.export') }}
-      </n-button>
+      <n-space size="small">
+        <table-column-settings
+          :controller="columnsCtl"
+          :warnings="exportWarnings"
+        />
+        <n-button
+          :loading="exporting"
+          @click="exportCsv"
+        >
+          {{ t('audit.export') }}
+        </n-button>
+      </n-space>
     </template>
 
     <n-form
@@ -409,12 +481,13 @@ onMounted(async () => {
     </n-alert>
 
     <n-data-table
-      :columns="columns"
+      :columns="columnsCtl.tableColumns.value"
       :data="items"
       :loading="loading"
       :row-key="(row: AuditLog) => row.id"
       :row-props="rowProps"
-      :scroll-x="1100"
+      :scroll-x="columnsCtl.scrollX.value"
+      table-layout="fixed"
       size="small"
       :single-line="true"
     >

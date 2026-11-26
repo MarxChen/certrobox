@@ -11,6 +11,8 @@ import {
   NFormItem,
   NInput,
   NModal,
+  NRadio,
+  NRadioGroup,
   NSelect,
   NSpace,
   NTabPane,
@@ -26,9 +28,16 @@ import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
+import {
+  passwordPoliciesApi,
+  type EffectivePasswordPolicy,
+  type PasswordPolicy,
+  type PolicySource,
+} from '@/api/passwordPolicies'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import { usersApi, type RoleAssignment, type User } from '@/api/users'
 import type { Role } from '@/auth/permissions'
+import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import { useApiError } from '@/composables/useApiError'
@@ -77,6 +86,7 @@ async function load(): Promise<void> {
     tenant.value = tenantInfo
     sites.value = siteList
     resetProfileForm()
+    await loadPolicy(found)
   } catch (e) {
     error.value = describe(e)
   }
@@ -157,31 +167,121 @@ function deleteUser(): void {
   })
 }
 
+// --- password policy -------------------------------------------------------------------
+
+const INHERIT = '__inherit__'
+const effective = ref<EffectivePasswordPolicy | null>(null)
+const assignable = ref<PasswordPolicy[]>([])
+const policyChoice = ref<string>(INHERIT)
+const policyRequireChange = ref(false)
+const policyError = ref<string | null>(null)
+
+async function loadPolicy(found: User): Promise<void> {
+  effective.value = await usersApi.passwordPolicy(props.id)
+  policyChoice.value = found.password_policy_id ?? INHERIT
+  policyRequireChange.value = false
+  const manage = auth.can('user.manage', { tenantId: found.tenant_id })
+  if (manage && auth.canAny('password_policy.manage')) {
+    // This tenant's policies plus the system-level ones.
+    const all = await passwordPoliciesApi.list(found.tenant_id)
+    assignable.value = all.filter((p) => p.tenant_id === null || p.tenant_id === found.tenant_id)
+  }
+}
+
+const policyOptions = computed<SelectOption[]>(() => [
+  { label: t('users.policyInherit'), value: INHERIT },
+  ...assignable.value.map((p) => ({
+    label: p.tenant_id === null ? `${p.name} · ${t('policies.systemLevel')}` : p.name,
+    value: p.id,
+  })),
+])
+
+const policyDirty = computed(
+  () =>
+    user.value !== null &&
+    (policyChoice.value !== (user.value.password_policy_id ?? INHERIT) ||
+      policyRequireChange.value),
+)
+
+async function assignPolicy(): Promise<void> {
+  busy.value = true
+  policyError.value = null
+  try {
+    effective.value = await usersApi.assignPasswordPolicy(
+      props.id,
+      policyChoice.value === INHERIT ? null : policyChoice.value,
+      policyRequireChange.value,
+    )
+    user.value = await usersApi.get(props.id)
+    policyRequireChange.value = false
+    message.success(t('common.saved'))
+  } catch (e) {
+    policyError.value = describe(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+function sourceLabel(source: PolicySource | null): string {
+  return source ? t(`users.policySource.${source}`) : t('common.none')
+}
+
 // --- password / TOTP -------------------------------------------------------------------
 
 const showPassword = ref(false)
+const passwordMode = ref<'generate' | 'manual'>('generate')
 const newPassword = ref('')
+const requireChange = ref(true)
 const passwordError = ref<string | null>(null)
+/** Shown once after generating; cleared when the dialog closes. */
+const generated = ref<string | null>(null)
 
 function openPassword(): void {
   newPassword.value = ''
+  passwordMode.value = 'generate'
+  requireChange.value = true
+  generated.value = null
   passwordError.value = null
   showPassword.value = true
 }
+
+watch(showPassword, (open) => {
+  if (!open) {
+    generated.value = null
+    newPassword.value = ''
+  }
+})
 
 async function resetPassword(): Promise<void> {
   busy.value = true
   passwordError.value = null
   try {
-    await usersApi.resetPassword(props.id, newPassword.value)
-    showPassword.value = false
+    const result = await usersApi.resetPassword(
+      props.id,
+      passwordMode.value === 'generate'
+        ? { generate: true, require_password_change: requireChange.value }
+        : { new_password: newPassword.value, require_password_change: requireChange.value },
+    )
     message.success(t('users.resetPasswordDone'), { duration: 6000 })
+    if (result.generated_password) generated.value = result.generated_password
+    else showPassword.value = false
     user.value = await usersApi.get(props.id)
+    effective.value = await usersApi.passwordPolicy(props.id)
   } catch (e) {
     passwordError.value = describe(e)
   } finally {
     newPassword.value = ''
     busy.value = false
+  }
+}
+
+async function copyGenerated(): Promise<void> {
+  if (!generated.value) return
+  try {
+    await navigator.clipboard.writeText(generated.value)
+    message.success(t('users.generatedCopied'))
+  } catch {
+    message.error(t('users.copyFailed'))
   }
 }
 
@@ -557,6 +657,98 @@ onMounted(load)
         </n-tab-pane>
 
         <n-tab-pane
+          name="password-policy"
+          :tab="t('users.passwordPolicy')"
+        >
+          <n-text
+            v-if="effective && !effective.applies"
+            depth="3"
+          >
+            {{ t('users.policyNotApplicable') }}
+          </n-text>
+          <n-space
+            v-else-if="effective"
+            vertical
+            size="large"
+          >
+            <n-alert
+              v-if="effective.policy?.looser_than_system_default.length"
+              type="warning"
+              :show-icon="false"
+            >
+              {{
+                t('policies.looserNotice', {
+                  fields: effective.policy.looser_than_system_default
+                    .map((f) => t(`policies.fields.${f}`))
+                    .join(t('common.listSeparator')),
+                })
+              }}
+            </n-alert>
+            <n-descriptions
+              :column="1"
+              label-placement="left"
+            >
+              <n-descriptions-item :label="t('users.policyEffective')">
+                {{ effective.policy?.name ?? t('common.none') }}
+                <n-tag
+                  size="small"
+                  :bordered="false"
+                  class="source"
+                >
+                  {{ sourceLabel(effective.source) }}
+                </n-tag>
+              </n-descriptions-item>
+              <n-descriptions-item :label="t('users.passwordChangedAt')">
+                {{ labels.dateTime(effective.password_changed_at) }}
+              </n-descriptions-item>
+              <n-descriptions-item :label="t('users.passwordExpiresAt')">
+                {{
+                  effective.password_expires_at
+                    ? labels.dateTime(effective.password_expires_at)
+                    : t('policies.noExpiry')
+                }}
+              </n-descriptions-item>
+            </n-descriptions>
+            <n-form
+              v-if="canManage && assignable.length"
+              class="narrow"
+              @submit.prevent="assignPolicy"
+            >
+              <n-alert
+                v-if="policyError"
+                type="error"
+                :show-icon="false"
+                class="gap"
+              >
+                {{ policyError }}
+              </n-alert>
+              <n-form-item
+                :label="t('users.policyAssign')"
+                :feedback="t('users.policyAssignHint')"
+              >
+                <n-select
+                  v-model:value="policyChoice"
+                  :options="policyOptions"
+                />
+              </n-form-item>
+              <n-form-item :show-label="false">
+                <n-checkbox v-model:checked="policyRequireChange">
+                  {{ t('policies.requireChange') }}
+                </n-checkbox>
+              </n-form-item>
+              <n-button
+                type="primary"
+                attr-type="submit"
+                :loading="busy"
+                :disabled="!policyDirty"
+              >
+                {{ t('common.save') }}
+              </n-button>
+            </n-form>
+          </n-space>
+        </n-tab-pane>
+
+        <n-tab-pane
           name="trusted-ips"
           :tab="t('trustedIp.title')"
         >
@@ -575,7 +767,39 @@ onMounted(load)
     :title="t('users.resetPassword')"
     class="form-modal"
   >
-    <n-form @submit.prevent="resetPassword">
+    <!-- After generating: the password is shown once, then forgotten when the dialog closes. -->
+    <n-space
+      v-if="generated"
+      vertical
+    >
+      <n-alert
+        type="warning"
+        :show-icon="false"
+      >
+        {{ t('users.generatedOnce') }}
+      </n-alert>
+      <n-input
+        :value="generated"
+        readonly
+        class="crx-mono"
+        :input-props="{ 'aria-label': t('users.generatedPassword'), autocomplete: 'off' }"
+      />
+      <n-space justify="end">
+        <n-button @click="copyGenerated">
+          {{ t('users.copy') }}
+        </n-button>
+        <n-button
+          type="primary"
+          @click="showPassword = false"
+        >
+          {{ t('common.close') }}
+        </n-button>
+      </n-space>
+    </n-space>
+    <n-form
+      v-else
+      @submit.prevent="resetPassword"
+    >
       <n-alert
         v-if="passwordError"
         type="error"
@@ -584,16 +808,51 @@ onMounted(load)
       >
         {{ passwordError }}
       </n-alert>
-      <n-form-item
-        :label="t('users.newPassword')"
-        :feedback="t('users.initialPasswordHint')"
-      >
-        <n-input
-          v-model:value="newPassword"
-          type="password"
-          show-password-on="click"
-          autocomplete="new-password"
+      <n-form-item :show-label="false">
+        <n-radio-group
+          v-model:value="passwordMode"
+          name="password-mode"
+        >
+          <n-space vertical>
+            <n-radio value="generate">
+              {{ t('users.generatePassword') }}
+            </n-radio>
+            <n-radio value="manual">
+              {{ t('users.typePassword') }}
+            </n-radio>
+          </n-space>
+        </n-radio-group>
+      </n-form-item>
+      <template v-if="passwordMode === 'manual'">
+        <n-form-item :label="t('users.newPassword')">
+          <n-input
+            v-model:value="newPassword"
+            type="password"
+            show-password-on="click"
+            autocomplete="new-password"
+          />
+        </n-form-item>
+        <password-requirements
+          v-if="effective?.rules && user"
+          :rules="effective.rules"
+          :password="newPassword"
+          :username="user.username"
         />
+      </template>
+      <n-text
+        v-else
+        depth="3"
+        class="crx-help block"
+      >
+        {{ t('users.generateHint') }}
+      </n-text>
+      <n-form-item
+        :show-label="false"
+        :feedback="t('users.resetSessionsNotice')"
+      >
+        <n-checkbox v-model:checked="requireChange">
+          {{ t('users.mustChangePassword') }}
+        </n-checkbox>
       </n-form-item>
       <n-space justify="end">
         <n-button @click="showPassword = false">
@@ -603,7 +862,7 @@ onMounted(load)
           type="primary"
           attr-type="submit"
           :loading="busy"
-          :disabled="!newPassword"
+          :disabled="passwordMode === 'manual' && !newPassword"
         >
           {{ t('users.resetPassword') }}
         </n-button>
@@ -633,5 +892,14 @@ onMounted(load)
 
 .select {
   width: 220px;
+}
+
+.source {
+  margin-left: 8px;
+}
+
+.block {
+  display: block;
+  margin-bottom: 12px;
 }
 </style>

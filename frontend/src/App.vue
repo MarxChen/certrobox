@@ -4,10 +4,12 @@ import {
   Home,
   ListDetails,
   Settings,
+  ShieldLock,
   UserCircle,
   Users,
 } from '@vicons/tabler'
 import {
+  NAlert,
   NConfigProvider,
   NDialogProvider,
   NLayout,
@@ -32,6 +34,7 @@ import AppUserMenu from './components/AppUserMenu.vue'
 import BrandMark from './components/BrandMark.vue'
 import { renderIcon } from './components/icons'
 import ThemeSwitcher from './components/ThemeSwitcher.vue'
+import { useLabels } from './composables/useLabels'
 import { useAuthStore } from './stores/auth'
 import { usePreferencesStore } from './stores/preferences'
 import { buildThemeOverrides } from './theme/naive'
@@ -40,6 +43,7 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const auth = useAuthStore()
 const prefs = usePreferencesStore()
+const labels = useLabels()
 
 const theme = computed(() => (prefs.resolvedTheme === 'dark' ? darkTheme : null))
 const themeOverrides = computed(() => buildThemeOverrides(prefs.resolvedTheme))
@@ -87,6 +91,12 @@ const navItems = computed<NavItem[]>(() => [
     permission: 'user.read',
     children: ['user-detail'],
   },
+  {
+    name: 'password-policies',
+    label: t('nav.passwordPolicies'),
+    icon: ShieldLock,
+    permission: 'password_policy.manage',
+  },
   { name: 'audit', label: t('nav.audit'), icon: ListDetails, permission: 'audit.read' },
   { name: 'settings', label: t('nav.settings'), icon: Settings, permission: 'settings.manage' },
   { name: 'account', label: t('nav.account'), icon: UserCircle },
@@ -101,6 +111,17 @@ const menuOptions = computed<MenuOption[]>(() =>
       icon: renderIcon(item.icon),
     })),
 )
+
+/** Shown on every page while the password is inside its policy's reminder window. */
+const expiryReminder = computed(() => {
+  const me = auth.me
+  if (!me?.password_expiry_reminder || !me.password_expires_at || auth.restriction) return null
+  const days = Math.max(
+    0,
+    Math.ceil((new Date(me.password_expires_at).getTime() - Date.now()) / 86_400_000),
+  )
+  return t('account.expiryReminder', { n: days, date: labels.dateTime(me.password_expires_at) })
+})
 
 const activeKey = computed(() => {
   const name = String(route.name ?? '')
@@ -167,6 +188,19 @@ const activeKey = computed(() => {
               class="app-main"
               :content-class="bare ? undefined : 'app-content'"
             >
+              <n-alert
+                v-if="expiryReminder"
+                type="warning"
+                class="app-banner"
+              >
+                {{ expiryReminder }}
+                <router-link
+                  v-if="route.name !== 'account'"
+                  :to="{ name: 'account' }"
+                >
+                  {{ t('account.changePasswordNow') }}
+                </router-link>
+              </n-alert>
               <router-view :key="route.fullPath.split('?')[0]" />
             </n-layout-content>
           </n-layout>
@@ -238,6 +272,10 @@ const activeKey = computed(() => {
 
 .app-content {
   padding: var(--space-5);
+}
+
+.app-banner {
+  margin-bottom: var(--space-4);
 }
 
 /* Selected menu item: bg-200 with a 2px accent indicator on the left. */

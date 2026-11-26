@@ -32,6 +32,7 @@ export type Permission =
   | 'user.read'
   | 'user.manage'
   | 'trusted_ip.manage'
+  | 'password_policy.manage'
   | 'audit.read'
   | 'settings.manage'
   | 'cert.read'

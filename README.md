@@ -2,8 +2,9 @@
 
 憑證派送與檢測平台：集中保管憑證，推送到設備、連線確認，失敗自動換回；另附線上站台與憑證檔檢測工具。
 
-> 目前進度：**M1b 管理畫面**——在 M1a（客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log）之上，
-> 加入客戶 / Site / 使用者與角色 / 他人信任 IP / 稽核 Log 查詢與 CSV 匯出 / 系統設定的管理畫面。
+> 目前進度：**M1d 密碼政策**——在 M1a（客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log）、
+> M1b（管理畫面、稽核 Log 查詢與 CSV 匯出）、M1e（介面風格）之上，加入可設定的密碼政策（系統預設 → 客戶預設 → 個別帳號）、
+> 密碼歷史與到期、管理員重設時自動產生密碼，以及可自選欄位、順序與寬度的稽核 Log 表格與 CSV 匯出。
 > 憑證、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
@@ -56,11 +57,22 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 | 畫面 | 需要的權限 | 內容 |
 | --- | --- | --- |
 | 客戶與 Site | `tenant.read` | 客戶與 Site 的新增、編輯、刪除（依 `tenant.*` / `site.*` 與範圍） |
-| 使用者 | `user.read` | 搜尋、新增帳號、停用 / 啟用、重設密碼與 TOTP（撤銷該帳號所有登入）、刪除、角色指派、管理他人信任 IP |
-| 稽核 Log | `audit.read` | 依時間、客戶、Site、執行者、類別、動作、結果、追蹤編號篩選；匯出 CSV；「顯示稽核存取紀錄」切換 |
+| 使用者 | `user.read` | 搜尋、新增帳號、停用 / 啟用、重設密碼（可自動產生）與 TOTP（撤銷該帳號所有登入）、刪除、角色指派、指定密碼政策、管理他人信任 IP |
+| 密碼政策 | `password_policy.manage`（系統管理員、客戶管理員） | 新增、編輯、刪除密碼政策、設定系統 / 客戶預設；客戶管理員只能管自己客戶的政策，且每一項不得比系統預設寬鬆 |
+| 稽核 Log | `audit.read` | 依時間、客戶、Site、執行者、類別、動作、結果、追蹤編號篩選；匯出 CSV；「顯示稽核存取紀錄」切換；「欄位」可自選表格與 CSV 欄位、拖拉排序、調整寬度 |
 | 系統設定 | `settings.manage`（系統管理員） | 信任 IP 上限、管理員 TOTP / 信任 IP 政策、是否記錄稽核 Log 查詢 |
 
-查詢稽核 Log 預設會寫入 `audit.read`（同一人同一組條件 5 分鐘內只記一筆，可在系統設定關閉）；匯出一律寫入 `audit.export`。單次匯出上限由 `CRX_AUDIT_EXPORT_MAX_ROWS` 設定（預設 100000 筆）。詳見 [docs/decisions.md](docs/decisions.md) 的 M1b 章節。
+查詢稽核 Log 預設會寫入 `audit.read`（同一人同一組條件 5 分鐘內只記一筆，可在系統設定關閉）；匯出一律寫入 `audit.export`。單次匯出上限由 `CRX_AUDIT_EXPORT_MAX_ROWS` 設定（預設 100000 筆）。CSV 預設含全部 18 欄（含 `prev_hash`、`hash`，可離線驗證）；在「欄位」取消任何驗證所需的欄位時，畫面會提示該檔案無法離線驗證。詳見 [docs/decisions.md](docs/decisions.md) 的 M1b、M1d 章節。
+
+### 密碼政策
+
+本機帳號的密碼規則由密碼政策決定（SSO 帳號不適用）：最短長度、各類字元最少碼數、有效期限與到期提醒、密碼歷史、鎖定次數與時間、弱密碼清單檢查。升級後內建一組系統預設政策「NIST SP 800-63B」（12 字元、不要求字元組成、不限期限、不檢查歷史、5 次錯誤鎖 15 分鐘、檢查弱密碼）。
+
+- 套用順序：帳號個別指定 → 客戶預設 → 系統預設。客戶政策每一項都不會比目前的系統預設寬鬆（儲存時檢查，執行時也逐項取較嚴的值）。
+- 改密碼、管理員重設、建立帳號時依有效政策檢查。登入時若密碼已到期，或目前的密碼不符合有效政策（例如系統預設調嚴後），須先改密碼才能繼續使用（稽核 `password.expired` / `password.noncompliant`）。
+- 管理員重設密碼可「自動產生密碼」：只在畫面上顯示一次，不保存、不寫入稽核與 log。
+- 鎖定次數與時間改由政策設定；原本的 `CRX_LOGIN_MAX_FAILURES` / `CRX_LOGIN_LOCKOUT_MINUTES` 已移除（留在 .env 裡也不會出錯，只是不再使用）。
+- 弱密碼清單內建於 `backend/app/auth/data/`（來源與授權見該目錄的 README），離線 appliance 也能使用。
 
 停止並清除資料：`docker compose -f deploy/docker-compose.yml down -v`
 
@@ -106,7 +118,8 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 | `CRX_AUDIT_EXPORT_MAX_ROWS` | 100000 | 單次稽核 Log CSV 匯出的筆數上限（超過回 `export_too_large`） |
 | `CRX_SESSION_COOKIE_SECURE` | `true` | 只在純 HTTP 的本機開發才可設 `false` |
 | `CRX_SESSION_COOKIE_SAMESITE` | `strict` | 所有 cookie 屬性集中在 `app/auth/cookies.py` |
-| `CRX_LOGIN_MAX_FAILURES` / `CRX_LOGIN_LOCKOUT_MINUTES` | 5 / 15 | 密碼或 TOTP 連續錯誤幾次鎖定、鎖多久 |
+
+登入鎖定的次數與時間改由密碼政策設定（M1d），不再有對應的環境變數。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 

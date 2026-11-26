@@ -5,7 +5,12 @@ import { nextTick } from 'vue'
 import { authApi, type Me, type UserPreferences } from '@/api/auth'
 
 import { useAuthStore } from './auth'
-import { DENSITY_STORAGE_KEY, THEME_STORAGE_KEY, usePreferencesStore } from './preferences'
+import {
+  DENSITY_STORAGE_KEY,
+  SAVE_DELAY_MS,
+  THEME_STORAGE_KEY,
+  usePreferencesStore,
+} from './preferences'
 
 /** A controllable prefers-color-scheme query. */
 function fakeColorScheme(dark: boolean): (matches: boolean) => void {
@@ -37,6 +42,8 @@ function me(preferences: UserPreferences): Me {
     restriction: null,
     client_ip: null,
     preferences,
+    password_expires_at: null,
+    password_expiry_reminder: false,
   }
 }
 
@@ -100,7 +107,7 @@ describe('preferences store', () => {
     const prefs = usePreferencesStore()
     const auth = useAuthStore()
 
-    auth.me = me({ theme: 'dark', table_density: 'comfortable' })
+    auth.me = me({ theme: 'dark', table_density: 'comfortable', tables: {} })
     await nextTick()
     expect(prefs.theme).toBe('dark')
     expect(prefs.tableDensity).toBe('comfortable')
@@ -108,17 +115,74 @@ describe('preferences store', () => {
 
     const save = vi
       .spyOn(authApi, 'updatePreferences')
-      .mockResolvedValue({ theme: 'dark', table_density: 'compact' })
+      .mockResolvedValue({ theme: 'dark', table_density: 'compact', tables: {} })
     await prefs.setTableDensity('compact')
     expect(save).toHaveBeenCalledWith({ table_density: 'compact' })
-    expect(auth.me.preferences).toEqual({ theme: 'dark', table_density: 'compact' })
+    expect(auth.me.preferences).toEqual({ theme: 'dark', table_density: 'compact', tables: {} })
     expect(prefs.tableDensity).toBe('compact')
+  })
+
+  it('applies table layouts at once and saves bursts of changes together', async () => {
+    vi.useFakeTimers()
+    try {
+      fakeColorScheme(false)
+      const prefs = usePreferencesStore()
+      const auth = useAuthStore()
+      auth.me = me({ theme: 'system', table_density: 'compact', tables: {} })
+      const first = { columns: [{ key: 'ts', visible: true, export: true }], widths: {} }
+      const second = { columns: [{ key: 'ts', visible: true, export: true }], widths: { ts: 300 } }
+      const save = vi.spyOn(authApi, 'updatePreferences').mockResolvedValue({
+        theme: 'system',
+        table_density: 'compact',
+        tables: { audit_log: second },
+      })
+
+      const a = prefs.setTableLayout('audit_log', first)
+      expect(prefs.tableLayout('audit_log')).toEqual(first)
+      const b = prefs.setTableLayout('audit_log', second)
+      const c = prefs.setTableLayout('users', null)
+      expect(prefs.tableLayout('audit_log')).toEqual(second)
+      expect(save).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS)
+      await Promise.all([a, b, c])
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(save).toHaveBeenCalledWith({ tables: { audit_log: second, users: null } })
+
+      // Restoring the defaults applies at once too.
+      const d = prefs.setTableLayout('audit_log', null)
+      expect(prefs.tableLayout('audit_log')).toBeNull()
+      await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS)
+      await d
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports a failed table layout save to every caller of the burst', async () => {
+    vi.useFakeTimers()
+    try {
+      fakeColorScheme(false)
+      const prefs = usePreferencesStore()
+      useAuthStore().me = me({ theme: 'system', table_density: 'compact', tables: {} })
+      vi.spyOn(authApi, 'updatePreferences').mockRejectedValue(new Error('offline'))
+      const layout = { columns: [], widths: {} }
+      const a = prefs.setTableLayout('audit_log', layout)
+      const b = prefs.setTableLayout('audit_log', layout)
+      const settled = Promise.allSettled([a, b])
+      await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS)
+      expect((await settled).map((r) => r.status)).toEqual(['rejected', 'rejected'])
+      // The local change stays.
+      expect(prefs.tableLayout('audit_log')).toEqual(layout)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps the local change when saving to the account fails', async () => {
     fakeColorScheme(false)
     const prefs = usePreferencesStore()
-    useAuthStore().me = me({ theme: 'system', table_density: 'compact' })
+    useAuthStore().me = me({ theme: 'system', table_density: 'compact', tables: {} })
     await nextTick()
     vi.spyOn(authApi, 'updatePreferences').mockRejectedValue(new Error('offline'))
 

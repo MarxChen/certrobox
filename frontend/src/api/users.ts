@@ -1,5 +1,6 @@
 import type { TrustedIPInput, TrustedIPList } from './auth'
 import { api } from './client'
+import type { EffectivePasswordPolicy } from './passwordPolicies'
 import type { Role } from '@/auth/permissions'
 
 export interface User {
@@ -14,7 +15,20 @@ export interface User {
   can_edit_own_trusted_ips: boolean
   locked_until: string | null
   last_login_at: string | null
+  /** null = inherits the tenant default, then the system default. */
+  password_policy_id: string | null
+  password_changed_at: string
   created_at: string
+}
+
+/** Typed password, or one generated under the account's policy. */
+export type PasswordResetInput =
+  | { new_password: string; require_password_change: boolean }
+  | { generate: true; require_password_change: boolean }
+
+export interface PasswordResetResult {
+  /** Only when generated. Shown once; never stored or logged. */
+  generated_password: string | null
 }
 
 export interface RoleAssignment {
@@ -69,8 +83,15 @@ export const usersApi = {
   update: (id: string, body: UserUpdateInput) =>
     api<User>(`/api/users/${id}`, { method: 'PATCH', body }),
   remove: (id: string) => api<void>(`/api/users/${id}`, { method: 'DELETE' }),
-  resetPassword: (id: string, newPassword: string) =>
-    api<void>(`/api/users/${id}/password`, { method: 'POST', body: { new_password: newPassword } }),
+  resetPassword: (id: string, body: PasswordResetInput) =>
+    api<PasswordResetResult>(`/api/users/${id}/password`, { method: 'POST', body }),
+  passwordPolicy: (id: string) =>
+    api<EffectivePasswordPolicy>(`/api/users/${id}/password-policy`),
+  assignPasswordPolicy: (id: string, policyId: string | null, requirePasswordChange: boolean) =>
+    api<EffectivePasswordPolicy>(`/api/users/${id}/password-policy`, {
+      method: 'PUT',
+      body: { policy_id: policyId, require_password_change: requirePasswordChange },
+    }),
   resetTotp: (id: string) => api<void>(`/api/users/${id}/totp/reset`, { method: 'POST' }),
   roles: (id: string) => api<RoleAssignment[]>(`/api/users/${id}/roles`),
   addRole: (id: string, role: Role, siteId: string | null) =>
