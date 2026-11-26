@@ -1,0 +1,78 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError, api, buildQuery, download, setUnauthorizedHandler } from './client'
+
+function respond(status: number, body: BodyInit | null, headers: Record<string, string> = {}) {
+  return vi.fn().mockResolvedValue(new Response(body, { status, headers }))
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  document.cookie = 'crx_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+})
+
+describe('buildQuery', () => {
+  it('drops empty values and encodes the rest', () => {
+    expect(buildQuery(undefined)).toBe('')
+    expect(buildQuery({ a: null, b: undefined, c: '', d: false })).toBe('')
+    expect(buildQuery({ q: 'a b&c', limit: 10, include: true })).toBe(
+      '?q=a+b%26c&limit=10&include=true',
+    )
+    expect(buildQuery({ zero: 0 })).toBe('?zero=0')
+  })
+})
+
+describe('api', () => {
+  it('appends the query and sends CSRF only on state-changing requests', async () => {
+    document.cookie = 'crx_csrf=tok123; path=/'
+    const fetchMock = respond(200, '{"ok":true}', { 'Content-Type': 'application/json' })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api('/api/x', { query: { a: 1 } })
+    await api('/api/x', { method: 'POST', body: {} })
+
+    const [getUrl, getInit] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(getUrl).toBe('/api/x?a=1')
+    expect(getInit.headers).not.toHaveProperty('X-CSRF-Token')
+    const [, postInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(postInit.headers).toHaveProperty('X-CSRF-Token', 'tok123')
+  })
+
+  it('raises the backend error code', async () => {
+    vi.stubGlobal('fetch', respond(409, '{"detail":"tenant_not_empty"}'))
+    await expect(api('/api/x')).rejects.toMatchObject({ status: 409, code: 'tenant_not_empty' })
+  })
+})
+
+describe('download', () => {
+  it('saves the body under the server-provided file name', async () => {
+    vi.stubGlobal(
+      'fetch',
+      respond(200, 'id,ts\n', {
+        'Content-Type': 'text/csv',
+        'Content-Disposition': 'attachment; filename="crx-audit-20261126T010203Z.csv"',
+      }),
+    )
+    const createObjectURL = vi.fn().mockReturnValue('blob:x')
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    const name = await download('/api/audit-logs/export.csv', { action: 'a' }, 'fallback.csv')
+
+    expect(name).toBe('crx-audit-20261126T010203Z.csv')
+    expect(click).toHaveBeenCalledOnce()
+    expect(createObjectURL).toHaveBeenCalledOnce()
+  })
+
+  it('raises ApiError and triggers the 401 handler like api()', async () => {
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    vi.stubGlobal('fetch', respond(422, '{"detail":"export_too_large"}'))
+    await expect(download('/x')).rejects.toEqual(new ApiError(422, 'export_too_large'))
+    expect(onUnauthorized).not.toHaveBeenCalled()
+
+    vi.stubGlobal('fetch', respond(401, '{"detail":"not_authenticated"}'))
+    await expect(download('/x')).rejects.toBeInstanceOf(ApiError)
+    expect(onUnauthorized).toHaveBeenCalledOnce()
+  })
+})

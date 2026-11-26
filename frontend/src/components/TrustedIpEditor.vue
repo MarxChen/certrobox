@@ -54,7 +54,7 @@ onMounted(editor.reload)
 </script>
 
 <template>
-  <n-space vertical>
+  <div class="editor">
     <n-text depth="3">
       {{ t('trustedIp.description') }}
     </n-text>
@@ -107,7 +107,7 @@ onMounted(editor.reload)
       </n-text>
       <div
         v-for="(row, index) in rows"
-        :key="index"
+        :key="`row-${index}`"
         class="ip-row"
       >
         <n-input
@@ -151,10 +151,16 @@ onMounted(editor.reload)
         </n-button>
       </n-space>
     </template>
-  </n-space>
+  </div>
 </template>
 
 <style scoped>
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .ip-row {
   display: flex;
   flex-wrap: wrap;

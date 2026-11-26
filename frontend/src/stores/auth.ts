@@ -3,6 +3,13 @@ import { computed, ref } from 'vue'
 
 import { authApi, type Me } from '@/api/auth'
 import { ApiError } from '@/api/client'
+import {
+  can as canIn,
+  canAny as canAnyIn,
+  isPlatformFor,
+  type Permission,
+  type Scope,
+} from '@/auth/permissions'
 
 export const useAuthStore = defineStore('auth', () => {
   const me = ref<Me | null>(null)
@@ -10,6 +17,20 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => me.value !== null)
   const restriction = computed(() => me.value?.restriction ?? null)
+  const grants = computed(() => me.value?.roles ?? [])
+
+  /** UI-only permission checks; see src/auth/permissions.ts. */
+  function can(perm: Permission, scope: Scope | 'platform'): boolean {
+    return canIn(grants.value, perm, scope)
+  }
+
+  function canAny(perm: Permission): boolean {
+    return canAnyIn(grants.value, perm)
+  }
+
+  function isPlatform(perm: Permission): boolean {
+    return isPlatformFor(grants.value, perm)
+  }
 
   /** Load the current account; resolves to null when not signed in. */
   async function refresh(): Promise<Me | null> {
@@ -42,5 +63,17 @@ export const useAuthStore = defineStore('auth', () => {
     loaded.value = true
   }
 
-  return { me, loaded, isAuthenticated, restriction, refresh, ensureLoaded, logout, clear }
+  return {
+    me,
+    loaded,
+    isAuthenticated,
+    restriction,
+    can,
+    canAny,
+    isPlatform,
+    refresh,
+    ensureLoaded,
+    logout,
+    clear,
+  }
 })

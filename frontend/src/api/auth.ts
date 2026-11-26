@@ -1,3 +1,5 @@
+import type { Permission, Role } from '@/auth/permissions'
+
 import { api } from './client'
 
 export type LoginStatus = 'ok' | 'totp_required' | 'totp_enrollment_required'
@@ -9,9 +11,11 @@ export interface LoginResponse {
 }
 
 export interface Grant {
-  role: string
+  role: Role
   tenant_id: string | null
   site_id: string | null
+  /** Permissions this grant gives within its scope. */
+  permissions: Permission[]
 }
 
 export interface Me {
