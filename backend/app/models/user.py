@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -17,7 +18,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import CIDR, CITEXT
+from sqlalchemy.dialects.postgresql import CIDR, CITEXT, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.config import IPNetwork
@@ -66,6 +67,10 @@ class User(Base):
     failed_login_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Personal UI preferences (theme, table density); validated by app.api.schemas.UserPreferences.
+    preferences: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), default=dict
+    )
     created_at: Mapped[datetime] = created_at()
 
 
