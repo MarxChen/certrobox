@@ -60,8 +60,19 @@ const columns = computed<DataTableColumns<Tenant>>(() => [
     render: (row) => tableLink({ name: 'tenant-detail', params: { id: row.id } }, row.name),
   },
   { title: t('tenants.contact'), key: 'contact', ellipsis: { tooltip: true } },
-  { title: t('tenants.sites'), key: 'sites', render: (row) => String(siteCounts.value[row.id] ?? 0) },
-  { title: t('tenants.expiryDays'), key: 'expiry_threshold_days' },
+  {
+    title: t('tenants.sites'),
+    key: 'sites',
+    align: 'right',
+    className: 'crx-num',
+    render: (row) => String(siteCounts.value[row.id] ?? 0),
+  },
+  {
+    title: t('tenants.expiryDays'),
+    key: 'expiry_threshold_days',
+    align: 'right',
+    className: 'crx-num',
+  },
   { title: t('common.createdAt'), key: 'created_at', render: (row) => labels.dateTime(row.created_at) },
 ])
 
@@ -120,6 +131,8 @@ onMounted(load)
       {{ error }}
     </n-alert>
     <n-data-table
+      size="small"
+      :single-line="true"
       :columns="columns"
       :data="tenants"
       :loading="loading"

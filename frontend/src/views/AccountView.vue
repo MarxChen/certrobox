@@ -8,6 +8,8 @@ import {
   NForm,
   NFormItem,
   NInput,
+  NRadioButton,
+  NRadioGroup,
   NSpace,
   NTag,
   NText,
@@ -17,11 +19,14 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
-import { authApi } from '@/api/auth'
+import { authApi, type TableDensity, type ThemePreference } from '@/api/auth'
+import StatusBadge from '@/components/StatusBadge.vue'
 import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import { useApiError } from '@/composables/useApiError'
+import { usePreferenceActions } from '@/composables/usePreferenceActions'
 import type { TrustedIpSource } from '@/composables/useTrustedIpEditor'
 import { useAuthStore } from '@/stores/auth'
+import { TABLE_DENSITIES, THEME_PREFERENCES, usePreferencesStore } from '@/stores/preferences'
 
 const i18n = useI18n()
 const { t } = i18n
@@ -29,6 +34,9 @@ const router = useRouter()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
+
+const prefs = usePreferencesStore()
+const prefActions = usePreferenceActions()
 
 const me = computed(() => auth.me)
 const mustChangePassword = computed(() => auth.restriction === 'password_change_required')
@@ -207,9 +215,10 @@ const trustedSource: TrustedIpSource = {
     >
       <n-space vertical>
         <n-space align="center">
-          <n-tag :type="me.totp_enabled ? 'success' : 'default'">
-            {{ me.totp_enabled ? t('account.totpEnabled') : t('account.totpDisabled') }}
-          </n-tag>
+          <status-badge
+            :status="me.totp_enabled ? 'valid' : 'unknown'"
+            :label="me.totp_enabled ? t('account.totpEnabled') : t('account.totpDisabled')"
+          />
           <n-button
             v-if="!me.totp_enabled"
             size="small"
@@ -256,6 +265,45 @@ const trustedSource: TrustedIpSource = {
       :title="t('trustedIp.title')"
     >
       <trusted-ip-editor :source="trustedSource" />
+    </n-card>
+
+    <n-card :title="t('preferences.title')">
+      <n-form
+        label-placement="left"
+        label-width="auto"
+      >
+        <n-form-item :label="t('theme.label')">
+          <n-radio-group
+            :value="prefs.theme"
+            name="theme"
+            @update:value="(v: ThemePreference) => prefActions.setTheme(v)"
+          >
+            <n-radio-button
+              v-for="option in THEME_PREFERENCES"
+              :key="option"
+              :value="option"
+              :label="t(`theme.${option}`)"
+            />
+          </n-radio-group>
+        </n-form-item>
+        <n-form-item :label="t('density.label')">
+          <n-radio-group
+            :value="prefs.tableDensity"
+            name="table-density"
+            @update:value="(v: TableDensity) => prefActions.setTableDensity(v)"
+          >
+            <n-radio-button
+              v-for="option in TABLE_DENSITIES"
+              :key="option"
+              :value="option"
+              :label="t(`density.${option}`)"
+            />
+          </n-radio-group>
+        </n-form-item>
+      </n-form>
+      <n-text depth="3">
+        {{ t('preferences.hint') }}
+      </n-text>
     </n-card>
   </n-space>
 </template>

@@ -189,14 +189,19 @@ const siteColumns = computed<DataTableColumns<Site>>(() => [
     title: t('common.actions'),
     key: 'actions',
     render: (row) =>
+      // Tiny buttons keep the row at the table's row height.
       h(NSpace, { size: 'small' }, () => [
         canEditSite(row)
-          ? h(NButton, { size: 'small', onClick: () => openSite(row) }, () => t('common.edit'))
+          ? h(
+              NButton,
+              { size: 'tiny', secondary: true, onClick: () => openSite(row) },
+              () => t('common.edit'),
+            )
           : null,
         canDeleteSite.value
           ? h(
               NButton,
-              { size: 'small', type: 'error', ghost: true, onClick: () => deleteSite(row) },
+              { size: 'tiny', type: 'error', ghost: true, onClick: () => deleteSite(row) },
               () => t('common.delete'),
             )
           : null,
@@ -227,6 +232,7 @@ onMounted(load)
         <n-space>
           <n-button
             v-if="canEditTenant"
+            secondary
             @click="editTenant"
           >
             {{ t('common.edit') }}
@@ -272,6 +278,8 @@ onMounted(load)
         </n-button>
       </template>
       <n-data-table
+        size="small"
+        :single-line="true"
         :columns="siteColumns"
         :data="sites"
         :loading="loading"

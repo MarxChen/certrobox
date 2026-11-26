@@ -29,6 +29,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import { usersApi, type RoleAssignment, type User } from '@/api/users'
 import type { Role } from '@/auth/permissions'
+import StatusBadge from '@/components/StatusBadge.vue'
 import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
@@ -290,7 +291,7 @@ const roleColumns = computed<DataTableColumns<RoleAssignment>>(() => [
           render: (row: RoleAssignment) =>
             h(
               NButton,
-              { size: 'small', type: 'error', ghost: true, onClick: () => removeRole(row) },
+              { size: 'tiny', type: 'error', ghost: true, onClick: () => removeRole(row) },
               () => t('assignments.remove'),
             ),
         },
@@ -352,21 +353,24 @@ onMounted(load)
         size="small"
         class="gap"
       >
-        <n-tag :type="user.is_active ? 'success' : 'default'">
-          {{ user.is_active ? t('users.active') : t('users.inactive') }}
-        </n-tag>
-        <n-tag
+        <status-badge
+          :status="user.is_active ? 'valid' : 'unknown'"
+          :label="user.is_active ? t('users.active') : t('users.inactive')"
+        />
+        <status-badge
           v-if="isLocked(user)"
-          type="warning"
-        >
-          {{ t('users.locked') }}
-        </n-tag>
-        <n-tag v-if="user.must_change_password">
-          {{ t('users.mustChangePassword') }}
-        </n-tag>
+          status="urgent"
+          :label="t('users.locked')"
+        />
+        <status-badge
+          v-if="user.must_change_password"
+          status="soon"
+          :label="t('users.mustChangePassword')"
+        />
         <n-tag
           v-if="isSelf"
-          type="info"
+          size="small"
+          :bordered="false"
         >
           {{ t('users.self') }}
         </n-tag>
@@ -392,7 +396,10 @@ onMounted(load)
                 {{ user.tenant_id === null ? t('users.platformAccount') : (tenant?.name ?? user.tenant_id) }}
               </n-descriptions-item>
               <n-descriptions-item :label="t('users.totp')">
-                {{ user.totp_enabled ? t('account.totpEnabled') : t('account.totpDisabled') }}
+                <status-badge
+                  :status="user.totp_enabled ? 'valid' : 'unknown'"
+                  :label="user.totp_enabled ? t('account.totpEnabled') : t('account.totpDisabled')"
+                />
               </n-descriptions-item>
               <n-descriptions-item :label="t('users.lastLogin')">
                 {{ user.last_login_at ? labels.dateTime(user.last_login_at) : t('users.never') }}
@@ -488,6 +495,8 @@ onMounted(load)
               {{ t('assignments.sessionsNotice') }}
             </n-text>
             <n-data-table
+              size="small"
+              :single-line="true"
               :columns="roleColumns"
               :data="assignments"
               :row-key="(row: RoleAssignment) => row.id"

@@ -1,20 +1,29 @@
 <script setup lang="ts">
-import { NButton, NCard, NSpace, NTag, NText } from 'naive-ui'
+import { Refresh } from '@vicons/tabler'
+import { NButton, NIcon } from 'naive-ui'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { useHealthStore } from '@/stores/health'
+import KpiTile from '@/components/KpiTile.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import type { KpiTone, StatusLevel } from '@/components/status'
+import { useHealthStore, type HealthState } from '@/stores/health'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const health = useHealthStore()
-const { state, version } = storeToRefs(health)
+const { state, version, checkedAt } = storeToRefs(health)
 
-const tagType = computed(() => {
-  if (state.value === 'ok') return 'success'
-  if (state.value === 'error') return 'error'
-  return 'default'
-})
+const STATUS: Record<HealthState, StatusLevel> = {
+  checking: 'running',
+  ok: 'valid',
+  error: 'critical',
+}
+
+const tone = computed<KpiTone | undefined>(() => (state.value === 'error' ? 'critical' : undefined))
+const lastChecked = computed(() =>
+  checkedAt.value ? checkedAt.value.toLocaleTimeString(locale.value) : t('health.unknown'),
+)
 
 onMounted(() => {
   void health.check()
@@ -22,25 +31,67 @@ onMounted(() => {
 </script>
 
 <template>
-  <n-card :title="t('health.title')">
-    <n-space align="center">
-      <n-text>{{ t('health.api') }}</n-text>
-      <n-tag :type="tagType">
-        {{ t(`health.${state}`) }}
-      </n-tag>
-      <n-text
-        v-if="version"
-        depth="3"
-      >
-        {{ t('health.version', { version }) }}
-      </n-text>
+  <section>
+    <div class="home-head">
+      <h1 class="crx-page-title">
+        {{ t('health.title') }}
+      </h1>
       <n-button
         size="small"
+        secondary
         :loading="state === 'checking'"
         @click="health.check()"
       >
+        <template #icon>
+          <n-icon :component="Refresh" />
+        </template>
         {{ t('health.retry') }}
       </n-button>
-    </n-space>
-  </n-card>
+    </div>
+    <div class="kpi-row">
+      <kpi-tile
+        :label="t('health.apiStatus')"
+        :caption="t('health.apiStatusSub')"
+        :value="t(`health.${state}`)"
+        :tone="tone"
+      >
+        <template #meta>
+          <status-badge
+            :status="STATUS[state]"
+            :label="t('health.api')"
+          />
+        </template>
+      </kpi-tile>
+      <kpi-tile
+        :label="t('health.versionLabel')"
+        :caption="t('health.versionSub')"
+        :value="version ?? t('health.unknown')"
+      />
+      <kpi-tile
+        :label="t('health.lastChecked')"
+        :caption="t('health.lastCheckedSub')"
+        :value="lastChecked"
+      />
+    </div>
+  </section>
 </template>
+
+<style scoped>
+.home-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.home-head .crx-page-title {
+  margin: 0;
+}
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+}
+</style>

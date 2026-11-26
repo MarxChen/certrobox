@@ -92,7 +92,7 @@ onMounted(editor.reload)
           v-for="entry in list.entries"
           :key="entry.id"
         >
-          <code>{{ entry.network }}</code>
+          <code class="crx-mono">{{ entry.network }}</code>
           <span v-if="entry.note"> — {{ entry.note }}</span>
         </n-text>
       </n-space>

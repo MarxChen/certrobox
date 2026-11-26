@@ -22,6 +22,7 @@ import { useRouter } from 'vue-router'
 
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import { usersApi, type UserCreateInput, type UserListItem } from '@/api/users'
+import StatusBadge from '@/components/StatusBadge.vue'
 import { tableLink } from '@/components/TableLink'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
@@ -115,15 +116,12 @@ const columns = computed<DataTableColumns<UserListItem>>(() => [
   {
     title: t('users.status'),
     key: 'status',
-    render: (row) =>
-      h(NSpace, { size: 4 }, () => [
-        h(
-          NTag,
-          { size: 'small', type: row.is_active ? 'success' : 'default' },
-          () => (row.is_active ? t('users.active') : t('users.inactive')),
-        ),
-        isLocked(row) ? h(NTag, { size: 'small', type: 'warning' }, () => t('users.locked')) : null,
-      ]),
+    // One primary badge per row: disabled outranks locked, locked outranks active.
+    render: (row) => {
+      if (!row.is_active) return h(StatusBadge, { status: 'unknown', label: t('users.inactive') })
+      if (isLocked(row)) return h(StatusBadge, { status: 'urgent', label: t('users.locked') })
+      return h(StatusBadge, { status: 'valid', label: t('users.active') })
+    },
   },
   {
     title: t('users.totp'),
@@ -272,6 +270,8 @@ onMounted(async () => {
       {{ error }}
     </n-alert>
     <n-data-table
+      size="small"
+      :single-line="true"
       :columns="columns"
       :data="users"
       :loading="loading"
