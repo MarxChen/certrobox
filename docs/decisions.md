@@ -81,7 +81,7 @@
 | 防竊改 | 每筆存前一筆雜湊與 `sha256(prev_hash \| 本筆標準化 JSON)`；寫入以 advisory lock 序列化；trigger 拒絕 UPDATE / DELETE / TRUNCATE；`python -m app.cli audit verify` 驗證整條鏈 | design.md「只增不改，每筆帶前一筆雜湊」 |
 | 成功與失敗都寫 | `Auditor.action()`：成功時與業務變更同一交易寫入；任何例外（含權限不足、驗證失敗、找不到物件）先 rollback，再以**獨立交易**寫失敗紀錄 | 失敗紀錄不會跟著 rollback 消失 |
 | 不記敏感資料 | `details` 寫入前依鍵名遮蔽（password、secret、token、code、otp、key… 等字詞）；`reason` 只寫錯誤碼，不寫例外原文 | 例外訊息可能帶有輸入值 |
-| 讀取不稽核 | 一般 GET 查詢不寫稽核；之後的私鑰下載、檢測等會另外記錄 | 避免稽核量被瀏覽操作淹沒；design.md 的稽核類別不含一般瀏覽 |
+| 讀取不稽核 | 一般 GET 查詢不寫稽核；之後的私鑰下載、檢測等會另外記錄。**例外（M1b 起）**：稽核 Log 本身的匯出一律記錄 `audit.export`，查詢依系統設定 `audit_log_read_access` 記錄 `audit.read`，見下方「M1b 稽核存取紀錄」 | 避免稽核量被瀏覽操作淹沒；design.md 的稽核類別不含一般瀏覽 |
 | 稽核資料表無外鍵 | `audit_log` 的 tenant、site、使用者欄位不設外鍵 | 稽核紀錄要比它提到的物件活得久 |
 | 追蹤編號 | 每個請求產生 `trace_id`，寫入稽核並以 `X-Trace-Id` 回應標頭回傳 | design.md「稽核 Log 與作業 Log 以同一個追蹤編號串起來」 |
 
@@ -95,7 +95,7 @@
 | 列舉欄位 | VARCHAR + CHECK，不用 PostgreSQL 原生 enum | 新增值不需 `ALTER TYPE` |
 | 帳號名稱 | citext，全系統唯一、不分大小寫 | 避免 `Admin` / `admin` 兩個帳號 |
 | 測試資料庫 | 以 Docker SDK 啟動 `postgres:18`（只綁 127.0.0.1、不掛 docker.sock），遷移後的資料庫當範本，每個測試 `CREATE DATABASE … TEMPLATE` 一份；可用 `CRX_TEST_DATABASE_URL` 改用既有伺服器 | 稽核的失敗紀錄走獨立交易、且資料表禁止刪除，無法用「交易 rollback」隔離測試；同時測到 Alembic 遷移。不用 testcontainers，因為它無法只綁 loopback，且預設的 Ryuk 會掛 docker.sock |
-| 前端範圍 | 本次只做登入（密碼 → TOTP）、TOTP 綁定、我的帳號（改密碼、TOTP、自己的信任 IP）；QR Code 在瀏覽器本地產生 | 客戶 / Site / 使用者 / 稽核管理畫面留到下一個里程碑 |
+| 前端範圍 | 本次只做登入（密碼 → TOTP）、TOTP 綁定、我的帳號（改密碼、TOTP、自己的信任 IP）；QR Code 在瀏覽器本地產生 | 客戶 / Site / 使用者 / 稽核管理畫面留到下一個里程碑（M1b 已完成） |
 
 ### 延後項目
 
@@ -104,5 +104,53 @@
 - LDAP / AD
 - 同一帳號短時間內多次因來源不符被拒時開事件通知（等 incident 模組）
 - Cloudflare `CF-Connecting-IP`（模式 B）
-- 稽核 Log 的 CSV 匯出、Syslog / CEF 外送、保存期限與歸檔
-- 客戶 / Site / 使用者 / 稽核的管理畫面
+- ~~稽核 Log 的 CSV 匯出~~（M1b 完成）、Syslog / CEF 外送、保存期限與歸檔
+- ~~客戶 / Site / 使用者 / 稽核的管理畫面~~（M1b 完成）
+
+## M1b 管理畫面（2026-11-26）
+
+範圍：客戶（tenant）、Site、使用者與角色指派、管理他人的帳號信任 IP、稽核 Log 查詢（篩選、匯出 CSV）的管理畫面，依 RBAC 控制可見範圍與可用操作；稽核 Log 的存取紀錄。外部身分登入仍在 M1c。
+
+> 以下「稽核存取紀錄」、「系統設定」、「CSV 匯出」三節屬設計面的變更，需同步回設計文件（design.md 為外部設計文件的匯出副本，repo 內不直接修改）。
+
+### 稽核存取紀錄
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 匯出 | 每次匯出一律寫 `audit.export`（成功 / 失敗），`details` 含篩選條件與筆數；不提供關閉 | 匯出是把資料整批帶出系統 |
+| 查詢 | 系統設定 `audit_log_read_access`（預設開啟）開啟時，查詢稽核 Log 寫 `audit.read`，`details` 含篩選條件與 `filter_hash`；因無 `audit.read` 權限被拒時寫失敗紀錄 | 誰看過稽核紀錄本身也是稽核對象；可視環境關閉以減少量 |
+| 去重 | 同一使用者、同一組篩選條件（不含 `before_id`、`limit`，取標準化 JSON 的 SHA-256）5 分鐘內只記一筆成功紀錄；以稽核鏈的 advisory lock 保護「先查再寫」，多個 API 實例也不會重複；失敗紀錄不去重 | 翻頁不應每頁一筆；判斷只用資料庫，不依賴 Valkey |
+| 紀錄歸屬 | `tenant_id` 為執行者的 tenant（平台帳號為 NULL） | tenant 稽核員看得到自己 tenant 內誰查過稽核 Log |
+| 預設隱藏 | 查詢與匯出預設排除 `audit.read`、`audit.export`；`include_access_logs=true` 或 `action` 直接指定其中之一時才顯示；畫面提供「顯示稽核存取紀錄」切換 | 避免存取紀錄淹沒一般操作紀錄 |
+| 設定權限 | 只有 system_admin（`settings.manage`）能變更；開關本身由既有的 `settings.update` 寫入修改前後差異（成功與被拒都記錄） | 稽核員或客戶管理員不能自行關閉對自己的監督 |
+| 其他讀取 | 維持不稽核（見 M1a「讀取不稽核」） | 只有稽核 Log 是例外 |
+
+### 系統設定
+
+| 鍵 | 預設 | 說明 |
+| --- | --- | --- |
+| `audit_log_read_access` | `true` | 查詢稽核 Log 時寫 `audit.read`（匯出不受影響） |
+
+### CSV 匯出
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 端點 | `GET /api/audit-logs/export.csv`，篩選條件與查詢相同（含 tenant 過濾） | 畫面「匯出」用目前畫面上的篩選條件 |
+| 欄位 | `id, ts, tenant_id, tenant_name, site_id, site_name, actor_user_id, actor_label, source_ip, action, object_type, object_id, result, reason, trace_id, details, prev_hash, hash`；由舊到新排序 | 含雜湊欄位，可作為清除舊紀錄前的歸檔並離線驗證 |
+| 格式 | UTF-8 加 BOM、CRLF 換行；時間為 ISO 8601 UTC；`details` 為 JSON 字串；以 `= + - @ Tab CR` 開頭的儲存格前加 `'` | Excel 可直接開啟中文；防止 CSV 公式注入 |
+| 一致性 | 先取 `max(id)` 為快照，筆數與輸出都限 `id <= 快照`；稽核紀錄寫入並 commit 後，以新的 DB session 串流輸出 | 紀錄的筆數與檔案內容一致；匯出自己的紀錄不會出現在檔案內 |
+| 上限 | `CRX_AUDIT_EXPORT_MAX_ROWS`（預設 100000）；超過回 422 `export_too_large`（並寫失敗紀錄），需縮小篩選範圍 | 避免一次匯出拖垮 API |
+| 名稱欄位 | `tenant_name`、`site_name` 為匯出當下的名稱（外部聯結，物件已刪除則為空），不在雜湊範圍內 | 稽核紀錄不設外鍵（M1a），名稱只是方便閱讀 |
+
+### API 與畫面
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 稽核篩選 | 新增 `site_id`、`object_type`、`object_id`、`trace_id`、`action_prefix`（類別，如 `user.`）、`actor`（執行者名稱前綴，不分大小寫，萬用字元會跳脫）；查詢結果附上 `tenant_name`、`site_name` | `actor` 比對紀錄上的名稱，已刪除的帳號也查得到 |
+| 稽核篩選選項 | `GET /api/audit-logs/scopes` 依 `audit.read` 範圍回傳可篩選的客戶與 Site 名稱 | 稽核員沒有 `tenant.read`；名稱本來就會出現在其可見的稽核紀錄中 |
+| 使用者清單 | `GET /api/users` 新增 `q`（帳號、顯示名稱、Email 部分比對）、`is_active`、`platform`（只列平台帳號），每筆附角色指派（一次查詢取得） | 清單直接顯示角色，不必逐筆查詢 |
+| 前端權限判斷 | `/api/me` 每筆指派附 `permissions`；前端 `src/auth/permissions.ts` 依同樣的範圍語意判斷選單與按鈕是否顯示，不複製角色權限表；路由 `meta.permission` 不符時導向 403 頁 | 權限表只維護在後端一處；畫面隱藏只是便利，實際權限一律由後端檢查 |
+| 自己的帳號 | 使用者詳細頁對自己不提供重設密碼 / TOTP、停用、刪除（改到「我的帳號」） | 管理端重設會撤銷所有登入，包含自己目前的工作階段 |
+| 重設他人 TOTP | 沿用 M1a：撤銷該帳號所有 session（`totp_reset`）並寫 `totp.reset`；M1b 補上成功與各種被拒情境的稽核測試 | 與停用、重設密碼一致 |
+| 前端測試 | Vitest（happy-dom），CI 加跑 `npm run test`；不採用 `@vue/test-utils`（其相依套件有已知弱點），流程邏輯抽成 composable 測試 | 不引入有已知弱點的開發相依套件 |
+
