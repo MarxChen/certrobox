@@ -22,6 +22,7 @@ EXPECTED: dict[Role, set[Permission]] = {
         P.USER_READ,
         P.USER_MANAGE,
         P.TRUSTED_IP_MANAGE,
+        P.PASSWORD_POLICY_MANAGE,
         P.AUDIT_READ,
         P.CERT_READ,
         P.CERT_WRITE,

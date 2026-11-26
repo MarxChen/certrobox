@@ -1,5 +1,7 @@
 """Personal UI preferences: defaults, partial update, validation, CSRF and per-account scope."""
 
+from typing import Any
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import update
@@ -9,7 +11,15 @@ from app.models import Role, User
 from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
 
-DEFAULTS = {"theme": "system", "table_density": "compact"}
+DEFAULTS: dict[str, Any] = {"theme": "system", "table_density": "compact", "tables": {}}
+AUDIT_LAYOUT: dict[str, Any] = {
+    "columns": [
+        {"key": "ts", "visible": True, "export": True},
+        {"key": "hash", "visible": False, "export": True},
+        {"key": "action", "visible": True, "export": False},
+    ],
+    "widths": {"ts": 180, "action": 240},
+}
 
 
 @pytest.fixture
@@ -30,13 +40,35 @@ async def test_defaults(alice: AsyncClient) -> None:
 async def test_partial_update_and_read_back(alice: AsyncClient) -> None:
     response = await alice.patch("/api/me/preferences", json={"theme": "dark"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"theme": "dark", "table_density": "compact"}
+    assert response.json() == {**DEFAULTS, "theme": "dark"}
 
     response = await alice.patch("/api/me/preferences", json={"table_density": "comfortable"})
-    assert response.json() == {"theme": "dark", "table_density": "comfortable"}
+    assert response.json() == {**DEFAULTS, "theme": "dark", "table_density": "comfortable"}
 
     me = (await alice.get("/api/me")).json()
-    assert me["preferences"] == {"theme": "dark", "table_density": "comfortable"}
+    assert me["preferences"] == {**DEFAULTS, "theme": "dark", "table_density": "comfortable"}
+
+
+async def test_table_layouts_merge_per_list_and_null_resets(alice: AsyncClient) -> None:
+    other = {"columns": [{"key": "name", "visible": True}], "widths": {}}
+    response = await alice.patch(
+        "/api/me/preferences", json={"tables": {"audit_log": AUDIT_LAYOUT, "users": other}}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tables"] == {
+        "audit_log": AUDIT_LAYOUT,
+        "users": {"columns": [{"key": "name", "visible": True, "export": None}], "widths": {}},
+    }
+
+    # Changing the theme leaves the layouts alone.
+    await alice.patch("/api/me/preferences", json={"theme": "light"})
+    # Mentioning one list replaces only that list; null restores its defaults.
+    response = await alice.patch("/api/me/preferences", json={"tables": {"users": None}})
+    assert response.json()["tables"] == {"audit_log": AUDIT_LAYOUT}
+    assert response.json()["theme"] == "light"
+    assert (await alice.get("/api/me")).json()["preferences"]["tables"] == {
+        "audit_log": AUDIT_LAYOUT
+    }
 
 
 @pytest.mark.parametrize(
@@ -45,12 +77,40 @@ async def test_partial_update_and_read_back(alice: AsyncClient) -> None:
         {"theme": "neon"},
         {"table_density": "tiny"},
         {"theme": 1},
+        {"tables": {"Audit-Log": {"columns": []}}},
+        {"tables": {"audit_log": {"columns": [{"key": "ts"}]}}},
+        {"tables": {"audit_log": {"columns": [], "widths": {"ts": 10}}}},
+        {"tables": {"audit_log": {"columns": [], "widths": {"ts": 5000}}}},
+        {"tables": {"audit_log": {"columns": [], "sort": "ts"}}},
+        {
+            "tables": {
+                "audit_log": {
+                    "columns": [{"key": "ts", "visible": True}, {"key": "ts", "visible": False}]
+                }
+            }
+        },
+        {
+            "tables": {
+                "audit_log": {"columns": [{"key": f"c{i}", "visible": True} for i in range(65)]}
+            }
+        },
+        {"tables": {f"t{i}": {"columns": []} for i in range(21)}},
     ],
 )
 async def test_invalid_value_rejected(alice: AsyncClient, body: dict[str, object]) -> None:
     response = await alice.patch("/api/me/preferences", json=body)
     assert response.status_code == 422
     assert (await alice.get("/api/me")).json()["preferences"] == DEFAULTS
+
+
+async def test_table_layout_count_limit_applies_after_merge(alice: AsyncClient) -> None:
+    first = {f"a{i}": {"columns": []} for i in range(15)}
+    assert (await alice.patch("/api/me/preferences", json={"tables": first})).status_code == 200
+    more = {f"b{i}": {"columns": []} for i in range(6)}
+    response = await alice.patch("/api/me/preferences", json={"tables": more})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "too_many_table_layouts"
+    assert len((await alice.get("/api/me")).json()["preferences"]["tables"]) == 15
 
 
 async def test_unknown_field_rejected(alice: AsyncClient) -> None:
@@ -81,21 +141,25 @@ async def test_only_own_account_changes(
     await login(bob, "bob")
     await bob.patch("/api/me/preferences", json={"theme": "light"})
 
-    await alice.patch("/api/me/preferences", json={"theme": "dark", "table_density": "comfortable"})
+    await alice.patch(
+        "/api/me/preferences",
+        json={
+            "theme": "dark",
+            "table_density": "comfortable",
+            "tables": {"audit_log": AUDIT_LAYOUT},
+        },
+    )
 
     # Each account sees only its own preferences; the other tenant's account is untouched.
-    assert (await bob.get("/api/me")).json()["preferences"] == {
-        "theme": "light",
-        "table_density": "compact",
-    }
-    assert (await factory.by_username("bob")).preferences == {
-        "theme": "light",
-        "table_density": "compact",
-    }
-    assert (await factory.by_username("alice")).preferences == {
+    bob_prefs = {**DEFAULTS, "theme": "light"}
+    alice_prefs = {
         "theme": "dark",
         "table_density": "comfortable",
+        "tables": {"audit_log": AUDIT_LAYOUT},
     }
+    assert (await bob.get("/api/me")).json()["preferences"] == bob_prefs
+    assert (await factory.by_username("bob")).preferences == bob_prefs
+    assert (await factory.by_username("alice")).preferences == alice_prefs
 
 
 async def test_allowed_during_password_change_restriction(
@@ -115,8 +179,33 @@ async def test_invalid_stored_values_fall_back_to_defaults(
         await db.execute(
             update(User)
             .where(User.username == "alice")
-            .values(preferences={"theme": "neon", "table_density": "comfortable", "old": 1})
+            .values(
+                preferences={
+                    "theme": "neon",
+                    "table_density": "comfortable",
+                    "old": 1,
+                    # One valid layout survives; the broken ones are dropped individually.
+                    "tables": {
+                        "audit_log": AUDIT_LAYOUT,
+                        "users": {"columns": "nope"},
+                        "BAD KEY": {"columns": []},
+                    },
+                }
+            )
         )
         await db.commit()
     me = (await alice.get("/api/me")).json()
-    assert me["preferences"] == {"theme": "system", "table_density": "comfortable"}
+    assert me["preferences"] == {
+        "theme": "system",
+        "table_density": "comfortable",
+        "tables": {"audit_log": AUDIT_LAYOUT},
+    }
+
+
+async def test_stored_tables_not_a_dict_fall_back(alice: AsyncClient, factory: Factory) -> None:
+    async with factory.sessionmaker() as db:
+        await db.execute(
+            update(User).where(User.username == "alice").values(preferences={"tables": [1, 2]})
+        )
+        await db.commit()
+    assert (await alice.get("/api/me")).json()["preferences"] == DEFAULTS

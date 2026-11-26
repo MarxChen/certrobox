@@ -3,17 +3,28 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import pyotp
 from httpx import AsyncClient, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth import totp
 from app.auth.cookies import CSRF_COOKIE, CSRF_HEADER
 from app.auth.mfa import seal_secret
 from app.auth.passwords import hash_password
-from app.models import AuditLog, Role, RoleAssignment, Site, SiteKind, Tenant, User, UserTrustedIP
+from app.models import (
+    AuditLog,
+    PasswordPolicy,
+    Role,
+    RoleAssignment,
+    Site,
+    SiteKind,
+    Tenant,
+    User,
+    UserTrustedIP,
+)
 from app.vault import Vault
 
 PASSWORD = "correct horse battery"
@@ -60,14 +71,17 @@ class Factory:
         totp_enabled: bool = False,
         can_edit_own_trusted_ips: bool = False,
         must_change_password: bool = False,
+        password_policy: PasswordPolicy | None = None,
+        sso_only: bool = False,
     ) -> User:
         async with self.sessionmaker() as db:
             user = User(
                 username=username,
                 tenant_id=tenant.id if tenant else None,
-                password_hash=_hash(password),
+                password_hash=None if sso_only else _hash(password),
                 can_edit_own_trusted_ips=can_edit_own_trusted_ips,
                 must_change_password=must_change_password,
+                password_policy_id=password_policy.id if password_policy else None,
             )
             db.add(user)
             await db.flush()
@@ -90,6 +104,58 @@ class Factory:
             await db.commit()
             await db.refresh(user)
             return user
+
+    async def policy(
+        self, name: str, *, tenant: Tenant | None = None, **rules: Any
+    ) -> PasswordPolicy:
+        """A password policy (defaults: the NIST system default's rules, not default)."""
+        values: dict[str, Any] = {
+            "min_length": 12,
+            "lockout_max_failures": 5,
+            "lockout_minutes": 15,
+            **rules,
+        }
+        async with self.sessionmaker() as db:
+            if values.get("is_default"):
+                await db.execute(
+                    update(PasswordPolicy)
+                    .where(
+                        PasswordPolicy.tenant_id.is_not_distinct_from(
+                            tenant.id if tenant else None
+                        ),
+                        PasswordPolicy.is_default.is_(True),
+                    )
+                    .values(is_default=False)
+                )
+            policy = PasswordPolicy(tenant_id=tenant.id if tenant else None, name=name, **values)
+            db.add(policy)
+            await db.commit()
+            await db.refresh(policy)
+            return policy
+
+    async def system_default(self) -> PasswordPolicy:
+        async with self.sessionmaker() as db:
+            policy = await db.scalar(
+                select(PasswordPolicy).where(
+                    PasswordPolicy.tenant_id.is_(None), PasswordPolicy.is_default.is_(True)
+                )
+            )
+            assert policy is not None
+            return policy
+
+    async def set_system_default_rules(self, **rules: Any) -> None:
+        async with self.sessionmaker() as db:
+            await db.execute(
+                update(PasswordPolicy)
+                .where(PasswordPolicy.tenant_id.is_(None), PasswordPolicy.is_default.is_(True))
+                .values(**rules)
+            )
+            await db.commit()
+
+    async def set_user(self, user: User, **values: Any) -> None:
+        async with self.sessionmaker() as db:
+            await db.execute(update(User).where(User.id == user.id).values(**values))
+            await db.commit()
 
     async def reload(self, user: User) -> User:
         async with self.sessionmaker() as db:

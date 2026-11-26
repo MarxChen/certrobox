@@ -28,11 +28,12 @@ from app.api.schemas import (
 )
 from app.audit.access import (
     ACCESS_ACTIONS,
-    CSV_COLUMNS,
     EXPORT_ACTION,
     READ_ACTION,
     CsvBuffer,
+    InvalidColumnsError,
     csv_row,
+    parse_columns,
     record_audit_read,
 )
 from app.audit.auditor import Auditor, failure_reason
@@ -201,9 +202,10 @@ async def audit_scopes(principal: CurrentPrincipal, db: DB) -> AuditScopes:
 async def _stream_csv(
     sessionmaker: async_sessionmaker[AsyncSession],
     conds: Sequence[ColumnElement[bool]],
+    columns: tuple[str, ...],
 ) -> AsyncIterator[str]:
     out = CsvBuffer()
-    out.write([list(CSV_COLUMNS)])
+    out.write([list(columns)])
     # BOM so spreadsheet applications detect UTF-8.
     yield "﻿" + out.take()
     async with sessionmaker() as db:
@@ -211,7 +213,7 @@ async def _stream_csv(
             _with_names(conds).order_by(AuditLog.id).execution_options(yield_per=_STREAM_BATCH)
         )
         async for row, tenant_name, site_name in result:
-            out.write([csv_row(row, tenant_name, site_name)])
+            out.write([csv_row(row, tenant_name, site_name, columns)])
             if out.size() >= _CHUNK_BYTES:
                 yield out.take()
     rest = out.take()
@@ -221,7 +223,12 @@ async def _stream_csv(
 
 @router.get("/export.csv")
 async def export_audit_logs(
-    principal: CurrentPrincipal, db: DB, ctx: Ctx, f: Filters
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    f: Filters,
+    # Comma-separated, in output order; default: every column (hashes included).
+    columns: Annotated[str | None, Query(max_length=1000)] = None,
 ) -> StreamingResponse:
     """CSV of every matching record, oldest first. Always recorded as ``audit.export``."""
     max_rows = ctx.settings.audit_export_max_rows
@@ -229,6 +236,12 @@ async def export_audit_logs(
         rec.details = {"filters": f.as_details()}
         if not _can_read(principal):
             raise forbidden()
+        try:
+            selected = parse_columns(columns)
+        except InvalidColumnsError:
+            rec.details["columns"] = columns
+            raise unprocessable("invalid_columns") from None
+        rec.details["columns"] = list(selected)
         # Freeze the result set: rows written after this point (including this export's own
         # record) are not exported, so the row count recorded below is exact.
         snapshot = await db.scalar(select(func.max(AuditLog.id))) or 0
@@ -240,7 +253,7 @@ async def export_audit_logs(
             raise unprocessable("export_too_large")
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     return StreamingResponse(
-        _stream_csv(ctx.sessionmaker, conds),
+        _stream_csv(ctx.sessionmaker, conds, selected),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="crx-audit-{stamp}.csv"',

@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import __version__
-from app.api.routes import audit, auth, me, settings, tenants, users
+from app.api.routes import audit, auth, me, password_policies, settings, tenants, users
 from app.auth.client_ip import resolve_client_ip
 from app.auth.cookies import CookiePolicy
 from app.core.config import Settings, get_settings
@@ -80,7 +80,7 @@ def create_app(app_settings: Settings | None = None, vault: Vault | None = None)
         """Liveness probe. Does not touch the database or the queue."""
         return HealthResponse(status="ok", version=__version__)
 
-    for module in (auth, me, tenants, users, audit, settings):
+    for module in (auth, me, tenants, users, password_policies, audit, settings):
         app.include_router(module.router)
 
     return app

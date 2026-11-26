@@ -18,11 +18,17 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.audit.log import AuditEntry, append, verify_chain
-from app.auth.passwords import hash_password, validate_new_password
+from app.auth.passwords import hash_password
 from app.auth.sessions import revoke_user_sessions
 from app.auth.trusted_ip import TrustedIPError, load_networks, validate_entries
 from app.core.config import get_settings
 from app.models import AuditResult, Role, RoleAssignment, User, UserTrustedIP
+from app.services.passwords import (
+    check_new_password,
+    record_history,
+    resolve_policy,
+    store_password,
+)
 
 CLI_ACTOR = "system:cli"
 
@@ -39,19 +45,23 @@ async def create_admin(
     email: str | None = None,
     trusted_ips: Sequence[str] = (),
 ) -> User:
-    error = validate_new_password(password)
-    if error:
-        raise CLIError(error)
     try:
         entries = validate_entries([(ip, "cli") for ip in trusted_ips], max_entries=100)
     except TrustedIPError as exc:
         raise CLIError(str(exc)) from None
     async with sessionmaker() as db:
+        # Platform accounts follow the system default password policy.
+        eff = await resolve_policy(db, None, None)
+        violations = await check_new_password(db, eff.rules, password, username)
+        if violations:
+            raise CLIError(f"password_policy_violation: {', '.join(violations)}")
         if await db.scalar(select(User.id).where(User.username == username)):
             raise CLIError("username_taken")
-        user = User(username=username, email=email, password_hash=hash_password(password))
+        user = User(username=username, email=email)
+        store_password(user, hash_password(password))
         db.add(user)
         await db.flush()
+        await record_history(db, user, eff.rules.history_count)
         db.add(RoleAssignment(user_id=user.id, role=Role.SYSTEM_ADMIN))
         for entry in entries:
             db.add(UserTrustedIP(user_id=user.id, network=entry.network, note=entry.note))

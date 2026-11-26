@@ -23,6 +23,8 @@ class Permission(StrEnum):
     USER_MANAGE = "user.manage"
     # Edit other accounts' trusted IP lists.
     TRUSTED_IP_MANAGE = "trusted_ip.manage"
+    # Create / edit / delete password policies (system level only with platform scope).
+    PASSWORD_POLICY_MANAGE = "password_policy.manage"  # noqa: S105 - a permission name
     AUDIT_READ = "audit.read"
     SETTINGS_MANAGE = "settings.manage"
     # Used from the certificate / push milestones onwards.
@@ -47,6 +49,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.USER_READ,
             P.USER_MANAGE,
             P.TRUSTED_IP_MANAGE,
+            P.PASSWORD_POLICY_MANAGE,
             P.AUDIT_READ,
             P.CERT_READ,
             P.CERT_WRITE,

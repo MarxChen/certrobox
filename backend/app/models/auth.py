@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, text
-from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.client_ip import IPAddress
@@ -45,5 +45,9 @@ class LoginChallenge(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     login_provider: Mapped[str] = mapped_column(String(32))
     client_ip: Mapped[IPAddress | None] = mapped_column(INET)
+    # Policy violation codes of the password used in the first step (never the password).
+    password_violations: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), default=list
+    )
     created_at: Mapped[datetime] = created_at()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import CIDR, CITEXT, JSONB
@@ -67,6 +68,14 @@ class User(Base):
     failed_login_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # NULL = inherit the tenant default, then the system default. The policy's tenant must be
+    # NULL or this account's tenant (trigger).
+    password_policy_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("password_policy.id", ondelete="RESTRICT"), index=True
+    )
+    password_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     # Personal UI preferences (theme, table density); validated by app.api.schemas.UserPreferences.
     preferences: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb"), default=dict

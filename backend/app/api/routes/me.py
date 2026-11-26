@@ -1,6 +1,9 @@
 """The signed-in account: profile, UI preferences, password, TOTP enrolment and own trusted IPs."""
 
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Response, status
+from pydantic import ValidationError
 
 from app.api.deps import (
     DB,
@@ -8,9 +11,13 @@ from app.api.deps import (
     Ctx,
     CurrentPrincipal,
     conflict,
+    password_rejected,
     restriction_of,
+    unprocessable,
 )
+from app.api.policy_views import describe_effective
 from app.api.schemas import (
+    EffectivePasswordPolicy,
     GrantOut,
     MeResponse,
     PasswordChangeRequest,
@@ -25,10 +32,18 @@ from app.api.schemas import (
 from app.audit.auditor import Auditor
 from app.auth import totp
 from app.auth.mfa import VaultUnavailableError, open_secret, seal_secret, verify_user_code
-from app.auth.passwords import hash_password, validate_new_password, verify_password
+from app.auth.passwords import verify_password
 from app.auth.rbac import ADMIN_ROLES, ROLE_PERMISSIONS
 from app.auth.sessions import revoke_user_sessions, utcnow
 from app.auth.trusted_ip import load_entries
+from app.services.passwords import (
+    PasswordPolicyError,
+    effective_policy,
+    expiry_reminder,
+    is_local,
+    password_expires_at,
+    set_password,
+)
 from app.services.system_settings import load_settings
 from app.services.trusted_ips import can_edit_trusted_ips, replace_trusted_ips
 from app.vault import VaultError
@@ -41,8 +56,9 @@ def vault_unavailable() -> HTTPException:
 
 
 @router.get("", response_model=MeResponse)
-async def me(principal: AnyPrincipal, ctx: Ctx) -> MeResponse:
+async def me(principal: AnyPrincipal, ctx: Ctx, db: DB) -> MeResponse:
     user = principal.user
+    eff = await effective_policy(db, user) if is_local(user) else None
     return MeResponse(
         id=user.id,
         username=user.username,
@@ -65,6 +81,8 @@ async def me(principal: AnyPrincipal, ctx: Ctx) -> MeResponse:
         restriction=restriction_of(principal),
         client_ip=None if ctx.client_ip is None else str(ctx.client_ip),
         preferences=UserPreferences.from_stored(user.preferences),
+        password_expires_at=password_expires_at(eff, user) if eff else None,
+        password_expiry_reminder=expiry_reminder(eff, user) if eff else False,
     )
 
 
@@ -78,11 +96,29 @@ async def update_preferences(
     """
     user = principal.user
     current = UserPreferences.from_stored(user.preferences)
-    updated = current.model_copy(update=body.model_dump(exclude_none=True))
+    changes: dict[str, Any] = body.model_dump(exclude_none=True, exclude={"tables"})
+    if body.tables is not None:
+        tables = dict(current.tables)
+        for key, layout in body.tables.items():
+            if layout is None:
+                tables.pop(key, None)
+            else:
+                tables[key] = layout
+        changes["tables"] = tables
+    try:
+        updated = UserPreferences.model_validate({**current.model_dump(), **changes})
+    except ValidationError:
+        raise unprocessable("too_many_table_layouts") from None
     # Assign a new dict so SQLAlchemy sees the JSONB change.
     user.preferences = updated.model_dump()
     await db.commit()
     return updated
+
+
+@router.get("/password-policy", response_model=EffectivePasswordPolicy)
+async def my_password_policy(principal: AnyPrincipal, db: DB) -> EffectivePasswordPolicy:
+    """Rules the caller's next password must meet (also for restricted sessions)."""
+    return await describe_effective(db, principal.user)
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,15 +128,20 @@ async def change_password(
     user = principal.user
     async with Auditor(ctx, principal).action(
         db, "user.password_change", object_type="user", object_id=user.id
-    ):
+    ) as rec:
+        if not is_local(user):
+            raise conflict("no_local_password")
         if not verify_password(user.password_hash, body.current_password):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_password")
-        error = validate_new_password(body.new_password)
-        if error:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error)
         if body.new_password == body.current_password:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "password_unchanged")
-        user.password_hash = hash_password(body.new_password)
+        eff = await effective_policy(db, user)
+        rec.details = {"policy_id": str(eff.policy.id)}
+        try:
+            await set_password(db, user, body.new_password, eff)
+        except PasswordPolicyError as exc:
+            rec.details["violations"] = exc.violations
+            raise password_rejected(exc.violations) from None
         user.must_change_password = False
         await revoke_user_sessions(db, user.id, "password_changed")
     ctx.cookies.clear(response)

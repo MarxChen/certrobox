@@ -41,8 +41,7 @@ class Settings(BaseSettings):
     # M1c (SAML POST callback) may need "lax"; all cookie attributes live in app/auth/cookies.py.
     session_cookie_samesite: Literal["strict", "lax"] = "strict"
 
-    login_max_failures: int = Field(default=5, ge=1)
-    login_lockout_minutes: int = Field(default=15, ge=1)
+    # Lockout threshold and duration come from password policies (M1d), not from settings.
     login_challenge_minutes: int = Field(default=5, ge=1)
     # How recent a TOTP re-verification must be for sensitive actions.
     reauth_max_age_minutes: int = Field(default=5, ge=1)

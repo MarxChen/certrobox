@@ -142,3 +142,19 @@ def conflict(code: str) -> HTTPException:
 
 def unprocessable(code: str) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, code)
+
+
+def password_rejected(violations: list[str]) -> HTTPException:
+    """422 listing every broken rule (codes only; the audit log records the code)."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        {"code": "password_policy_violation", "violations": violations},
+    )
+
+
+def policy_below_floor(fields: list[str]) -> HTTPException:
+    """A tenant administrator tried to use a policy looser than the system default."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        {"code": "policy_below_system_default", "fields": fields},
+    )

@@ -5,10 +5,11 @@ anything outside it is 404. Changes that alter what an account can do (disable, 
 role change, TOTP reset) revoke all of that account's sessions.
 """
 
+import asyncio
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,11 +20,16 @@ from app.api.deps import (
     conflict,
     forbidden,
     not_found,
+    password_rejected,
     unprocessable,
 )
+from app.api.policy_views import describe_effective
+from app.api.routes.password_policies import assignable_policy
 from app.api.routes.tenants import load_tenant
 from app.api.schemas import (
+    EffectivePasswordPolicy,
     PasswordResetRequest,
+    PasswordResetResponse,
     RoleAssignmentCreate,
     RoleAssignmentOut,
     TrustedIPList,
@@ -32,16 +38,28 @@ from app.api.schemas import (
     UserCreate,
     UserListItem,
     UserOut,
+    UserPolicyAssign,
     UserUpdate,
 )
 from app.audit.auditor import ActionRecord, Auditor
-from app.auth.passwords import hash_password, validate_new_password
+from app.auth.password_policy import generate_password
+from app.auth.passwords import hash_password
 from app.auth.principal import Principal
 from app.auth.rbac import AssignmentScopeError, Permission, validate_assignment_scope
 from app.auth.sessions import revoke_user_sessions
 from app.auth.trusted_ip import load_entries, load_networks
 from app.models import Role, RoleAssignment, Site, User
 from app.services.admins import LastSystemAdminError, ensure_not_last_system_admin
+from app.services.passwords import (
+    PasswordPolicyError,
+    check_new_password,
+    effective_policy,
+    is_local,
+    record_history,
+    resolve_policy,
+    set_password,
+    store_password,
+)
 from app.services.system_settings import load_settings
 from app.services.trusted_ips import can_edit_trusted_ips, replace_trusted_ips
 
@@ -143,9 +161,13 @@ async def create_user(body: UserCreate, principal: CurrentPrincipal, db: DB, ctx
             await load_tenant(db, principal, body.tenant_id)
         if not principal.can_tenant(P.USER_MANAGE, body.tenant_id):
             raise forbidden()
-        error = validate_new_password(body.password)
-        if error:
-            raise unprocessable(error)
+        rec.details = body.model_dump(exclude={"password"}, mode="json")
+        policy = await assignable_policy(db, principal, body.tenant_id, body.password_policy_id)
+        eff = await resolve_policy(db, body.tenant_id, policy.id if policy else None)
+        violations = await check_new_password(db, eff.rules, body.password, body.username)
+        if violations:
+            rec.details["violations"] = violations
+            raise password_rejected(violations)
         if await db.scalar(select(User.id).where(User.username == body.username)):
             raise conflict("username_taken")
         if body.email and await _email_taken(db, body.tenant_id, body.email):
@@ -155,15 +177,16 @@ async def create_user(body: UserCreate, principal: CurrentPrincipal, db: DB, ctx
             username=body.username,
             email=body.email,
             display_name=body.display_name,
-            password_hash=hash_password(body.password),
+            password_policy_id=policy.id if policy else None,
             can_edit_own_trusted_ips=body.can_edit_own_trusted_ips,
             must_change_password=True,
         )
+        store_password(user, await asyncio.to_thread(hash_password, body.password))
         db.add(user)
         await db.flush()
+        await record_history(db, user, eff.rules.history_count)
         await db.refresh(user)
         rec.object_id = user.id
-        rec.details = body.model_dump(exclude={"password"}, mode="json")
     return user
 
 
@@ -212,22 +235,73 @@ async def delete_user(user_id: uuid.UUID, principal: CurrentPrincipal, db: DB, c
         await db.delete(user)
 
 
-@router.post("/{user_id}/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{user_id}/password", response_model=PasswordResetResponse)
 async def reset_password(
-    user_id: uuid.UUID, body: PasswordResetRequest, principal: CurrentPrincipal, db: DB, ctx: Ctx
-) -> None:
+    user_id: uuid.UUID,
+    body: PasswordResetRequest,
+    principal: CurrentPrincipal,
+    response: Response,
+    db: DB,
+    ctx: Ctx,
+) -> PasswordResetResponse:
+    """Set a new password (typed, or generated under the account's policy).
+
+    A generated password is returned once in this response and nowhere else: it is not stored
+    in plain form, logged, or written to the audit log (details record only that it was
+    generated). Every session of the account is revoked either way.
+    """
+    response.headers["Cache-Control"] = "no-store"
     async with Auditor(ctx, principal).action(
         db, "user.password_reset", object_type="user", object_id=user_id
     ) as rec:
+        # Keys containing "password" are masked by the audit log; hence "require_change".
+        rec.details = {"generated": body.generate, "require_change": body.require_password_change}
         user = await load_managed_user(db, principal, user_id, rec)
-        error = validate_new_password(body.new_password)
-        if error:
-            raise unprocessable(error)
-        user.password_hash = hash_password(body.new_password)
-        user.must_change_password = True
+        eff = await effective_policy(db, user)
+        rec.details["policy_id"] = str(eff.policy.id)
+        if body.generate:
+            password = generate_password(eff.rules, user.username)
+        elif body.new_password is not None:  # always, per PasswordResetRequest
+            password = body.new_password
+        else:
+            raise unprocessable("password_required")
+        try:
+            await set_password(db, user, password, eff)
+        except PasswordPolicyError as exc:
+            rec.details["violations"] = exc.violations
+            raise password_rejected(exc.violations) from None
+        user.must_change_password = body.require_password_change
         user.failed_login_count = 0
         user.locked_until = None
         await revoke_user_sessions(db, user.id, "password_reset")
+    return PasswordResetResponse(generated_password=password if body.generate else None)
+
+
+@router.get("/{user_id}/password-policy", response_model=EffectivePasswordPolicy)
+async def user_password_policy(
+    user_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> EffectivePasswordPolicy:
+    return await describe_effective(db, await load_user(db, principal, user_id))
+
+
+@router.put("/{user_id}/password-policy", response_model=EffectivePasswordPolicy)
+async def assign_password_policy(
+    user_id: uuid.UUID, body: UserPolicyAssign, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> EffectivePasswordPolicy:
+    async with Auditor(ctx, principal).action(
+        db, "user.password_policy_assign", object_type="user", object_id=user_id
+    ) as rec:
+        user = await load_managed_user(db, principal, user_id, rec)
+        rec.details = {
+            "old": None if user.password_policy_id is None else str(user.password_policy_id),
+            "new": None if body.policy_id is None else str(body.policy_id),
+            "require_change": body.require_password_change,
+        }
+        policy = await assignable_policy(db, principal, user.tenant_id, body.policy_id)
+        user.password_policy_id = policy.id if policy else None
+        if body.require_password_change and is_local(user):
+            user.must_change_password = True
+    return await describe_effective(db, user)
 
 
 @router.post("/{user_id}/totp/reset", status_code=status.HTTP_204_NO_CONTENT)

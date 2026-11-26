@@ -24,6 +24,9 @@ class PrimaryAuthOutcome:
     failure_detail: str | None = None
     # False for SSO: the IdP handles MFA unless the tenant also requires local TOTP (M1c).
     local_totp_applies: bool = True
+    # Local password only: rules of the effective policy the (correct) password breaks, as
+    # codes. The provider checks the plaintext itself; the plaintext never leaves it.
+    password_violations: tuple[str, ...] = ()
 
 
 class PrimaryAuthProvider(Protocol):

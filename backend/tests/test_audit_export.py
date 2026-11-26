@@ -52,7 +52,43 @@ async def test_export_content_and_headers(root: AsyncClient, factory: Factory) -
 
     (export,) = await factory.audit("audit.export")
     assert export.result is AuditResult.SUCCESS
-    assert export.details == {"filters": {"action": "tenant.create"}, "row_count": 2}
+    assert export.details == {
+        "filters": {"action": "tenant.create"},
+        "columns": list(CSV_COLUMNS),
+        "row_count": 2,
+    }
+
+
+async def test_selected_columns_in_requested_order(root: AsyncClient, factory: Factory) -> None:
+    await root.post("/api/tenants", json={"name": "Acme"})
+    response = await root.get(
+        "/api/audit-logs/export.csv",
+        params={"action": "tenant.create", "columns": "hash,action,ts,actor_label"},
+    )
+    assert response.status_code == 200
+    body = response.text
+    assert body.startswith("﻿")
+    reader = csv.reader(io.StringIO(body[1:]))
+    header, row = next(reader), next(reader)
+    assert header == ["hash", "action", "ts", "actor_label"]
+    assert row[1] == "tenant.create"
+    assert row[3] == "root"
+    assert len(row[0]) == 64
+    (export,) = await factory.audit("audit.export")
+    assert export.details["columns"] == ["hash", "action", "ts", "actor_label"]
+
+
+@pytest.mark.parametrize("columns", ["", "action,bogus", "action,action", "password_hash"])
+async def test_invalid_columns_refused_and_audited(
+    root: AsyncClient, factory: Factory, columns: str
+) -> None:
+    response = await root.get("/api/audit-logs/export.csv", params={"columns": columns})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "invalid_columns"
+    (export,) = await factory.audit("audit.export")
+    assert export.result is AuditResult.FAILURE
+    assert export.reason == "invalid_columns"
+    assert export.details["columns"] == columns
 
 
 async def test_formula_cells_are_neutralised(root: AsyncClient, factory: Factory) -> None:
@@ -98,6 +134,7 @@ async def test_too_large_is_refused_and_audited(
     assert (refused.result, refused.reason) == (AuditResult.FAILURE, "export_too_large")
     assert refused.details == {
         "filters": {"action": "tenant.create"},
+        "columns": list(CSV_COLUMNS),
         "row_count": 3,
         "max_rows": 2,
     }

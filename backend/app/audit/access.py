@@ -107,11 +107,32 @@ def _cell(value: object) -> str:
     return out
 
 
-def csv_row(row: AuditLog, tenant_name: str | None, site_name: str | None) -> list[str]:
+class InvalidColumnsError(ValueError):
+    pass
+
+
+def parse_columns(raw: str | None) -> tuple[str, ...]:
+    """Comma-separated, ordered subset of ``CSV_COLUMNS``; all of them when absent."""
+    if raw is None:
+        return CSV_COLUMNS
+    columns = tuple(c.strip() for c in raw.split(","))
+    if not columns or any(c not in CSV_COLUMNS for c in columns):
+        raise InvalidColumnsError("unknown column")
+    if len(set(columns)) != len(columns):
+        raise InvalidColumnsError("duplicate column")
+    return columns
+
+
+def csv_row(
+    row: AuditLog,
+    tenant_name: str | None,
+    site_name: str | None,
+    columns: tuple[str, ...] = CSV_COLUMNS,
+) -> list[str]:
     values: dict[str, object] = {c: getattr(row, c, None) for c in CSV_COLUMNS}
     values["tenant_name"] = tenant_name
     values["site_name"] = site_name
-    return [_cell(values[c]) for c in CSV_COLUMNS]
+    return [_cell(values[c]) for c in columns]
 
 
 class CsvBuffer:
