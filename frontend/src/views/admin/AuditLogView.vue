@@ -359,7 +359,10 @@ onMounted(async () => {
           size="small"
         >
           <n-switch v-model:value="form.include_access_logs" />
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('audit.includeAccessHint') }}
           </n-text>
         </n-space>
@@ -433,6 +436,7 @@ onMounted(async () => {
       <n-text
         v-else-if="items.length"
         depth="3"
+        class="crx-help"
       >
         {{ t('audit.end') }}
       </n-text>
@@ -545,8 +549,8 @@ onMounted(async () => {
   white-space: pre-wrap;
   word-break: break-all;
   font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--type-code-size);
+  line-height: var(--type-code-line);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   background: var(--bg-200);

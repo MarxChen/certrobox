@@ -491,7 +491,10 @@ onMounted(load)
           :tab="t('assignments.title')"
         >
           <n-space vertical>
-            <n-text depth="3">
+            <n-text
+              depth="3"
+              class="crx-help"
+            >
               {{ t('assignments.sessionsNotice') }}
             </n-text>
             <n-data-table

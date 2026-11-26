@@ -55,7 +55,10 @@ onMounted(editor.reload)
 
 <template>
   <div class="editor">
-    <n-text depth="3">
+    <n-text
+      depth="3"
+      class="crx-help"
+    >
       {{ t('trustedIp.description') }}
     </n-text>
     <n-text v-if="list">
@@ -80,6 +83,7 @@ onMounted(editor.reload)
       <n-text
         v-if="!list.entries.length"
         depth="3"
+        class="crx-help"
       >
         {{ t('trustedIp.empty') }}
       </n-text>
@@ -102,6 +106,7 @@ onMounted(editor.reload)
       <n-text
         v-if="!rows.length"
         depth="3"
+        class="crx-help"
       >
         {{ t('trustedIp.empty') }}
       </n-text>

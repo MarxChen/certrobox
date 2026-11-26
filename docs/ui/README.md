@@ -4,13 +4,13 @@
 
 憑證派送與檢測平台的介面規範。風格是 **Holographic HUD × Dark Neon Glassmorphism**：深色為主場景，品牌色是 Logo 的紫 → 桃紅 → 粉紅漸層，資料區塊保持緊湊、清楚、好掃讀。
 
-> 版本 v1.2（2026-11-26）。依 Logo 第一版、使用者指定的色彩偏好與參考風格建立；v1.1 把深色主題底色加深、文字與強調色提亮；v1.2 卡片改為平面（取消光暈），深色主題互動色改為螢光青。圖形標誌已有透明背景 PNG，SVG 向量檔待補。
+> 版本 v1.3（2026-11-26）。依 Logo 第一版、使用者指定的色彩偏好與參考風格建立；v1.1 把深色主題底色加深、文字與強調色提亮；v1.2 卡片改為平面（取消光暈），深色主題互動色改為螢光青；v1.3 依手動驗證回饋，字級整體放大一級、輸入框預設有框線（`input-border`）、主要按鈕深淺主題都用白字。圖形標誌已有透明背景 PNG，SVG 向量檔待補。
 
 ## 設計原則
 
 1. **資料優先，平面為主。** 卡片一律平面：1px 細邊框、不加外光暈；半透明玻璃只用在頂欄、側欄、KPI 卡片。表格、表單、稽核 Log 一律放在實心底上，長時間閱讀不疲勞。
 2. **狀態一眼可辨。** 憑證狀態用固定的五級顏色（綠 → 黃 → 橘 → 桃紅 → 紅），並同時用形狀與文字表達，色弱也能辨識。
-3. **緊湊但不擁擠。** 表格列高 32px、13px 字，一頁 20 筆以上；間距走 4px 格線。
+3. **緊湊但不擁擠。** 表格列高 32px、14px 字，一頁 20 筆以上；間距走 4px 格線。
 4. **品牌色節制使用。** 互動強調色是 `accent`：深色主題為螢光青 #2ef2ff（連結、選取、卡片重點邊框、關聯圖連線），淺色主題為品牌紫。紫 → 桃紅 → 粉紅漸層只出現在 Logo、KPI 上緣線、主要按鈕（紫底）。
 5. **深淺兩套都要能用。** 預設跟隨系統，使用者可切換「系統 / 深色 / 淺色」。每個顏色在兩個主題都通過 4.5:1 對比。
 
@@ -25,6 +25,11 @@
 | `brand-pink` | #ec4899 | #db2777 | 漸層終點、主要按鈕底部光邊 |
 | `accent` | #2ef2ff（螢光青） | #7c3aed | 互動強調：連結、選取、重點邊框、關聯圖連線 |
 | `primary` | #7c3aed | #7c3aed | 主要按鈕底色（白字 5.7:1） |
+| `primary-hover` | #8645f2 | #6d28d9 | 主要按鈕 hover（白字：深色 5.1:1、淺色 7.1:1） |
+| `primary-pressed` | #6d28d9 | #5b21b6 | 主要按鈕按下（白字：深色 7.1:1、淺色 9.0:1） |
+| `on-primary` | #ffffff | #ffffff | 主要按鈕文字，深淺主題都用白字 |
+| `primary-disabled` | #2a2358 | #e2dcf2 | 停用的主要按鈕底色（實心，不用透明度淡化） |
+| `on-primary-disabled` | #c3bde6 | #4a4466 | 停用的主要按鈕文字（深色 7.9:1、淺色 6.8:1） |
 | `data-cyan` | #22d3ee | #0e7490 | HUD 數據強調、圖表主序列、「進行中」 |
 
 **品牌漸層** = `linear-gradient(90deg, brand-violet, brand-magenta, brand-pink)`。不要鋪在大面積背景或文字底下；需要大面積氛圍時，用 `bg-300` 或品牌紫的柔和光斑（radial-gradient，透明度 ≤ 30%）。
@@ -40,6 +45,8 @@
 | `glass-fill` | 66% 不透明的 #15122e | 72% 不透明的白 | 玻璃面板填色 |
 | `glass-border` | 螢光青 26% | 紫 16% | 玻璃面板 1px 光邊 |
 | `hairline` | #241f4a | #e2dcf2 | 分隔線 |
+| `input-border` | #6a6399 | #857fa3 | 可輸入元件的預設框線（中性色；在 bg-000 / 100 / 200 上都 ≥ 3:1） |
+| `input-border-hover` | #8f88c2 | #5b5578 | 可輸入元件 hover 框線；focus 時改用 `accent` 框線加 `glow-focus` |
 | `ink` | #f8f6ff | #1b1533 | 主要文字 |
 | `ink-muted` | #c3bde6 | #5b5578 | 次要文字、表頭 |
 | `ink-faint` | #9a93c4 | #6e6890 | placeholder、時間戳 |
@@ -64,15 +71,20 @@
 
 | 樣式 | 字型 | 大小 / 行高 | 用途 |
 | --- | --- | --- | --- |
-| `display` | Noto Sans TC 600 | 28 / 36 | 登入頁、Dashboard 頁首 |
-| `title` | Noto Sans TC 600 | 18 / 26 | 頁面、卡片標題 |
-| `subtitle` | Noto Sans TC 600 | 15 / 22 | 區塊、對話框標題 |
-| `body` | Noto Sans TC 400 | 14 / 22 | 內文、表單 |
-| `table` | Noto Sans TC 400 | 13 / 18 | 表格儲存格 |
-| `label` | Noto Sans TC 600，字距 0.08em | 11 / 16 | HUD 標籤、表頭（英文大寫） |
-| `kpi` | JetBrains Mono 600 | 28 / 32 | KPI 大數字 |
-| `code` | JetBrains Mono 400 | 12 / 18 | 指紋、序號、trace_id、IP |
+| `display` | Noto Sans TC 600 | 30 / 38 | 登入頁、Dashboard 頁首 |
+| `title` | Noto Sans TC 600 | 20 / 28 | 頁面、卡片標題 |
+| `subtitle` | Noto Sans TC 600 | 16 / 24 | 區塊、對話框標題 |
+| `body` | Noto Sans TC 400 | 15 / 24 | 內文、表單、輸入框、側邊選單 |
+| `caption` | Noto Sans TC 400 | 14 / 20 | 次要說明、提示文字、KPI 說明行（比 `body` 小 1px） |
+| `button` | Noto Sans TC 600 | 14 / 20 | 按鈕文字 |
+| `table` | Noto Sans TC 400 | 14 / 20 | 表格儲存格 |
+| `label` | Noto Sans TC 600，字距 0.08em | 13 / 18 | HUD 標籤、表頭（英文大寫；比 `table` 小 1px） |
+| `badge` | Noto Sans TC 600 | 13 / 22 | 狀態徽章（比 `table` 小 1px） |
+| `kpi` | JetBrains Mono 600 | 30 / 36 | KPI 大數字 |
+| `code` | JetBrains Mono 400 | 13 / 18 | 指紋、序號、trace_id、IP（比 `table` 小 1px） |
 
+- v1.3 字級整體放大一級；次要說明、表頭與等寬數據比所在處的內文小 1px。表格列高維持緊湊 32px / 寬鬆 40px：32px 列扣掉上下 4px 內距與 1px 分隔線，內容高 23px，容得下 20px 行高的表格字與 22px 高的徽章。
+- 每個樣式都以 CSS 變數 `--type-<name>-size` / `-line` / `-weight` 提供，元件樣式不寫死字級。
 - 兩種字型都從 Google Fonts 載入。**正式 appliance 是離線環境**，實作時要把字型檔打包進前端（`@fontsource/noto-sans-tc`、`@fontsource/jetbrains-mono`），不要依賴外部 CDN。
 - 所有數字欄位開啟 `font-variant-numeric: tabular-nums`，上下對齊。
 
@@ -132,8 +144,11 @@
    - `common.bodyColor` = `bg-000`，`cardColor` = `bg-100`，`borderColor` = `hairline`
    - `common.textColor1/2/3` = `ink` / `ink-muted` / `ink-faint`
    - `common.fontFamily` = `font-sans`，`fontFamilyMono` = `font-mono`
+   - `common.fontSize` / `fontSizeMedium` = `body`，`fontSizeSmall` = `table`，`fontSizeTiny` = `code`
    - `common.borderRadius` = `radius-md`，`heightMedium` = `control-height`
-   - `DataTable.thColor` = `bg-200`，`tdColorHover` = `bg-200`
+   - `DataTable.thColor` = `bg-200`，`tdColorHover` = `bg-200`，`fontSizeSmall` / `lineHeight` = `table`
+   - 可輸入元件（`Input`，含 DatePicker、InputNumber 內的輸入框；`InternalSelection`；`Checkbox`；`Radio`）：預設 `input-border`、hover `input-border-hover`、focus `accent` 框線加 `glow-focus`。Naive UI 深色主題預設沒有框線，一定要覆寫。
+   - `Button`：主要按鈕 `textColor*Primary` 一律 `on-primary`（深色主題 Naive UI 預設是黑字，要覆寫）；停用時 `colorDisabledPrimary` = `primary-disabled`、`textColorDisabledPrimary` = `on-primary-disabled`，並取消停用的透明度。
 3. 主題偏好：`system | dark | light`，存在使用者個人設定（後端），未登入時讀 localStorage，預設 `system`（跟隨 `prefers-color-scheme`）。
 4. 狀態徽章、玻璃面板、KPI 磚、緊湊表格的樣式見 `docs/ui/components/*.md` 與 `docs/ui/components.css`。
 

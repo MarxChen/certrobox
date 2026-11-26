@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NText } from 'naive-ui'
-import { ref } from 'vue'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NForm,
+  NFormItem,
+  NInput,
+  NSpace,
+  NText,
+  type InputInst,
+} from 'naive-ui'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -22,6 +32,18 @@ const code = ref('')
 const challengeToken = ref<string | null>(null)
 const error = ref<string | null>(null)
 const busy = ref(false)
+
+// The cursor starts in the field the current step needs: username, then the TOTP code.
+// (The native autofocus attribute is ignored for fields inserted after page load.)
+const usernameInput = ref<InputInst | null>(null)
+const codeInput = ref<InputInst | null>(null)
+
+onMounted(() => usernameInput.value?.focus())
+watch(challengeToken, async (token) => {
+  await nextTick()
+  if (token) codeInput.value?.focus()
+  else usernameInput.value?.focus()
+})
 
 /** Only same-origin paths are accepted as a post-login target (no open redirect). */
 function redirectTarget(): string {
@@ -111,6 +133,7 @@ function back(): void {
       >
         <n-form-item :label="t('login.username')">
           <n-input
+            ref="usernameInput"
             v-model:value="username"
             autocomplete="username"
             :input-props="{ autocapitalize: 'off', spellcheck: false }"
@@ -139,7 +162,10 @@ function back(): void {
         v-else
         @submit.prevent="submitCode"
       >
-        <n-text depth="3">
+        <n-text
+          depth="3"
+          class="crx-help"
+        >
           {{ t('login.totpHint') }}
         </n-text>
         <n-form-item
@@ -147,6 +173,7 @@ function back(): void {
           class="code-item"
         >
           <n-input
+            ref="codeInput"
             v-model:value="code"
             :maxlength="6"
             autocomplete="one-time-code"

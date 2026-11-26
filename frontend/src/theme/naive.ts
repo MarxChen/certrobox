@@ -7,12 +7,16 @@
 
 import type { GlobalThemeOverrides } from 'naive-ui'
 
-import { sharedTokens, themeTokens, type ThemeName } from './tokens'
+import { sharedTokens, themeTokens, typeTokens, type ThemeName } from './tokens'
 
 export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
   const c = themeTokens[theme]
   const s = sharedTokens
+  const ty = typeTokens
   const accentBorder = `1px solid ${c.accent}`
+  // Every input-like control shows a neutral frame (≥ 3:1), darker on hover, accent on focus.
+  const inputBorder = `1px solid ${c['input-border']}`
+  const inputBorderHover = `1px solid ${c['input-border-hover']}`
 
   return {
     common: {
@@ -59,6 +63,14 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       fontFamily: s['font-sans'],
       fontFamilyMono: s['font-mono'],
       fontWeightStrong: '600',
+      // Medium controls, menus and body text use `body`; small and tiny step down by 1px each.
+      fontSize: ty.body.size,
+      fontSizeMedium: ty.body.size,
+      fontSizeSmall: ty.table.size,
+      fontSizeTiny: ty.code.size,
+      fontSizeMini: '12px',
+      fontSizeLarge: '16px',
+      fontSizeHuge: '17px',
       borderRadius: s['radius-md'],
       borderRadiusSmall: s['radius-sm'],
       heightMedium: s['control-height'],
@@ -72,8 +84,24 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       borderColor: c.hairline,
       borderRadius: s['radius-lg'],
       boxShadow: c['glow-brand'],
-      titleFontSizeMedium: '18px',
-      titleFontWeight: '600',
+      titleFontSizeMedium: ty.title.size,
+      titleFontWeight: String(ty.title.weight),
+    },
+    Button: {
+      fontSizeMedium: ty.button.size,
+      fontSizeSmall: ty.button.size,
+      fontSizeTiny: ty.badge.size,
+      fontWeight: String(ty.button.weight),
+      // White text on the purple fill in both themes (≥ 4.5:1 in every state).
+      textColorPrimary: c['on-primary'],
+      textColorHoverPrimary: c['on-primary'],
+      textColorPressedPrimary: c['on-primary'],
+      textColorFocusPrimary: c['on-primary'],
+      colorFocusPrimary: c['primary-hover'],
+      // Disabled primary: solid muted fill with readable text (opacity reset in app.css).
+      colorDisabledPrimary: c['primary-disabled'],
+      textColorDisabledPrimary: c['on-primary-disabled'],
+      borderDisabledPrimary: `1px solid ${c['primary-disabled']}`,
     },
     Dialog: { borderRadius: s['radius-lg'] },
     Drawer: { color: c['bg-100'] },
@@ -87,8 +115,9 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       tdTextColor: c.ink,
       thFontWeight: '600',
       borderRadius: s['radius-lg'],
-      fontSizeSmall: '13px',
-      lineHeight: '18px',
+      // 14 / 20 fits the 32px compact row: 4px padding top and bottom + 1px hairline.
+      fontSizeSmall: ty.table.size,
+      lineHeight: ty.table.line,
       thPaddingSmall: `0 ${s['space-2']}`,
       tdPaddingSmall: `4px ${s['space-2']}`,
     },
@@ -113,19 +142,35 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       tabTextColorHoverLine: c.accent,
       barColor: c.accent,
     },
+    // Input also styles the text fields inside DatePicker and InputNumber.
     Input: {
-      borderHover: accentBorder,
+      border: inputBorder,
+      borderHover: inputBorderHover,
       borderFocus: accentBorder,
       boxShadowFocus: c['glow-focus'],
       caretColor: c.accent,
     },
     InternalSelection: {
-      borderHover: accentBorder,
+      border: inputBorder,
+      borderHover: inputBorderHover,
       borderFocus: accentBorder,
       borderActive: accentBorder,
       boxShadowFocus: c['glow-focus'],
       boxShadowActive: c['glow-focus'],
       caretColor: c.accent,
+    },
+    Checkbox: {
+      border: inputBorder,
+      borderFocus: accentBorder,
+      boxShadowFocus: c['glow-focus'],
+    },
+    Radio: {
+      boxShadow: `inset 0 0 0 1px ${c['input-border']}`,
+      boxShadowHover: `inset 0 0 0 1px ${c['input-border-hover']}`,
+      boxShadowFocus: `inset 0 0 0 1px ${c.accent}, ${c['glow-focus']}`,
+      buttonBorderColor: c['input-border'],
+      buttonBorderColorHover: c['input-border-hover'],
+      buttonBoxShadowFocus: `inset 0 0 0 1px ${c.accent}, ${c['glow-focus']}`,
     },
     Tag: { borderRadius: s['radius-sm'] },
     // The page background (bg-000 plus a soft brand glow) is painted by .app-shell.

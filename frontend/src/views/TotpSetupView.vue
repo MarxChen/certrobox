@@ -105,7 +105,10 @@ async function confirm(): Promise<void> {
           <n-spin v-else-if="!error" />
         </div>
         <template v-if="secret">
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('totp.manual') }}
           </n-text>
           <code class="secret">{{ secret }}</code>

@@ -93,7 +93,10 @@ onMounted(load)
             :min="1"
             :max="100"
           />
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('settings.trustedIpMaxHint') }}
           </n-text>
         </div>
@@ -105,7 +108,10 @@ onMounted(load)
       >
         <div class="control">
           <n-switch v-model:value="form.require_admin_totp" />
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('settings.requireAdminTotpHint') }}
           </n-text>
         </div>
@@ -117,7 +123,10 @@ onMounted(load)
       >
         <div class="control">
           <n-switch v-model:value="form.require_admin_trusted_ip" />
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('settings.requireAdminTrustedIpHint') }}
           </n-text>
         </div>
@@ -129,7 +138,10 @@ onMounted(load)
       >
         <div class="control">
           <n-switch v-model:value="form.audit_log_read_access" />
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('settings.auditReadAccessHint') }}
           </n-text>
         </div>

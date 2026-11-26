@@ -213,7 +213,8 @@ const activeKey = computed(() => {
 
 .app-tagline {
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
 }
 
 .app-actions {

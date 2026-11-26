@@ -99,37 +99,75 @@ function block(selector: string, props: Record<string, string>, extra: string[] 
   return `${selector} {\n${lines.map((l) => `  ${l}`).join('\n')}\n}\n`
 }
 
-function typographyCss(json: TokensJson): string {
-  return json.type.groups
-    .flatMap((group) =>
-      group.styles.map((style) => {
-        const decls = [
-          `font-family: var(--font-${group.family});`,
-          `font-size: ${checkValue(style.name, style.fontSize)};`,
-          `line-height: ${checkValue(style.name, style.lineHeight)};`,
-          `font-weight: ${Number(style.fontWeight)};`,
-        ]
-        if (style.letterSpacing) {
-          decls.push(`letter-spacing: ${checkValue(style.name, style.letterSpacing)};`)
-        }
-        if (group.family === 'mono') decls.push('font-variant-numeric: tabular-nums;')
-        return `.crx-type-${checkName(style.name)} {\n${decls.map((d) => `  ${d}`).join('\n')}\n}\n`
-      }),
-    )
+export interface TypeToken {
+  family: 'sans' | 'mono'
+  size: string
+  line: string
+  weight: number
+  letterSpacing?: string
+}
+
+function typeTokens(json: TokensJson): Record<string, TypeToken> {
+  const result: Record<string, TypeToken> = {}
+  for (const group of json.type.groups) {
+    for (const style of group.styles) {
+      const name = checkName(style.name)
+      if (name in result) throw new Error(`duplicate type style: ${name}`)
+      const weight = Number(style.fontWeight)
+      if (!Number.isInteger(weight)) throw new Error(`invalid font weight for ${name}`)
+      result[name] = {
+        family: group.family,
+        size: checkValue(name, style.fontSize),
+        line: checkValue(name, style.lineHeight),
+        weight,
+        ...(style.letterSpacing
+          ? { letterSpacing: checkValue(name, style.letterSpacing) }
+          : {}),
+      }
+    }
+  }
+  return result
+}
+
+/** `--type-<name>-size / -line / -weight` so component CSS never hard-codes font sizes. */
+function typeVars(types: Record<string, TypeToken>): Record<string, string> {
+  const vars: Record<string, string> = {}
+  for (const [name, t] of Object.entries(types)) {
+    vars[`type-${name}-size`] = t.size
+    vars[`type-${name}-line`] = t.line
+    vars[`type-${name}-weight`] = String(t.weight)
+  }
+  return vars
+}
+
+function typographyCss(types: Record<string, TypeToken>): string {
+  return Object.entries(types)
+    .map(([name, t]) => {
+      const decls = [
+        `font-family: var(--font-${t.family});`,
+        `font-size: var(--type-${name}-size);`,
+        `line-height: var(--type-${name}-line);`,
+        `font-weight: var(--type-${name}-weight);`,
+      ]
+      if (t.letterSpacing) decls.push(`letter-spacing: ${t.letterSpacing};`)
+      if (t.family === 'mono') decls.push('font-variant-numeric: tabular-nums;')
+      return `.crx-type-${name} {\n${decls.map((d) => `  ${d}`).join('\n')}\n}\n`
+    })
     .join('\n')
 }
 
 export function generate(json: TokensJson, componentsCss: string): Generated {
   const { shared, themes, themedCss } = resolve(json)
+  const types = typeTokens(json)
 
   const tokensCss = [
     `/* ${HEADER} */\n`,
-    block(':root', shared),
+    block(':root', { ...shared, ...typeVars(types) }),
     ...THEMES.map((theme) =>
       block(`[data-theme="${theme}"]`, themedCss[theme], [`color-scheme: ${theme};`]),
     ),
     '/* Typography styles */\n',
-    typographyCss(json),
+    typographyCss(types),
   ].join('\n')
 
   const tokensTs = [
@@ -145,6 +183,9 @@ export function generate(json: TokensJson, componentsCss: string): Generated {
     '',
     '/** Fonts, spacing, radii, sizes and theme-independent colors. */',
     `export const sharedTokens = ${JSON.stringify(shared, null, 2)} as const`,
+    '',
+    '/** Type styles (font size, line height, weight) by name. */',
+    `export const typeTokens = ${JSON.stringify(types, null, 2)} as const`,
     '',
   ].join('\n')
 

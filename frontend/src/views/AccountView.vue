@@ -194,7 +194,10 @@ const trustedSource: TrustedIpSource = {
           vertical
           size="small"
         >
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('account.passwordHint') }}
           </n-text>
           <n-button
@@ -301,7 +304,10 @@ const trustedSource: TrustedIpSource = {
           </n-radio-group>
         </n-form-item>
       </n-form>
-      <n-text depth="3">
+      <n-text
+        depth="3"
+        class="crx-help"
+      >
         {{ t('preferences.hint') }}
       </n-text>
     </n-card>

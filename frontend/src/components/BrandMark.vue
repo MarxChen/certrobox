@@ -58,9 +58,9 @@ const { t } = useI18n()
 
 .brand__wordmark {
   font-family: var(--font-sans);
-  font-size: 20px;
-  line-height: 24px;
-  font-weight: 700;
+  font-size: var(--type-wordmark-size);
+  line-height: var(--type-wordmark-line);
+  font-weight: var(--type-wordmark-weight);
   letter-spacing: -0.01em;
   color: var(--ink);
   white-space: nowrap;
@@ -91,15 +91,15 @@ const { t } = useI18n()
 }
 
 .brand__slogan {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: var(--type-slogan-size);
+  line-height: var(--type-slogan-line);
   letter-spacing: 0.01em;
   color: var(--ink-muted);
 }
 
 .brand__description {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
   color: var(--ink-faint);
 }
 </style>

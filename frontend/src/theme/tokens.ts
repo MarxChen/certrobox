@@ -13,6 +13,8 @@ export const themeTokens = {
     "glass-fill": "rgba(21, 18, 46, 0.66)",
     "glass-border": "rgba(46, 242, 255, 0.26)",
     "hairline": "#241f4a",
+    "input-border": "#6a6399",
+    "input-border-hover": "#8f88c2",
     "ink": "#f8f6ff",
     "ink-muted": "#c3bde6",
     "ink-faint": "#9a93c4",
@@ -22,9 +24,11 @@ export const themeTokens = {
     "wordmark-x": "#b034cc",
     "accent": "#2ef2ff",
     "primary": "#7c3aed",
-    "primary-hover": "#8b5cf6",
+    "primary-hover": "#8645f2",
     "primary-pressed": "#6d28d9",
     "on-primary": "#ffffff",
+    "primary-disabled": "#2a2358",
+    "on-primary-disabled": "#c3bde6",
     "focus-ring": "rgba(46, 242, 255, 0.70)",
     "data-cyan": "#22d3ee",
     "status-valid": "#34d399",
@@ -53,6 +57,8 @@ export const themeTokens = {
     "glass-fill": "rgba(255, 255, 255, 0.72)",
     "glass-border": "rgba(124, 58, 237, 0.16)",
     "hairline": "#e2dcf2",
+    "input-border": "#857fa3",
+    "input-border-hover": "#5b5578",
     "ink": "#1b1533",
     "ink-muted": "#5b5578",
     "ink-faint": "#6e6890",
@@ -65,6 +71,8 @@ export const themeTokens = {
     "primary-hover": "#6d28d9",
     "primary-pressed": "#5b21b6",
     "on-primary": "#ffffff",
+    "primary-disabled": "#e2dcf2",
+    "on-primary-disabled": "#4a4466",
     "focus-ring": "rgba(124, 58, 237, 0.55)",
     "data-cyan": "#0e7490",
     "status-valid": "#047857",
@@ -109,4 +117,89 @@ export const sharedTokens = {
   "sidebar-width": "220px",
   "wordmark-x": "#b034cc",
   "on-primary": "#ffffff"
+} as const
+
+/** Type styles (font size, line height, weight) by name. */
+export const typeTokens = {
+  "wordmark": {
+    "family": "sans",
+    "size": "20px",
+    "line": "24px",
+    "weight": 700,
+    "letterSpacing": "-0.01em"
+  },
+  "slogan": {
+    "family": "sans",
+    "size": "16px",
+    "line": "24px",
+    "weight": 400,
+    "letterSpacing": "0.01em"
+  },
+  "display": {
+    "family": "sans",
+    "size": "30px",
+    "line": "38px",
+    "weight": 600
+  },
+  "title": {
+    "family": "sans",
+    "size": "20px",
+    "line": "28px",
+    "weight": 600
+  },
+  "subtitle": {
+    "family": "sans",
+    "size": "16px",
+    "line": "24px",
+    "weight": 600
+  },
+  "body": {
+    "family": "sans",
+    "size": "15px",
+    "line": "24px",
+    "weight": 400
+  },
+  "caption": {
+    "family": "sans",
+    "size": "14px",
+    "line": "20px",
+    "weight": 400
+  },
+  "button": {
+    "family": "sans",
+    "size": "14px",
+    "line": "20px",
+    "weight": 600
+  },
+  "table": {
+    "family": "sans",
+    "size": "14px",
+    "line": "20px",
+    "weight": 400
+  },
+  "label": {
+    "family": "sans",
+    "size": "13px",
+    "line": "18px",
+    "weight": 600,
+    "letterSpacing": "0.08em"
+  },
+  "badge": {
+    "family": "sans",
+    "size": "13px",
+    "line": "22px",
+    "weight": 600
+  },
+  "kpi": {
+    "family": "mono",
+    "size": "30px",
+    "line": "36px",
+    "weight": 600
+  },
+  "code": {
+    "family": "mono",
+    "size": "13px",
+    "line": "18px",
+    "weight": 400
+  }
 } as const
