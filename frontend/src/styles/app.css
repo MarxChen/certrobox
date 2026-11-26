@@ -1,0 +1,103 @@
+/*
+ * App-wide base styles on top of tokens.css (generated) and components.css (copied from
+ * docs/ui). Colors come only from the token variables; no hard-coded values here.
+ */
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg-000);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Keyboard focus is always visible (glow-focus / focus-ring tokens). */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Outline icons (@vicons/tabler) at the 1.5px stroke the spec asks for. */
+.n-icon svg [stroke-width] {
+  stroke-width: 1.5;
+}
+
+/* ---------- text helpers ---------- */
+.crx-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.crx-link:hover {
+  text-decoration: underline;
+}
+
+.crx-muted {
+  color: var(--ink-muted);
+}
+
+.crx-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- data tables: density-driven row height ---------- */
+:root {
+  --crx-row-height: var(--row-compact);
+}
+
+:root[data-density='comfortable'] {
+  --crx-row-height: var(--row-comfortable);
+}
+
+/* Naive UI cells are border-box: the height includes padding and the hairline. */
+.n-data-table .n-data-table-th,
+.n-data-table .n-data-table-td {
+  height: var(--crx-row-height);
+  font-variant-numeric: tabular-nums;
+}
+
+.n-data-table .n-data-table-th {
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.n-data-table .n-data-table-td.crx-num {
+  text-align: right;
+}
+
+/* ---------- page structure ---------- */
+.crx-page-title {
+  margin: 0 0 var(--space-4);
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.form-modal {
+  width: min(560px, calc(100vw - 32px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

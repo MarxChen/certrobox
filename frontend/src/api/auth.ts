@@ -31,6 +31,16 @@ export interface Me {
   permissions: string[]
   restriction: Restriction | null
   client_ip: string | null
+  preferences: UserPreferences
+}
+
+export type ThemePreference = 'system' | 'dark' | 'light'
+export type TableDensity = 'compact' | 'comfortable'
+
+/** Personal UI preferences, stored on the account. */
+export interface UserPreferences {
+  theme: ThemePreference
+  table_density: TableDensity
 }
 
 export interface TotpSetup {
@@ -72,6 +82,8 @@ export const authApi = {
     }),
   logout: () => api<void>('/api/auth/logout', { method: 'POST', skipAuthRedirect: true }),
   me: () => api<Me>('/api/me', { skipAuthRedirect: true }),
+  updatePreferences: (changes: Partial<UserPreferences>) =>
+    api<UserPreferences>('/api/me/preferences', { method: 'PATCH', body: changes }),
   changePassword: (currentPassword: string, newPassword: string) =>
     api<void>('/api/me/password', {
       method: 'POST',

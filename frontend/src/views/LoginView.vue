@@ -5,6 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
 import { authApi } from '@/api/auth'
+import BrandMark from '@/components/BrandMark.vue'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useAuthStore } from '@/stores/auth'
 
@@ -83,6 +85,13 @@ function back(): void {
 
 <template>
   <div class="login-page">
+    <div class="login-theme">
+      <theme-switcher />
+    </div>
+    <brand-mark
+      size="login"
+      class="login-brand"
+    />
     <n-card
       class="login-card"
       :title="challengeToken ? t('login.totpTitle') : t('login.title')"
@@ -169,9 +178,20 @@ function back(): void {
 
 <style scoped>
 .login-page {
+  position: relative;
   display: flex;
-  justify-content: center;
-  padding-top: 8vh;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-6);
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 8vh var(--space-4) var(--space-6);
+}
+
+.login-theme {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
 }
 
 .login-card {
