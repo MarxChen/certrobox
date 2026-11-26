@@ -105,6 +105,37 @@ async def test_audit_log_is_tenant_scoped(client_a: AsyncClient, world: World) -
             assert "secret B" not in str(item)
 
 
+async def test_user_search_and_roles_stay_in_tenant(client_a: AsyncClient, world: World) -> None:
+    for query in ("?q=b", "?q=admin", "?platform=true", "?q=root", "?is_active=true"):
+        response = await client_a.get(f"/api/users{query}")
+        assert response.status_code == 200, query
+        for user in response.json():
+            assert user["tenant_id"] == str(world.a.id), (query, user)
+            assert all(r["tenant_id"] == str(world.a.id) for r in user["roles"]), user
+
+
+async def test_audit_export_and_scopes_are_tenant_scoped(
+    client_a: AsyncClient, world: World
+) -> None:
+    scopes = await client_a.get("/api/audit-logs/scopes")
+    if scopes.status_code == 403:  # roles without audit.read
+        assert (await client_a.get("/api/audit-logs/export.csv")).status_code == 403
+        return
+    body = scopes.json()
+    assert body["platform"] is False
+    assert [t["id"] for t in body["tenants"]] == [str(world.a.id)]
+    assert {s["tenant_id"] for s in body["sites"]} == {str(world.a.id)}
+    for query in ("", f"?tenant_id={world.b.id}", f"?site_id={world.site_b.id}", "?actor=admin-b"):
+        response = await client_a.get(f"/api/audit-logs/export.csv{query}")
+        assert response.status_code == 200, query
+        assert "secret B" not in response.text
+        assert str(world.b.id) not in response.text
+        assert "B-DC" not in response.text
+    for query in (f"?site_id={world.site_b.id}", "?actor=admin-b", "?include_access_logs=true"):
+        items = (await client_a.get(f"/api/audit-logs{query}")).json()["items"]
+        assert all(i["tenant_id"] == str(world.a.id) for i in items), query
+
+
 async def test_cannot_change_other_tenant_objects(
     client_a: AsyncClient, world: World, factory: Factory
 ) -> None:

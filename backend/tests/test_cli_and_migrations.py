@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.models  # noqa: F401
 from app.audit.log import verify_chain
+from app.auth.rbac import Permission
 from app.cli import CLIError, create_admin
 from app.db.base import Base
 from app.models import AuditResult, Role
@@ -21,7 +22,14 @@ async def test_create_admin_and_log_in(make_client: ClientFactory, factory: Fact
     client = make_client("203.0.113.9")
     await login(client, "root", "a very long password")
     me = (await client.get("/api/me")).json()
-    assert me["roles"] == [{"role": Role.SYSTEM_ADMIN, "tenant_id": None, "site_id": None}]
+    assert me["roles"] == [
+        {
+            "role": Role.SYSTEM_ADMIN,
+            "tenant_id": None,
+            "site_id": None,
+            "permissions": sorted(Permission),
+        }
+    ]
     (row,) = await factory.audit("user.create")
     assert row.result is AuditResult.SUCCESS
     assert row.actor_label == "system:cli"

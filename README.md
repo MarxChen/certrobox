@@ -2,7 +2,8 @@
 
 憑證派送與檢測平台：集中保管憑證，推送到設備、連線確認，失敗自動換回；另附線上站台與憑證檔檢測工具。
 
-> 目前進度：**M1a 帳號與權限**——客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log。
+> 目前進度：**M1b 管理畫面**——在 M1a（客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log）之上，
+> 加入客戶 / Site / 使用者與角色 / 他人信任 IP / 稽核 Log 查詢與 CSV 匯出 / 系統設定的管理畫面。
 > 憑證、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
@@ -50,6 +51,17 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 開啟 <https://127.0.0.1:8443> 登入。首次啟動 nginx 會自動產生開發用自簽憑證，瀏覽器會出現警告。API 健康檢查：`curl -k https://127.0.0.1:8443/health`。新建的帳號第一次登入必須先改密碼；兩步驟驗證（TOTP）在「我的帳號」設定。
 
+以系統管理員登入後，從左側選單的管理畫面建立客戶、Site 與使用者，再到使用者詳細頁指派角色、設定信任 IP。選單與按鈕依角色與範圍顯示（例如 Site 管理員只看得到自己的 Site、稽核員只看得到稽核 Log），實際權限一律由後端檢查。
+
+| 畫面 | 需要的權限 | 內容 |
+| --- | --- | --- |
+| 客戶與 Site | `tenant.read` | 客戶與 Site 的新增、編輯、刪除（依 `tenant.*` / `site.*` 與範圍） |
+| 使用者 | `user.read` | 搜尋、新增帳號、停用 / 啟用、重設密碼與 TOTP（撤銷該帳號所有登入）、刪除、角色指派、管理他人信任 IP |
+| 稽核 Log | `audit.read` | 依時間、客戶、Site、執行者、類別、動作、結果、追蹤編號篩選；匯出 CSV；「顯示稽核存取紀錄」切換 |
+| 系統設定 | `settings.manage`（系統管理員） | 信任 IP 上限、管理員 TOTP / 信任 IP 政策、是否記錄稽核 Log 查詢 |
+
+查詢稽核 Log 預設會寫入 `audit.read`（同一人同一組條件 5 分鐘內只記一筆，可在系統設定關閉）；匯出一律寫入 `audit.export`。單次匯出上限由 `CRX_AUDIT_EXPORT_MAX_ROWS` 設定（預設 100000 筆）。詳見 [docs/decisions.md](docs/decisions.md) 的 M1b 章節。
+
 停止並清除資料：`docker compose -f deploy/docker-compose.yml down -v`
 
 開發環境的 nginx 只綁 `127.0.0.1:8443`。Docker 發布的埠會繞過 UFW，所以不要改成 `0.0.0.0`。
@@ -67,7 +79,7 @@ TOTP secret（之後還有憑證私鑰、設備帳密）以 AES-256-GCM 信封�
 | 指令 | 用途 |
 | --- | --- |
 | `python -m app.cli create-admin <帳號> [--email E] [--trusted-ip CIDR ...]` | 建立系統管理員 |
-| `python -m app.cli user trusted-ip-reset <帳號> [--reason 原因]` | 救援：清空帳號的信任 IP 清單並登出其所有工作階段（日後由主機 `crx user trusted-ip reset` 包裝） |
+| `python -m app.cli user trusted-ip-reset <帳號> [--reason 原因]` | 救援：清空帳號的信任 IP 清單並登出其所有工作階段（日後由主機 `crx user trusted-ip reset` 包裝）。管理員仍能登入時，可改在管理畫面的使用者詳細頁「信任 IP」分頁修改他人的清單 |
 | `python -m app.cli audit verify` | 驗證稽核 Log 的雜湊鏈 |
 
 每個指令都會寫入稽核 Log（執行者 `system:cli`）。密碼只從互動輸入或 `--password-stdin` 讀取，不放在命令列參數。
@@ -91,6 +103,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 | `CRX_TRUSTED_PROXIES` | 空 | 可提供 `X-Real-IP` 的來源（逗號分隔 IP / CIDR）；Compose 設為 nginx 的固定位址。空值＝一律採用 TCP 對端位址 |
 | `CRX_MASTER_KEY_FILE` | 空 | vault 主金鑰檔路徑 |
 | `CRX_SESSION_IDLE_MINUTES` / `CRX_SESSION_ABSOLUTE_HOURS` | 30 / 12 | 工作階段閒置逾時與絕對時限 |
+| `CRX_AUDIT_EXPORT_MAX_ROWS` | 100000 | 單次稽核 Log CSV 匯出的筆數上限（超過回 `export_too_large`） |
 | `CRX_SESSION_COOKIE_SECURE` | `true` | 只在純 HTTP 的本機開發才可設 `false` |
 | `CRX_SESSION_COOKIE_SAMESITE` | `strict` | 所有 cookie 屬性集中在 `app/auth/cookies.py` |
 | `CRX_LOGIN_MAX_FAILURES` / `CRX_LOGIN_LOCKOUT_MINUTES` | 5 / 15 | 密碼或 TOTP 連續錯誤幾次鎖定、鎖多久 |
@@ -104,8 +117,10 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 ```bash
 cd frontend
 npm ci
-npm run dev      # http://127.0.0.1:5173，/api 與 /health 代理到 127.0.0.1:8000
+npm run dev        # http://127.0.0.1:5173，/api 與 /health 代理到 127.0.0.1:8000
 npm run lint
+npm run typecheck
+npm run test       # Vitest 單元測試
 npm run build
 ```
 
@@ -138,7 +153,7 @@ uvx pre-commit run --all-files
 
 ## CI 與版本發布
 
-- `.github/workflows/ci.yml`：後端 ruff / mypy / pytest、前端 lint / build、Compose 設定驗證、gitleaks。
+- `.github/workflows/ci.yml`：後端 ruff / mypy / pytest、前端 lint / test（Vitest）/ build、Compose 設定驗證、gitleaks。
 - `.github/workflows/release-please.yml`：合併到 main 後由 release-please 依 Conventional Commits 開 Release PR，產生 `CHANGELOG.md` 並更新版本號。請勿手動修改 `CHANGELOG.md`。
 - release-please 需要在 repo Settings → Actions → General 勾選「Allow GitHub Actions to create and approve pull requests」。
 

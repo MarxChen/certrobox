@@ -8,7 +8,8 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "typecheck": "vue-tsc -b"
+    "typecheck": "vue-tsc -b",
+    "test": "vitest run"
   },
   "dependencies": {
     "naive-ui": "^2.45.3",
@@ -26,9 +27,11 @@
     "@vue/tsconfig": "^0.9.1",
     "eslint": "^10.15.0",
     "eslint-plugin-vue": "^10.12.1",
+    "happy-dom": "^21.0.4",
     "jiti": "^2.7.0",
     "typescript": "~6.0.3",
     "vite": "^8.3.6",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   },
   "engines": {

@@ -247,6 +247,7 @@ async def test_system_admin_manages_tenants_and_settings(
         "trusted_ip_max_per_user": 10,
         "require_admin_totp": True,
         "require_admin_trusted_ip": False,
+        "audit_log_read_access": True,
     }
     (row,) = await factory.audit("settings.update")
     assert row.details == {"changes": {"require_admin_totp": {"old": False, "new": True}}}

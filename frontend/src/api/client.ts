@@ -52,34 +52,82 @@ function errorCode(status: number, body: unknown): string {
   return `http_${status}`
 }
 
+export type QueryValue = string | number | boolean | null | undefined
+export type Query = Record<string, QueryValue>
+
+/** `?a=1&b=x` from the set values; null, undefined, '' and false are left out. */
+export function buildQuery(query: Query | undefined): string {
+  if (!query) return ''
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === null || value === undefined || value === '' || value === false) continue
+    params.append(key, String(value))
+  }
+  const text = params.toString()
+  return text ? `?${text}` : ''
+}
+
 export interface RequestOptions {
   method?: string
   body?: unknown
+  query?: Query
   /** Do not trigger the global 401 handler (used by the login form itself). */
   skipAuthRedirect?: boolean
 }
 
-export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function send(path: string, options: RequestOptions, accept: string): Promise<Response> {
   const method = (options.method ?? 'GET').toUpperCase()
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: accept }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (!SAFE_METHODS.has(method)) {
     const csrf = readCookie(CSRF_COOKIE)
     if (csrf) headers[CSRF_HEADER] = csrf
   }
-
-  const response = await fetch(path, {
+  return fetch(path + buildQuery(options.query), {
     method,
     headers,
     credentials: 'same-origin',
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   })
+}
 
-  if (response.status === 204) return undefined as T
+async function fail(response: Response, options: RequestOptions): Promise<never> {
   const body: unknown = await response.json().catch(() => null)
-  if (!response.ok) {
-    if (response.status === 401 && !options.skipAuthRedirect) onUnauthorized?.()
-    throw new ApiError(response.status, errorCode(response.status, body))
-  }
-  return body as T
+  if (response.status === 401 && !options.skipAuthRedirect) onUnauthorized?.()
+  throw new ApiError(response.status, errorCode(response.status, body))
+}
+
+export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await send(path, options, 'application/json')
+  if (!response.ok) return fail(response, options)
+  if (response.status === 204) return undefined as T
+  return (await response.json().catch(() => null)) as T
+}
+
+function filenameOf(response: Response, fallback: string): string {
+  const header = response.headers.get('Content-Disposition') ?? ''
+  const match = /filename="([^"]+)"/.exec(header)
+  return match?.[1] ?? fallback
+}
+
+/** GET a file and hand it to the browser as a download; errors raise ApiError like `api`. */
+export async function download(
+  path: string,
+  query?: Query,
+  fallbackName = 'download',
+): Promise<string> {
+  const options: RequestOptions = { query }
+  const response = await send(path, options, '*/*')
+  if (!response.ok) return fail(response, options)
+  const name = filenameOf(response, fallbackName)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // Revoking synchronously can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  return name
 }

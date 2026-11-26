@@ -65,6 +65,8 @@ class GrantOut(BaseModel):
     role: Role
     tenant_id: uuid.UUID | None
     site_id: uuid.UUID | None
+    # Permissions this grant gives within its scope (lets the UI mirror Principal checks).
+    permissions: list[str] = []
 
 
 class MeResponse(BaseModel):
@@ -121,6 +123,10 @@ class RoleAssignmentOut(ORMModel):
     tenant_id: uuid.UUID | None
     site_id: uuid.UUID | None
     created_at: datetime
+
+
+class UserListItem(UserOut):
+    roles: list[RoleAssignmentOut] = []
 
 
 class RoleAssignmentCreate(BaseModel):
@@ -219,6 +225,9 @@ class AuditLogOut(ORMModel):
     reason: str | None
     trace_id: str | None
     details: dict[str, Any]
+    # Current names (None once the tenant / site is deleted); not part of the hashed record.
+    tenant_name: str | None = None
+    site_name: str | None = None
 
 
 class AuditLogPage(BaseModel):
@@ -227,13 +236,34 @@ class AuditLogPage(BaseModel):
     next_before_id: int | None
 
 
+class AuditScopeTenant(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class AuditScopeSite(BaseModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    name: str
+
+
+class AuditScopes(BaseModel):
+    """Tenants / sites the caller may filter the audit log by (audit.read scope)."""
+
+    platform: bool
+    tenants: list[AuditScopeTenant]
+    sites: list[AuditScopeSite]
+
+
 class SettingsOut(BaseModel):
     trusted_ip_max_per_user: int
     require_admin_totp: bool
     require_admin_trusted_ip: bool
+    audit_log_read_access: bool
 
 
 class SettingsUpdate(BaseModel):
     trusted_ip_max_per_user: int | None = Field(default=None, ge=1, le=100)
     require_admin_totp: bool | None = None
     require_admin_trusted_ip: bool | None = None
+    audit_log_read_access: bool | None = None

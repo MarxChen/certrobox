@@ -17,6 +17,8 @@ class SystemSettings:
     require_admin_totp: bool = False
     # System administrators must keep a non-empty trusted IP list.
     require_admin_trusted_ip: bool = False
+    # Record audit.read when someone queries the audit log (exports are always recorded).
+    audit_log_read_access: bool = True
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
