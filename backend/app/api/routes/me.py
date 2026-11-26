@@ -1,4 +1,4 @@
-"""The signed-in account: profile, password, TOTP enrolment and own trusted IP list."""
+"""The signed-in account: profile, UI preferences, password, TOTP enrolment and own trusted IPs."""
 
 from fastapi import APIRouter, HTTPException, Response, status
 
@@ -19,6 +19,8 @@ from app.api.schemas import (
     TrustedIPList,
     TrustedIPOut,
     TrustedIPReplace,
+    UserPreferences,
+    UserPreferencesUpdate,
 )
 from app.audit.auditor import Auditor
 from app.auth import totp
@@ -62,7 +64,25 @@ async def me(principal: AnyPrincipal, ctx: Ctx) -> MeResponse:
         permissions=sorted(principal.permissions()),
         restriction=restriction_of(principal),
         client_ip=None if ctx.client_ip is None else str(ctx.client_ip),
+        preferences=UserPreferences.from_stored(user.preferences),
     )
+
+
+@router.patch("/preferences", response_model=UserPreferences)
+async def update_preferences(
+    body: UserPreferencesUpdate, principal: AnyPrincipal, db: DB
+) -> UserPreferences:
+    """Change the caller's own UI preferences.
+
+    Not audited: these are display settings, not security events (see docs/decisions.md, M1e).
+    """
+    user = principal.user
+    current = UserPreferences.from_stored(user.preferences)
+    updated = current.model_copy(update=body.model_dump(exclude_none=True))
+    # Assign a new dict so SQLAlchemy sees the JSONB change.
+    user.preferences = updated.model_dump()
+    await db.commit()
+    return updated
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)

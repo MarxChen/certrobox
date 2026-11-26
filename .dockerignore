@@ -1,7 +1,8 @@
 # Build context for deploy/nginx/Dockerfile is the repository root.
 .git
 .github
-.claude
+.claude/
+**/CLAUDE.md
 .env
 **/.env
 deploy/secrets/

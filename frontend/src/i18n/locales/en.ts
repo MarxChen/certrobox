@@ -4,6 +4,8 @@ const en: typeof zhTW = {
   app: {
     name: 'CertRoboX',
     tagline: 'Certificate deployment and inspection platform',
+    slogan: 'Automate. Secure. Verify.',
+    description: 'Automated renewal · verified push · rollback on failure',
   },
   health: {
     title: 'System status',
@@ -13,8 +15,33 @@ const en: typeof zhTW = {
     error: 'Unreachable',
     version: 'Version {version}',
     retry: 'Check again',
+    apiStatus: 'API status',
+    apiStatusSub: 'API STATUS',
+    versionLabel: 'Version',
+    versionSub: 'VERSION',
+    lastChecked: 'Last checked',
+    lastCheckedSub: 'LAST CHECKED',
+    unknown: '—',
+  },
+  theme: {
+    label: 'Theme',
+    system: 'System',
+    dark: 'Dark',
+    light: 'Light',
+  },
+  density: {
+    label: 'Table density',
+    compact: 'Compact',
+    comfortable: 'Comfortable',
+  },
+  preferences: {
+    title: 'Display preferences',
+    hint: 'Saved to your account, so they follow you to other browsers.',
+    saveFailed: 'Could not save the preference to your account: {error}',
   },
   nav: {
+    menu: 'Main menu',
+    userMenu: 'User menu',
     home: 'Home',
     account: 'My account',
     logout: 'Sign out',

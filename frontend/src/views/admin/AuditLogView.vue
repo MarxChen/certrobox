@@ -34,6 +34,7 @@ import {
   type AuditResult,
   type AuditScopes,
 } from '@/api/audit'
+import StatusBadge from '@/components/StatusBadge.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 
@@ -226,16 +227,18 @@ const columns = computed<DataTableColumns<AuditLog>>(() => [
   {
     title: t('audit.result'),
     key: 'result',
-    width: 90,
+    width: 100,
     render: (row) =>
-      h(
-        NTag,
-        { size: 'small', type: row.result === 'success' ? 'success' : 'error' },
-        () => (row.result === 'success' ? t('audit.success') : t('audit.failure')),
-      ),
+      row.result === 'success'
+        ? h(StatusBadge, { status: 'valid', label: t('audit.success') })
+        : h(StatusBadge, { status: 'urgent', label: t('audit.failure') }),
   },
   { title: t('audit.reason'), key: 'reason', ellipsis: { tooltip: true } },
-  { title: t('audit.sourceIp'), key: 'source_ip' },
+  {
+    title: t('audit.sourceIp'),
+    key: 'source_ip',
+    render: (row) => (row.source_ip ? h('span', { class: 'crx-mono' }, row.source_ip) : null),
+  },
 ])
 
 // --- details drawer --------------------------------------------------------------------
@@ -356,7 +359,10 @@ onMounted(async () => {
           size="small"
         >
           <n-switch v-model:value="form.include_access_logs" />
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('audit.includeAccessHint') }}
           </n-text>
         </n-space>
@@ -410,6 +416,7 @@ onMounted(async () => {
       :row-props="rowProps"
       :scroll-x="1100"
       size="small"
+      :single-line="true"
     >
       <template #empty>
         {{ t('audit.empty') }}
@@ -429,6 +436,7 @@ onMounted(async () => {
       <n-text
         v-else-if="items.length"
         depth="3"
+        class="crx-help"
       >
         {{ t('audit.end') }}
       </n-text>
@@ -452,16 +460,19 @@ onMounted(async () => {
         size="small"
       >
         <n-descriptions-item label="ID">
-          {{ selected.id }}
+          <span class="crx-mono">{{ selected.id }}</span>
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.time')">
           {{ labels.dateTime(selected.ts) }}
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.action')">
-          <code>{{ selected.action }}</code>
+          <code class="crx-mono">{{ selected.action }}</code>
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.result')">
-          {{ selected.result === 'success' ? t('audit.success') : t('audit.failure') }}
+          <status-badge
+            :status="selected.result === 'success' ? 'valid' : 'urgent'"
+            :label="selected.result === 'success' ? t('audit.success') : t('audit.failure')"
+          />
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.reason')">
           {{ selected.reason ?? t('common.none') }}
@@ -482,13 +493,13 @@ onMounted(async () => {
           </n-button>
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.sourceIp')">
-          {{ selected.source_ip ?? t('common.none') }}
+          <span class="crx-mono">{{ selected.source_ip ?? t('common.none') }}</span>
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.object')">
           {{ objectText(selected) }}
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.traceId')">
-          <code>{{ selected.trace_id ?? t('common.none') }}</code>
+          <code class="crx-mono">{{ selected.trace_id ?? t('common.none') }}</code>
         </n-descriptions-item>
       </n-descriptions>
       <n-text
@@ -537,9 +548,12 @@ onMounted(async () => {
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;
-  font-size: 12px;
-  border-radius: 4px;
-  background: var(--json-bg, rgba(128, 128, 128, 0.1));
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  line-height: var(--type-code-line);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-200);
 }
 
 .details-title {

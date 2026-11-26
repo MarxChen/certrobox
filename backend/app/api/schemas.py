@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, ValidationError
 
 from app.auth.login_flow import LoginStatus
 from app.auth.passwords import MAX_PASSWORD_LENGTH
@@ -69,6 +69,40 @@ class GrantOut(BaseModel):
     permissions: list[str] = []
 
 
+ThemePreference = Literal["system", "dark", "light"]
+TableDensity = Literal["compact", "comfortable"]
+
+
+class UserPreferences(BaseModel):
+    """Personal UI preferences; unknown or invalid stored keys fall back to the defaults."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: ThemePreference = "system"
+    table_density: TableDensity = "compact"
+
+    @classmethod
+    def from_stored(cls, stored: dict[str, Any] | None) -> "UserPreferences":
+        prefs = cls()
+        for name, value in (stored or {}).items():
+            if name not in cls.model_fields:
+                continue
+            try:
+                prefs = cls.model_validate({**prefs.model_dump(), name: value})
+            except ValidationError:
+                continue
+        return prefs
+
+
+class UserPreferencesUpdate(BaseModel):
+    """Partial update: only the fields present are changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: ThemePreference | None = None
+    table_density: TableDensity | None = None
+
+
 class MeResponse(BaseModel):
     id: uuid.UUID
     username: str
@@ -83,6 +117,7 @@ class MeResponse(BaseModel):
     # Pending step the session must complete first (totp_enrollment_required, ...).
     restriction: str | None
     client_ip: str | None
+    preferences: UserPreferences
 
 
 class UserOut(ORMModel):

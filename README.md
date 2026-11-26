@@ -122,9 +122,18 @@ npm run lint
 npm run typecheck
 npm run test       # Vitest 單元測試
 npm run build
+npm run tokens     # docs/ui 更新後，重新產生 tokens.css / tokens.ts / components.css
 ```
 
 UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
+
+### 介面風格
+
+- 規範在 `docs/ui/`（設計規範的匯出副本，不直接修改）。`npm run tokens` 由 `docs/ui/tokens.json` 與 `components.css` 產生 `src/styles/tokens.css`（`[data-theme="dark"]` / `[data-theme="light"]` 兩組 CSS 變數）、`src/theme/tokens.ts`（給 Naive UI themeOverrides 用）與 `src/styles/components.css`。產物要 commit：Docker build 的 context 不含 `docs/`；測試會檢查產物與 `docs/ui` 一致。
+- 字型 Noto Sans TC、JetBrains Mono 以 `@fontsource` 打包進前端，不連外部 CDN（正式環境離線也能顯示）。
+- 圖示只用 `@vicons/tabler`。
+- 主題（跟隨系統 / 深色 / 淺色）與表格密度（緊湊 32px / 寬鬆 40px）是個人偏好：登入後存在帳號（`PATCH /api/me/preferences`），未登入時存在瀏覽器 localStorage。頂欄可切換主題，使用者選單與「我的帳號」可切換密度。
+- 共用元件：`BrandMark`（圖形標誌 + 文字標誌）、`StatusBadge`（狀態徽章）、`KpiTile`（KPI 磚）、`ThemeSwitcher`。
 
 ## Docker 網路
 

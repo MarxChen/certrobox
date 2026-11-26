@@ -105,7 +105,10 @@ async function confirm(): Promise<void> {
           <n-spin v-else-if="!error" />
         </div>
         <template v-if="secret">
-          <n-text depth="3">
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
             {{ t('totp.manual') }}
           </n-text>
           <code class="secret">{{ secret }}</code>
@@ -147,7 +150,8 @@ async function confirm(): Promise<void> {
 }
 
 .secret {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
   word-break: break-all;
   user-select: all;

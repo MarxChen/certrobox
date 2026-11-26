@@ -2,6 +2,9 @@ export default {
   app: {
     name: 'CertRoboX',
     tagline: '憑證派送與檢測平台',
+    // The slogan is part of the brand and is not translated.
+    slogan: 'Automate. Secure. Verify.',
+    description: '自動換證・推送確認・失敗回滾',
   },
   health: {
     title: '系統狀態',
@@ -11,8 +14,33 @@ export default {
     error: '無法連線',
     version: '版本 {version}',
     retry: '重新檢查',
+    apiStatus: 'API 狀態',
+    apiStatusSub: 'API STATUS',
+    versionLabel: '版本',
+    versionSub: 'VERSION',
+    lastChecked: '最後檢查',
+    lastCheckedSub: 'LAST CHECKED',
+    unknown: '—',
+  },
+  theme: {
+    label: '主題',
+    system: '跟隨系統',
+    dark: '深色',
+    light: '淺色',
+  },
+  density: {
+    label: '表格密度',
+    compact: '緊湊',
+    comfortable: '寬鬆',
+  },
+  preferences: {
+    title: '介面偏好',
+    hint: '偏好會存在你的帳號，換瀏覽器登入也一樣。',
+    saveFailed: '偏好未能儲存到帳號：{error}',
   },
   nav: {
+    menu: '主選單',
+    userMenu: '使用者選單',
     home: '首頁',
     account: '我的帳號',
     logout: '登出',
