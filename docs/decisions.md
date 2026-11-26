@@ -178,6 +178,7 @@
 | --- | --- | --- |
 | Tokens | `frontend/scripts/gen-tokens.ts`（`npm run tokens`）由 `docs/ui/tokens.json` 產生 `src/styles/tokens.css`（`:root` 共用值 + `[data-theme]` 兩組）、`src/theme/tokens.ts`，並複製 `docs/ui/components.css`；產物 commit，`scripts/tokens.spec.ts` 檢查與 `docs/ui` 一致 | Docker build context 排除 `docs/`；單一來源，漂移時 CI 失敗 |
 | Naive UI | `src/theme/naive.ts` 依 tokens 產生深淺兩份 `themeOverrides`（用實際色碼，Naive UI 會在執行期計算 hover 等衍生色，不能用 CSS 變數）；`index.html` 放 `naive-ui-style` meta，讓 app 的 CSS 排在 Naive UI 之後 | 規範 README「實作」第 2 點 |
+| 選中狀態 | 主要色底上的選中狀態一律用 `on-primary`（Radio 按鈕、Checkbox 勾號、DatePicker 選中日期、可選 Tag、Steps 進行中指示）；`src/theme/naive.spec.ts` 檢查對比 ≥ 4.5:1 | 與主要按鈕一致；Naive UI 深色主題預設用深色底色當文字，在紫色底上看不清 |
 | 表格密度 | 以 `<html data-density>` 切換 `--crx-row-height`，套在 Naive UI 表格儲存格的 `height`（border-box）；表格內按鈕用 `tiny`（22px）維持列高 | 密度與主題無關，不必重建 themeOverrides |
 | 字型 | `@fontsource/noto-sans-tc`（400 / 600 / 700）、`@fontsource/jetbrains-mono`（400 / 600），授權 OFL-1.1；Vite 打包進 dist，不連外部 CDN | 正式 appliance 離線。字型以 `unicode-range` 切片，瀏覽器只下載用到的部分；dist 約 19 MB，其中約一半是舊瀏覽器用的 `.woff` 備援 |
 | 圖示 | `@vicons/tabler`（MIT），全站只用這一套；以 CSS 把線寬調成 1.5px | 規範建議的兩套之一；outline 線條風格、圖示齊全；每個圖示是獨立的 Vue 元件，個別 import 可 tree-shake |

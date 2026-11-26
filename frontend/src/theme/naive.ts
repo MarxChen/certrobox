@@ -159,10 +159,13 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       boxShadowActive: c['glow-focus'],
       caretColor: c.accent,
     },
+    // Selected states drawn on a primary fill use on-primary for text and marks, like the
+    // primary button; Naive UI defaults to the (dark) base / surface color in the dark theme.
     Checkbox: {
       border: inputBorder,
       borderFocus: accentBorder,
       boxShadowFocus: c['glow-focus'],
+      checkMarkColor: c['on-primary'],
     },
     Radio: {
       boxShadow: `inset 0 0 0 1px ${c['input-border']}`,
@@ -171,8 +174,14 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       buttonBorderColor: c['input-border'],
       buttonBorderColorHover: c['input-border-hover'],
       buttonBoxShadowFocus: `inset 0 0 0 1px ${c.accent}, ${c['glow-focus']}`,
+      // Only the dark theme fills the checked button; light keeps a white fill with primary text.
+      ...(theme === 'dark'
+        ? { buttonColorActive: c.primary, buttonTextColorActive: c['on-primary'] }
+        : {}),
     },
-    Tag: { borderRadius: s['radius-sm'] },
+    DatePicker: { itemTextColorActive: c['on-primary'] },
+    Steps: { indicatorTextColorProcess: c['on-primary'] },
+    Tag: { borderRadius: s['radius-sm'], textColorChecked: c['on-primary'] },
     // The page background (bg-000 plus a soft brand glow) is painted by .app-shell.
     Layout: {
       color: 'transparent',
