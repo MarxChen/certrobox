@@ -154,3 +154,43 @@
 | 重設他人 TOTP | 沿用 M1a：撤銷該帳號所有 session（`totp_reset`）並寫 `totp.reset`；M1b 補上成功與各種被拒情境的稽核測試 | 與停用、重設密碼一致 |
 | 前端測試 | Vitest（happy-dom），CI 加跑 `npm run test`；不採用 `@vue/test-utils`（其相依套件有已知弱點），流程邏輯抽成 composable 測試 | 不引入有已知弱點的開發相依套件 |
 
+## M1e 介面風格（2026-11-26）
+
+範圍：依 `docs/ui/`（設計規範 v1.2）實作介面風格，既有畫面全部套用，不改功能。唯一的後端變更是個人偏好的儲存。
+
+> 以下「個人偏好」一節屬設計面的變更（新 API、稽核規則的例外），需同步回設計文件。
+
+### 個人偏好
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 內容 | `theme`：`system`（預設）/ `dark` / `light`；`table_density`：`compact`（預設，列高 32px）/ `comfortable`（40px） | 規範 README「實作」第 3 點、DataTable.md |
+| 存放 | `app_user.preferences`（JSONB，預設 `{}`，migration 0002）；讀取時以 schema 驗證，未知鍵忽略、不合法的值退回預設 | 之後新增偏好項目不必再改資料表 |
+| API | `GET /api/me` 回傳 `preferences`；`PATCH /api/me/preferences` 部分更新，只能改自己，未知欄位或不合法的值回 422；沿用既有 CSRF 檢查；限制狀態（待設定 TOTP、須改密碼）也可修改 | 偏好不涉及權限；登入後立即可用 |
+| **不寫稽核 Log** | 偏好變更不寫 `audit_log`。這是 CLAUDE.md「所有動作不論成功失敗都寫 audit_log」的明確例外，範圍只限介面偏好 | 偏好是顯示設定，不是安全事件；每次切換主題都記錄只會淹沒真正需要追查的紀錄。CSRF 被拒仍由既有的 `security.csrf_rejected` 記錄 |
+| 未登入 | 存在 localStorage（`crx.theme`、`crx.tableDensity`）；登入後以帳號設定為準並同步回 localStorage，登出後沿用最後的選擇 | 登入頁也能用使用者的主題，首次繪製不閃爍 |
+
+### 實作
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| Tokens | `frontend/scripts/gen-tokens.ts`（`npm run tokens`）由 `docs/ui/tokens.json` 產生 `src/styles/tokens.css`（`:root` 共用值 + `[data-theme]` 兩組）、`src/theme/tokens.ts`，並複製 `docs/ui/components.css`；產物 commit，`scripts/tokens.spec.ts` 檢查與 `docs/ui` 一致 | Docker build context 排除 `docs/`；單一來源，漂移時 CI 失敗 |
+| Naive UI | `src/theme/naive.ts` 依 tokens 產生深淺兩份 `themeOverrides`（用實際色碼，Naive UI 會在執行期計算 hover 等衍生色，不能用 CSS 變數）；`index.html` 放 `naive-ui-style` meta，讓 app 的 CSS 排在 Naive UI 之後 | 規範 README「實作」第 2 點 |
+| 表格密度 | 以 `<html data-density>` 切換 `--crx-row-height`，套在 Naive UI 表格儲存格的 `height`（border-box）；表格內按鈕用 `tiny`（22px）維持列高 | 密度與主題無關，不必重建 themeOverrides |
+| 字型 | `@fontsource/noto-sans-tc`（400 / 600 / 700）、`@fontsource/jetbrains-mono`（400 / 600），授權 OFL-1.1；Vite 打包進 dist，不連外部 CDN | 正式 appliance 離線。字型以 `unicode-range` 切片，瀏覽器只下載用到的部分；dist 約 19 MB，其中約一半是舊瀏覽器用的 `.woff` 備援 |
+| 圖示 | `@vicons/tabler`（MIT），全站只用這一套；以 CSS 把線寬調成 1.5px | 規範建議的兩套之一；outline 線條風格、圖示齊全；每個圖示是獨立的 Vue 元件，個別 import 可 tree-shake |
+| 品牌圖檔 | `docs/ui/assets/certrobox-mark.png` 去除透明邊後縮成 128px 高（約 25 KB），放在 `frontend/src/assets/brand/`；文字標誌用文字排版；favicon 待設計師提供 SVG 後再換 | Docker build 讀不到 `docs/`；原圖 450 KB 對頂欄 24px 太大 |
+| 版面 | 頂欄、側欄為玻璃（`glass-fill` + blur）；側欄 220px、收合 64px 只顯示圖示，選取項目 `bg-200` 底加左側 2px `accent`；手機寬度預設收合；登入頁不顯示頂欄，改為大尺寸標誌 + 標語 + 主題切換 | 規範「版面」 |
+| 首頁 KPI | 既有的系統狀態改為 KPI 磚（API 狀態、版本、最後檢查時間），不新增資料 | KPI 磚先有實際用處，Dashboard 里程碑再加憑證指標 |
+
+### 狀態對應
+
+| 畫面 | 值 → 狀態 |
+| --- | --- |
+| 首頁 API 狀態 | 正常 → `valid`、檢查中 → `running`、無法連線 → `critical` |
+| 稽核結果 | 成功 → `valid`、失敗 → `urgent`（橘）；紅色保留給推送 / 回滾失敗這類需要立刻處理的事 |
+| 使用者 | 啟用 → `valid`、停用 → `unknown`、鎖定 → `urgent`、須變更密碼 → `soon`；清單每列只放一個主狀態（停用 > 鎖定 > 啟用） |
+| TOTP | 已啟用 → `valid`、未啟用 → `unknown` |
+
+角色、「本人」等非狀態的標籤維持中性 tag。
+
