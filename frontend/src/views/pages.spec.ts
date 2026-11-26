@@ -1,0 +1,341 @@
+/**
+ * Smoke test: every routed page mounts without throwing, and renders something.
+ *
+ * Pages are mounted through a RouterView (so lazy components and route props resolve as in
+ * the app), inside the Naive UI providers, with the API mocked at `fetch`. Every route of the
+ * real router is covered automatically, so new pages are included without editing this file.
+ * A page that calls an endpoint this mock does not know fails the test: add the endpoint to
+ * `respond` below. Errors are caught through Vue's errorHandler, which also receives errors
+ * from setup, render, and async lifecycle hooks such as onMounted loaders.
+ */
+
+import { NConfigProvider, NDialogProvider, NMessageProvider } from 'naive-ui'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, type App as VueApp } from 'vue'
+import { RouterView, createMemoryHistory, createRouter, type Router } from 'vue-router'
+
+import type { Me } from '@/api/auth'
+import type { EffectivePasswordPolicy, PasswordPolicy } from '@/api/passwordPolicies'
+import type { Permission } from '@/auth/permissions'
+import App from '@/App.vue'
+import { i18n } from '@/i18n'
+import { router as appRouter } from '@/router'
+import { useAuthStore } from '@/stores/auth'
+
+const ALL_PERMISSIONS: Permission[] = [
+  'tenant.create',
+  'tenant.delete',
+  'tenant.read',
+  'tenant.update',
+  'site.create',
+  'site.delete',
+  'site.read',
+  'site.update',
+  'user.read',
+  'user.manage',
+  'trusted_ip.manage',
+  'password_policy.manage',
+  'audit.read',
+  'settings.manage',
+  'cert.read',
+  'cert.write',
+  'cert.key_download',
+  'push.execute',
+]
+
+const NOW = '2026-11-27T00:00:00+00:00'
+const TENANT = {
+  id: 't1',
+  name: 'Acme',
+  contact: null,
+  expiry_threshold_days: 30,
+  created_at: NOW,
+}
+const SITE = {
+  id: 's1',
+  tenant_id: 't1',
+  name: 'DC1',
+  kind: 'datacenter',
+  description: null,
+  created_at: NOW,
+}
+const USER = {
+  id: 'u2',
+  tenant_id: 't1',
+  username: 'bob',
+  email: null,
+  display_name: 'Bob',
+  is_active: true,
+  totp_enabled: false,
+  must_change_password: false,
+  can_edit_own_trusted_ips: false,
+  locked_until: null,
+  last_login_at: null,
+  password_policy_id: null,
+  password_changed_at: NOW,
+  created_at: NOW,
+}
+const ROLE = { id: 'r1', role: 'readonly', tenant_id: 't1', site_id: null, created_at: NOW }
+const RULES = {
+  min_length: 12,
+  min_upper: 0,
+  min_lower: 0,
+  min_digit: 1,
+  min_symbol: 0,
+  max_age_days: 90,
+  expiry_reminder_days: 7,
+  history_count: 3,
+  lockout_max_failures: 5,
+  lockout_minutes: 15,
+  check_common_passwords: true,
+}
+const POLICY: PasswordPolicy = {
+  ...RULES,
+  id: 'p1',
+  tenant_id: null,
+  name: 'NIST SP 800-63B',
+  is_default: true,
+  created_at: NOW,
+  updated_at: NOW,
+  user_count: 0,
+  looser_than_system_default: [],
+}
+const TENANT_POLICY: PasswordPolicy = {
+  ...POLICY,
+  id: 'p2',
+  tenant_id: 't1',
+  name: 'Acme',
+  is_default: false,
+  looser_than_system_default: ['min_length'],
+}
+const EFFECTIVE: EffectivePasswordPolicy = {
+  applies: true,
+  policy: TENANT_POLICY,
+  source: 'tenant_default',
+  rules: RULES,
+  password_changed_at: NOW,
+  password_expires_at: '2027-02-25T00:00:00+00:00',
+  password_expiry_reminder: false,
+}
+const AUDIT = {
+  id: 1,
+  ts: NOW,
+  tenant_id: 't1',
+  site_id: null,
+  actor_user_id: 'u1',
+  actor_label: 'root',
+  source_ip: '198.51.100.1',
+  action: 'user.create',
+  object_type: 'user',
+  object_id: 'u2',
+  result: 'success',
+  reason: null,
+  trace_id: 'abc',
+  details: { username: 'bob' },
+  prev_hash: '0'.repeat(64),
+  hash: 'f'.repeat(64),
+  tenant_name: 'Acme',
+  site_name: null,
+}
+const TRUSTED_IPS = { entries: [], max_entries: 10, can_edit: true, client_ip: '198.51.100.1' }
+
+function me(overrides: Partial<Me> = {}): Me {
+  return {
+    id: 'u1',
+    username: 'root',
+    display_name: null,
+    email: null,
+    tenant_id: null,
+    totp_enabled: false,
+    must_change_password: false,
+    can_edit_own_trusted_ips: true,
+    roles: [
+      { role: 'system_admin', tenant_id: null, site_id: null, permissions: ALL_PERMISSIONS },
+    ],
+    permissions: ALL_PERMISSIONS,
+    restriction: null,
+    client_ip: '198.51.100.1',
+    preferences: { theme: 'system', table_density: 'compact', tables: {} },
+    password_expires_at: null,
+    password_expiry_reminder: false,
+    ...overrides,
+  }
+}
+
+/** Mocked API: [method, path pattern, body]. */
+function respond(currentMe: Me): [string, RegExp, unknown][] {
+  return [
+    ['GET', /^\/health$/, { status: 'ok', version: '0.0.0' }],
+    ['GET', /^\/api\/me$/, currentMe],
+    ['GET', /^\/api\/me\/password-policy$/, EFFECTIVE],
+    ['GET', /^\/api\/me\/trusted-ips$/, TRUSTED_IPS],
+    [
+      'POST',
+      /^\/api\/me\/totp\/setup$/,
+      {
+        secret: 'JBSWY3DPEHPK3PXP',
+        otpauth_uri: 'otpauth://totp/CertRoboX:root?secret=JBSWY3DPEHPK3PXP',
+      },
+    ],
+    ['GET', /^\/api\/tenants$/, [TENANT]],
+    ['GET', /^\/api\/tenants\/[^/]+$/, TENANT],
+    ['GET', /^\/api\/sites$/, [SITE]],
+    ['GET', /^\/api\/users$/, [{ ...USER, roles: [ROLE] }]],
+    ['GET', /^\/api\/users\/[^/]+$/, USER],
+    ['GET', /^\/api\/users\/[^/]+\/roles$/, [ROLE]],
+    ['GET', /^\/api\/users\/[^/]+\/password-policy$/, EFFECTIVE],
+    ['GET', /^\/api\/users\/[^/]+\/trusted-ips$/, TRUSTED_IPS],
+    ['GET', /^\/api\/password-policies$/, [POLICY, TENANT_POLICY]],
+    ['GET', /^\/api\/password-policies\/[^/]+$/, POLICY],
+    ['GET', /^\/api\/audit-logs$/, { items: [AUDIT], next_before_id: null }],
+    [
+      'GET',
+      /^\/api\/audit-logs\/scopes$/,
+      { platform: true, tenants: [{ id: 't1', name: 'Acme' }], sites: [SITE] },
+    ],
+    [
+      'GET',
+      /^\/api\/settings$/,
+      {
+        trusted_ip_max_per_user: 10,
+        require_admin_totp: false,
+        require_admin_trusted_ip: false,
+        audit_log_read_access: true,
+      },
+    ],
+  ]
+}
+
+let unknownCalls: string[] = []
+let errors: unknown[] = []
+let mounted: VueApp[] = []
+
+function mockApi(currentMe: Me): void {
+  const table = respond(currentMe)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: string, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const path = input.split('?')[0] ?? input
+      const hit = table.find(([m, pattern]) => m === method && pattern.test(path))
+      if (!hit) {
+        unknownCalls.push(`${method} ${path}`)
+        return Promise.resolve(
+          new Response('{"detail":"not_found"}', {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(hit[2]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    }),
+  )
+}
+
+function newRouter(): Router {
+  return createRouter({ history: createMemoryHistory(), routes: appRouter.options.routes })
+}
+
+/** Mount `root` with Pinia, i18n, the router and the Naive UI providers; returns its element. */
+function mount(root: () => ReturnType<typeof h>, router: Router, currentMe: Me): HTMLElement {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().me = currentMe
+  const app = createApp({
+    render: () =>
+      h(NConfigProvider, null, () =>
+        h(NMessageProvider, null, () => h(NDialogProvider, null, () => root())),
+      ),
+  })
+  app.config.errorHandler = (error) => {
+    errors.push(error)
+  }
+  app.use(pinia).use(i18n).use(router)
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  app.mount(el)
+  mounted.push(app)
+  return el
+}
+
+/** Let onMounted loaders and their re-renders finish. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** A concrete URL for a route record, with every `:param` filled in. */
+function concretePath(path: string): string {
+  return path.replace(/:[A-Za-z]+/g, 'x1')
+}
+
+const pageRoutes = newRouter()
+  .getRoutes()
+  .filter((r) => r.components?.default && !r.path.includes('(.*)'))
+
+beforeEach(() => {
+  unknownCalls = []
+  errors = []
+  mounted = []
+  window.localStorage.clear()
+})
+
+afterEach(() => {
+  for (const app of mounted) app.unmount()
+  document.body.innerHTML = ''
+  vi.unstubAllGlobals()
+})
+
+describe('every routed page mounts', () => {
+  it('covers the routes of the app router', () => {
+    // Guards against the filter above silently dropping pages.
+    expect(pageRoutes.map((r) => r.name)).toEqual(
+      expect.arrayContaining([
+        'home',
+        'account',
+        'users',
+        'user-detail',
+        'password-policies',
+        'audit',
+      ]),
+    )
+  })
+
+  it.each(pageRoutes.map((r) => [String(r.name), r.path]))(
+    '%s (%s) renders without errors',
+    async (_name, path) => {
+      const currentMe = me()
+      mockApi(currentMe)
+      const router = newRouter()
+      await router.push(concretePath(path))
+      await router.isReady()
+      const el = mount(() => h(RouterView), router, currentMe)
+      await settle()
+      expect(errors).toEqual([])
+      expect(unknownCalls).toEqual([])
+      expect(el.textContent?.trim().length ?? 0).toBeGreaterThan(0)
+    },
+  )
+})
+
+describe('app shell', () => {
+  it('shows the password expiry reminder on every page', async () => {
+    const expires = new Date(Date.now() + 5 * 86_400_000 - 60_000).toISOString()
+    const currentMe = me({ password_expiry_reminder: true, password_expires_at: expires })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/password-policies')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(unknownCalls).toEqual([])
+    expect(el.textContent).toContain('5 天後')
+    expect(el.textContent).toContain('NIST SP 800-63B')
+  })
+})

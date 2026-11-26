@@ -181,6 +181,14 @@ interface Form extends PasswordRules {
   require_password_change: boolean
 }
 
+/** Where the caller may create policies. Declared before `form`: blankForm() reads it. */
+const levelOptions = computed<SelectOption[]>(() => [
+  ...(isPlatform.value ? [{ label: t('policies.systemLevel'), value: SYSTEM }] : []),
+  ...tenants.value
+    .filter((x) => auth.can('password_policy.manage', { tenantId: x.id }))
+    .map((x) => ({ label: x.name, value: x.id })),
+])
+
 const show = ref(false)
 const editing = ref<PasswordPolicy | null>(null)
 const form = ref<Form>(blankForm())
@@ -188,14 +196,6 @@ const formError = ref<string | null>(null)
 const saving = ref(false)
 
 const readOnly = computed(() => editing.value !== null && !canEdit(editing.value))
-
-/** Where the caller may create policies. */
-const levelOptions = computed<SelectOption[]>(() => [
-  ...(isPlatform.value ? [{ label: t('policies.systemLevel'), value: SYSTEM }] : []),
-  ...tenants.value
-    .filter((x) => auth.can('password_policy.manage', { tenantId: x.id }))
-    .map((x) => ({ label: x.name, value: x.id })),
-])
 
 function blankForm(): Form {
   // New policies start from the current system default's rules.

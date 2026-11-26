@@ -259,3 +259,9 @@
 | 互動 | 面板：拖拉把手排序，另有上移 / 下移按鈕供鍵盤操作，「還原預設」清除顯示、順序與寬度。表頭可直接拖拉到另一欄排序；表頭右緣拖拉調整寬度（最小 60px），雙擊還原該欄預設寬度，聚焦時可用左右方向鍵調整。變更立即套用，停止操作 500ms 後一次存回帳號 | 需求 |
 | 寬度實作 | 自製表頭把手（pointer events），不使用 Naive UI 的 `resizable` | Naive UI 把拖拉後的寬度存在內部狀態，外部無法還原成預設寬度 |
 
+### 前端頁面掛載測試
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 頁面 smoke test | `src/views/pages.spec.ts` 對 app router 的每一個路由頁面，用 `createApp` 掛到 happy-dom（經 `RouterView`，含 Naive UI providers；在 `fetch` 層 mock API），確認 Vue 的 `errorHandler` 沒收到錯誤（涵蓋 setup、render、async `onMounted`）、頁面有內容、沒有呼叫未 mock 的 API；另掛載 App shell 檢查密碼到期提醒。路由自動列舉，新增頁面不必改測試；新頁面用到新的 API 時，須在測試的 mock 表補上 | 密碼政策頁曾因 `<script setup>` 在宣告前使用變數（TDZ）而整頁空白，單元測試抓不到；沿用 M1b 不引入 `@vue/test-utils` 的決定 |
+
