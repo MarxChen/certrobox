@@ -35,6 +35,7 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 - 功能、安裝方式或設定有變時，在同一個 PR 更新 README.md 與 docs/；不手動修改 CHANGELOG.md（由 release-please 產生）。
 - 完成後用繁體中文摘要改了什麼，並把同樣的摘要寫進 PR 說明。
 - 程式碼與註解用英文；UI 文字經 vue-i18n，預設繁體中文。
+- 修改檔案一律用 Edit / Write 工具，不要用 sed -i、awk、perl -i、echo > 等 shell 方式。
 
 ## 禁止
 - 不讀、不印出 .env 與 lab/inventory.yaml；不 commit 任何金鑰、憑證私鑰、密碼。
