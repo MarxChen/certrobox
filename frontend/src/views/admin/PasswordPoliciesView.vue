@@ -39,6 +39,7 @@ import {
 } from '@/api/passwordPolicies'
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import StatusBadge from '@/components/StatusBadge.vue'
+import { tableAction } from '@/components/TableLink'
 import { useApiError } from '@/composables/useApiError'
 import { useAuthStore } from '@/stores/auth'
 
@@ -142,17 +143,15 @@ const columns = computed<DataTableColumns<PasswordPolicy>>(() => [
   {
     title: t('policies.name'),
     key: 'name',
-    render: (row) =>
-      h('div', { class: 'name-cell' }, [
-        h(
-          NButton,
-          { text: true, type: 'primary', onClick: () => openEdit(row) },
-          () => row.name,
-        ),
-        row.description
-          ? h(NText, { depth: 3, class: 'crx-help description' }, () => row.description)
-          : null,
-      ]),
+    render: (row) => tableAction(row.name, () => openEdit(row)),
+  },
+  {
+    title: t('policies.description'),
+    key: 'description',
+    width: 240,
+    // One line; the whole text in the tooltip.
+    ellipsis: { tooltip: true },
+    render: (row) => h('span', { class: 'crx-muted' }, row.description ?? t('common.none')),
   },
   { title: t('policies.level'), key: 'level', render: levelText },
   { title: t('policies.default'), key: 'is_default', render: defaultCell },
@@ -597,15 +596,5 @@ onMounted(async () => {
 .block {
   display: block;
   margin-bottom: 12px;
-}
-
-.name-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.name-cell :deep(.description) {
-  white-space: pre-line;
 }
 </style>

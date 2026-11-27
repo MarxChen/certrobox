@@ -109,6 +109,7 @@ const TENANT_POLICY: PasswordPolicy = {
   id: 'p2',
   tenant_id: 't1',
   name: 'Acme',
+  description: null,
   is_default: false,
   looser_than_system_default: ['min_length'],
 }
@@ -325,6 +326,35 @@ describe('every routed page mounts', () => {
       expect(el.textContent?.trim().length ?? 0).toBeGreaterThan(0)
     },
   )
+})
+
+describe('password rules page', () => {
+  it('names are table links and descriptions have their own muted column', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/password-policies')
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+
+    // Same link style as the usernames in the user list (TableLink).
+    const links = [...el.querySelectorAll<HTMLButtonElement>('button.crx-link')]
+    expect(links.map((b) => b.textContent)).toEqual(['predefined-pwd-rule', 'Acme'])
+
+    const headers = [...el.querySelectorAll('th')].map((th) => th.textContent?.trim())
+    expect(headers.slice(0, 2)).toEqual(['名稱', '說明'])
+    const descriptions = [...el.querySelectorAll('tbody tr')].map(
+      (tr) => tr.querySelectorAll('td')[1]?.querySelector('.crx-muted')?.textContent,
+    )
+    expect(descriptions).toEqual(['依據 NIST SP 800-63B', '—'])
+
+    // The name opens the edit drawer.
+    links[1]?.click()
+    await settle()
+    expect(document.body.querySelector('.n-drawer')?.textContent).toContain('Acme')
+  })
 })
 
 describe('app shell', () => {
