@@ -30,6 +30,7 @@ import {
   type Tenant,
   type TenantInput,
 } from '@/api/tenants'
+import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useAuthStore } from '@/stores/auth'
@@ -189,21 +190,10 @@ const siteColumns = computed<DataTableColumns<Site>>(() => [
     title: t('common.actions'),
     key: 'actions',
     render: (row) =>
-      // Tiny buttons keep the row at the table's row height.
-      h(NSpace, { size: 'small' }, () => [
-        canEditSite(row)
-          ? h(
-              NButton,
-              { size: 'tiny', secondary: true, onClick: () => openSite(row) },
-              () => t('common.edit'),
-            )
-          : null,
+      h(NSpace, { size: 4, wrap: false }, () => [
+        canEditSite(row) ? tableButton(t('common.edit'), () => openSite(row)) : null,
         canDeleteSite.value
-          ? h(
-              NButton,
-              { size: 'tiny', type: 'error', ghost: true, onClick: () => deleteSite(row) },
-              () => t('common.delete'),
-            )
+          ? tableButton(t('common.delete'), () => deleteSite(row), { danger: true })
           : null,
       ]),
   },

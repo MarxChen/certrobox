@@ -1,17 +1,22 @@
 """Operator CLI and the Alembic migration."""
 
+import asyncio
+
 import pytest
 from alembic.autogenerate import compare_metadata
+from alembic.config import Config
 from alembic.migration import MigrationContext
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.models  # noqa: F401
+from alembic import command
 from app.audit.log import verify_chain
 from app.auth.rbac import Permission
 from app.cli import CLIError, create_admin
 from app.db.base import Base
 from app.models import AuditResult, Role
-from tests.conftest import ClientFactory, PgServer
+from tests.conftest import BACKEND_DIR, ClientFactory, PgServer
 from tests.helpers import Factory, login
 
 
@@ -45,7 +50,9 @@ async def test_create_admin_and_log_in(make_client: ClientFactory, factory: Fact
 @pytest.mark.parametrize(
     ("password", "ips", "code"),
     [
-        ("short", [], "password_too_short"),
+        ("short", [], "password_policy_violation: too_short"),
+        ("root password 12345", [], "contains_username"),
+        ("password1234", [], "common_password"),
         ("a very long password", ["10.0.0.1/8"], "invalid_network"),
     ],
 )
@@ -62,6 +69,30 @@ async def test_create_admin_rejects_duplicate(factory: Factory) -> None:
         await create_admin(factory.sessionmaker, "ROOT", "a very long password")
     async with factory.sessionmaker() as db:
         assert (await verify_chain(db)).ok
+
+
+async def test_password_policy_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0003 downgrades cleanly and upgrades again (re-seeding the system default)."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    # env.py runs its own event loop, so Alembic must run outside this one.
+    await asyncio.to_thread(command.downgrade, cfg, "0002")
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            exists = await conn.scalar(text("SELECT to_regclass('password_policy')"))
+            assert exists is None
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text("SELECT name, is_default FROM password_policy WHERE tenant_id IS NULL")
+                )
+            ).all()
+    finally:
+        await engine.dispose()
+    assert [tuple(r) for r in rows] == [("predefined-pwd-rule", True)]
 
 
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:

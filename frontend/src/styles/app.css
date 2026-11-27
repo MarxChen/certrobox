@@ -42,8 +42,29 @@ body {
   text-decoration: underline;
 }
 
+/* tableAction(): a button that looks exactly like .crx-link. */
+.crx-link--button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.crx-link--button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .crx-muted {
   color: var(--ink-muted);
+}
+
+/* Table cells that must stay on one line (badges, buttons, numbers). */
+.crx-nowrap {
+  white-space: nowrap;
 }
 
 .crx-num {

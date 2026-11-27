@@ -122,3 +122,18 @@ async def test_scopes(make_client: ClientFactory, factory: Factory, root: AsyncC
     readonly = make_client()
     await login(readonly, "ro")
     assert (await readonly.get("/api/audit-logs/scopes")).status_code == 403
+
+
+async def test_items_carry_the_hash_chain(root: AsyncClient) -> None:
+    await root.post("/api/tenants", json={"name": "Acme"})
+    items = (await root.get("/api/audit-logs?action=tenant.create")).json()["items"]
+    newer = (await root.get("/api/audit-logs")).json()["items"]
+    (item,) = items
+    assert len(item["hash"]) == 64
+    assert len(item["prev_hash"]) == 64
+    # Each record's prev_hash is the hash of the record before it.
+    by_id = {i["id"]: i for i in newer}
+    assert by_id[item["id"]]["hash"] == item["hash"]
+    successor = by_id.get(item["id"] + 1)
+    if successor is not None:
+        assert successor["prev_hash"] == item["hash"]

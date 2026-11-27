@@ -15,12 +15,15 @@ import {
   NText,
   useMessage,
 } from 'naive-ui'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { authApi, type TableDensity, type ThemePreference } from '@/api/auth'
+import type { EffectivePasswordPolicy } from '@/api/passwordPolicies'
+import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import { useLabels } from '@/composables/useLabels'
 import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import { useApiError } from '@/composables/useApiError'
 import { usePreferenceActions } from '@/composables/usePreferenceActions'
@@ -34,6 +37,7 @@ const router = useRouter()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
+const labels = useLabels()
 
 const prefs = usePreferencesStore()
 const prefActions = usePreferenceActions()
@@ -47,6 +51,17 @@ function roleLabel(role: string): string {
 }
 
 // --- password --------------------------------------------------------------------------
+
+/** Rules of the caller's effective password policy (null for SSO-only accounts). */
+const policy = ref<EffectivePasswordPolicy | null>(null)
+
+onMounted(async () => {
+  try {
+    policy.value = await authApi.passwordPolicy()
+  } catch {
+    // The form still works; the server checks the rules either way.
+  }
+})
 
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -183,6 +198,19 @@ const trustedSource: TrustedIpSource = {
             autocomplete="new-password"
           />
         </n-form-item>
+        <password-requirements
+          v-if="policy?.rules"
+          :rules="policy.rules"
+          :password="newPassword"
+          :username="me.username"
+        />
+        <n-text
+          v-if="policy?.password_expires_at"
+          depth="3"
+          class="crx-help expiry"
+        >
+          {{ t('account.passwordExpiresAt', { date: labels.dateTime(policy.password_expires_at) }) }}
+        </n-text>
         <n-form-item :label="t('account.confirmPassword')">
           <n-input
             v-model:value="confirmPassword"
@@ -230,7 +258,14 @@ const trustedSource: TrustedIpSource = {
             {{ t('account.enableTotp') }}
           </n-button>
         </n-space>
-        <template v-if="me.totp_enabled">
+        <n-text
+          v-if="me.totp_enabled && me.totp_required"
+          depth="3"
+          class="crx-help"
+        >
+          {{ t('account.totpRequired') }}
+        </n-text>
+        <template v-else-if="me.totp_enabled">
           <n-alert
             v-if="totpError"
             type="error"
@@ -324,6 +359,11 @@ const trustedSource: TrustedIpSource = {
 }
 
 .gap {
+  margin-bottom: 12px;
+}
+
+.expiry {
+  display: block;
   margin-bottom: 12px;
 }
 </style>

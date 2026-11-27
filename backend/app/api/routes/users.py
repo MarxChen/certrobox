@@ -1,14 +1,16 @@
-"""Account management: users, role assignments, password / TOTP reset, trusted IP lists.
+"""Account management: users (create / copy / unlock), role assignments, password / TOTP reset,
+trusted IP lists.
 
 Visibility uses ``user.read`` on the account's tenant (platform accounts: platform scope only);
 anything outside it is 404. Changes that alter what an account can do (disable, password reset,
 role change, TOTP reset) revoke all of that account's sessions.
 """
 
+import asyncio
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,29 +21,47 @@ from app.api.deps import (
     conflict,
     forbidden,
     not_found,
+    password_rejected,
     unprocessable,
 )
+from app.api.policy_views import describe_effective
+from app.api.routes.password_policies import assignable_policy
 from app.api.routes.tenants import load_tenant
 from app.api.schemas import (
+    EffectivePasswordPolicy,
     PasswordResetRequest,
+    PasswordResetResponse,
     RoleAssignmentCreate,
     RoleAssignmentOut,
     TrustedIPList,
     TrustedIPOut,
     TrustedIPReplace,
     UserCreate,
+    UserCreated,
     UserListItem,
     UserOut,
+    UserPolicyAssign,
     UserUpdate,
 )
 from app.audit.auditor import ActionRecord, Auditor
-from app.auth.passwords import hash_password, validate_new_password
+from app.auth.password_policy import generate_password
+from app.auth.passwords import hash_password
 from app.auth.principal import Principal
 from app.auth.rbac import AssignmentScopeError, Permission, validate_assignment_scope
 from app.auth.sessions import revoke_user_sessions
 from app.auth.trusted_ip import load_entries, load_networks
-from app.models import Role, RoleAssignment, Site, User
+from app.models import Role, RoleAssignment, Site, User, UserTrustedIP
 from app.services.admins import LastSystemAdminError, ensure_not_last_system_admin
+from app.services.passwords import (
+    PasswordPolicyError,
+    check_new_password,
+    effective_policy,
+    is_local,
+    record_history,
+    resolve_policy,
+    set_password,
+    store_password,
+)
 from app.services.system_settings import load_settings
 from app.services.trusted_ips import can_edit_trusted_ips, replace_trusted_ips
 
@@ -135,17 +155,65 @@ async def list_users(
     ]
 
 
-@router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-async def create_user(body: UserCreate, principal: CurrentPrincipal, db: DB, ctx: Ctx) -> User:
+def _create_details(body: UserCreate) -> dict[str, object]:
+    """Audit details of a creation: never the password. Keys containing "password" are masked
+    by the audit log, hence "generated" and "policy_id"."""
+    return {
+        "username": body.username,
+        "tenant_id": None if body.tenant_id is None else str(body.tenant_id),
+        "display_name": body.display_name,
+        "email": body.email,
+        "can_edit_own_trusted_ips": body.can_edit_own_trusted_ips,
+        "policy_id": None if body.password_policy_id is None else str(body.password_policy_id),
+        "generated": body.generate_password,
+        "roles": [r.model_dump(mode="json") for r in body.roles],
+        "copied_from": None if body.copied_from is None else str(body.copied_from),
+        "copy_trusted_ips": body.copy_trusted_ips,
+    }
+
+
+async def _copy_source(db: AsyncSession, principal: Principal, body: UserCreate) -> User | None:
+    """The account being copied: visible to the caller (404 otherwise) and in the same tenant
+    as the new one, so neither it nor its roles can be carried into another tenant."""
+    if body.copied_from is None:
+        return None
+    source = await load_user(db, principal, body.copied_from)
+    if source.tenant_id != body.tenant_id:
+        raise unprocessable("copy_tenant_mismatch")
+    if body.copy_trusted_ips and not principal.can_tenant(P.TRUSTED_IP_MANAGE, body.tenant_id):
+        raise forbidden()
+    return source
+
+
+@router.post("", response_model=UserCreated, status_code=status.HTTP_201_CREATED)
+async def create_user(
+    body: UserCreate, principal: CurrentPrincipal, response: Response, db: DB, ctx: Ctx
+) -> UserCreated:
+    """Create an account, optionally with roles and a copy of another account's trusted IPs.
+
+    A generated initial password is returned once in this response and nowhere else.
+    """
+    response.headers["Cache-Control"] = "no-store"
     async with Auditor(ctx, principal).action(db, "user.create", object_type="user") as rec:
         rec.tenant_id = body.tenant_id
+        rec.details = _create_details(body)
         if body.tenant_id is not None:
             await load_tenant(db, principal, body.tenant_id)
         if not principal.can_tenant(P.USER_MANAGE, body.tenant_id):
             raise forbidden()
-        error = validate_new_password(body.password)
-        if error:
-            raise unprocessable(error)
+        source = await _copy_source(db, principal, body)
+        policy = await assignable_policy(db, principal, body.tenant_id, body.password_policy_id)
+        eff = await resolve_policy(db, body.tenant_id, policy.id if policy else None)
+        if body.generate_password:
+            password = generate_password(eff.rules, body.username)
+        elif body.password is not None:  # always, per UserCreate
+            password = body.password
+        else:
+            raise unprocessable("password_required")
+        violations = await check_new_password(db, eff.rules, password, body.username)
+        if violations:
+            rec.details["violations"] = violations
+            raise password_rejected(violations)
         if await db.scalar(select(User.id).where(User.username == body.username)):
             raise conflict("username_taken")
         if body.email and await _email_taken(db, body.tenant_id, body.email):
@@ -155,16 +223,36 @@ async def create_user(body: UserCreate, principal: CurrentPrincipal, db: DB, ctx
             username=body.username,
             email=body.email,
             display_name=body.display_name,
-            password_hash=hash_password(body.password),
+            password_policy_id=policy.id if policy else None,
             can_edit_own_trusted_ips=body.can_edit_own_trusted_ips,
             must_change_password=True,
         )
+        store_password(user, await asyncio.to_thread(hash_password, password))
         db.add(user)
         await db.flush()
+        await record_history(db, user, eff.rules.history_count)
+        if source is not None and body.copy_trusted_ips:
+            copied = await load_entries(db, source.id)
+            for entry in copied:
+                db.add(
+                    UserTrustedIP(
+                        user_id=user.id,
+                        network=entry.network,
+                        note=entry.note,
+                        created_by=principal.user_id,
+                    )
+                )
+            await db.flush()
+            rec.details["trusted_ips"] = [str(e.network) for e in copied]
+        for role in body.roles:
+            db.add(await _new_assignment(db, principal, user, role))
+            await db.flush()
         await db.refresh(user)
         rec.object_id = user.id
-        rec.details = body.model_dump(exclude={"password"}, mode="json")
-    return user
+    created = UserCreated.model_validate(user)
+    if body.generate_password:
+        created.generated_password = password
+    return created
 
 
 @router.get("/{user_id}", response_model=UserOut)
@@ -212,22 +300,73 @@ async def delete_user(user_id: uuid.UUID, principal: CurrentPrincipal, db: DB, c
         await db.delete(user)
 
 
-@router.post("/{user_id}/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{user_id}/password", response_model=PasswordResetResponse)
 async def reset_password(
-    user_id: uuid.UUID, body: PasswordResetRequest, principal: CurrentPrincipal, db: DB, ctx: Ctx
-) -> None:
+    user_id: uuid.UUID,
+    body: PasswordResetRequest,
+    principal: CurrentPrincipal,
+    response: Response,
+    db: DB,
+    ctx: Ctx,
+) -> PasswordResetResponse:
+    """Set a new password (typed, or generated under the account's policy).
+
+    A generated password is returned once in this response and nowhere else: it is not stored
+    in plain form, logged, or written to the audit log (details record only that it was
+    generated). Every session of the account is revoked either way.
+    """
+    response.headers["Cache-Control"] = "no-store"
     async with Auditor(ctx, principal).action(
         db, "user.password_reset", object_type="user", object_id=user_id
     ) as rec:
+        # Keys containing "password" are masked by the audit log; hence "require_change".
+        rec.details = {"generated": body.generate, "require_change": body.require_password_change}
         user = await load_managed_user(db, principal, user_id, rec)
-        error = validate_new_password(body.new_password)
-        if error:
-            raise unprocessable(error)
-        user.password_hash = hash_password(body.new_password)
-        user.must_change_password = True
+        eff = await effective_policy(db, user)
+        rec.details["policy_id"] = str(eff.policy.id)
+        if body.generate:
+            password = generate_password(eff.rules, user.username)
+        elif body.new_password is not None:  # always, per PasswordResetRequest
+            password = body.new_password
+        else:
+            raise unprocessable("password_required")
+        try:
+            await set_password(db, user, password, eff)
+        except PasswordPolicyError as exc:
+            rec.details["violations"] = exc.violations
+            raise password_rejected(exc.violations) from None
+        user.must_change_password = body.require_password_change
         user.failed_login_count = 0
         user.locked_until = None
         await revoke_user_sessions(db, user.id, "password_reset")
+    return PasswordResetResponse(generated_password=password if body.generate else None)
+
+
+@router.get("/{user_id}/password-policy", response_model=EffectivePasswordPolicy)
+async def user_password_policy(
+    user_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> EffectivePasswordPolicy:
+    return await describe_effective(db, await load_user(db, principal, user_id))
+
+
+@router.put("/{user_id}/password-policy", response_model=EffectivePasswordPolicy)
+async def assign_password_policy(
+    user_id: uuid.UUID, body: UserPolicyAssign, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> EffectivePasswordPolicy:
+    async with Auditor(ctx, principal).action(
+        db, "user.password_policy_assign", object_type="user", object_id=user_id
+    ) as rec:
+        user = await load_managed_user(db, principal, user_id, rec)
+        rec.details = {
+            "old": None if user.password_policy_id is None else str(user.password_policy_id),
+            "new": None if body.policy_id is None else str(body.policy_id),
+            "require_change": body.require_password_change,
+        }
+        policy = await assignable_policy(db, principal, user.tenant_id, body.policy_id)
+        user.password_policy_id = policy.id if policy else None
+        if body.require_password_change and is_local(user):
+            user.must_change_password = True
+    return await describe_effective(db, user)
 
 
 @router.post("/{user_id}/totp/reset", status_code=status.HTTP_204_NO_CONTENT)
@@ -244,7 +383,64 @@ async def reset_totp(user_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ct
         await revoke_user_sessions(db, user.id, "totp_reset")
 
 
+@router.post("/{user_id}/unlock", response_model=UserOut)
+async def unlock_user(user_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx) -> User:
+    """Lift a lockout early: clears the failure counter and the lock time."""
+    async with Auditor(ctx, principal).action(
+        db, "user.unlock", object_type="user", object_id=user_id
+    ) as rec:
+        user = await load_managed_user(db, principal, user_id, rec)
+        rec.details = {
+            "locked_until": None if user.locked_until is None else user.locked_until.isoformat(),
+            "failed_login_count": user.failed_login_count,
+        }
+        user.locked_until = None
+        user.failed_login_count = 0
+        await db.flush()
+        await db.refresh(user)
+    return user
+
+
 # --- roles -----------------------------------------------------------------------------
+
+
+async def _new_assignment(
+    db: AsyncSession, principal: Principal, user: User, body: RoleAssignmentCreate
+) -> RoleAssignment:
+    """A validated, not yet added assignment of ``body`` to ``user`` (in the user's tenant)."""
+    site_tenant: uuid.UUID | None = None
+    if body.site_id is not None:
+        site = await db.get(Site, body.site_id)
+        # Same answer for "missing" and "other tenant's site": existence is not revealed.
+        if site is None or site.tenant_id != user.tenant_id:
+            raise unprocessable("site_not_in_user_tenant")
+        site_tenant = site.tenant_id
+    try:
+        validate_assignment_scope(body.role, user.tenant_id, body.site_id, site_tenant)
+    except AssignmentScopeError as exc:
+        raise unprocessable(str(exc)) from None
+    if body.role is Role.SYSTEM_ADMIN:
+        policy = await load_settings(db)
+        if policy.require_admin_trusted_ip and not await load_networks(db, user.id):
+            raise conflict("trusted_ip_required_for_system_admin")
+    existing = await db.scalar(
+        select(RoleAssignment.id).where(
+            RoleAssignment.user_id == user.id,
+            RoleAssignment.role == body.role,
+            RoleAssignment.site_id.is_(None)
+            if body.site_id is None
+            else RoleAssignment.site_id == body.site_id,
+        )
+    )
+    if existing:
+        raise conflict("role_already_assigned")
+    return RoleAssignment(
+        user_id=user.id,
+        role=body.role,
+        tenant_id=user.tenant_id,
+        site_id=body.site_id,
+        created_by=principal.user_id,
+    )
 
 
 @router.get("/{user_id}/roles", response_model=list[RoleAssignmentOut])
@@ -271,40 +467,8 @@ async def assign_role(
     ) as rec:
         rec.details = body.model_dump(mode="json")
         user = await load_managed_user(db, principal, user_id, rec)
-        site_tenant: uuid.UUID | None = None
-        if body.site_id is not None:
-            site = await db.get(Site, body.site_id)
-            # Same answer for "missing" and "other tenant's site": existence is not revealed.
-            if site is None or site.tenant_id != user.tenant_id:
-                raise unprocessable("site_not_in_user_tenant")
-            site_tenant = site.tenant_id
-        try:
-            validate_assignment_scope(body.role, user.tenant_id, body.site_id, site_tenant)
-        except AssignmentScopeError as exc:
-            raise unprocessable(str(exc)) from None
         rec.site_id = body.site_id
-        if body.role is Role.SYSTEM_ADMIN:
-            policy = await load_settings(db)
-            if policy.require_admin_trusted_ip and not await load_networks(db, user.id):
-                raise conflict("trusted_ip_required_for_system_admin")
-        existing = await db.scalar(
-            select(RoleAssignment.id).where(
-                RoleAssignment.user_id == user.id,
-                RoleAssignment.role == body.role,
-                RoleAssignment.site_id.is_(None)
-                if body.site_id is None
-                else RoleAssignment.site_id == body.site_id,
-            )
-        )
-        if existing:
-            raise conflict("role_already_assigned")
-        assignment = RoleAssignment(
-            user_id=user.id,
-            role=body.role,
-            tenant_id=user.tenant_id,
-            site_id=body.site_id,
-            created_by=principal.user_id,
-        )
+        assignment = await _new_assignment(db, principal, user, body)
         db.add(assignment)
         await db.flush()
         await db.refresh(assignment)

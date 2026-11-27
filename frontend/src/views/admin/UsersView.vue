@@ -3,12 +3,10 @@ import {
   NAlert,
   NButton,
   NCard,
-  NCheckbox,
   NDataTable,
   NForm,
   NFormItem,
   NInput,
-  NModal,
   NSelect,
   NSpace,
   NTag,
@@ -18,12 +16,13 @@ import {
 } from 'naive-ui'
 import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
 
 import { tenantsApi, type Tenant } from '@/api/tenants'
-import { usersApi, type UserCreateInput, type UserListItem } from '@/api/users'
+import { usersApi, type UserListItem } from '@/api/users'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { tableLink } from '@/components/TableLink'
+import { tableButton } from '@/components/tableButton'
+import UserCreateDialog from '@/components/UserCreateDialog.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useAuthStore } from '@/stores/auth'
@@ -31,7 +30,6 @@ import { useAuthStore } from '@/stores/auth'
 const PLATFORM = '__platform__'
 
 const { t } = useI18n()
-const router = useRouter()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
@@ -90,16 +88,25 @@ function isLocked(user: UserListItem): boolean {
   return user.locked_until !== null && new Date(user.locked_until) > new Date()
 }
 
+// One line per row (see PasswordPoliciesView): text truncates with a tooltip, the rest never
+// wraps; widths fit the usual content, and the table scrolls below their sum.
+const ONE_LINE = { ellipsis: { tooltip: true } } as const
+const NO_WRAP = { className: 'crx-nowrap' } as const
+
 const columns = computed<DataTableColumns<UserListItem>>(() => [
   {
     title: t('users.username'),
     key: 'username',
+    width: 160,
+    ...ONE_LINE,
     render: (row) => tableLink({ name: 'user-detail', params: { id: row.id } }, row.username),
   },
-  { title: t('users.displayName'), key: 'display_name' },
+  { title: t('users.displayName'), key: 'display_name', width: 160, ...ONE_LINE },
   {
     title: t('users.tenant'),
     key: 'tenant',
+    width: 140,
+    ...ONE_LINE,
     render: (row) =>
       row.tenant_id === null
         ? t('users.platformAccount')
@@ -108,14 +115,18 @@ const columns = computed<DataTableColumns<UserListItem>>(() => [
   {
     title: t('users.roles'),
     key: 'roles',
+    width: 220,
+    ...ONE_LINE,
     render: (row) =>
-      h(NSpace, { size: 4 }, () =>
+      h(NSpace, { size: 4, wrap: false }, () =>
         row.roles.map((r) => h(NTag, { size: 'small', key: r.id }, () => labels.role(r.role))),
       ),
   },
   {
     title: t('users.status'),
     key: 'status',
+    width: 110,
+    ...NO_WRAP,
     // One primary badge per row: disabled outranks locked, locked outranks active.
     render: (row) => {
       if (!row.is_active) return h(StatusBadge, { status: 'unknown', label: t('users.inactive') })
@@ -126,70 +137,71 @@ const columns = computed<DataTableColumns<UserListItem>>(() => [
   {
     title: t('users.totp'),
     key: 'totp',
+    width: 110,
+    ...NO_WRAP,
     render: (row) => (row.totp_enabled ? t('common.yes') : t('common.no')),
   },
   {
     title: t('users.lastLogin'),
     key: 'last_login_at',
+    width: 170,
+    ...ONE_LINE,
     render: (row) => (row.last_login_at ? labels.dateTime(row.last_login_at) : t('users.never')),
+  },
+  {
+    title: t('common.actions'),
+    key: 'actions',
+    width: 130,
+    ...NO_WRAP,
+    render: (row) =>
+      auth.can('user.manage', { tenantId: row.tenant_id })
+        ? h(NSpace, { size: 4, wrap: false }, () => [
+            tableButton(t('users.copyUser'), () => openCopy(row), {
+              ariaLabel: t('users.copyUserLabel', { name: row.username }),
+            }),
+            isLocked(row)
+              ? tableButton(t('users.unlock'), () => void unlock(row), {
+                  ariaLabel: t('users.unlockLabel', { name: row.username }),
+                })
+              : null,
+          ])
+        : null,
   },
 ])
 
-// --- create ----------------------------------------------------------------------------
+const scrollX = computed(() =>
+  columns.value.reduce((sum, c) => sum + ('width' in c && typeof c.width === 'number' ? c.width : 0), 0),
+)
 
-/** Where the caller may create accounts: platform (null) and/or specific tenants. */
-const creatableScopes = computed<SelectOption[]>(() => [
-  ...(auth.can('user.manage', { tenantId: null })
-    ? [{ label: t('users.platformAccount'), value: PLATFORM }]
-    : []),
-  ...tenants.value
-    .filter((x) => auth.can('user.manage', { tenantId: x.id }))
-    .map((x) => ({ label: x.name, value: x.id })),
-])
-const canCreate = computed(() => creatableScopes.value.length > 0)
+// --- create / copy / unlock ------------------------------------------------------------
+
+const canCreate = computed(
+  () =>
+    auth.can('user.manage', { tenantId: null }) ||
+    tenants.value.some((x) => auth.can('user.manage', { tenantId: x.id })),
+)
 
 const showCreate = ref(false)
-const createScope = ref<string | null>(null)
-const form = ref<Omit<UserCreateInput, 'tenant_id'>>(emptyForm())
-const formError = ref<string | null>(null)
-const saving = ref(false)
-
-function emptyForm(): Omit<UserCreateInput, 'tenant_id'> {
-  return {
-    username: '',
-    password: '',
-    display_name: null,
-    email: null,
-    can_edit_own_trusted_ips: false,
-  }
-}
+/** The account being copied (null: a blank new user). */
+const copySource = ref<UserListItem | null>(null)
 
 function openCreate(): void {
-  form.value = emptyForm()
-  const first = creatableScopes.value.find((o) => o.value !== PLATFORM) ?? creatableScopes.value[0]
-  createScope.value = (first?.value as string | undefined) ?? null
-  formError.value = null
+  copySource.value = null
   showCreate.value = true
 }
 
-async function create(): Promise<void> {
-  saving.value = true
-  formError.value = null
+function openCopy(user: UserListItem): void {
+  copySource.value = user
+  showCreate.value = true
+}
+
+async function unlock(user: UserListItem): Promise<void> {
   try {
-    const created = await usersApi.create({
-      ...form.value,
-      username: form.value.username.trim(),
-      display_name: form.value.display_name?.trim() || null,
-      email: form.value.email?.trim() || null,
-      tenant_id: createScope.value === PLATFORM ? null : createScope.value,
-    })
-    showCreate.value = false
-    message.success(t('users.createdDone'))
-    await router.push({ name: 'user-detail', params: { id: created.id }, query: { tab: 'roles' } })
+    await usersApi.unlock(user.id)
+    message.success(t('users.unlockDone', { name: user.username }))
+    await load()
   } catch (e) {
-    formError.value = describe(e)
-  } finally {
-    saving.value = false
+    message.error(describe(e))
   }
 }
 
@@ -277,81 +289,16 @@ onMounted(async () => {
       :loading="loading"
       :row-key="(row: UserListItem) => row.id"
       :pagination="{ pageSize: 20 }"
-      :scroll-x="960"
+      :scroll-x="scrollX"
+      table-layout="fixed"
     />
   </n-card>
 
-  <n-modal
+  <user-create-dialog
     v-model:show="showCreate"
-    preset="card"
-    :title="t('users.create')"
-    class="form-modal"
-  >
-    <n-form @submit.prevent="create">
-      <n-alert
-        v-if="formError"
-        type="error"
-        :show-icon="false"
-        class="gap"
-      >
-        {{ formError }}
-      </n-alert>
-      <n-form-item :label="t('users.tenant')">
-        <n-select
-          v-model:value="createScope"
-          :options="creatableScopes"
-        />
-      </n-form-item>
-      <n-form-item :label="t('users.username')">
-        <n-input
-          v-model:value="form.username"
-          :maxlength="150"
-          autocomplete="off"
-        />
-      </n-form-item>
-      <n-form-item :label="t('users.displayName')">
-        <n-input
-          v-model:value="form.display_name"
-          :maxlength="200"
-        />
-      </n-form-item>
-      <n-form-item :label="t('users.email')">
-        <n-input
-          v-model:value="form.email"
-          autocomplete="off"
-        />
-      </n-form-item>
-      <n-form-item
-        :label="t('users.initialPassword')"
-        :feedback="t('users.initialPasswordHint')"
-      >
-        <n-input
-          v-model:value="form.password"
-          type="password"
-          show-password-on="click"
-          autocomplete="new-password"
-        />
-      </n-form-item>
-      <n-form-item>
-        <n-checkbox v-model:checked="form.can_edit_own_trusted_ips">
-          {{ t('users.canEditOwnIps') }}
-        </n-checkbox>
-      </n-form-item>
-      <n-space justify="end">
-        <n-button @click="showCreate = false">
-          {{ t('common.cancel') }}
-        </n-button>
-        <n-button
-          type="primary"
-          attr-type="submit"
-          :loading="saving"
-          :disabled="!form.username.trim() || !form.password || createScope === null"
-        >
-          {{ t('common.create') }}
-        </n-button>
-      </n-space>
-    </n-form>
-  </n-modal>
+    :source="copySource"
+    @created="load"
+  />
 </template>
 
 <style scoped>

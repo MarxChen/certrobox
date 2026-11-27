@@ -4,11 +4,22 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
 from app.auth.login_flow import LoginStatus
 from app.auth.passwords import MAX_PASSWORD_LENGTH
 from app.models import AuditResult, Role, SiteKind
+from app.models import password_policy as pp
+from app.services.passwords import PolicySource
 
 Username = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9._@-]+$")
 Password = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
@@ -55,7 +66,23 @@ class PasswordChangeRequest(BaseModel):
 
 
 class PasswordResetRequest(BaseModel):
-    new_password: str = Password
+    """Exactly one of ``new_password`` and ``generate``."""
+
+    new_password: str | None = Field(default=None, min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    # Generate a password that satisfies the account's policy; returned once, never stored.
+    generate: bool = False
+    require_password_change: bool = True
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "PasswordResetRequest":
+        if (self.new_password is None) == (not self.generate):
+            raise ValueError("give either new_password or generate=true")
+        return self
+
+
+class PasswordResetResponse(BaseModel):
+    # Only when generate=true. Shown once: it is not stored, logged or audited anywhere.
+    generated_password: str | None = None
 
 
 # --- me / users ----------------------------------------------------------------------
@@ -71,6 +98,37 @@ class GrantOut(BaseModel):
 
 ThemePreference = Literal["system", "dark", "light"]
 TableDensity = Literal["compact", "comfortable"]
+# Keys of lists (e.g. "audit_log") and of their columns, as defined by the frontend.
+PrefKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,49}$")]
+ColumnWidth = Annotated[int, Field(ge=40, le=2000)]
+MAX_TABLE_LAYOUTS = 20
+MAX_TABLE_COLUMNS = 64
+
+
+class TableColumnPref(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: PrefKey
+    # Shown in the table.
+    visible: bool
+    # Included in exports (None for lists without an export).
+    export: bool | None = None
+
+
+class TableLayout(BaseModel):
+    """Column order (list order), visibility and widths of one list. Not a security setting."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    columns: list[TableColumnPref] = Field(default_factory=list, max_length=MAX_TABLE_COLUMNS)
+    widths: dict[PrefKey, ColumnWidth] = Field(default_factory=dict, max_length=MAX_TABLE_COLUMNS)
+
+    @model_validator(mode="after")
+    def _unique_keys(self) -> "TableLayout":
+        keys = [c.key for c in self.columns]
+        if len(keys) != len(set(keys)):
+            raise ValueError("duplicate column key")
+        return self
 
 
 class UserPreferences(BaseModel):
@@ -80,6 +138,7 @@ class UserPreferences(BaseModel):
 
     theme: ThemePreference = "system"
     table_density: TableDensity = "compact"
+    tables: dict[PrefKey, TableLayout] = Field(default_factory=dict, max_length=MAX_TABLE_LAYOUTS)
 
     @classmethod
     def from_stored(cls, stored: dict[str, Any] | None) -> "UserPreferences":
@@ -87,6 +146,8 @@ class UserPreferences(BaseModel):
         for name, value in (stored or {}).items():
             if name not in cls.model_fields:
                 continue
+            if name == "tables":
+                value = _valid_tables(value)
             try:
                 prefs = cls.model_validate({**prefs.model_dump(), name: value})
             except ValidationError:
@@ -94,13 +155,33 @@ class UserPreferences(BaseModel):
         return prefs
 
 
+def _valid_tables(value: object) -> dict[str, Any]:
+    """Stored table layouts, dropping each one that no longer validates."""
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key, layout in list(value.items())[:MAX_TABLE_LAYOUTS]:
+        try:
+            out[key] = UserPreferences.model_validate({"tables": {key: layout}}).tables[key]
+        except ValidationError:
+            continue
+    return out
+
+
 class UserPreferencesUpdate(BaseModel):
-    """Partial update: only the fields present are changed."""
+    """Partial update: only the fields present are changed.
+
+    ``tables`` is merged per list: a layout replaces that list's stored layout, ``null`` removes
+    it (back to the defaults); lists not mentioned are kept.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     theme: ThemePreference | None = None
     table_density: TableDensity | None = None
+    tables: dict[PrefKey, TableLayout | None] | None = Field(
+        default=None, max_length=MAX_TABLE_LAYOUTS
+    )
 
 
 class MeResponse(BaseModel):
@@ -118,6 +199,13 @@ class MeResponse(BaseModel):
     restriction: str | None
     client_ip: str | None
     preferences: UserPreferences
+    # None for SSO-only accounts and policies without an expiry.
+    password_expires_at: datetime | None = None
+    # Inside the policy's reminder window before expiry.
+    password_expiry_reminder: bool = False
+    # TOTP is required for this account (by the password policy or require_admin_totp), so
+    # it cannot be switched off.
+    totp_required: bool = False
 
 
 class UserOut(ORMModel):
@@ -132,17 +220,58 @@ class UserOut(ORMModel):
     can_edit_own_trusted_ips: bool
     locked_until: datetime | None
     last_login_at: datetime | None
+    # None = inherits the tenant default, then the system default.
+    password_policy_id: uuid.UUID | None
+    password_changed_at: datetime
     created_at: datetime
 
 
+class RoleAssignmentCreate(BaseModel):
+    role: Role
+    # The tenant is always the account's own tenant; only the site can be chosen.
+    site_id: uuid.UUID | None = None
+
+
 class UserCreate(BaseModel):
+    """A new account; exactly one of ``password`` and ``generate_password``.
+
+    Copying an account (``copied_from``) only pre-fills the form on the client; the server
+    still validates every field here, and copies nothing but the trusted IP list (when
+    ``copy_trusted_ips``) itself. TOTP, login history and lockout state are never copied.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Username
-    password: str = Password
+    password: str | None = Field(default=None, min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    # Generate an initial password under the account's policy; returned once, never stored.
+    generate_password: bool = False
     # None creates a platform account (system administrators only).
     tenant_id: uuid.UUID | None = None
+    # None = inherit (tenant default, then system default).
+    password_policy_id: uuid.UUID | None = None
     display_name: str | None = Field(default=None, max_length=200)
     email: EmailStr | None = None
     can_edit_own_trusted_ips: bool = False
+    # Assigned with the account, under the same rules as POST /api/users/{id}/roles.
+    roles: list[RoleAssignmentCreate] = Field(default_factory=list, max_length=20)
+    # The account this one was copied from (same tenant; recorded in the audit log).
+    copied_from: uuid.UUID | None = None
+    # Copy the source account's trusted IP list (requires copied_from).
+    copy_trusted_ips: bool = False
+
+    @model_validator(mode="after")
+    def _one_password_source(self) -> "UserCreate":
+        if (self.password is None) == (not self.generate_password):
+            raise ValueError("give either password or generate_password=true")
+        if self.copy_trusted_ips and self.copied_from is None:
+            raise ValueError("copy_trusted_ips requires copied_from")
+        return self
+
+
+class UserCreated(UserOut):
+    # Only when generate_password=true. Shown once: it is not stored, logged or audited.
+    generated_password: str | None = None
 
 
 class UserUpdate(BaseModel):
@@ -162,12 +291,6 @@ class RoleAssignmentOut(ORMModel):
 
 class UserListItem(UserOut):
     roles: list[RoleAssignmentOut] = []
-
-
-class RoleAssignmentCreate(BaseModel):
-    role: Role
-    # The tenant is always the account's own tenant; only the site can be chosen.
-    site_id: uuid.UUID | None = None
 
 
 # --- trusted IPs -----------------------------------------------------------------------
@@ -196,6 +319,113 @@ class TrustedIPList(BaseModel):
     max_entries: int
     can_edit: bool
     client_ip: str | None
+
+
+# --- password policies ------------------------------------------------------------------
+
+
+def _range(bounds: tuple[int, int]) -> Any:
+    return Field(ge=bounds[0], le=bounds[1])
+
+
+class PasswordRules(BaseModel):
+    """The rule values of a policy (also the rules actually enforced for an account)."""
+
+    min_length: Annotated[int, _range(pp.MIN_LENGTH_RANGE)]
+    min_upper: Annotated[int, _range(pp.CLASS_MIN_RANGE)] = 0
+    min_lower: Annotated[int, _range(pp.CLASS_MIN_RANGE)] = 0
+    min_digit: Annotated[int, _range(pp.CLASS_MIN_RANGE)] = 0
+    min_symbol: Annotated[int, _range(pp.CLASS_MIN_RANGE)] = 0
+    max_age_days: Annotated[int, _range(pp.MAX_AGE_RANGE)] = 0
+    expiry_reminder_days: Annotated[int, _range(pp.REMINDER_RANGE)] = 0
+    history_count: Annotated[int, _range(pp.HISTORY_RANGE)] = 0
+    lockout_max_failures: Annotated[int, _range(pp.LOCKOUT_FAILURES_RANGE)]
+    lockout_minutes: Annotated[int, _range(pp.LOCKOUT_MINUTES_RANGE)]
+    check_common_passwords: bool = True
+    check_username: bool = True
+    require_totp: bool = False
+
+
+PolicyName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+PolicyDescription = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
+
+
+class PasswordPolicyCreate(PasswordRules):
+    model_config = ConfigDict(extra="forbid")
+
+    name: PolicyName
+    description: PolicyDescription | None = None
+    # None = system level (system administrators only).
+    tenant_id: uuid.UUID | None = None
+    is_default: bool = False
+
+
+class PasswordPolicyCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Where the copy goes. Omitted: the source's own level when the caller manages it,
+    # otherwise the caller's tenant (a tenant administrator copying a system-level policy).
+    tenant_id: uuid.UUID | None = None
+
+
+class PasswordPolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: PolicyName | None = None
+    # "" clears it.
+    description: PolicyDescription | None = None
+    min_length: Annotated[int, _range(pp.MIN_LENGTH_RANGE)] | None = None
+    min_upper: Annotated[int, _range(pp.CLASS_MIN_RANGE)] | None = None
+    min_lower: Annotated[int, _range(pp.CLASS_MIN_RANGE)] | None = None
+    min_digit: Annotated[int, _range(pp.CLASS_MIN_RANGE)] | None = None
+    min_symbol: Annotated[int, _range(pp.CLASS_MIN_RANGE)] | None = None
+    max_age_days: Annotated[int, _range(pp.MAX_AGE_RANGE)] | None = None
+    expiry_reminder_days: Annotated[int, _range(pp.REMINDER_RANGE)] | None = None
+    history_count: Annotated[int, _range(pp.HISTORY_RANGE)] | None = None
+    lockout_max_failures: Annotated[int, _range(pp.LOCKOUT_FAILURES_RANGE)] | None = None
+    lockout_minutes: Annotated[int, _range(pp.LOCKOUT_MINUTES_RANGE)] | None = None
+    check_common_passwords: bool | None = None
+    check_username: bool | None = None
+    require_totp: bool | None = None
+    # true makes it the default of its level; false (tenant policies only) falls back to the
+    # system default.
+    is_default: bool | None = None
+    # Mark every local account this policy governs as having to change its password.
+    require_password_change: bool = False
+
+
+class PasswordPolicyOut(PasswordRules, ORMModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID | None
+    name: str
+    description: str | None
+    is_default: bool
+    created_at: datetime
+    updated_at: datetime
+    # Accounts assigned this policy explicitly (inheriting accounts are not counted).
+    user_count: int = 0
+    # Rules looser than the current system default; the stricter value is enforced.
+    looser_than_system_default: list[str] = []
+
+
+class EffectivePasswordPolicy(BaseModel):
+    """What applies to one account. ``applies`` is false for SSO-only accounts."""
+
+    applies: bool
+    policy: PasswordPolicyOut | None = None
+    source: PolicySource | None = None
+    rules: PasswordRules | None = None
+    password_changed_at: datetime | None = None
+    password_expires_at: datetime | None = None
+    password_expiry_reminder: bool = False
+
+
+class UserPolicyAssign(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # None = inherit (tenant default, then system default).
+    policy_id: uuid.UUID | None
+    require_password_change: bool = False
 
 
 # --- tenants / sites -------------------------------------------------------------------
@@ -260,6 +490,9 @@ class AuditLogOut(ORMModel):
     reason: str | None
     trace_id: str | None
     details: dict[str, Any]
+    # Hash chain (also in the CSV export) so the table can show it.
+    prev_hash: str
+    hash: str
     # Current names (None once the tenant / site is deleted); not part of the hashed record.
     tenant_name: str | None = None
     site_name: str | None = None

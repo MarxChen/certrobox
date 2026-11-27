@@ -93,11 +93,13 @@ async def get_any_principal(request: Request, db: DB, ctx: Ctx) -> Principal:
 
 
 def restriction_of(principal: Principal) -> str | None:
+    """The step the session must complete first. A pending password change comes before TOTP
+    enrolment: changing the password ends the session, and the next login asks for TOTP."""
+    if principal.user.must_change_password:
+        return RESTRICTION_PASSWORD_CHANGE
     session = principal.session
     if session is not None and session.totp_enrollment_only and not principal.user.totp_enabled:
         return RESTRICTION_TOTP_ENROLLMENT
-    if principal.user.must_change_password:
-        return RESTRICTION_PASSWORD_CHANGE
     return None
 
 
@@ -142,3 +144,19 @@ def conflict(code: str) -> HTTPException:
 
 def unprocessable(code: str) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, code)
+
+
+def password_rejected(violations: list[str]) -> HTTPException:
+    """422 listing every broken rule (codes only; the audit log records the code)."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        {"code": "password_policy_violation", "violations": violations},
+    )
+
+
+def policy_below_floor(fields: list[str]) -> HTTPException:
+    """A tenant administrator tried to use a policy looser than the system default."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        {"code": "policy_below_system_default", "fields": fields},
+    )

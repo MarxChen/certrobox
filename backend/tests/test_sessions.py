@@ -67,7 +67,7 @@ async def _reset_totp(admin: AsyncClient, user_id: str) -> int:
     ("action", "status", "reason"),
     [
         (_disable, 200, "account_disabled"),
-        (_reset_password, 204, "password_reset"),
+        (_reset_password, 200, "password_reset"),
         (_add_role, 201, "roles_changed"),
         (_reset_totp, 204, "totp_reset"),
     ],

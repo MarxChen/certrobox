@@ -17,6 +17,8 @@ export interface AuditLog {
   reason: string | null
   trace_id: string | null
   details: Record<string, unknown>
+  prev_hash: string
+  hash: string
   tenant_name: string | null
   site_name: string | null
 }
@@ -63,6 +65,8 @@ export const ACTION_CATEGORIES = [
   'role.',
   'totp.',
   'trusted_ip.',
+  'password.',
+  'password_policy.',
   'tenant.',
   'site.',
   'settings.',
@@ -79,6 +83,11 @@ export const auditApi = {
       query: { ...toQuery(filter), before_id: beforeId, limit },
     }),
   scopes: () => api<AuditScopes>('/api/audit-logs/scopes'),
-  exportCsv: (filter: AuditFilter) =>
-    download('/api/audit-logs/export.csv', toQuery(filter), 'crx-audit.csv'),
+  /** `columns`: CSV columns in output order (all of them when omitted). */
+  exportCsv: (filter: AuditFilter, columns?: readonly string[]) =>
+    download(
+      '/api/audit-logs/export.csv',
+      { ...toQuery(filter), columns: columns?.join(',') },
+      'crx-audit.csv',
+    ),
 }

@@ -1,9 +1,8 @@
-"""Password hashing with argon2id."""
+"""Password hashing with argon2id. The rules a new password must meet live in password_policy."""
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-MIN_PASSWORD_LENGTH = 12
 # Bound the work an attacker can force on the hasher with a huge password.
 MAX_PASSWORD_LENGTH = 1024
 
@@ -33,10 +32,12 @@ def needs_rehash(password_hash: str) -> bool:
     return _hasher.check_needs_rehash(password_hash)
 
 
-def validate_new_password(password: str) -> str | None:
-    """Return an error code, or ``None`` when acceptable."""
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return "password_too_short"
-    if len(password) > MAX_PASSWORD_LENGTH:
-        return "password_too_long"
-    return None
+def matches_any(password_hashes: list[str], password: str) -> bool:
+    """True when ``password`` matches one of the hashes (password history check)."""
+    for target in password_hashes:
+        try:
+            if _hasher.verify(target, password):
+                return True
+        except (VerificationError, InvalidHashError):
+            continue
+    return False

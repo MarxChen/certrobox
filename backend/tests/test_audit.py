@@ -91,7 +91,8 @@ async def test_no_passwords_or_totp_secrets_in_audit(
     )
     assert too_short.status_code == 422
     ok = await client.post(f"/api/users/{bob.id}/password", json={"new_password": new_password})
-    assert ok.status_code == 204
+    assert ok.status_code == 200
+    assert ok.json() == {"generated_password": None}
     await make_client().post(
         "/api/auth/login", json={"username": "root", "password": "guess me plz"}
     )

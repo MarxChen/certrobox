@@ -12,12 +12,13 @@ import {
 } from 'naive-ui'
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
 import { authApi } from '@/api/auth'
 import BrandMark from '@/components/BrandMark.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useApiError } from '@/composables/useApiError'
+import { isChunkLoadError, pendingStepRoute } from '@/router/navigation'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -51,14 +52,21 @@ function redirectTarget(): string {
   return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/'
 }
 
+/**
+ * Signed in: go to the pending step of a restricted session (password change first, then TOTP
+ * enrolment), or else to the redirect target.
+ */
 async function finish(): Promise<void> {
   const me = await auth.refresh()
-  if (me?.restriction === 'totp_enrollment_required') {
-    await router.replace({ name: 'totp-setup' })
-  } else if (me?.restriction === 'password_change_required') {
-    await router.replace({ name: 'account' })
-  } else {
-    await router.replace(redirectTarget())
+  const pending = me ? pendingStepRoute(me) : null
+  const target: RouteLocationRaw = pending ? { name: pending } : redirectTarget()
+  try {
+    await router.replace(target)
+  } catch (error) {
+    // The sign-in worked; only the next page's code failed to load (typically a tab left open
+    // across a deployment). A full page load fetches the current build.
+    if (!isChunkLoadError(error)) throw error
+    window.location.assign(router.resolve(target).fullPath)
   }
 }
 

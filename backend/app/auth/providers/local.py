@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.password_policy import check_password
 from app.auth.passwords import hash_password, needs_rehash, verify_password
 from app.auth.providers.base import PrimaryAuthOutcome
 from app.models import User
+from app.services.passwords import effective_policy
 
 PROVIDER_LOCAL = "local"
 MAX_USERNAME_LENGTH = 150
@@ -25,12 +27,20 @@ class LocalPasswordProvider:
         # Verify even for unknown / disabled / locked accounts or untrusted sources, so timing
         # does not reveal which check failed.
         ok = verify_password(user.password_hash if user else None, self.password)
-        if ok and user is not None and user.password_hash and needs_rehash(user.password_hash):
-            user.password_hash = hash_password(self.password)
+        violations: tuple[str, ...] = ()
+        if ok and user is not None and user.password_hash:
+            if needs_rehash(user.password_hash):
+                user.password_hash = hash_password(self.password)
+            # Does the current password still meet the effective policy (e.g. after the system
+            # default was tightened)? Only the violation codes leave this method; history is
+            # not checked (the current password is always in it).
+            eff = await effective_policy(db, user)
+            violations = tuple(check_password(eff.rules, self.password, user.username))
         return PrimaryAuthOutcome(
             provider_type=self.provider_type,
             attempted_identity=username or "(empty)",
             user=user,
             credential_ok=ok,
             failure_detail=None if ok else "invalid_password",
+            password_violations=violations,
         )
