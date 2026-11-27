@@ -31,7 +31,8 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 ## 工作方式
 - 先提出計畫給我確認，再實作；一次只做一個里程碑。
 - 每個里程碑開新分支（feat/<里程碑>），完成且測試通過後推送，用 gh pr create 開 PR；不直接推 main、不強制推送。
-- commit 採 Conventional Commits（feat / fix / docs / refactor / test / chore，破壞性變更加 !），說明用繁體中文。
+- commit 採 Conventional Commits（feat / fix / docs / style / refactor / test / chore，破壞性變更加 !），說明用繁體中文。
+- 與使用者溝通、PR 說明、commit 說明一律使用繁體中文（台灣用語）。
 - 功能、安裝方式或設定有變時，在同一個 PR 更新 README.md 與 docs/；不手動修改 CHANGELOG.md（由 release-please 產生）。
 - 完成後用繁體中文摘要改了什麼，並把同樣的摘要寫進 PR 說明。
 - 程式碼與註解用英文；UI 文字經 vue-i18n，預設繁體中文。
