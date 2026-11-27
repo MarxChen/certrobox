@@ -1,10 +1,17 @@
 /**
  * Personal UI preferences: theme (system / dark / light) and table density.
  *
- * Signed in, the account's stored preferences win and changes are saved to the backend.
- * The last choice is also kept in localStorage, so the login page (and the first paint
- * before /api/me answers) uses it too. The resolved theme and density are written to
- * `<html data-theme data-density>`, which tokens.css and app.css key off.
+ * The account's stored preferences are the source of truth; changes are saved to the backend.
+ * localStorage only remembers the preferences of the last account that signed in on this
+ * browser: written on sign-in and whenever that account changes them, kept after signing out.
+ * The login page (and the first paint before /api/me answers) uses it, or "follow system" when
+ * nothing is stored.
+ *
+ * Signed out, the theme switch is only a preview for this page: it is written neither to
+ * localStorage nor to any account, and signing in applies the account's own preference.
+ *
+ * The resolved theme and density are written to `<html data-theme data-density>`, which
+ * tokens.css and app.css key off.
  */
 
 import { defineStore } from 'pinia'
@@ -48,10 +55,13 @@ function writeStored(key: string, value: string): void {
 export const usePreferencesStore = defineStore('preferences', () => {
   const auth = useAuthStore()
 
-  const theme = ref<ThemePreference>(readStored(THEME_STORAGE_KEY, THEME_PREFERENCES, 'system'))
-  const tableDensity = ref<TableDensity>(
-    readStored(DENSITY_STORAGE_KEY, TABLE_DENSITIES, 'compact'),
-  )
+  const storedTheme = (): ThemePreference =>
+    readStored(THEME_STORAGE_KEY, THEME_PREFERENCES, 'system')
+  const storedDensity = (): TableDensity =>
+    readStored(DENSITY_STORAGE_KEY, TABLE_DENSITIES, 'compact')
+
+  const theme = ref<ThemePreference>(storedTheme())
+  const tableDensity = ref<TableDensity>(storedDensity())
 
   // The store lives as long as the app, so the listener is never removed.
   const query = window.matchMedia('(prefers-color-scheme: dark)')
@@ -87,22 +97,32 @@ export const usePreferencesStore = defineStore('preferences', () => {
     { immediate: true },
   )
 
-  /** Save to the account when signed in; the local change applies either way. */
+  // Signing out drops any preview and returns to the last account's stored preferences.
+  watch(
+    () => auth.me === null,
+    (signedOut) => {
+      if (!signedOut) return
+      theme.value = storedTheme()
+      tableDensity.value = storedDensity()
+    },
+  )
+
+  /** Signed in: save to the account and remember locally. Signed out: a preview only. */
   async function save(changes: Partial<Omit<UserPreferences, 'tables'>>): Promise<void> {
     const me = auth.me
     if (!me) return
+    if (changes.theme) writeStored(THEME_STORAGE_KEY, changes.theme)
+    if (changes.table_density) writeStored(DENSITY_STORAGE_KEY, changes.table_density)
     me.preferences = await authApi.updatePreferences(changes)
   }
 
   async function setTheme(value: ThemePreference): Promise<void> {
     theme.value = value
-    writeStored(THEME_STORAGE_KEY, value)
     await save({ theme: value })
   }
 
   async function setTableDensity(value: TableDensity): Promise<void> {
     tableDensity.value = value
-    writeStored(DENSITY_STORAGE_KEY, value)
     await save({ table_density: value })
   }
 

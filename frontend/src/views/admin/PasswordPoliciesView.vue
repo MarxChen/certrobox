@@ -26,12 +26,16 @@ import { useI18n } from 'vue-i18n'
 
 import {
   DEFAULT_RULES,
+  DESCRIPTION_MAX,
+  NAME_MAX,
   RULE_BOUNDS,
   RULE_KEYS,
   passwordPoliciesApi,
+  type NumberRule,
   type PasswordPolicy,
   type PasswordPolicyInput,
   type PasswordRules,
+  type SwitchRule,
 } from '@/api/passwordPolicies'
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -39,7 +43,6 @@ import { useApiError } from '@/composables/useApiError'
 import { useAuthStore } from '@/stores/auth'
 
 const SYSTEM = '__system__'
-type NumberRule = Exclude<keyof PasswordRules, 'check_common_passwords'>
 
 const { t } = useI18n()
 const dialog = useDialog()
@@ -100,23 +103,59 @@ function summary(p: PasswordPolicy): string {
   return parts.join(t('common.listSeparator'))
 }
 
+/** The default of a level can be changed by whoever may edit that level's rules. */
+function defaultCell(row: PasswordPolicy): ReturnType<typeof h> | null {
+  if (row.is_default) {
+    const tag = h(NTag, { size: 'small', type: 'success', bordered: false }, () =>
+      t('policies.default'),
+    )
+    // A tenant default can be dropped (back to the system default); the system default only
+    // replaced.
+    if (row.tenant_id === null || !canEdit(row)) return tag
+    return h(NSpace, { size: 4, align: 'center', wrap: false }, () => [
+      tag,
+      h(
+        NButton,
+        {
+          size: 'tiny',
+          quaternary: true,
+          'aria-label': t('policies.unsetDefaultLabel', { name: row.name }),
+          onClick: () => void setDefault(row, false),
+        },
+        () => t('policies.unsetDefault'),
+      ),
+    ])
+  }
+  if (!canEdit(row)) return null
+  return h(
+    NButton,
+    {
+      size: 'tiny',
+      'aria-label': t('policies.setDefaultLabel', { name: row.name }),
+      onClick: () => void setDefault(row, true),
+    },
+    () => t('policies.setDefault'),
+  )
+}
+
 const columns = computed<DataTableColumns<PasswordPolicy>>(() => [
   {
     title: t('policies.name'),
     key: 'name',
     render: (row) =>
-      h(NSpace, { size: 6, align: 'center', wrap: false }, () => [
+      h('div', { class: 'name-cell' }, [
         h(
           NButton,
           { text: true, type: 'primary', onClick: () => openEdit(row) },
           () => row.name,
         ),
-        row.is_default
-          ? h(NTag, { size: 'small', bordered: false }, () => t('policies.default'))
+        row.description
+          ? h(NText, { depth: 3, class: 'crx-help description' }, () => row.description)
           : null,
       ]),
   },
   { title: t('policies.level'), key: 'level', render: levelText },
+  { title: t('policies.default'), key: 'is_default', render: defaultCell },
   { title: t('policies.composition'), key: 'composition', render: summary },
   {
     title: t('policies.maxAge'),
@@ -144,15 +183,52 @@ const columns = computed<DataTableColumns<PasswordPolicy>>(() => [
     title: t('common.actions'),
     key: 'actions',
     render: (row) =>
-      canEdit(row) && !(row.is_default && row.tenant_id === null)
-        ? h(
-            NButton,
-            { size: 'tiny', type: 'error', ghost: true, onClick: () => remove(row) },
-            () => t('common.delete'),
-          )
-        : null,
+      h(NSpace, { size: 4, wrap: false }, () => [
+        levelOptions.value.length
+          ? h(
+              NButton,
+              {
+                size: 'tiny',
+                'aria-label': t('policies.copyLabel', { name: row.name }),
+                onClick: () => void copy(row),
+              },
+              () => t('policies.copy'),
+            )
+          : null,
+        canEdit(row) && !(row.is_default && row.tenant_id === null)
+          ? h(
+              NButton,
+              { size: 'tiny', type: 'error', ghost: true, onClick: () => remove(row) },
+              () => t('common.delete'),
+            )
+          : null,
+      ]),
   },
 ])
+
+async function setDefault(policy: PasswordPolicy, value: boolean): Promise<void> {
+  try {
+    await passwordPoliciesApi.update(policy.id, { is_default: value })
+    message.success(
+      value ? t('policies.defaultSet', { name: policy.name }) : t('policies.defaultUnset'),
+    )
+    await load()
+  } catch (e) {
+    message.error(describe(e), { duration: 6000 })
+  }
+}
+
+/** Copy into the caller's own level (the server picks it), then edit the copy. */
+async function copy(policy: PasswordPolicy): Promise<void> {
+  try {
+    const created = await passwordPoliciesApi.copy(policy.id)
+    message.success(t('policies.copied', { name: created.name }))
+    await load()
+    openEdit(created)
+  } catch (e) {
+    message.error(describe(e), { duration: 6000 })
+  }
+}
 
 function remove(policy: PasswordPolicy): void {
   dialog.warning({
@@ -176,6 +252,7 @@ function remove(policy: PasswordPolicy): void {
 
 interface Form extends PasswordRules {
   name: string
+  description: string
   tenant_id: string | null
   is_default: boolean
   require_password_change: boolean
@@ -206,6 +283,7 @@ function blankForm(): Form {
   return {
     ...base,
     name: '',
+    description: '',
     tenant_id: isPlatform.value ? null : typeof firstTenant === 'string' ? firstTenant : null,
     is_default: false,
     require_password_change: false,
@@ -225,6 +303,7 @@ function openEdit(policy: PasswordPolicy): void {
   form.value = {
     ...rules,
     name: policy.name,
+    description: policy.description ?? '',
     tenant_id: policy.tenant_id,
     is_default: policy.is_default,
     require_password_change: false,
@@ -249,6 +328,8 @@ async function save(): Promise<void> {
       await passwordPoliciesApi.update(editing.value.id, {
         ...rules,
         name: form.value.name.trim(),
+        // "" clears it.
+        description: form.value.description.trim(),
         is_default: form.value.is_default,
         require_password_change: form.value.require_password_change,
       })
@@ -256,6 +337,7 @@ async function save(): Promise<void> {
       const body: PasswordPolicyInput = {
         ...rules,
         name: form.value.name.trim(),
+        description: form.value.description.trim() || null,
         tenant_id: form.value.tenant_id,
         is_default: form.value.is_default,
       }
@@ -287,6 +369,12 @@ const numberFields: { key: NumberRule; hint?: string }[] = [
 function setNumber(key: NumberRule, value: number | null): void {
   form.value[key] = value ?? RULE_BOUNDS[key][0]
 }
+
+const switchFields: { key: SwitchRule; hint?: string }[] = [
+  { key: 'check_common_passwords' },
+  { key: 'check_username' },
+  { key: 'require_totp', hint: 'requireTotpHint' },
+]
 
 onMounted(async () => {
   try {
@@ -345,7 +433,7 @@ onMounted(async () => {
       :data="policies"
       :loading="loading"
       :row-key="(row: PasswordPolicy) => row.id"
-      :scroll-x="1000"
+      :scroll-x="1200"
       size="small"
       :single-line="true"
     />
@@ -398,7 +486,15 @@ onMounted(async () => {
         <n-form-item :label="t('policies.name')">
           <n-input
             v-model:value="form.name"
-            :maxlength="200"
+            :maxlength="NAME_MAX"
+          />
+        </n-form-item>
+        <n-form-item :label="t('policies.description')">
+          <n-input
+            v-model:value="form.description"
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 4 }"
+            :maxlength="DESCRIPTION_MAX"
           />
         </n-form-item>
         <n-form-item
@@ -427,9 +523,15 @@ onMounted(async () => {
             />
           </n-form-item>
         </div>
-        <n-form-item :show-label="false">
-          <n-checkbox v-model:checked="form.check_common_passwords">
-            {{ t('policies.fields.check_common_passwords') }}
+        <n-form-item
+          v-for="field in switchFields"
+          :key="field.key"
+          :show-label="false"
+          :feedback="field.hint ? t(`policies.${field.hint}`) : undefined"
+          :show-feedback="field.hint !== undefined"
+        >
+          <n-checkbox v-model:checked="form[field.key]">
+            {{ t(`policies.fields.${field.key}`) }}
           </n-checkbox>
         </n-form-item>
         <n-form-item
@@ -495,5 +597,15 @@ onMounted(async () => {
 .block {
   display: block;
   margin-bottom: 12px;
+}
+
+.name-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.name-cell :deep(.description) {
+  white-space: pre-line;
 }
 </style>

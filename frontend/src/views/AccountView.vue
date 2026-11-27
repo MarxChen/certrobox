@@ -258,7 +258,14 @@ const trustedSource: TrustedIpSource = {
             {{ t('account.enableTotp') }}
           </n-button>
         </n-space>
-        <template v-if="me.totp_enabled">
+        <n-text
+          v-if="me.totp_enabled && me.totp_required"
+          depth="3"
+          class="crx-help"
+        >
+          {{ t('account.totpRequired') }}
+        </n-text>
+        <template v-else-if="me.totp_enabled">
           <n-alert
             v-if="totpError"
             type="error"

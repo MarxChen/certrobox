@@ -20,6 +20,13 @@ function failing(rules: PasswordRules, password: string, username = 'alice'): st
 }
 
 describe('checkRules', () => {
+  it('skips the username rule when the policy switches it off', () => {
+    const rules = { ...DEFAULT_RULES, check_username: false }
+    expect(checkRules(rules, '', 'alice').map((r) => r.code)).toEqual(['too_short'])
+    expect(failing(rules, 'my-alice-passphrase')).toEqual([])
+    expect(failing(DEFAULT_RULES, 'my-alice-passphrase')).toEqual(['contains_username'])
+  })
+
   it('lists only the rules the policy has', () => {
     expect(checkRules(DEFAULT_RULES, '', 'alice').map((r) => r.code)).toEqual([
       'too_short',

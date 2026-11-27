@@ -29,6 +29,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
+  inheritedDefault,
   passwordPoliciesApi,
   type EffectivePasswordPolicy,
   type PasswordPolicy,
@@ -37,9 +38,15 @@ import {
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import { usersApi, type RoleAssignment, type User } from '@/api/users'
 import type { Role } from '@/auth/permissions'
+import {
+  roleChoicesFor,
+  siteAllowed as roleSiteAllowed,
+  siteMissing as roleSiteMissing,
+} from '@/auth/roleScopes'
 import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
+import UserCreateDialog from '@/components/UserCreateDialog.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import type { TrustedIpSource } from '@/composables/useTrustedIpEditor'
@@ -188,8 +195,18 @@ async function loadPolicy(found: User): Promise<void> {
   }
 }
 
+/** What "use default" means for this account right now. */
+const inherited = computed(() =>
+  user.value ? inheritedDefault(assignable.value, user.value.tenant_id) : undefined,
+)
+
 const policyOptions = computed<SelectOption[]>(() => [
-  { label: t('users.policyInherit'), value: INHERIT },
+  {
+    label: inherited.value
+      ? t('users.policyInheritCurrent', { name: inherited.value.name })
+      : t('users.policyInherit'),
+    value: INHERIT,
+  },
   ...assignable.value.map((p) => ({
     label: p.tenant_id === null ? `${p.name} · ${t('policies.systemLevel')}` : p.name,
     value: p.id,
@@ -306,31 +323,18 @@ function resetTotp(): void {
 
 // --- roles -----------------------------------------------------------------------------
 
-/** Roles an account may hold (mirrors validate_assignment_scope in app/auth/rbac.py). */
-const roleChoices = computed<Role[]>(() =>
-  user.value?.tenant_id === null
-    ? ['system_admin', 'auditor']
-    : ['tenant_admin', 'site_admin', 'operator', 'readonly', 'auditor'],
-)
-const SITE_REQUIRED: readonly Role[] = ['site_admin']
-const SITE_OPTIONAL: readonly Role[] = ['operator', 'readonly']
-
 const newRole = ref<Role | null>(null)
 const newSite = ref<string | null>(null)
 const roleError = ref<string | null>(null)
 
 const roleOptions = computed<SelectOption[]>(() =>
-  roleChoices.value.map((r) => ({ label: labels.role(r), value: r })),
+  roleChoicesFor(user.value?.tenant_id ?? null).map((r) => ({ label: labels.role(r), value: r })),
 )
 const siteOptions = computed<SelectOption[]>(() =>
   sites.value.map((s) => ({ label: s.name, value: s.id })),
 )
-const siteAllowed = computed(
-  () => newRole.value !== null && [...SITE_REQUIRED, ...SITE_OPTIONAL].includes(newRole.value),
-)
-const siteMissing = computed(
-  () => newRole.value !== null && SITE_REQUIRED.includes(newRole.value) && newSite.value === null,
-)
+const siteAllowed = computed(() => roleSiteAllowed(newRole.value))
+const siteMissing = computed(() => roleSiteMissing(newRole.value, newSite.value))
 
 watch(newRole, () => {
   if (!siteAllowed.value) newSite.value = null
@@ -410,6 +414,26 @@ function isLocked(u: User): boolean {
   return u.locked_until !== null && new Date(u.locked_until) > new Date()
 }
 
+// --- copy / unlock -----------------------------------------------------------------------
+
+const showCopy = ref(false)
+
+async function unlock(): Promise<void> {
+  if (!user.value) return
+  try {
+    user.value = await usersApi.unlock(props.id)
+    message.success(t('users.unlockDone', { name: user.value.username }))
+  } catch (e) {
+    message.error(describe(e))
+  }
+}
+
+// The same view is reused when navigating to the copy: load the new account.
+watch(
+  () => props.id,
+  () => void load(),
+)
+
 onMounted(load)
 </script>
 
@@ -430,23 +454,35 @@ onMounted(load)
       :title="user.display_name ? `${user.display_name} (${user.username})` : user.username"
     >
       <template #header-extra>
-        <n-space v-if="canSeeAudit">
-          <router-link :to="{ name: 'audit', query: { actor_user_id: user.id } }">
-            <n-button
-              text
-              size="small"
+        <n-space align="center">
+          <n-button
+            v-if="canManage"
+            size="small"
+            :aria-label="t('users.copyUserLabel', { name: user.username })"
+            @click="showCopy = true"
+          >
+            {{ t('users.copyUser') }}
+          </n-button>
+          <template v-if="canSeeAudit">
+            <router-link :to="{ name: 'audit', query: { actor_user_id: user.id } }">
+              <n-button
+                text
+                size="small"
+              >
+                {{ t('users.auditAsActor') }}
+              </n-button>
+            </router-link>
+            <router-link
+              :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }"
             >
-              {{ t('users.auditAsActor') }}
-            </n-button>
-          </router-link>
-          <router-link :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }">
-            <n-button
-              text
-              size="small"
-            >
-              {{ t('users.auditAsObject') }}
-            </n-button>
-          </router-link>
+              <n-button
+                text
+                size="small"
+              >
+                {{ t('users.auditAsObject') }}
+              </n-button>
+            </router-link>
+          </template>
         </n-space>
       </template>
       <n-space
@@ -457,11 +493,27 @@ onMounted(load)
           :status="user.is_active ? 'valid' : 'unknown'"
           :label="user.is_active ? t('users.active') : t('users.inactive')"
         />
-        <status-badge
-          v-if="isLocked(user)"
-          status="urgent"
-          :label="t('users.locked')"
-        />
+        <template v-if="isLocked(user)">
+          <status-badge
+            status="urgent"
+            :label="t('users.locked')"
+            :title="
+              user.locked_until
+                ? t('users.lockedUntil', { time: labels.dateTime(user.locked_until) })
+                : undefined
+            "
+          />
+          <n-button
+            v-if="canManage"
+            size="tiny"
+            type="warning"
+            ghost
+            :aria-label="t('users.unlockLabel', { name: user.username })"
+            @click="unlock"
+          >
+            {{ t('users.unlock') }}
+          </n-button>
+        </template>
         <status-badge
           v-if="user.must_change_password"
           status="soon"
@@ -760,6 +812,12 @@ onMounted(load)
       </n-tabs>
     </n-card>
   </div>
+
+  <user-create-dialog
+    v-if="user"
+    v-model:show="showCopy"
+    :source="user"
+  />
 
   <n-modal
     v-model:show="showPassword"

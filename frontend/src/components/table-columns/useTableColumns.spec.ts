@@ -36,6 +36,7 @@ function me(): Me {
     preferences: { theme: 'system', table_density: 'compact', tables: {} },
     password_expires_at: null,
     password_expiry_reminder: false,
+    totp_required: false,
   }
 }
 

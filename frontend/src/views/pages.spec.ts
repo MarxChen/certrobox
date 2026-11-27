@@ -89,12 +89,15 @@ const RULES = {
   lockout_max_failures: 5,
   lockout_minutes: 15,
   check_common_passwords: true,
+  check_username: true,
+  require_totp: false,
 }
 const POLICY: PasswordPolicy = {
   ...RULES,
   id: 'p1',
   tenant_id: null,
-  name: 'NIST SP 800-63B',
+  name: 'predefined-pwd-rule',
+  description: '依據 NIST SP 800-63B',
   is_default: true,
   created_at: NOW,
   updated_at: NOW,
@@ -159,6 +162,7 @@ function me(overrides: Partial<Me> = {}): Me {
     preferences: { theme: 'system', table_density: 'compact', tables: {} },
     password_expires_at: null,
     password_expiry_reminder: false,
+    totp_required: false,
     ...overrides,
   }
 }
@@ -336,6 +340,7 @@ describe('app shell', () => {
     expect(errors).toEqual([])
     expect(unknownCalls).toEqual([])
     expect(el.textContent).toContain('5 天後')
-    expect(el.textContent).toContain('NIST SP 800-63B')
+    expect(el.textContent).toContain('predefined-pwd-rule')
+    expect(el.textContent).toContain('依據 NIST SP 800-63B')
   })
 })

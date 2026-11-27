@@ -44,6 +44,7 @@ function me(preferences: UserPreferences): Me {
     preferences,
     password_expires_at: null,
     password_expiry_reminder: false,
+    totp_required: false,
   }
 }
 
@@ -85,7 +86,7 @@ describe('preferences store', () => {
     expect(prefs.tableDensity).toBe('compact')
   })
 
-  it('keeps choices in localStorage only when signed out', async () => {
+  it('only previews a theme when signed out: nothing is stored anywhere', async () => {
     fakeColorScheme(false)
     const save = vi.spyOn(authApi, 'updatePreferences')
     const prefs = usePreferencesStore()
@@ -95,10 +96,69 @@ describe('preferences store', () => {
     await nextTick()
 
     expect(save).not.toHaveBeenCalled()
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
-    expect(window.localStorage.getItem(DENSITY_STORAGE_KEY)).toBe('comfortable')
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
+    expect(window.localStorage.getItem(DENSITY_STORAGE_KEY)).toBeNull()
+    // The preview applies to this page.
     expect(root.dataset.theme).toBe('dark')
     expect(root.dataset.density).toBe('comfortable')
+
+    // A reload (a new store) forgets it: back to following the system.
+    setActivePinia(createPinia())
+    expect(usePreferencesStore().theme).toBe('system')
+  })
+
+  it('signing in applies the account preference, not the preview, and saves nothing', async () => {
+    fakeColorScheme(false)
+    const save = vi.spyOn(authApi, 'updatePreferences')
+    const prefs = usePreferencesStore()
+    await prefs.setTheme('dark')
+
+    useAuthStore().me = me({ theme: 'light', table_density: 'compact', tables: {} })
+    await nextTick()
+    expect(prefs.theme).toBe('light')
+    expect(root.dataset.theme).toBe('light')
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('keeps the last account preference after signing out, for the login page', async () => {
+    fakeColorScheme(false)
+    const prefs = usePreferencesStore()
+    const auth = useAuthStore()
+    auth.me = me({ theme: 'dark', table_density: 'comfortable', tables: {} })
+    await nextTick()
+
+    // A preview on the login page after signing out...
+    auth.clear()
+    await nextTick()
+    expect(prefs.theme).toBe('dark')
+    await prefs.setTheme('light')
+    expect(prefs.theme).toBe('light')
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+
+    // ...is gone on the next visit, which shows the last account's preference.
+    setActivePinia(createPinia())
+    const next = usePreferencesStore()
+    expect(next.theme).toBe('dark')
+    expect(next.tableDensity).toBe('comfortable')
+    expect(root.dataset.theme).toBe('dark')
+  })
+
+  it('drops a preview when the session ends', async () => {
+    fakeColorScheme(false)
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+    const prefs = usePreferencesStore()
+    const auth = useAuthStore()
+    auth.me = me({ theme: 'dark', table_density: 'compact', tables: {} })
+    await nextTick()
+    auth.clear()
+    await nextTick()
+    await prefs.setTheme('light')
+    auth.me = me({ theme: 'dark', table_density: 'compact', tables: {} })
+    await nextTick()
+    auth.clear()
+    await nextTick()
+    expect(prefs.theme).toBe('dark')
   })
 
   it('adopts the account preferences on sign-in and saves changes to the account', async () => {

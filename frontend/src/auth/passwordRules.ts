@@ -53,10 +53,12 @@ export function checkRules(rules: PasswordRules, password: string, username: str
   for (const [code, pattern, needed] of classes) {
     if (needed > 0) out.push({ code, count: needed, ok: count(password, pattern) >= needed })
   }
-  const lowered = password.toLowerCase()
-  out.push({
-    code: 'contains_username',
-    ok: !usernameParts(username).some((part) => lowered.includes(part)),
-  })
+  if (rules.check_username) {
+    const lowered = password.toLowerCase()
+    out.push({
+      code: 'contains_username',
+      ok: !usernameParts(username).some((part) => lowered.includes(part)),
+    })
+  }
   return out
 }

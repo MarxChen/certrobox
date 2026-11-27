@@ -37,6 +37,8 @@ export interface Me {
   password_expires_at: string | null
   /** Inside the policy's reminder window before expiry. */
   password_expiry_reminder: boolean
+  /** TOTP is mandatory (password rule or require_admin_totp), so it cannot be switched off. */
+  totp_required: boolean
 }
 
 export type ThemePreference = 'system' | 'dark' | 'light'

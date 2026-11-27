@@ -15,7 +15,16 @@ export interface PasswordRules {
   lockout_max_failures: number
   lockout_minutes: number
   check_common_passwords: boolean
+  /** The password may not contain the username. */
+  check_username: boolean
+  /** Local accounts must enrol TOTP before they can use the application. */
+  require_totp: boolean
 }
+
+/** On/off rules (on is the stricter setting). */
+export const SWITCH_KEYS = ['check_common_passwords', 'check_username', 'require_totp'] as const
+export type SwitchRule = (typeof SWITCH_KEYS)[number]
+export type NumberRule = Exclude<keyof PasswordRules, SwitchRule>
 
 export const RULE_KEYS = [
   'min_length',
@@ -29,10 +38,12 @@ export const RULE_KEYS = [
   'lockout_max_failures',
   'lockout_minutes',
   'check_common_passwords',
+  'check_username',
+  'require_totp',
 ] as const satisfies readonly (keyof PasswordRules)[]
 
 /** Bounds enforced by the API (app/models/password_policy.py). */
-export const RULE_BOUNDS: Record<Exclude<keyof PasswordRules, 'check_common_passwords'>, [number, number]> = {
+export const RULE_BOUNDS: Record<NumberRule, [number, number]> = {
   min_length: [8, 128],
   min_upper: [0, 32],
   min_lower: [0, 32],
@@ -50,6 +61,7 @@ export interface PasswordPolicy extends PasswordRules {
   /** null = system level. */
   tenant_id: string | null
   name: string
+  description: string | null
   is_default: boolean
   created_at: string
   updated_at: string
@@ -59,8 +71,13 @@ export interface PasswordPolicy extends PasswordRules {
   looser_than_system_default: string[]
 }
 
+export const NAME_MAX = 200
+export const DESCRIPTION_MAX = 1000
+
 export interface PasswordPolicyInput extends PasswordRules {
   name: string
+  /** "" clears it on update. */
+  description: string | null
   tenant_id: string | null
   is_default: boolean
 }
@@ -83,7 +100,7 @@ export interface EffectivePasswordPolicy {
   password_expiry_reminder: boolean
 }
 
-/** The built-in system default's rules (NIST SP 800-63B), used to prefill new policies. */
+/** The built-in system default's rules (based on NIST SP 800-63B), used to prefill new policies. */
 export const DEFAULT_RULES: PasswordRules = {
   min_length: 12,
   min_upper: 0,
@@ -96,6 +113,20 @@ export const DEFAULT_RULES: PasswordRules = {
   lockout_max_failures: 5,
   lockout_minutes: 15,
   check_common_passwords: true,
+  check_username: true,
+  require_totp: false,
+}
+
+/** The policy an account in `tenantId` inherits: its tenant's default, else the system default. */
+export function inheritedDefault(
+  policies: readonly PasswordPolicy[],
+  tenantId: string | null,
+): PasswordPolicy | undefined {
+  return (
+    (tenantId !== null
+      ? policies.find((p) => p.is_default && p.tenant_id === tenantId)
+      : undefined) ?? policies.find((p) => p.is_default && p.tenant_id === null)
+  )
 }
 
 export const passwordPoliciesApi = {
@@ -107,5 +138,11 @@ export const passwordPoliciesApi = {
     api<PasswordPolicy>('/api/password-policies', { method: 'POST', body }),
   update: (id: string, body: PasswordPolicyUpdate) =>
     api<PasswordPolicy>(`/api/password-policies/${id}`, { method: 'PATCH', body }),
+  /** A non-default copy named "<name> (複本)"; omitted tenant = the server's default target. */
+  copy: (id: string, tenantId?: string) =>
+    api<PasswordPolicy>(`/api/password-policies/${id}/copy`, {
+      method: 'POST',
+      body: tenantId ? { tenant_id: tenantId } : {},
+    }),
   remove: (id: string) => api<void>(`/api/password-policies/${id}`, { method: 'DELETE' }),
 }
