@@ -581,7 +581,7 @@ Domain = Annotated[
         to_lower=True,
         min_length=3,
         max_length=253,
-        pattern=r"^@?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\.?$",
+        pattern=r"^@?([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?$",
     ),
 ]
 DefaultRole = Literal["readonly", "operator", "auditor"]

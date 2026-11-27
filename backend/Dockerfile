@@ -17,6 +17,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
+# SAML signatures: the xmlsec wheel links libxmlsec1 / libxml2 statically. Fail the build if
+# it cannot load or if its libxml2 differs from lxml's (python3-saml passes lxml trees to it).
+RUN python -c "import lxml.etree as e, xmlsec; \
+assert xmlsec.get_libxml_version() == e.LIBXML_VERSION, (xmlsec.get_libxml_version(), e.LIBXML_VERSION)"
+
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app

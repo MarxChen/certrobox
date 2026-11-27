@@ -1,0 +1,32 @@
+# Lab-only test identity provider (Keycloak: SAML 2.0 and OIDC). NOT part of the product
+# stack (deploy/docker-compose.yml) and never for production. See lab/idp/README.md.
+#
+#   cp lab/idp/.env.example lab/idp/.env   # fill in every value
+#   docker compose --env-file lab/idp/.env -f lab/idp/docker-compose.yml up -d
+#
+# The port is published on KC_BIND_IP only (a lab address the browser and the CertRoboX
+# worker can both reach), never on 0.0.0.0.
+
+name: crx-lab-idp
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.5
+    command: ["start-dev", "--import-realm", "--http-port=8180"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:?set KC_ADMIN_USER in lab/idp/.env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set KC_ADMIN_PASSWORD in lab/idp/.env}
+      # Issuer / SAML endpoints are built from this address (what the browser uses).
+      KC_HOSTNAME: ${KC_HOSTNAME:?set KC_HOSTNAME in lab/idp/.env}
+      KC_HTTP_ENABLED: "true"
+      # Values substituted into realm/crx-lab-realm.json at import.
+      CRX_SAML_ENTITY_ID: ${CRX_SAML_ENTITY_ID:?copy the Entity ID from the CertRoboX source}
+      CRX_SAML_ACS_URL: ${CRX_SAML_ACS_URL:?copy the ACS URL from the CertRoboX source}
+      CRX_OIDC_REDIRECT_URI: ${CRX_OIDC_REDIRECT_URI:?copy the Redirect URI from CertRoboX}
+      CRX_OIDC_CLIENT_SECRET: ${CRX_OIDC_CLIENT_SECRET:?set CRX_OIDC_CLIENT_SECRET}
+      LAB_USER_EMAIL: ${LAB_USER_EMAIL:?set LAB_USER_EMAIL}
+      LAB_USER_PASSWORD: ${LAB_USER_PASSWORD:?set LAB_USER_PASSWORD}
+    volumes:
+      - ./realm:/opt/keycloak/data/import:ro
+    ports:
+      - "${KC_BIND_IP:?set KC_BIND_IP in lab/idp/.env}:8180:8180"

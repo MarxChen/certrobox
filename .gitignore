@@ -2,6 +2,7 @@
 deploy/.env
 deploy/secrets/
 lab/inventory.yaml
+lab/idp/.env
 *.key
 *.pfx
 *.p12

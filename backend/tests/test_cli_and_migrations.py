@@ -95,6 +95,32 @@ async def test_password_policy_migration_round_trip(pg_server: PgServer, databas
     assert [tuple(r) for r in rows] == [("predefined-pwd-rule", True)]
 
 
+async def test_external_identity_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0004 downgrades to 0003 cleanly and upgrades again; external accounts are backfilled."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    await asyncio.to_thread(command.downgrade, cfg, "0003")
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.begin() as conn:
+            assert await conn.scalar(text("SELECT to_regclass('tenant_idp')")) is None
+            await conn.execute(
+                text(
+                    "INSERT INTO app_user (username, password_hash) VALUES"
+                    " ('has-password', 'x'), ('no-password', NULL)"
+                )
+            )
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(text("SELECT username, account_type FROM app_user ORDER BY 1"))
+            ).all()
+    finally:
+        await engine.dispose()
+    assert [tuple(r) for r in rows] == [("has-password", "local"), ("no-password", "external")]
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))
