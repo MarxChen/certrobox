@@ -310,9 +310,20 @@ const activeKey = computed(() => {
   margin-bottom: var(--space-4);
 }
 
-/* Selected menu item: bg-200 with a 2px accent indicator on the left. */
-.app-sider .n-menu-item-content--selected::before {
-  box-shadow: inset 2px 0 0 var(--accent);
+/*
+ * Selected menu item: bg-200 with a 2px accent bracket on each side, "[ ]". Both lines are
+ * inset shadows of the same rounded ::before box, so the right one mirrors the left exactly
+ * (thickness, corner radius, height). The box is inset by the same 8px on both sides,
+ * expanded or collapsed (the collapsed menu only changes the content padding), and set here
+ * so the two sides stay symmetric whatever Naive UI does.
+ */
+.app-sider .n-menu .n-menu-item-content--selected::before,
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected::before {
+  left: 8px;
+  right: 8px;
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    inset -2px 0 0 var(--accent);
 }
 
 .app-sider .n-menu-item-content a {

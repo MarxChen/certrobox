@@ -357,3 +357,9 @@
 | 實作 | 表頭的 `position: relative`（調寬把手的定位）不套用在固定欄，避免破壞 sticky；每個 `<n-data-table>` 帶 `data-table-key` | — |
 | 測試 | `pages.spec.ts`：每個掛載頁面的表格都有 `data-table-key`；靜態掃描所有 `.vue`，每個 `<n-data-table>` 都綁 `tableKey` 與 `tableColumns`、各 `tableKey` 不重複、只有稽核 Log 有 `defaultExport`；五個表格的第一欄為 fixed-left、操作欄為 fixed-right。`layout.spec.ts`／`useTableColumns.spec.ts`：固定欄在打亂的已存設定中歸位、不可隱藏、移動不越過固定欄、輸出 `fixed` | — |
 
+### 側欄選取標示
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 選取項目 | 取代 M1e「版面」的「左側 2px `accent`」：改為左右對稱的「[ ]」。兩側都是同一個圓角 `::before` 方框的 inset 陰影（`inset 2px 0 0` 與 `inset -2px 0 0`），所以右側與左側線寬、圓角、上下長度完全鏡像；方框左右各內縮 8px 並明確寫在 CSS，展開（220px）與收合（64px）時都對稱。`docs/ui/README.md`「版面」的說明未修改（設計規範副本） | 使用者需求 |
+
