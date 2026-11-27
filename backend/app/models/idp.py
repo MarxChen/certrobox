@@ -40,7 +40,10 @@ class TenantIdp(Base):
     __tablename__ = "tenant_idp"
     __table_args__ = (
         UniqueConstraint(
-            "tenant_id", "name", name="uq_tenant_idp_tenant_name", postgresql_nulls_not_distinct=True
+            "tenant_id",
+            "name",
+            name="uq_tenant_idp_tenant_name",
+            postgresql_nulls_not_distinct=True,
         ),
         # System-level sources serve platform staff; their accounts are always created by hand.
         CheckConstraint("tenant_id IS NOT NULL OR NOT auto_create", name="system_no_auto_create"),

@@ -1,20 +1,37 @@
 """arq worker. In all-in-one mode (A) the crx-agent runs inside this process.
 
-Run with: ``arq app.worker.WorkerSettings``
+Two arq workers run in this one process, each with its own queue and concurrency:
+
+- the general queue (pushes, probes, scans, notifications), ``CRX_WORKER_MAX_JOBS``;
+- ``crx:auth``, outbound requests for logins (``app.egress``), ``CRX_AUTH_WORKER_MAX_JOBS``.
+
+A busy push queue can therefore never delay a login. Run with: ``python -m app.worker``
 """
 
+import asyncio
+import contextlib
 import logging
-from typing import Any, ClassVar
+import signal
+from typing import Any
 
 from arq.connections import RedisSettings
+from arq.worker import Worker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+from app.egress.client import AUTH_QUEUE, JOB_NAME
+from app.egress.jobs import EgressDeps, run_request
+from app.vault import Vault
 
 logger = logging.getLogger(__name__)
 
+AUTH_JOB_TIMEOUT_SECONDS = 30
+# Login jobs carry authorization codes and return ID tokens: keep results only briefly.
+AUTH_KEEP_RESULT_SECONDS = 30
 
-def redis_settings() -> RedisSettings:
-    s = get_settings()
+
+def redis_settings(settings: Settings | None = None) -> RedisSettings:
+    s = settings or get_settings()
     return RedisSettings(host=s.valkey_host, port=s.valkey_port, database=s.valkey_db)
 
 
@@ -23,11 +40,64 @@ async def ping(ctx: dict[str, Any]) -> str:
     return "pong"
 
 
-async def startup(ctx: dict[str, Any]) -> None:
-    logger.info("worker started")
+async def egress_request(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``JOB_NAME`` on ``AUTH_QUEUE`` (arq names jobs after the function)."""
+    deps: EgressDeps = ctx["egress_deps"]
+    return await run_request(deps, payload)
 
 
-class WorkerSettings:
-    functions: ClassVar[list[Any]] = [ping]
-    on_startup = startup
-    redis_settings = redis_settings()
+class _HideLoginJobs(logging.Filter):
+    """arq logs each job's arguments; login jobs carry authorization codes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return JOB_NAME not in record.getMessage()
+
+
+def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]:
+    redis = redis_settings(settings)
+    general = Worker(
+        functions=[ping],
+        redis_settings=redis,
+        max_jobs=settings.worker_max_jobs,
+        handle_signals=False,
+    )
+    auth = Worker(
+        functions=[egress_request],
+        queue_name=AUTH_QUEUE,
+        redis_settings=redis,
+        max_jobs=settings.auth_worker_max_jobs,
+        job_timeout=AUTH_JOB_TIMEOUT_SECONDS,
+        keep_result=AUTH_KEEP_RESULT_SECONDS,
+        max_tries=1,
+        retry_jobs=False,
+        log_results=False,
+        handle_signals=False,
+        ctx={"egress_deps": deps},
+    )
+    return general, auth
+
+
+async def main() -> None:
+    settings = get_settings()
+    logging.basicConfig(level=settings.log_level)
+    logging.getLogger("arq.worker").addFilter(_HideLoginJobs())
+    vault = Vault.from_file(settings.master_key_file) if settings.master_key_file else None
+    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    deps = EgressDeps(async_sessionmaker(engine, expire_on_commit=False), vault, settings)
+    workers = build_workers(settings, deps)
+    loop = asyncio.get_running_loop()
+    runner = asyncio.gather(*(w.async_run() for w in workers))
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, runner.cancel)
+    logger.info("worker started (general + %s queues)", AUTH_QUEUE)
+    try:
+        with contextlib.suppress(asyncio.CancelledError):
+            await runner
+    finally:
+        for worker in workers:
+            await worker.close()
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

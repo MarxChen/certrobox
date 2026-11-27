@@ -43,7 +43,11 @@ class LocalPasswordProvider:
             user=user,
             credential_ok=ok,
             failure_detail=(
-                None if ok else "external_account_password_login" if external else "invalid_password"
+                None
+                if ok
+                else "external_account_password_login"
+                if external
+                else "invalid_password"
             ),
             password_violations=violations,
             # Nobody can lock an external account by typing passwords for it.

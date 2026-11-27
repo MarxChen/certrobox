@@ -38,6 +38,7 @@ from app.api.schemas import (
     TrustedIPReplace,
     UserCreate,
     UserCreated,
+    UserIdentityOut,
     UserListItem,
     UserOut,
     UserPolicyAssign,
@@ -50,7 +51,16 @@ from app.auth.principal import Principal
 from app.auth.rbac import AssignmentScopeError, Permission, validate_assignment_scope
 from app.auth.sessions import revoke_user_sessions
 from app.auth.trusted_ip import load_entries, load_networks
-from app.models import AccountType, Role, RoleAssignment, Site, User, UserTrustedIP
+from app.models import (
+    AccountType,
+    Role,
+    RoleAssignment,
+    Site,
+    TenantIdp,
+    User,
+    UserIdentity,
+    UserTrustedIP,
+)
 from app.services.admins import LastSystemAdminError, ensure_not_last_system_admin
 from app.services.passwords import (
     PasswordPolicyError,
@@ -513,6 +523,60 @@ async def remove_role(
             await _guard_last_admin(db, user)
         await db.delete(assignment)
         await revoke_user_sessions(db, user.id, "roles_changed")
+
+
+# --- external identities ---------------------------------------------------------------
+
+
+@router.get("/{user_id}/identities", response_model=list[UserIdentityOut])
+async def list_identities(
+    user_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> list[UserIdentityOut]:
+    user = await load_user(db, principal, user_id)
+    rows = await db.execute(
+        select(UserIdentity, TenantIdp.name, TenantIdp.type)
+        .join(TenantIdp, TenantIdp.id == UserIdentity.provider_id)
+        .where(UserIdentity.user_id == user.id)
+        .order_by(UserIdentity.created_at)
+    )
+    return [
+        UserIdentityOut(
+            id=ident.id,
+            idp_id=ident.provider_id,
+            idp_name=name,
+            idp_type=kind,
+            subject=ident.subject,
+            email=ident.email,
+            last_login_at=ident.last_login_at,
+            created_at=ident.created_at,
+        )
+        for ident, name, kind in rows
+    ]
+
+
+@router.delete("/{user_id}/identities/{identity_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def unbind_identity(
+    user_id: uuid.UUID, identity_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> None:
+    """Remove a binding; the next login from that source binds again by email (or fails)."""
+    async with Auditor(ctx, principal).action(
+        db, "user_identity.delete", object_type="user", object_id=user_id
+    ) as rec:
+        user = await load_managed_user(db, principal, user_id, rec)
+        ident = await db.scalar(
+            select(UserIdentity).where(
+                UserIdentity.id == identity_id, UserIdentity.user_id == user.id
+            )
+        )
+        if ident is None:
+            raise not_found()
+        rec.details = {
+            "idp_id": str(ident.provider_id),
+            "subject": ident.subject,
+            "email": ident.email,
+        }
+        await db.delete(ident)
+        await revoke_user_sessions(db, user.id, "identity_unbound")
 
 
 # --- trusted IPs -----------------------------------------------------------------------

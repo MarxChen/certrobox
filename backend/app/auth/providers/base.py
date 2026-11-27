@@ -37,6 +37,8 @@ class PrimaryAuthOutcome:
     idp_requires_totp: bool = False
     # Audit reason when no account was found (external sources say why, e.g. not bound).
     unknown_user_reason: str = "unknown_user"
+    # Tenant of the audit record when no account was found (the external source's tenant).
+    audit_tenant_id: uuid.UUID | None = None
     # Extra audit details (source name, external identifier); never secrets.
     audit_details: dict[str, Any] = field(default_factory=dict)
 

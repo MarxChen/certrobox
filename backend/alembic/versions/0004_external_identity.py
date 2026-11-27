@@ -132,7 +132,12 @@ def upgrade() -> None:
         sa.Column(
             "type",
             sa.Enum(
-                "saml", "oidc", name="idp_type", native_enum=False, create_constraint=True, length=32
+                "saml",
+                "oidc",
+                name="idp_type",
+                native_enum=False,
+                create_constraint=True,
+                length=32,
             ),
             nullable=False,
         ),

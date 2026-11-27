@@ -81,6 +81,7 @@ async def _fail(
     label: str,
     provider: str,
     extra: dict[str, Any] | None = None,
+    tenant_id: uuid.UUID | None = None,
 ) -> LoginFailedError:
     await auditor.record(
         db,
@@ -88,6 +89,8 @@ async def _fail(
         AuditResult.FAILURE,
         actor=user,
         actor_label=label,
+        # No account: the external source's tenant, so its auditors see the attempt.
+        tenant_id=user.tenant_id if user else tenant_id,
         object_type="user",
         object_id=user.id if user else None,
         reason=reason,
@@ -192,11 +195,21 @@ async def _precheck(
     prov: str,
     extra: dict[str, Any] | None = None,
     unknown_reason: str = "unknown_user",
+    tenant_id: uuid.UUID | None = None,
 ) -> User:
     """Steps 1-2. Returns the user or raises; none of these failures touch the counter."""
 
     async def fail(reason: str, who: User | None) -> LoginFailedError:
-        return await _fail(db, auditor, reason, user=who, label=label, provider=prov, extra=extra)
+        return await _fail(
+            db,
+            auditor,
+            reason,
+            user=who,
+            label=label,
+            provider=prov,
+            extra=extra,
+            tenant_id=tenant_id,
+        )
 
     if user is None:
         raise await fail(unknown_reason, None)
@@ -217,7 +230,15 @@ async def complete_primary_auth(
     label = outcome.attempted_identity
     extra = outcome.audit_details
     user = await _precheck(
-        db, ctx, auditor, outcome.user, label, prov, extra, outcome.unknown_user_reason
+        db,
+        ctx,
+        auditor,
+        outcome.user,
+        label,
+        prov,
+        extra,
+        outcome.unknown_user_reason,
+        outcome.audit_tenant_id,
     )
 
     if not outcome.credential_ok:
