@@ -21,6 +21,7 @@ import { tenantsApi, type Tenant } from '@/api/tenants'
 import { usersApi, type UserListItem } from '@/api/users'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { tableLink } from '@/components/TableLink'
+import { tableButton } from '@/components/tableButton'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
@@ -87,16 +88,25 @@ function isLocked(user: UserListItem): boolean {
   return user.locked_until !== null && new Date(user.locked_until) > new Date()
 }
 
+// One line per row (see PasswordPoliciesView): text truncates with a tooltip, the rest never
+// wraps; widths fit the usual content, and the table scrolls below their sum.
+const ONE_LINE = { ellipsis: { tooltip: true } } as const
+const NO_WRAP = { className: 'crx-nowrap' } as const
+
 const columns = computed<DataTableColumns<UserListItem>>(() => [
   {
     title: t('users.username'),
     key: 'username',
+    width: 160,
+    ...ONE_LINE,
     render: (row) => tableLink({ name: 'user-detail', params: { id: row.id } }, row.username),
   },
-  { title: t('users.displayName'), key: 'display_name' },
+  { title: t('users.displayName'), key: 'display_name', width: 160, ...ONE_LINE },
   {
     title: t('users.tenant'),
     key: 'tenant',
+    width: 140,
+    ...ONE_LINE,
     render: (row) =>
       row.tenant_id === null
         ? t('users.platformAccount')
@@ -105,14 +115,18 @@ const columns = computed<DataTableColumns<UserListItem>>(() => [
   {
     title: t('users.roles'),
     key: 'roles',
+    width: 220,
+    ...ONE_LINE,
     render: (row) =>
-      h(NSpace, { size: 4 }, () =>
+      h(NSpace, { size: 4, wrap: false }, () =>
         row.roles.map((r) => h(NTag, { size: 'small', key: r.id }, () => labels.role(r.role))),
       ),
   },
   {
     title: t('users.status'),
     key: 'status',
+    width: 110,
+    ...NO_WRAP,
     // One primary badge per row: disabled outranks locked, locked outranks active.
     render: (row) => {
       if (!row.is_active) return h(StatusBadge, { status: 'unknown', label: t('users.inactive') })
@@ -123,45 +137,41 @@ const columns = computed<DataTableColumns<UserListItem>>(() => [
   {
     title: t('users.totp'),
     key: 'totp',
+    width: 110,
+    ...NO_WRAP,
     render: (row) => (row.totp_enabled ? t('common.yes') : t('common.no')),
   },
   {
     title: t('users.lastLogin'),
     key: 'last_login_at',
+    width: 170,
+    ...ONE_LINE,
     render: (row) => (row.last_login_at ? labels.dateTime(row.last_login_at) : t('users.never')),
   },
   {
     title: t('common.actions'),
     key: 'actions',
+    width: 130,
+    ...NO_WRAP,
     render: (row) =>
       auth.can('user.manage', { tenantId: row.tenant_id })
         ? h(NSpace, { size: 4, wrap: false }, () => [
-            h(
-              NButton,
-              {
-                size: 'tiny',
-                'aria-label': t('users.copyUserLabel', { name: row.username }),
-                onClick: () => openCopy(row),
-              },
-              () => t('users.copyUser'),
-            ),
+            tableButton(t('users.copyUser'), () => openCopy(row), {
+              ariaLabel: t('users.copyUserLabel', { name: row.username }),
+            }),
             isLocked(row)
-              ? h(
-                  NButton,
-                  {
-                    size: 'tiny',
-                    type: 'warning',
-                    ghost: true,
-                    'aria-label': t('users.unlockLabel', { name: row.username }),
-                    onClick: () => void unlock(row),
-                  },
-                  () => t('users.unlock'),
-                )
+              ? tableButton(t('users.unlock'), () => void unlock(row), {
+                  ariaLabel: t('users.unlockLabel', { name: row.username }),
+                })
               : null,
           ])
         : null,
   },
 ])
+
+const scrollX = computed(() =>
+  columns.value.reduce((sum, c) => sum + ('width' in c && typeof c.width === 'number' ? c.width : 0), 0),
+)
 
 // --- create / copy / unlock ------------------------------------------------------------
 
@@ -279,7 +289,8 @@ onMounted(async () => {
       :loading="loading"
       :row-key="(row: UserListItem) => row.id"
       :pagination="{ pageSize: 20 }"
-      :scroll-x="1100"
+      :scroll-x="scrollX"
+      table-layout="fixed"
     />
   </n-card>
 

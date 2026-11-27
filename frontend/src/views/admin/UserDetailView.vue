@@ -24,7 +24,7 @@ import {
   type DataTableColumns,
   type SelectOption,
 } from 'naive-ui'
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -47,6 +47,7 @@ import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
+import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import type { TrustedIpSource } from '@/composables/useTrustedIpEditor'
@@ -393,11 +394,7 @@ const roleColumns = computed<DataTableColumns<RoleAssignment>>(() => [
           title: t('common.actions'),
           key: 'actions',
           render: (row: RoleAssignment) =>
-            h(
-              NButton,
-              { size: 'tiny', type: 'error', ghost: true, onClick: () => removeRole(row) },
-              () => t('assignments.remove'),
-            ),
+            tableButton(t('assignments.remove'), () => removeRole(row), { danger: true }),
         },
       ]
     : []),

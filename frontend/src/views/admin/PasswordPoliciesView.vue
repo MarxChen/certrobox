@@ -40,6 +40,7 @@ import {
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { tableAction } from '@/components/TableLink'
+import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
 import { useAuthStore } from '@/stores/auth'
 
@@ -115,95 +116,122 @@ function defaultCell(row: PasswordPolicy): ReturnType<typeof h> | null {
     if (row.tenant_id === null || !canEdit(row)) return tag
     return h(NSpace, { size: 4, align: 'center', wrap: false }, () => [
       tag,
-      h(
-        NButton,
-        {
-          size: 'tiny',
-          quaternary: true,
-          'aria-label': t('policies.unsetDefaultLabel', { name: row.name }),
-          onClick: () => void setDefault(row, false),
-        },
-        () => t('policies.unsetDefault'),
-      ),
+      tableButton(t('policies.unsetDefault'), () => void setDefault(row, false), {
+        ariaLabel: t('policies.unsetDefaultLabel', { name: row.name }),
+      }),
     ])
   }
   if (!canEdit(row)) return null
-  return h(
-    NButton,
-    {
-      size: 'tiny',
-      'aria-label': t('policies.setDefaultLabel', { name: row.name }),
-      onClick: () => void setDefault(row, true),
-    },
-    () => t('policies.setDefault'),
-  )
+  return tableButton(t('policies.setDefault'), () => void setDefault(row, true), {
+    ariaLabel: t('policies.setDefaultLabel', { name: row.name }),
+  })
 }
+
+/** Muted "—" for an empty cell. */
+function none(): ReturnType<typeof h> {
+  return h('span', { class: 'crx-muted' }, t('common.none'))
+}
+
+/**
+ * One line per row: text columns truncate with the full text in a tooltip, the others never
+ * wrap. Widths fit the usual content (e.g. "predefined-pwd-rule", "5 次錯誤鎖 15 分鐘") with the
+ * header; the table scrolls sideways when the window is narrower than their sum.
+ */
+const ONE_LINE = { ellipsis: { tooltip: true } } as const
+const NO_WRAP = { className: 'crx-nowrap' } as const
 
 const columns = computed<DataTableColumns<PasswordPolicy>>(() => [
   {
     title: t('policies.name'),
     key: 'name',
+    width: 190,
+    ...ONE_LINE,
     render: (row) => tableAction(row.name, () => openEdit(row)),
   },
   {
     title: t('policies.description'),
     key: 'description',
-    width: 240,
-    // One line; the whole text in the tooltip.
-    ellipsis: { tooltip: true },
-    render: (row) => h('span', { class: 'crx-muted' }, row.description ?? t('common.none')),
+    width: 200,
+    ...ONE_LINE,
+    render: (row) => (row.description ? h('span', { class: 'crx-muted' }, row.description) : none()),
   },
-  { title: t('policies.level'), key: 'level', render: levelText },
-  { title: t('policies.default'), key: 'is_default', render: defaultCell },
-  { title: t('policies.composition'), key: 'composition', render: summary },
+  { title: t('policies.level'), key: 'level', width: 120, ...ONE_LINE, render: levelText },
+  {
+    title: t('policies.default'),
+    key: 'is_default',
+    width: 150,
+    ...NO_WRAP,
+    render: defaultCell,
+  },
+  {
+    title: t('policies.composition'),
+    key: 'composition',
+    width: 180,
+    ...ONE_LINE,
+    render: summary,
+  },
   {
     title: t('policies.maxAge'),
     key: 'max_age_days',
+    width: 100,
+    ...ONE_LINE,
     render: (row) =>
       row.max_age_days ? t('policies.days', { n: row.max_age_days }) : t('policies.noExpiry'),
   },
-  { title: t('policies.history'), key: 'history_count', className: 'crx-num' },
+  {
+    title: t('policies.history'),
+    key: 'history_count',
+    width: 100,
+    className: 'crx-num crx-nowrap',
+  },
   {
     title: t('policies.lockout'),
     key: 'lockout',
+    width: 180,
+    ...ONE_LINE,
     render: (row) =>
       t('policies.lockoutSummary', { n: row.lockout_max_failures, m: row.lockout_minutes }),
   },
-  { title: t('policies.userCount'), key: 'user_count', className: 'crx-num' },
+  {
+    title: t('policies.userCount'),
+    key: 'user_count',
+    width: 110,
+    className: 'crx-num crx-nowrap',
+  },
   {
     title: t('policies.floor'),
     key: 'floor',
+    width: 160,
+    ...NO_WRAP,
+    // Only rules looser than the system default are flagged.
     render: (row) =>
       row.looser_than_system_default.length
         ? h(StatusBadge, { status: 'soon', label: t('policies.looser') })
-        : null,
+        : none(),
   },
   {
     title: t('common.actions'),
     key: 'actions',
+    width: 130,
+    ...NO_WRAP,
     render: (row) =>
       h(NSpace, { size: 4, wrap: false }, () => [
         levelOptions.value.length
-          ? h(
-              NButton,
-              {
-                size: 'tiny',
-                'aria-label': t('policies.copyLabel', { name: row.name }),
-                onClick: () => void copy(row),
-              },
-              () => t('policies.copy'),
-            )
+          ? tableButton(t('policies.copy'), () => void copy(row), {
+              ariaLabel: t('policies.copyLabel', { name: row.name }),
+            })
           : null,
         canEdit(row) && !(row.is_default && row.tenant_id === null)
-          ? h(
-              NButton,
-              { size: 'tiny', type: 'error', ghost: true, onClick: () => remove(row) },
-              () => t('common.delete'),
-            )
+          ? tableButton(t('common.delete'), () => remove(row), { danger: true })
           : null,
       ]),
   },
 ])
+
+/** Sum of the column widths: below it the table scrolls instead of squeezing the columns. */
+const scrollX = computed(() =>
+  columns.value.reduce((sum, c) => sum + ('width' in c && typeof c.width === 'number' ? c.width : 0), 0),
+)
 
 async function setDefault(policy: PasswordPolicy, value: boolean): Promise<void> {
   try {
@@ -432,7 +460,8 @@ onMounted(async () => {
       :data="policies"
       :loading="loading"
       :row-key="(row: PasswordPolicy) => row.id"
-      :scroll-x="1200"
+      :scroll-x="scrollX"
+      table-layout="fixed"
       size="small"
       :single-line="true"
     />

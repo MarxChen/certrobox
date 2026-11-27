@@ -216,8 +216,9 @@ let unknownCalls: string[] = []
 let errors: unknown[] = []
 let mounted: VueApp[] = []
 
-function mockApi(currentMe: Me): void {
-  const table = respond(currentMe)
+/** `overrides` are matched before the default table. */
+function mockApi(currentMe: Me, overrides: [string, RegExp, unknown][] = []): void {
+  const table = [...overrides, ...respond(currentMe)]
   vi.stubGlobal(
     'fetch',
     vi.fn((input: string, init?: RequestInit) => {
@@ -350,10 +351,59 @@ describe('password rules page', () => {
     )
     expect(descriptions).toEqual(['依據 NIST SP 800-63B', '—'])
 
+    // "Against system default": "—" unless looser, then the warning badge.
+    const floorIndex = headers.indexOf('與系統預設比較')
+    const floor = [...el.querySelectorAll('tbody tr')].map(
+      (tr) => tr.querySelectorAll('td')[floorIndex]?.textContent?.trim(),
+    )
+    expect(floor).toEqual(['—', '比系統預設寬鬆'])
+
+    // Row actions share one style: tiny outlined, accent, or status-critical for delete.
+    const actions = [...el.querySelectorAll<HTMLButtonElement>('button.crx-table-action')]
+    expect(actions.map((b) => b.textContent?.trim())).toEqual(
+      expect.arrayContaining(['設為預設', '複製', '刪除']),
+    )
+    for (const b of actions) {
+      expect(b.classList.contains('n-button--tiny-type')).toBe(true)
+      expect(b.classList.contains('n-button--ghost')).toBe(true)
+      expect(b.classList.contains('crx-table-action--danger')).toBe(b.textContent?.trim() === '刪除')
+    }
+
+    // One line per row: every cell either truncates (tooltip) or never wraps.
+    for (const td of el.querySelectorAll('tbody td')) {
+      const oneLine =
+        td.classList.contains('crx-nowrap') || td.querySelector('.n-ellipsis') !== null
+      expect(oneLine, td.textContent ?? '').toBe(true)
+    }
+
     // The name opens the edit drawer.
     links[1]?.click()
     await settle()
     expect(document.body.querySelector('.n-drawer')?.textContent).toContain('Acme')
+  })
+})
+
+describe('users page', () => {
+  it('row actions use the shared style and rows stay on one line', async () => {
+    const currentMe = me()
+    // A locked account offers "unlock" next to "copy".
+    const locked = { ...USER, roles: [ROLE], locked_until: '2099-01-01T00:00:00+00:00' }
+    mockApi(currentMe, [['GET', /^\/api\/users$/, [locked]]])
+    const router = newRouter()
+    await router.push('/admin/users')
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+
+    const actions = [...el.querySelectorAll<HTMLButtonElement>('button.crx-table-action')]
+    expect(actions.map((b) => b.textContent?.trim())).toEqual(['複製', '解鎖'])
+    for (const b of actions) expect(b.classList.contains('crx-table-action--danger')).toBe(false)
+    for (const td of el.querySelectorAll('tbody td')) {
+      const oneLine =
+        td.classList.contains('crx-nowrap') || td.querySelector('.n-ellipsis') !== null
+      expect(oneLine, td.textContent ?? '').toBe(true)
+    }
   })
 })
 
