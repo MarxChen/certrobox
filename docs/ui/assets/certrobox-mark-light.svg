@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="610" height="460" viewBox="0 0 610 460" role="img" aria-label="CertRoboX verification orbit logo">
+<defs>
+<linearGradient id="g-orbit-check" gradientUnits="objectBoundingBox" x1="0%" y1="100%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#6A00D6"/><stop offset="32%" stop-color="#A020F0"/><stop offset="70%" stop-color="#FF2D95"/><stop offset="100%" stop-color="#FF7EB6"/>
+  </linearGradient>
+  <linearGradient id="g-upper-left-x" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#A020F0"/><stop offset="43%" stop-color="#6A00D6"/><stop offset="100%" stop-color="#350078"/>
+  </linearGradient>
+  <linearGradient id="g-main-diagonal" gradientUnits="objectBoundingBox" x1="0%" y1="100%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#6A00D6"/><stop offset="42%" stop-color="#A020F0"/><stop offset="78%" stop-color="#E315AC"/><stop offset="100%" stop-color="#FF2D95"/>
+  </linearGradient>
+  <linearGradient id="g-verification-seal" gradientUnits="objectBoundingBox" x1="0%" y1="50%" x2="100%" y2="50%">
+    <stop offset="0%" stop-color="#4A009F"/><stop offset="36%" stop-color="#6A00D6"/><stop offset="72%" stop-color="#C20BB8"/><stop offset="100%" stop-color="#FF2D95"/>
+  </linearGradient>
+  <linearGradient id="g-lower-left-orbit" gradientUnits="objectBoundingBox" x1="0%" y1="100%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#6A00D6"/><stop offset="58%" stop-color="#7410D6"/><stop offset="100%" stop-color="#A020F0"/>
+  </linearGradient>
+  <linearGradient id="g-lower-right-x" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#A020F0"/><stop offset="48%" stop-color="#D817AE"/><stop offset="100%" stop-color="#FF2D95"/>
+  </linearGradient>
+</defs>
+<g id="CertRoboX-logo"><path id="logo-part-1" d="M581.0,81.0 L566.0,73.0 L556.0,72.0 L552.0,70.0 L529.0,70.0 L501.0,74.0 L453.0,88.0 L427.0,99.0 L404.0,111.0 L404.0,113.0 L407.0,113.0 L430.0,104.0 L474.0,95.0 L505.0,95.0 L522.0,98.0 L536.0,105.0 L546.0,115.0 L550.0,127.0 L549.0,140.0 L546.0,150.0 L534.0,171.0 L515.0,194.0 L487.0,221.0 L415.0,280.0 L407.0,276.0 L398.0,266.0 L393.0,266.0 L382.0,277.0 L382.0,281.0 L410.0,308.0 L416.0,308.0 L428.0,296.0 L504.0,232.0 L541.0,197.0 L565.0,170.0 L581.0,147.0 L588.0,133.0 L593.0,117.0 L592.0,96.0 L588.0,88.0 Z" fill="url(#g-orbit-check)" fill-rule="evenodd"/>
+<path id="logo-part-2" d="M118.0,132.0 L118.0,134.0 L245.0,258.0 L248.0,258.0 L319.0,192.0 L319.0,190.0 L270.0,140.0 L259.0,134.0 L251.0,132.0 Z" fill="url(#g-upper-left-x)" fill-rule="evenodd"/>
+<path id="logo-part-3" d="M512.0,132.0 L415.0,132.0 L403.0,134.0 L394.0,138.0 L387.0,143.0 L293.0,231.0 L136.0,375.0 L136.0,377.0 L145.0,377.0 L169.0,373.0 L226.0,356.0 L276.0,336.0 L334.0,308.0 L331.0,290.0 L331.0,276.0 L333.0,264.0 L343.0,240.0 L350.0,230.0 L364.0,216.0 L376.0,208.0 L398.0,199.0 L419.0,197.0 L442.0,201.0 L490.0,154.0 L500.0,146.0 L512.0,134.0 Z" fill="url(#g-main-diagonal)" fill-rule="evenodd"/>
+<path id="logo-part-4" d="M428.0,210.0 L401.0,211.0 L386.0,216.0 L374.0,223.0 L358.0,238.0 L347.0,258.0 L344.0,270.0 L343.0,287.0 L345.0,300.0 L348.0,309.0 L357.0,325.0 L367.0,336.0 L376.0,343.0 L400.0,352.0 L416.0,353.0 L434.0,350.0 L450.0,343.0 L465.0,332.0 L476.0,318.0 L481.0,308.0 L486.0,289.0 L485.0,267.0 L484.0,265.0 L481.0,265.0 L468.0,276.0 L466.0,296.0 L455.0,315.0 L443.0,325.0 L424.0,333.0 L410.0,334.0 L391.0,329.0 L378.0,320.0 L371.0,312.0 L365.0,301.0 L362.0,291.0 L362.0,275.0 L365.0,263.0 L369.0,255.0 L383.0,239.0 L395.0,232.0 L409.0,228.0 L425.0,228.0 L438.0,232.0 L448.0,238.0 L451.0,238.0 L463.0,228.0 L463.0,226.0 L451.0,218.0 Z" fill="url(#g-verification-seal)" fill-rule="evenodd"/>
+<path id="logo-part-5" d="M343.0,326.0 L341.0,323.0 L336.0,324.0 L299.0,342.0 L225.0,372.0 L176.0,387.0 L132.0,395.0 L106.0,395.0 L87.0,390.0 L75.0,381.0 L70.0,371.0 L69.0,357.0 L73.0,341.0 L83.0,321.0 L102.0,295.0 L132.0,264.0 L151.0,249.0 L151.0,247.0 L149.0,247.0 L132.0,258.0 L97.0,285.0 L53.0,329.0 L36.0,353.0 L28.0,369.0 L23.0,387.0 L23.0,403.0 L27.0,415.0 L39.0,428.0 L49.0,433.0 L60.0,436.0 L215.0,436.0 L230.0,430.0 L240.0,423.0 L343.0,329.0 Z" fill="url(#g-lower-left-orbit)" fill-rule="evenodd"/>
+<path id="logo-part-6" d="M343.0,352.0 L343.0,354.0 L418.0,431.0 L423.0,434.0 L433.0,437.0 L580.0,437.0 L580.0,435.0 L564.0,421.0 L526.0,381.0 L522.0,379.0 L480.0,336.0 L477.0,336.0 L462.0,350.0 L446.0,359.0 L431.0,364.0 L418.0,366.0 L400.0,365.0 L382.0,360.0 L365.0,351.0 L356.0,343.0 L352.0,344.0 Z" fill="url(#g-lower-right-x)" fill-rule="evenodd"/></g>
+</svg>

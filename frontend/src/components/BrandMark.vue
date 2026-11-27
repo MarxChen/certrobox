@@ -2,14 +2,23 @@
 /**
  * Logo mark + CertRobo**X** wordmark (docs/ui/README.md, 品牌識別). The wordmark is typeset,
  * not an image; the mark keeps 25% clear space and is never stretched or recolored.
+ *
+ * The mark is an SVG per theme (lighter gradient on dark, deeper on light), loaded as an
+ * <img> so the file's markup never enters the page's DOM.
  */
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import markUrl from '@/assets/brand/certrobox-mark.png'
+import markDarkUrl from '@/assets/brand/certrobox-mark-dark.svg'
+import markLightUrl from '@/assets/brand/certrobox-mark-light.svg'
+import { usePreferencesStore } from '@/stores/preferences'
 
 withDefaults(defineProps<{ size?: 'header' | 'login' }>(), { size: 'header' })
 
 const { t } = useI18n()
+const prefs = usePreferencesStore()
+
+const markUrl = computed(() => (prefs.resolvedTheme === 'dark' ? markDarkUrl : markLightUrl))
 </script>
 
 <template>
@@ -21,6 +30,7 @@ const { t } = useI18n()
       :src="markUrl"
       alt=""
       class="brand__mark"
+      :data-theme="prefs.resolvedTheme"
     >
     <span class="brand__text">
       <span

@@ -363,3 +363,11 @@
 | --- | --- | --- |
 | ★ 選取項目 | 取代 M1e「版面」的「左側 2px `accent`」：改為左右對稱的「[ ]」。兩側都是同一個圓角 `::before` 方框的 inset 陰影（`inset 2px 0 0` 與 `inset -2px 0 0`），所以右側與左側線寬、圓角、上下長度完全鏡像；方框左右各內縮 8px 並明確寫在 CSS，展開（220px）與收合（64px）時都對稱。`docs/ui/README.md`「版面」的說明未修改（設計規範副本） | 使用者需求 |
 
+### Logo 改用 SVG
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 品牌圖檔 | 取代 M1e「品牌圖檔」：圖形標誌改用 `docs/ui/assets/certrobox-mark-dark.svg`（深色主題）與 `certrobox-mark-light.svg`（淺色主題），副本放在 `frontend/src/assets/brand/`；`BrandMark` 依 `resolvedTheme` 切換，以 `<img>` 載入（不用 `v-html`，SVG 標記不進入頁面 DOM）。favicon 改為 `certrobox-favicon.svg`（`frontend/public/favicon.svg`）。移除前端的 PNG 縮圖；`docs/ui/assets` 的 PNG 留作參考 | 向量檔任何尺寸都清楚、檔案小（約 5 KB）；深淺主題各有對比合適的漸層 |
+| 文件 | 依使用者要求更新 `docs/ui/README.md`「品牌識別」素材表與 `docs/ui/assets/README.md`（其餘設計規範內容未改） | 使用者需求 |
+| 測試 | `pages.spec.ts`：深色／淺色主題載入對應的 SVG，切換主題時跟著換，且是 `<img>`；`src/assets/brand/brand.spec.ts`：前端副本與 `docs/ui/assets` 完全一致，且不含 script、事件屬性或外部參照 | Docker build 讀不到 `docs/`，副本不可漂移 |
+

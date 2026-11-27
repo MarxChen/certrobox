@@ -151,7 +151,7 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 - 字型 Noto Sans TC、JetBrains Mono 以 `@fontsource` 打包進前端，不連外部 CDN（正式環境離線也能顯示）。
 - 圖示只用 `@vicons/tabler`。
 - 主題（跟隨系統 / 深色 / 淺色）與表格密度（緊湊 32px / 寬鬆 40px）是個人偏好：登入後存在帳號（`PATCH /api/me/preferences`），未登入時存在瀏覽器 localStorage。頂欄可切換主題，使用者選單與「我的帳號」可切換密度。
-- 共用元件：`BrandMark`（圖形標誌 + 文字標誌）、`StatusBadge`（狀態徽章）、`KpiTile`（KPI 磚）、`ThemeSwitcher`、`AppBreadcrumb`（路徑導覽）。
+- 共用元件：`BrandMark`（圖形標誌 SVG，依深淺主題切換 + 文字標誌）、`StatusBadge`（狀態徽章）、`KpiTile`（KPI 磚）、`ThemeSwitcher`、`AppBreadcrumb`（路徑導覽）。
 - 路徑導覽：巢狀頁面（例如客戶詳細、使用者詳細）的標題上方顯示「上層 › 目前」，每層可點回；層級由路由的 `meta.parent` 與 `meta.title` 定義，側欄選單在 `src/router/menu.ts`。清單的篩選與分頁放在網址（`useListQuery`），從麵包屑或瀏覽器上一頁回到清單時，篩選、頁碼與捲動位置都會保留。
 - 表格欄位設定：每個表格右上角的「欄位」可勾選顯示欄位、拖拉排序（面板或表頭）、拖拉表頭右緣調整寬度（雙擊還原）、還原預設，設定存在帳號偏好；第一欄（名稱、帳號）與「操作」欄固定在兩側、不可隱藏，橫向捲動時保持可見。稽核 Log 另可勾選 CSV 匯出欄位。
 

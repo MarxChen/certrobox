@@ -24,6 +24,7 @@ import { router as appRouter } from '@/router'
 import { hasCycle, trailOf } from '@/router/breadcrumbs'
 import { MENU, MENU_NAMES } from '@/router/menu'
 import { useAuthStore } from '@/stores/auth'
+import { usePreferencesStore } from '@/stores/preferences'
 
 const ALL_PERMISSIONS: Permission[] = [
   'tenant.create',
@@ -570,6 +571,33 @@ describe('users page', () => {
         td.classList.contains('crx-nowrap') || td.querySelector('.n-ellipsis') !== null
       expect(oneLine, td.textContent ?? '').toBe(true)
     }
+  })
+})
+
+describe('logo', () => {
+  it.each([
+    ['dark', 'certrobox-mark-dark.svg'],
+    ['light', 'certrobox-mark-light.svg'],
+  ] as const)('the %s theme loads %s, and follows a theme switch', async (theme, file) => {
+    const currentMe = me({ preferences: { theme, table_density: 'compact', tables: {} } })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+
+    const img = el.querySelector<HTMLImageElement>('.app-brand img')
+    expect(img?.getAttribute('src')).toMatch(new RegExp(`${file.replace('.', '\\.')}$`))
+    expect(img?.getAttribute('alt')).toBe('')
+    // An <img>, not inlined markup.
+    expect(el.querySelector('.app-brand svg')).toBeNull()
+
+    const other = theme === 'dark' ? 'light' : 'dark'
+    usePreferencesStore().theme = other
+    await settle()
+    expect(img?.getAttribute('src')).toContain(`certrobox-mark-${other}.svg`)
   })
 })
 
