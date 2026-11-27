@@ -32,7 +32,7 @@ const { t } = useI18n()
           class="brand__slogan"
           translate="no"
         >{{ t('app.slogan') }}</span>
-        <span class="brand__description">{{ t('app.description') }}</span>
+        <span class="brand__description">{{ t('app.tagline') }}</span>
       </template>
     </span>
   </span>

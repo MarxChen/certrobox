@@ -4,7 +4,6 @@ export default {
     tagline: '憑證派送與檢測平台',
     // The slogan is part of the brand and is not translated.
     slogan: 'Automate. Secure. Verify.',
-    description: '自動換證・推送確認・失敗回滾',
   },
   health: {
     title: '系統狀態',
@@ -507,6 +506,7 @@ export default {
   },
   errors: {
     generic: '操作失敗（{code}）',
+    unexpected: '操作失敗：發生未預期的錯誤（{detail}）。請重新整理頁面再試；若仍發生，請將此訊息回報給管理員。',
     withItems: '{message}：{items}',
     password_policy_violation: '密碼不符合密碼規則',
     policy_below_system_default: '客戶規則不可比系統預設寬鬆',

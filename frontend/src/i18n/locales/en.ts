@@ -5,7 +5,6 @@ const en: typeof zhTW = {
     name: 'CertRoboX',
     tagline: 'Certificate deployment and inspection platform',
     slogan: 'Automate. Secure. Verify.',
-    description: 'Automated renewal · verified push · rollback on failure',
   },
   health: {
     title: 'System status',
@@ -509,6 +508,7 @@ const en: typeof zhTW = {
   },
   errors: {
     generic: 'Operation failed ({code})',
+    unexpected: 'Operation failed: unexpected error ({detail}). Reload the page and try again; if it persists, report this message to an administrator.',
     withItems: '{message}: {items}',
     password_policy_violation: 'The password does not meet the password rule',
     policy_below_system_default: 'A customer rule may not be looser than the system default',
