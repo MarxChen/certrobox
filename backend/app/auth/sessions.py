@@ -32,6 +32,7 @@ async def create_session(
     provider: str,
     totp_verified: bool,
     enrollment_only: bool = False,
+    idp_id: uuid.UUID | None = None,
 ) -> IssuedSession:
     now = utcnow()
     token, csrf = new_token(), new_token()
@@ -41,6 +42,7 @@ async def create_session(
         csrf_token_hash=token_hash(csrf),
         totp_enrollment_only=enrollment_only,
         login_provider=provider,
+        login_idp_id=idp_id,
         login_ip=ctx.client_ip,
         user_agent=ctx.user_agent,
         last_seen_at=now,

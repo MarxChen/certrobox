@@ -13,6 +13,7 @@ from app.api.deps import (
     conflict,
     password_rejected,
     restriction_of,
+    session_idp_requires_totp,
     unprocessable,
 )
 from app.api.policy_views import describe_effective
@@ -38,6 +39,7 @@ from app.auth.sessions import revoke_user_sessions, utcnow
 from app.auth.trusted_ip import load_entries
 from app.services.passwords import (
     TOTP_BY_ADMIN_SETTING,
+    TOTP_BY_IDP,
     TOTP_BY_PASSWORD_POLICY,
     PasswordPolicyError,
     effective_policy,
@@ -86,7 +88,15 @@ async def me(principal: AnyPrincipal, ctx: Ctx, db: DB) -> MeResponse:
         preferences=UserPreferences.from_stored(user.preferences),
         password_expires_at=password_expires_at(eff, user) if eff else None,
         password_expiry_reminder=expiry_reminder(eff, user) if eff else False,
-        totp_required=bool(await totp_required_by(db, user, principal.roles)),
+        totp_required=bool(
+            await totp_required_by(
+                db,
+                user,
+                principal.roles,
+                idp_requires_totp=await session_idp_requires_totp(db, principal),
+            )
+        ),
+        account_type=user.account_type,
     )
 
 
@@ -208,11 +218,18 @@ async def totp_disable(body: TotpCodeRequest, principal: AnyPrincipal, db: DB, c
     ):
         if not user.totp_enabled:
             raise conflict("totp_not_enabled")
-        required_by = await totp_required_by(db, user, principal.roles)
+        required_by = await totp_required_by(
+            db,
+            user,
+            principal.roles,
+            idp_requires_totp=await session_idp_requires_totp(db, principal),
+        )
         if TOTP_BY_ADMIN_SETTING in required_by:
             raise conflict("totp_required_by_policy")
         if TOTP_BY_PASSWORD_POLICY in required_by:
             raise conflict("totp_required_by_password_policy")
+        if TOTP_BY_IDP in required_by:
+            raise conflict("totp_required_by_idp")
         if not verify_user_code(ctx.vault, user, body.code):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_totp")
         user.totp_enabled = False

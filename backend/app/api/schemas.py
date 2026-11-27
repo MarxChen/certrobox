@@ -17,7 +17,7 @@ from pydantic import (
 
 from app.auth.login_flow import LoginStatus
 from app.auth.passwords import MAX_PASSWORD_LENGTH
-from app.models import AuditResult, Role, SiteKind
+from app.models import AccountType, AuditResult, Role, SiteKind
 from app.models import password_policy as pp
 from app.services.passwords import PolicySource
 
@@ -203,14 +203,16 @@ class MeResponse(BaseModel):
     password_expires_at: datetime | None = None
     # Inside the policy's reminder window before expiry.
     password_expiry_reminder: bool = False
-    # TOTP is required for this account (by the password policy or require_admin_totp), so
-    # it cannot be switched off.
+    # TOTP is required for this account (by the password policy, require_admin_totp, or the
+    # external source it signed in through), so it cannot be switched off.
     totp_required: bool = False
+    account_type: AccountType = AccountType.LOCAL
 
 
 class UserOut(ORMModel):
     id: uuid.UUID
     tenant_id: uuid.UUID | None
+    account_type: AccountType
     username: str
     email: str | None
     display_name: str | None
@@ -233,7 +235,9 @@ class RoleAssignmentCreate(BaseModel):
 
 
 class UserCreate(BaseModel):
-    """A new account; exactly one of ``password`` and ``generate_password``.
+    """A new account. Local: exactly one of ``password`` and ``generate_password``. External:
+    neither (it signs in through an external source), and ``email`` is required (used to bind
+    the account on its first external login).
 
     Copying an account (``copied_from``) only pre-fills the form on the client; the server
     still validates every field here, and copies nothing but the trusted IP list (when
@@ -243,6 +247,7 @@ class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str = Username
+    account_type: AccountType = AccountType.LOCAL
     password: str | None = Field(default=None, min_length=1, max_length=MAX_PASSWORD_LENGTH)
     # Generate an initial password under the account's policy; returned once, never stored.
     generate_password: bool = False
@@ -262,7 +267,12 @@ class UserCreate(BaseModel):
 
     @model_validator(mode="after")
     def _one_password_source(self) -> "UserCreate":
-        if (self.password is None) == (not self.generate_password):
+        if self.account_type is AccountType.EXTERNAL:
+            if self.password is not None or self.generate_password:
+                raise ValueError("external accounts have no local password")
+            if self.email is None:
+                raise ValueError("external accounts need an email")
+        elif (self.password is None) == (not self.generate_password):
             raise ValueError("give either password or generate_password=true")
         if self.copy_trusted_ips and self.copied_from is None:
             raise ValueError("copy_trusted_ips requires copied_from")
