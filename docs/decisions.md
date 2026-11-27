@@ -265,7 +265,7 @@
 | ★ 規則項目 | `require_totp`（「強制啟用兩階段認證」），預設關閉；納入下限與執行時取嚴（系統預設開啟時，客戶規則關閉也照樣要求） | 使用者需求 |
 | 適用範圍 | 本機帳號以密碼登入時（provider 為 local 且有本機密碼）；SSO 帳號不適用 | SSO 由 IdP 負責 MFA |
 | 受限 session | 尚未啟用 TOTP 時，密碼驗證成功後只給「待設定 TOTP」的受限 session（與 `require_admin_totp` 相同機制）：只能存取 `AnyPrincipal` 端點（`/api/me`、設定 / 確認 TOTP、讀取適用規則、偏好、登出），其他 API 回 403 `totp_enrollment_required`；完成設定即解除 | 沿用既有的受限 session |
-| ★ 先改密碼 | 同時須改密碼時先改密碼：`restriction_of` 改為「須改密碼」優先於「待設定 TOTP」（`require_admin_totp` 也一樣）。改完密碼會登出，下次登入再要求設定 TOTP；此時登入回應的 `status` 為 `ok` 而非 `totp_enrollment_required` | 使用者確認；改密碼本來就會結束工作階段 |
+| ★ 先改密碼 | 同時須改密碼時先改密碼：`restriction_of` 改為「須改密碼」優先於「待設定 TOTP」（`require_admin_totp` 也一樣）。改完密碼會登出，下次登入再要求設定 TOTP；此時登入回應的 `status` 為 `ok` 而非 `totp_enrollment_required`。前端登入頁一律以 `/api/me` 的 `restriction` 決定導向，不依賴 `status` | 使用者確認；改密碼本來就會結束工作階段 |
 | 不可自行停用 | 規則要求時 `POST /api/me/totp/disable` 回 409 `totp_required_by_password_policy`（`require_admin_totp` 仍為 `totp_required_by_policy`）；`/api/me` 新增 `totp_required`，「我的帳號」據此隱藏停用並說明原因 | 使用者需求 |
 | 管理員重設 TOTP | 既有行為：清除 TOTP 並撤銷所有 session；規則要求時下次登入即進入受限 session 重新設定 | 使用者需求 |
 | 稽核 | 新動作 `totp.enrollment_required`，`details` 為 `{provider, required_by}`（`require_admin_totp` / `password_policy`）。每個受限的登入只記一次；須先改密碼時不記，等到「待設定 TOTP」真正成為待辦步驟的那次登入才記 | 使用者需求「每次受限只記一次」 |
@@ -293,6 +293,17 @@
 | --- | --- | --- |
 | ★ localStorage | 只記錄「上次在此瀏覽器登入的帳號」的偏好：登入（或 `/api/me` 重新載入）時以帳號偏好為準並寫入 localStorage，帳號在登入狀態下修改時也同步寫入；登出後保留。登入頁與首次繪製使用它，沒有時跟隨系統 | 使用者確認 |
 | 登入頁切換 | 未登入時的主題切換只是當頁的臨時預覽：不寫 localStorage、不寫帳號；登出或重新整理即回到 localStorage 的值；登入後一律套用帳號偏好，不會把預覽存回帳號 | 使用者確認 |
+
+### 登入後導向與部署後的快取（2026-11-27）
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 原因 | 手動驗證時，規則要求 TOTP 的帳號登入後停在登入頁並顯示「操作失敗（unknown）」，重新整理才進入設定頁。「unknown」表示錯誤不是 API 錯誤：nginx 的 `index.html` 沒有 `Cache-Control`（瀏覽器可依 `Last-Modified` 自行沿用快取），重建後瀏覽器仍用舊的 `index.html`，延遲載入的頁面 chunk 已不存在；而 `try_files` 對不存在的 `/assets/*.js` 也回 `index.html`（200、HTML），動態 import 因此失敗並拋出 TypeError。重新整理時重新驗證 `index.html` 才恢復。API 本身（登入回應、受限 session 的 `/api/me`）沒有問題 | 以 curl 確認：不存在的 asset 回 200、`index.html` 只有 `Last-Modified` / `ETag` |
+| nginx | `/assets/` 只送實際存在的檔案（不存在回 404）並長期快取；其他路徑（`index.html` 與前端路由）`expires -1`（每次重新驗證）。用 `expires` 而非 `add_header`，以免該 location 不再繼承 server 層級的安全標頭 | 部署後立即用到新版，舊 chunk 不會被當成 HTML 載入 |
+| 前端 | router 的 `onError` 與登入頁遇到 chunk 載入失敗時，改以整頁載入目標頁（取得目前版本），不顯示錯誤。登入成功後依 `/api/me` 的 `restriction` 直接導向待辦步驟（須改密碼 → 我的帳號；待設定 TOTP → 設定頁；兩者並存時先改密碼，與後端相同），TOTP 第二步完成後也一樣 | 登入已成功，不應停在登入頁 |
+| 錯誤訊息 | `useApiError` 對沒有對應文字的 API 錯誤顯示「操作失敗（HTTP 狀態 代碼）」，例如「操作失敗（403 some_code）」；不是 API 錯誤時顯示錯誤名稱與訊息（截到 200 字），不再只有「unknown」 | 回報時看得出實際原因 |
+| 測試 | `src/views/LoginView.spec.ts` 以真正的 App、路由與 navigation guard（`createAppRouter(createMemoryHistory())`）跑登入流程：`totp_enrollment_required`、須改密碼、TOTP 第二步後須改密碼 / 無待辦、chunk 載入失敗改整頁載入、未知錯誤碼的訊息；`useApiError.spec.ts` 測訊息格式 | 頁面掛載測試只看單頁，抓不到登入後的導向 |
+| 登入頁說明文字 | 標語下方的中文由「自動換證・推送確認・失敗回滾」改為「憑證派送與檢測平台」（沿用 `app.tagline`，移除 `app.description`）。`docs/ui/README.md` 的「中文情境可補一句說明」是選用項目，未修改設計規範 | 使用者確認 |
 
 ### 表格欄位設定（共用元件）
 

@@ -81,7 +81,7 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 停止並清除資料：`docker compose -f deploy/docker-compose.yml down -v`
 
-開發環境的 nginx 只綁 `127.0.0.1:8443`。Docker 發布的埠會繞過 UFW，所以不要改成 `0.0.0.0`。
+開發環境的 nginx 只綁 `127.0.0.1:8443`。Docker 發布的埠會繞過 UFW，所以不要改成 `0.0.0.0`。nginx 讓 `index.html` 每次重新驗證、`/assets/` 長期快取（不存在的檔案回 404），重建後重新載入即取得新版；重建前就開著的分頁，切換到尚未載入過的頁面時會自動整頁重新載入。
 
 ### Vault 主金鑰
 
