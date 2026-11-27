@@ -203,6 +203,9 @@ class MeResponse(BaseModel):
     password_expires_at: datetime | None = None
     # Inside the policy's reminder window before expiry.
     password_expiry_reminder: bool = False
+    # TOTP is required for this account (by the password policy or require_admin_totp), so
+    # it cannot be switched off.
+    totp_required: bool = False
 
 
 class UserOut(ORMModel):
@@ -223,9 +226,26 @@ class UserOut(ORMModel):
     created_at: datetime
 
 
+class RoleAssignmentCreate(BaseModel):
+    role: Role
+    # The tenant is always the account's own tenant; only the site can be chosen.
+    site_id: uuid.UUID | None = None
+
+
 class UserCreate(BaseModel):
+    """A new account; exactly one of ``password`` and ``generate_password``.
+
+    Copying an account (``copied_from``) only pre-fills the form on the client; the server
+    still validates every field here, and copies nothing but the trusted IP list (when
+    ``copy_trusted_ips``) itself. TOTP, login history and lockout state are never copied.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Username
-    password: str = Password
+    password: str | None = Field(default=None, min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    # Generate an initial password under the account's policy; returned once, never stored.
+    generate_password: bool = False
     # None creates a platform account (system administrators only).
     tenant_id: uuid.UUID | None = None
     # None = inherit (tenant default, then system default).
@@ -233,6 +253,25 @@ class UserCreate(BaseModel):
     display_name: str | None = Field(default=None, max_length=200)
     email: EmailStr | None = None
     can_edit_own_trusted_ips: bool = False
+    # Assigned with the account, under the same rules as POST /api/users/{id}/roles.
+    roles: list[RoleAssignmentCreate] = Field(default_factory=list, max_length=20)
+    # The account this one was copied from (same tenant; recorded in the audit log).
+    copied_from: uuid.UUID | None = None
+    # Copy the source account's trusted IP list (requires copied_from).
+    copy_trusted_ips: bool = False
+
+    @model_validator(mode="after")
+    def _one_password_source(self) -> "UserCreate":
+        if (self.password is None) == (not self.generate_password):
+            raise ValueError("give either password or generate_password=true")
+        if self.copy_trusted_ips and self.copied_from is None:
+            raise ValueError("copy_trusted_ips requires copied_from")
+        return self
+
+
+class UserCreated(UserOut):
+    # Only when generate_password=true. Shown once: it is not stored, logged or audited.
+    generated_password: str | None = None
 
 
 class UserUpdate(BaseModel):
@@ -252,12 +291,6 @@ class RoleAssignmentOut(ORMModel):
 
 class UserListItem(UserOut):
     roles: list[RoleAssignmentOut] = []
-
-
-class RoleAssignmentCreate(BaseModel):
-    role: Role
-    # The tenant is always the account's own tenant; only the site can be chosen.
-    site_id: uuid.UUID | None = None
 
 
 # --- trusted IPs -----------------------------------------------------------------------
@@ -309,21 +342,38 @@ class PasswordRules(BaseModel):
     lockout_max_failures: Annotated[int, _range(pp.LOCKOUT_FAILURES_RANGE)]
     lockout_minutes: Annotated[int, _range(pp.LOCKOUT_MINUTES_RANGE)]
     check_common_passwords: bool = True
+    check_username: bool = True
+    require_totp: bool = False
+
+
+PolicyName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+PolicyDescription = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 
 
 class PasswordPolicyCreate(PasswordRules):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=200)
+    name: PolicyName
+    description: PolicyDescription | None = None
     # None = system level (system administrators only).
     tenant_id: uuid.UUID | None = None
     is_default: bool = False
 
 
+class PasswordPolicyCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Where the copy goes. Omitted: the source's own level when the caller manages it,
+    # otherwise the caller's tenant (a tenant administrator copying a system-level policy).
+    tenant_id: uuid.UUID | None = None
+
+
 class PasswordPolicyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    name: PolicyName | None = None
+    # "" clears it.
+    description: PolicyDescription | None = None
     min_length: Annotated[int, _range(pp.MIN_LENGTH_RANGE)] | None = None
     min_upper: Annotated[int, _range(pp.CLASS_MIN_RANGE)] | None = None
     min_lower: Annotated[int, _range(pp.CLASS_MIN_RANGE)] | None = None
@@ -335,6 +385,8 @@ class PasswordPolicyUpdate(BaseModel):
     lockout_max_failures: Annotated[int, _range(pp.LOCKOUT_FAILURES_RANGE)] | None = None
     lockout_minutes: Annotated[int, _range(pp.LOCKOUT_MINUTES_RANGE)] | None = None
     check_common_passwords: bool | None = None
+    check_username: bool | None = None
+    require_totp: bool | None = None
     # true makes it the default of its level; false (tenant policies only) falls back to the
     # system default.
     is_default: bool | None = None
@@ -346,6 +398,7 @@ class PasswordPolicyOut(PasswordRules, ORMModel):
     id: uuid.UUID
     tenant_id: uuid.UUID | None
     name: str
+    description: str | None
     is_default: bool
     created_at: datetime
     updated_at: datetime

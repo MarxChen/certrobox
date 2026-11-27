@@ -92,7 +92,7 @@ async def test_password_policy_migration_round_trip(pg_server: PgServer, databas
             ).all()
     finally:
         await engine.dispose()
-    assert [tuple(r) for r in rows] == [("NIST SP 800-63B", True)]
+    assert [tuple(r) for r in rows] == [("predefined-pwd-rule", True)]
 
 
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:

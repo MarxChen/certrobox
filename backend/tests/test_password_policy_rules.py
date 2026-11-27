@@ -128,14 +128,28 @@ def test_nothing_is_looser_than_itself_or_a_stricter_policy() -> None:
         ({"lockout_max_failures": 4}, "lockout_max_failures"),
         ({"lockout_minutes": 29}, "lockout_minutes"),
         ({"check_common_passwords": False}, "check_common_passwords"),
+        ({"check_username": False}, "check_username"),
+        ({"require_totp": False}, "require_totp"),
     ],
 )
 def test_each_looser_rule_is_reported(change: dict[str, object], field: str) -> None:
-    rules = replace(STRICT, **change)  # type: ignore[arg-type]
-    assert looser_fields(rules, STRICT) == [field]
-    floored = with_floor(rules, STRICT)
-    assert looser_fields(floored, STRICT) == []
-    assert getattr(floored, field) == getattr(STRICT, field)
+    floor = replace(STRICT, require_totp=True)
+    rules = replace(floor, **change)  # type: ignore[arg-type]
+    assert looser_fields(rules, floor) == [field]
+    floored = with_floor(rules, floor)
+    assert looser_fields(floored, floor) == []
+    assert getattr(floored, field) == getattr(floor, field)
+
+
+def test_switches_off_in_the_floor_do_not_bind() -> None:
+    floor = replace(NIST, check_username=False, check_common_passwords=False)
+    assert looser_fields(replace(floor, check_username=True, require_totp=True), floor) == []
+    assert looser_fields(floor, floor) == []
+
+
+def test_username_check_can_be_switched_off() -> None:
+    assert check_password(NIST, "my-alice-passphrase", "alice") == ["contains_username"]
+    assert check_password(replace(NIST, check_username=False), "my-alice-passphrase", "alice") == []
 
 
 def test_shorter_expiry_and_reminder_are_not_looser() -> None:

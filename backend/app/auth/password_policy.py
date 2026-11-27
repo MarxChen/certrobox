@@ -45,6 +45,8 @@ class PolicyLike(Protocol):
     lockout_max_failures: int
     lockout_minutes: int
     check_common_passwords: bool
+    check_username: bool
+    require_totp: bool
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,10 @@ class PolicyRules:
     lockout_max_failures: int = 5
     lockout_minutes: int = 15
     check_common_passwords: bool = True
+    # The password may not contain the username.
+    check_username: bool = True
+    # Local accounts must enrol TOTP before they can use the application.
+    require_totp: bool = False
 
     @classmethod
     def from_model(cls, policy: PolicyLike) -> "PolicyRules":
@@ -73,6 +79,8 @@ RULE_FIELDS = tuple(f.name for f in fields(PolicyRules))
 # Larger is stricter for these; smaller is stricter for lockout_max_failures.
 _AT_LEAST = ("min_length", "min_upper", "min_lower", "min_digit", "min_symbol")
 _AT_LEAST_OTHER = ("history_count", "lockout_minutes")
+# On is stricter for these switches.
+_SWITCHES = ("check_common_passwords", "check_username", "require_totp")
 
 
 def looser_fields(rules: PolicyRules, floor: PolicyRules) -> list[str]:
@@ -83,8 +91,7 @@ def looser_fields(rules: PolicyRules, floor: PolicyRules) -> list[str]:
     out.extend(name for name in _AT_LEAST_OTHER if getattr(rules, name) < getattr(floor, name))
     if rules.lockout_max_failures > floor.lockout_max_failures:
         out.append("lockout_max_failures")
-    if floor.check_common_passwords and not rules.check_common_passwords:
-        out.append("check_common_passwords")
+    out.extend(name for name in _SWITCHES if getattr(floor, name) and not getattr(rules, name))
     return out
 
 
@@ -102,7 +109,7 @@ def with_floor(rules: PolicyRules, floor: PolicyRules) -> PolicyRules:
         history_count=max(rules.history_count, floor.history_count),
         lockout_minutes=max(rules.lockout_minutes, floor.lockout_minutes),
         lockout_max_failures=min(rules.lockout_max_failures, floor.lockout_max_failures),
-        check_common_passwords=rules.check_common_passwords or floor.check_common_passwords,
+        **{name: getattr(rules, name) or getattr(floor, name) for name in _SWITCHES},
     )
     reminder = merged.expiry_reminder_days
     if merged.max_age_days and reminder >= merged.max_age_days:
@@ -154,7 +161,7 @@ def check_password(rules: PolicyRules, password: str, username: str) -> list[str
         if needed and _count(password, alphabet) < needed:
             out.append(code)
     lowered = password.lower()
-    if any(part in lowered for part in _username_parts(username)):
+    if rules.check_username and any(part in lowered for part in _username_parts(username)):
         out.append("contains_username")
     if rules.check_common_passwords and lowered in common_passwords():
         out.append("common_password")

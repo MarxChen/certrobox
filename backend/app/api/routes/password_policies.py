@@ -25,12 +25,18 @@ from app.api.deps import (
 )
 from app.api.policy_views import policy_view, policy_views
 from app.api.routes.tenants import load_tenant
-from app.api.schemas import PasswordPolicyCreate, PasswordPolicyOut, PasswordPolicyUpdate
+from app.api.schemas import (
+    PasswordPolicyCopy,
+    PasswordPolicyCreate,
+    PasswordPolicyOut,
+    PasswordPolicyUpdate,
+)
 from app.audit.auditor import Auditor
 from app.auth.password_policy import RULE_FIELDS, PolicyRules, looser_fields
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.models import PasswordPolicy, User
+from app.models.password_policy import NAME_MAX
 from app.services.passwords import system_default
 
 router = APIRouter(prefix="/api/password-policies", tags=["password-policies"])
@@ -187,7 +193,7 @@ async def create_policy(
         if body.is_default:
             previous = await _clear_default(db, body.tenant_id)
             rec.details["previous_default"] = None if previous is None else str(previous)
-        policy = PasswordPolicy(**body.model_dump())
+        policy = PasswordPolicy(**{**body.model_dump(), "description": body.description or None})
         db.add(policy)
         await db.flush()
         await db.refresh(policy)
@@ -210,12 +216,14 @@ async def update_policy(
         rec.tenant_id = policy.tenant_id
         if not principal.can_tenant(PERM, policy.tenant_id):
             raise forbidden()
-        # null is treated like an absent field: unchanged.
+        # null is treated like an absent field: unchanged ("" clears the description).
         updates = {
             k: v
             for k, v in body.model_dump(exclude={"require_password_change"}).items()
             if v is not None
         }
+        if updates.get("description") == "":
+            updates["description"] = None
         # Keys containing "password" are masked by the audit log; hence "require_change".
         rec.details = {"require_change": body.require_password_change}
         merged = PolicyRules(**{f: updates.get(f, getattr(policy, f)) for f in RULE_FIELDS})
@@ -243,6 +251,81 @@ async def update_policy(
         if body.require_password_change:
             rec.details["accounts_marked"] = await _require_change(db, policy)
         await db.refresh(policy)
+    return await policy_view(db, policy)
+
+
+COPY_SUFFIX = "複本"
+
+
+async def _copy_name(db: AsyncSession, tenant_id: uuid.UUID | None, source: str) -> str:
+    """``<source> (複本)``, then ``(複本 2)``, ``(複本 3)``... whichever is free at that level."""
+    n = 1
+    while True:
+        suffix = f" ({COPY_SUFFIX})" if n == 1 else f" ({COPY_SUFFIX} {n})"
+        name = source[: NAME_MAX - len(suffix)] + suffix
+        if not await _name_taken(db, tenant_id, name):
+            return name
+        n += 1
+
+
+def _copy_target(
+    principal: Principal, source: PasswordPolicy, requested: uuid.UUID | None
+) -> uuid.UUID | None:
+    """Where a copy of ``source`` goes (see ``PasswordPolicyCopy``)."""
+    if requested is not None:
+        return requested
+    if principal.can_tenant(PERM, source.tenant_id):
+        return source.tenant_id
+    own = principal.tenant_ids_for(PERM)
+    if len(own) != 1:
+        raise unprocessable("tenant_required")
+    return next(iter(own))
+
+
+@router.post(
+    "/{policy_id}/copy", response_model=PasswordPolicyOut, status_code=status.HTTP_201_CREATED
+)
+async def copy_policy(
+    policy_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    body: PasswordPolicyCopy | None = None,
+) -> PasswordPolicyOut:
+    """A new, non-default policy with the source's rules, named ``<source> (複本)``.
+
+    Audited as ``password_policy.create`` with ``copied_from``. A copy into a tenant is held
+    to the system-default floor like any other tenant policy the caller creates.
+    """
+    async with Auditor(ctx, principal).action(
+        db, "password_policy.create", object_type="password_policy"
+    ) as rec:
+        rec.details = {"copied_from": str(policy_id)}
+        source = await load_policy(db, principal, policy_id)
+        tenant_id = _copy_target(principal, source, body.tenant_id if body else None)
+        rec.tenant_id = tenant_id
+        if tenant_id is None:
+            if not principal.can_platform(PERM):
+                raise forbidden()
+        else:
+            await load_tenant(db, principal, tenant_id)
+            if not principal.can_tenant(PERM, tenant_id):
+                raise forbidden()
+        rules = PolicyRules.from_model(source)
+        await _check_rules(db, principal, rules, tenant_id)
+        policy = PasswordPolicy(
+            tenant_id=tenant_id,
+            name=await _copy_name(db, tenant_id, source.name),
+            description=source.description,
+            is_default=False,
+            **{f: getattr(rules, f) for f in RULE_FIELDS},
+        )
+        db.add(policy)
+        await db.flush()
+        await db.refresh(policy)
+        rec.object_id = policy.id
+        rec.details["name"] = policy.name
+        rec.details["tenant_id"] = None if tenant_id is None else str(tenant_id)
     return await policy_view(db, policy)
 
 

@@ -33,16 +33,19 @@ from app.audit.auditor import Auditor
 from app.auth import totp
 from app.auth.mfa import VaultUnavailableError, open_secret, seal_secret, verify_user_code
 from app.auth.passwords import verify_password
-from app.auth.rbac import ADMIN_ROLES, ROLE_PERMISSIONS
+from app.auth.rbac import ROLE_PERMISSIONS
 from app.auth.sessions import revoke_user_sessions, utcnow
 from app.auth.trusted_ip import load_entries
 from app.services.passwords import (
+    TOTP_BY_ADMIN_SETTING,
+    TOTP_BY_PASSWORD_POLICY,
     PasswordPolicyError,
     effective_policy,
     expiry_reminder,
     is_local,
     password_expires_at,
     set_password,
+    totp_required_by,
 )
 from app.services.system_settings import load_settings
 from app.services.trusted_ips import can_edit_trusted_ips, replace_trusted_ips
@@ -83,6 +86,7 @@ async def me(principal: AnyPrincipal, ctx: Ctx, db: DB) -> MeResponse:
         preferences=UserPreferences.from_stored(user.preferences),
         password_expires_at=password_expires_at(eff, user) if eff else None,
         password_expiry_reminder=expiry_reminder(eff, user) if eff else False,
+        totp_required=bool(await totp_required_by(db, user, principal.roles)),
     )
 
 
@@ -204,9 +208,11 @@ async def totp_disable(body: TotpCodeRequest, principal: AnyPrincipal, db: DB, c
     ):
         if not user.totp_enabled:
             raise conflict("totp_not_enabled")
-        policy = await load_settings(db)
-        if policy.require_admin_totp and principal.roles & ADMIN_ROLES:
+        required_by = await totp_required_by(db, user, principal.roles)
+        if TOTP_BY_ADMIN_SETTING in required_by:
             raise conflict("totp_required_by_policy")
+        if TOTP_BY_PASSWORD_POLICY in required_by:
+            raise conflict("totp_required_by_password_policy")
         if not verify_user_code(ctx.vault, user, body.code):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_totp")
         user.totp_enabled = False

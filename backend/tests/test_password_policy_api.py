@@ -47,12 +47,15 @@ async def _create(client: AsyncClient, tenant: Tenant | None, name: str, **rules
 async def test_system_default_is_seeded(world: World) -> None:
     policies = (await world.root.get("/api/password-policies")).json()
     (default,) = [p for p in policies if p["is_default"] and p["tenant_id"] is None]
-    assert default["name"] == "NIST SP 800-63B"
+    assert default["name"] == "predefined-pwd-rule"
+    assert default["description"] == "依據 NIST SP 800-63B"
     assert default["min_length"] == 12
     assert default["max_age_days"] == 0
     assert default["history_count"] == 0
     assert (default["lockout_max_failures"], default["lockout_minutes"]) == (5, 15)
     assert default["check_common_passwords"] is True
+    assert default["check_username"] is True
+    assert default["require_totp"] is False
 
 
 async def test_tenant_admin_crud_own_tenant_and_audit(world: World, factory: Factory) -> None:
@@ -369,3 +372,166 @@ async def test_deleting_a_tenant_with_policies(world: World, factory: Factory) -
     refused = await world.root.delete(f"/api/tenants/{busy.id}")
     assert refused.status_code == 409
     assert refused.json()["detail"] == "tenant_not_empty"
+
+
+# --- switches, description -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("switch", ["check_username", "require_totp", "check_common_passwords"])
+async def test_switches_on_in_the_system_default_cannot_be_turned_off(
+    world: World, factory: Factory, switch: str
+) -> None:
+    await factory.set_system_default_rules(require_totp=True)
+    response = await _create(
+        world.acme_admin, world.acme, "Off", **{"require_totp": True, switch: False}
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == {"code": "policy_below_system_default", "fields": [switch]}
+    ok = (await _create(world.acme_admin, world.acme, "On", require_totp=True)).json()
+    assert (ok["check_username"], ok["require_totp"]) == (True, True)
+    patched = await world.acme_admin.patch(
+        f"/api/password-policies/{ok['id']}", json={switch: False}
+    )
+    assert patched.status_code == 422
+    assert patched.json()["detail"]["fields"] == [switch]
+
+
+async def test_switches_default_and_round_trip(world: World, factory: Factory) -> None:
+    created = await _create(world.acme_admin, world.acme, "Defaults")
+    body = created.json()
+    assert (body["check_username"], body["require_totp"]) == (True, False)
+    patched = await world.acme_admin.patch(
+        f"/api/password-policies/{body['id']}", json={"require_totp": True}
+    )
+    assert patched.json()["require_totp"] is True
+    # Once the system default no longer checks usernames, a tenant may switch it off too...
+    await factory.set_system_default_rules(check_username=False)
+    off = await world.acme_admin.patch(
+        f"/api/password-policies/{body['id']}", json={"check_username": False}
+    )
+    assert off.status_code == 200, off.text
+    assert off.json()["check_username"] is False
+    assert off.json()["looser_than_system_default"] == []
+    # ...and when the system default turns it back on, the tenant policy is flagged.
+    await factory.set_system_default_rules(check_username=True)
+    fresh = (await world.acme_admin.get(f"/api/password-policies/{body['id']}")).json()
+    assert fresh["looser_than_system_default"] == ["check_username"]
+
+
+async def test_description(world: World) -> None:
+    created = await _create(world.acme_admin, world.acme, "Described", description="  For ops  ")
+    assert created.json()["description"] == "For ops"
+    policy_id = created.json()["id"]
+    unchanged = await world.acme_admin.patch(
+        f"/api/password-policies/{policy_id}", json={"min_length": 15}
+    )
+    assert unchanged.json()["description"] == "For ops"
+    cleared = await world.acme_admin.patch(
+        f"/api/password-policies/{policy_id}", json={"description": ""}
+    )
+    assert cleared.json()["description"] is None
+    too_long = await _create(world.acme_admin, world.acme, "Long", description="x" * 1001)
+    assert too_long.status_code == 422
+
+
+# --- copy --------------------------------------------------------------------------------------
+
+
+async def _copy(client: AsyncClient, policy_id: object, **body: Any) -> Any:
+    return await client.post(f"/api/password-policies/{policy_id}/copy", json=body or None)
+
+
+async def test_tenant_admin_copies_a_system_policy_into_own_tenant(
+    world: World, factory: Factory
+) -> None:
+    system = await factory.system_default()
+    copied = await _copy(world.acme_admin, system.id)
+    assert copied.status_code == 201, copied.text
+    body = copied.json()
+    assert body["name"] == "predefined-pwd-rule (複本)"
+    assert body["tenant_id"] == str(world.acme.id)
+    assert body["is_default"] is False
+    assert body["description"] == "依據 NIST SP 800-63B"
+    assert body["min_length"] == system.min_length
+    # A second copy gets the next free name.
+    again = (await _copy(world.acme_admin, system.id)).json()
+    assert again["name"] == "predefined-pwd-rule (複本 2)"
+    # Copying the copy within the tenant.
+    nested = (await _copy(world.acme_admin, body["id"])).json()
+    assert (nested["name"], nested["tenant_id"]) == (
+        "predefined-pwd-rule (複本) (複本)",
+        str(world.acme.id),
+    )
+
+    rows = await factory.audit("password_policy.create")
+    assert [r.result for r in rows] == [AuditResult.SUCCESS] * 3
+    assert rows[0].details["copied_from"] == str(system.id)
+    assert rows[0].tenant_id == world.acme.id
+    assert rows[0].object_id == body["id"]
+
+
+async def test_system_admin_copies_within_the_source_level(world: World, factory: Factory) -> None:
+    system = await factory.system_default()
+    copied = (await _copy(world.root, system.id)).json()
+    assert copied["tenant_id"] is None
+    tenant_policy = await factory.policy("Acme strict", tenant=world.acme, min_length=16)
+    into_acme = (await _copy(world.root, tenant_policy.id)).json()
+    assert into_acme["tenant_id"] == str(world.acme.id)
+    into_globex = (await _copy(world.root, tenant_policy.id, tenant_id=str(world.globex.id))).json()
+    assert (into_globex["tenant_id"], into_globex["min_length"]) == (str(world.globex.id), 16)
+
+
+async def test_copy_into_a_tenant_is_held_to_the_floor(world: World, factory: Factory) -> None:
+    legacy = await factory.policy("Legacy", min_length=8, check_common_passwords=False)
+    response = await _copy(world.acme_admin, legacy.id)
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "policy_below_system_default",
+        "fields": ["min_length", "check_common_passwords"],
+    }
+    (row,) = await factory.audit("password_policy.create")
+    assert (row.result, row.reason) == (AuditResult.FAILURE, "policy_below_system_default")
+    assert row.details["copied_from"] == str(legacy.id)
+    # The system administrator is not held to it.
+    assert (await _copy(world.root, legacy.id, tenant_id=str(world.acme.id))).status_code == 201
+
+
+async def test_copy_across_tenants_is_refused(world: World, factory: Factory) -> None:
+    globex_policy = await factory.policy("Globex only", tenant=world.globex)
+    # Another tenant's policy is invisible...
+    assert (await _copy(world.acme_admin, globex_policy.id)).status_code == 404
+    # ...and a tenant administrator cannot copy into another tenant or the system level.
+    system = await factory.system_default()
+    assert (
+        await _copy(world.acme_admin, system.id, tenant_id=str(world.globex.id))
+    ).status_code == 404
+    acme_policy = await factory.policy("Acme only", tenant=world.acme)
+    assert (
+        await _copy(world.acme_admin, acme_policy.id, tenant_id=str(world.globex.id))
+    ).status_code == 404
+    listed = (await world.globex_admin.get("/api/password-policies")).json()
+    assert {p["name"] for p in listed} == {"predefined-pwd-rule", "Globex only"}
+
+
+async def test_tenant_admin_sets_and_drops_own_default_only(world: World, factory: Factory) -> None:
+    acme_policy = await factory.policy("Acme one", tenant=world.acme)
+    globex_policy = await factory.policy("Globex one", tenant=world.globex)
+    system_other = await factory.policy("System other")
+    made = await world.acme_admin.patch(
+        f"/api/password-policies/{acme_policy.id}", json={"is_default": True}
+    )
+    assert made.json()["is_default"] is True
+    assert (
+        await world.acme_admin.patch(
+            f"/api/password-policies/{globex_policy.id}", json={"is_default": True}
+        )
+    ).status_code == 404
+    assert (
+        await world.acme_admin.patch(
+            f"/api/password-policies/{system_other.id}", json={"is_default": True}
+        )
+    ).status_code == 403
+    dropped = await world.acme_admin.patch(
+        f"/api/password-policies/{acme_policy.id}", json={"is_default": False}
+    )
+    assert dropped.json()["is_default"] is False

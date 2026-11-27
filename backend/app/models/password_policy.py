@@ -28,6 +28,8 @@ REMINDER_RANGE = (0, 90)
 HISTORY_RANGE = (0, 24)
 LOCKOUT_FAILURES_RANGE = (1, 100)
 LOCKOUT_MINUTES_RANGE = (1, 1440)
+NAME_MAX = 200
+DESCRIPTION_MAX = 1000
 
 
 def _between(column: str, bounds: tuple[int, int]) -> str:
@@ -77,7 +79,8 @@ class PasswordPolicy(Base):
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("tenant.id", ondelete="CASCADE"), index=True
     )
-    name: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(NAME_MAX))
+    description: Mapped[str | None] = mapped_column(String(DESCRIPTION_MAX))
     min_length: Mapped[int] = mapped_column(Integer)
     min_upper: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     min_lower: Mapped[int] = mapped_column(Integer, server_default=text("0"))
@@ -91,6 +94,10 @@ class PasswordPolicy(Base):
     lockout_max_failures: Mapped[int] = mapped_column(Integer)
     lockout_minutes: Mapped[int] = mapped_column(Integer)
     check_common_passwords: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    # The password may not contain the username.
+    check_username: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    # Local accounts must enrol TOTP before they can use the application.
+    require_totp: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     created_at: Mapped[datetime] = created_at()
     updated_at: Mapped[datetime] = mapped_column(

@@ -8,7 +8,8 @@ timing is the same whichever check fails):
    count towards the lockout, so an outside source cannot lock an account;
 3. primary credential result — failures count towards the lockout, whose threshold and duration
    come from the account's effective password policy;
-4. TOTP policy: issue a challenge, or a TOTP-enrolment-only session (require_admin_totp);
+4. TOTP: issue a challenge, or a TOTP-enrolment-only session when TOTP is mandatory
+   (require_admin_totp, or the password policy's require_totp for local password logins);
 5. password compliance and expiry (local login only): a correct password that breaks the
    effective policy (checked by the local provider while it still has the plaintext), or one
    that has expired, marks the account as having to change it, which restricts the session;
@@ -28,20 +29,25 @@ from app.audit.auditor import Auditor
 from app.auth.mfa import verify_user_code
 from app.auth.providers.base import PrimaryAuthOutcome
 from app.auth.providers.local import PROVIDER_LOCAL
-from app.auth.rbac import ADMIN_ROLES
 from app.auth.sessions import IssuedSession, create_session, load_grants, utcnow
 from app.auth.tokens import new_token, token_hash
 from app.auth.trusted_ip import is_allowed, load_networks
 from app.core.context import RequestContext
 from app.models import AuditLog, AuditResult, LoginChallenge, User
-from app.services.passwords import effective_policy, is_expired, is_local, lockout_rules
-from app.services.system_settings import load_settings
+from app.services.passwords import (
+    effective_policy,
+    is_expired,
+    is_local,
+    lockout_rules,
+    totp_required_by,
+)
 
 ACTION_LOGIN = "auth.login"
 ACTION_PRIMARY_OK = "auth.login.primary"
 ACTION_LOCKED = "account.locked"
 ACTION_PASSWORD_EXPIRED = "password.expired"  # noqa: S105 - an action name, not a secret
 ACTION_PASSWORD_NONCOMPLIANT = "password.noncompliant"  # noqa: S105 - an action name
+ACTION_TOTP_ENROLLMENT_REQUIRED = "totp.enrollment_required"
 
 
 class LoginStatus(StrEnum):
@@ -236,13 +242,12 @@ async def complete_primary_auth(
         await db.commit()
         return LoginResult(LoginStatus.TOTP_REQUIRED, user, challenge_token=token)
 
-    grants = await load_grants(db, user.id)
-    policy = await load_settings(db)
-    enrollment_only = (
-        outcome.local_totp_applies
-        and policy.require_admin_totp
-        and any(g.role in ADMIN_ROLES for g in grants)
-    )
+    required_by: list[str] = []
+    if outcome.local_totp_applies:
+        grants = await load_grants(db, user.id)
+        required_by = await totp_required_by(
+            db, user, (g.role for g in grants), password_login=prov == PROVIDER_LOCAL
+        )
     return await _start_session(
         db,
         ctx,
@@ -250,7 +255,7 @@ async def complete_primary_auth(
         user,
         prov,
         totp_verified=False,
-        enrollment_only=enrollment_only,
+        totp_required_by=required_by,
         password_violations=outcome.password_violations,
     )
 
@@ -289,7 +294,7 @@ async def complete_totp_challenge(
         user,
         prov,
         totp_verified=True,
-        enrollment_only=False,
+        totp_required_by=[],
         password_violations=violations,
     )
 
@@ -302,19 +307,35 @@ async def _start_session(
     provider: str,
     *,
     totp_verified: bool,
-    enrollment_only: bool,
+    totp_required_by: list[str],
     password_violations: tuple[str, ...] = (),
 ) -> LoginResult:
+    """``totp_required_by``: reasons TOTP is mandatory (see ``totp_required_by``); an account
+    without TOTP then gets an enrolment-only session. A pending password change comes first
+    (``restriction_of``), so the enrolment is audited once it is the step actually pending.
+    """
     await _check_compliance(db, auditor, user, provider, password_violations)
     await _check_expiry(db, auditor, user, provider)
+    enrollment_only = bool(totp_required_by) and not user.totp_enabled
     issued = await create_session(
         db,
         ctx,
         user,
         provider=provider,
         totp_verified=totp_verified,
-        enrollment_only=enrollment_only and not user.totp_enabled,
+        enrollment_only=enrollment_only,
     )
+    if enrollment_only and not user.must_change_password:
+        await auditor.record(
+            db,
+            ACTION_TOTP_ENROLLMENT_REQUIRED,
+            AuditResult.SUCCESS,
+            actor=user,
+            object_type="user",
+            object_id=user.id,
+            reason="totp_enrollment_required",
+            details={"provider": provider, "required_by": totp_required_by},
+        )
     user.last_login_at = utcnow()
     await auditor.record(
         db,
@@ -330,9 +351,10 @@ async def _start_session(
         },
     )
     await db.commit()
+    # Reports the enrolment only when it is the pending step (a password change comes first).
     status = (
         LoginStatus.TOTP_ENROLLMENT_REQUIRED
-        if issued.session.totp_enrollment_only
+        if enrollment_only and not user.must_change_password
         else LoginStatus.OK
     )
     return LoginResult(status, user, issued=issued)

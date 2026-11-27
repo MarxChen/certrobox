@@ -82,13 +82,18 @@ CREATE TRIGGER password_policy_tenant_immutable BEFORE UPDATE OF tenant_id ON pa
 """,
 )
 
-# Built-in system default following NIST SP 800-63B (see docs/design.md, 密碼政策).
+# Built-in system default following NIST SP 800-63B (see docs/design.md, 密碼政策, and
+# docs/decisions.md, M1d). TOTP is not required by default.
 SEED_DEFAULT_SQL = """
 INSERT INTO password_policy (
-    tenant_id, name, min_length, min_upper, min_lower, min_digit, min_symbol, max_age_days,
-    expiry_reminder_days, history_count, lockout_max_failures, lockout_minutes,
-    check_common_passwords, is_default
-) VALUES (NULL, 'NIST SP 800-63B', 12, 0, 0, 0, 0, 0, 0, 0, 5, 15, true, true)
+    tenant_id, name, description, min_length, min_upper, min_lower, min_digit, min_symbol,
+    max_age_days, expiry_reminder_days, history_count, lockout_max_failures, lockout_minutes,
+    check_common_passwords, check_username, require_totp, is_default
+) VALUES (
+    NULL, 'predefined-pwd-rule', '依據 NIST SP 800-63B', 12, 0, 0, 0, 0,
+    0, 0, 0, 5, 15,
+    true, true, false, true
+)
 """
 
 
@@ -98,6 +103,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), server_default=sa.text("uuidv7()"), nullable=False),
         sa.Column("tenant_id", sa.Uuid(), nullable=True),
         sa.Column("name", sa.String(length=200), nullable=False),
+        sa.Column("description", sa.String(length=1000), nullable=True),
         sa.Column("min_length", sa.Integer(), nullable=False),
         sa.Column("min_upper", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("min_lower", sa.Integer(), server_default=sa.text("0"), nullable=False),
@@ -113,6 +119,8 @@ def upgrade() -> None:
         sa.Column(
             "check_common_passwords", sa.Boolean(), server_default=sa.text("true"), nullable=False
         ),
+        sa.Column("check_username", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.Column("require_totp", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("is_default", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False

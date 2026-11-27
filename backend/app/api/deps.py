@@ -93,11 +93,13 @@ async def get_any_principal(request: Request, db: DB, ctx: Ctx) -> Principal:
 
 
 def restriction_of(principal: Principal) -> str | None:
+    """The step the session must complete first. A pending password change comes before TOTP
+    enrolment: changing the password ends the session, and the next login asks for TOTP."""
+    if principal.user.must_change_password:
+        return RESTRICTION_PASSWORD_CHANGE
     session = principal.session
     if session is not None and session.totp_enrollment_only and not principal.user.totp_enabled:
         return RESTRICTION_TOTP_ENROLLMENT
-    if principal.user.must_change_password:
-        return RESTRICTION_PASSWORD_CHANGE
     return None
 
 
