@@ -21,6 +21,7 @@ import { sitesApi, tenantsApi, type Tenant, type TenantInput } from '@/api/tenan
 import { tableLink } from '@/components/TableLink'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
+import { useListQuery } from '@/composables/useListQuery'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -36,6 +37,17 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 
 const canCreate = computed(() => auth.can('tenant.create', 'platform'))
+
+// The page is kept in the URL query, so going back to the list reopens the same page.
+const list = useListQuery({})
+const pagination = computed(() => ({
+  page: list.page.value,
+  pageSize: list.pageSize.value,
+  onUpdatePage: (page: number) => {
+    list.page.value = page
+    list.commit()
+  },
+}))
 
 async function load(): Promise<void> {
   loading.value = true
@@ -137,7 +149,7 @@ onMounted(load)
       :data="tenants"
       :loading="loading"
       :row-key="(row: Tenant) => row.id"
-      :pagination="{ pageSize: 20 }"
+      :pagination="pagination"
       :scroll-x="720"
     >
       <template #empty>

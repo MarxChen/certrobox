@@ -52,6 +52,7 @@ import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import type { TrustedIpSource } from '@/composables/useTrustedIpEditor'
 import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
 
 const props = defineProps<{ id: string }>()
 
@@ -69,6 +70,12 @@ const tenant = ref<Tenant | null>(null)
 const sites = ref<Site[]>([])
 const assignments = ref<RoleAssignment[]>([])
 const error = ref<string | null>(null)
+
+useBreadcrumbLabel(() => {
+  const u = user.value
+  if (!u) return null
+  return u.display_name ? `${u.display_name} (${u.username})` : u.username
+})
 
 const tab = ref(typeof route.query.tab === 'string' ? route.query.tab : 'profile')
 watch(tab, (value) => void router.replace({ query: { ...route.query, tab: value } }))

@@ -39,6 +39,7 @@ export default {
   },
   nav: {
     menu: '主選單',
+    breadcrumb: '目前位置',
     userMenu: '使用者選單',
     home: '首頁',
     account: '我的帳號',
@@ -297,6 +298,7 @@ export default {
   },
   users: {
     title: '使用者',
+    detail: '使用者資料',
     username: '帳號',
     displayName: '顯示名稱',
     email: 'Email',

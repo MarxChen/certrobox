@@ -34,6 +34,7 @@ import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
 
 const props = defineProps<{ id: string }>()
 
@@ -49,6 +50,8 @@ const tenant = ref<Tenant | null>(null)
 const sites = ref<Site[]>([])
 const error = ref<string | null>(null)
 const loading = ref(false)
+
+useBreadcrumbLabel(() => tenant.value?.name)
 
 const scope = computed(() => ({ tenantId: props.id }))
 const canEditTenant = computed(() => auth.can('tenant.update', scope.value))

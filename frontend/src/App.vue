@@ -1,14 +1,5 @@
 <script setup lang="ts">
 import {
-  BuildingSkyscraper,
-  Home,
-  ListDetails,
-  Settings,
-  ShieldLock,
-  UserCircle,
-  Users,
-} from '@vicons/tabler'
-import {
   NAlert,
   NConfigProvider,
   NDialogProvider,
@@ -26,23 +17,28 @@ import {
   type MenuOption,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { computed, h, ref, watch, type Component } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import type { Permission } from './auth/permissions'
+import AppBreadcrumb from './components/AppBreadcrumb.vue'
 import AppUserMenu from './components/AppUserMenu.vue'
 import BrandMark from './components/BrandMark.vue'
 import { renderIcon } from './components/icons'
 import ThemeSwitcher from './components/ThemeSwitcher.vue'
 import { useLabels } from './composables/useLabels'
+import { trailOf } from './router/breadcrumbs'
+import { MENU, MENU_NAMES } from './router/menu'
 import { useAuthStore } from './stores/auth'
+import { useBreadcrumbStore } from './stores/breadcrumbs'
 import { usePreferencesStore } from './stores/preferences'
 import { buildThemeOverrides } from './theme/naive'
 
 const { t, locale } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const prefs = usePreferencesStore()
+const crumbs = useBreadcrumbStore()
 const labels = useLabels()
 
 const theme = computed(() => (prefs.resolvedTheme === 'dark' ? darkTheme : null))
@@ -55,15 +51,6 @@ const bare = computed(() => route.name === 'login')
 
 // --- navigation ------------------------------------------------------------------------
 
-interface NavItem {
-  name: string
-  label: string
-  icon: Component
-  permission?: Permission
-  /** Other route names highlighted with this item. */
-  children?: string[]
-}
-
 const showNav = computed(() => auth.me !== null && auth.restriction === null)
 // On narrow screens the menu starts collapsed (icons only) and collapses again after navigating.
 const narrow = window.matchMedia('(max-width: 768px)')
@@ -75,41 +62,82 @@ watch(
   },
 )
 
-const navItems = computed<NavItem[]>(() => [
-  { name: 'home', label: t('nav.home'), icon: Home },
-  {
-    name: 'tenants',
-    label: t('nav.tenants'),
-    icon: BuildingSkyscraper,
-    permission: 'tenant.read',
-    children: ['tenant-detail'],
-  },
-  {
-    name: 'users',
-    label: t('nav.users'),
-    icon: Users,
-    permission: 'user.read',
-    children: ['user-detail'],
-  },
-  {
-    name: 'password-policies',
-    label: t('nav.passwordPolicies'),
-    icon: ShieldLock,
-    permission: 'password_policy.manage',
-  },
-  { name: 'audit', label: t('nav.audit'), icon: ListDetails, permission: 'audit.read' },
-  { name: 'settings', label: t('nav.settings'), icon: Settings, permission: 'settings.manage' },
-  { name: 'account', label: t('nav.account'), icon: UserCircle },
-])
+function routeTitle(name: string): string {
+  const title = router.getRoutes().find((r) => r.name === name)?.meta.title
+  return title ? t(title) : name
+}
 
 const menuOptions = computed<MenuOption[]>(() =>
-  navItems.value
-    .filter((item) => !item.permission || auth.canAny(item.permission))
-    .map((item) => ({
-      key: item.name,
-      label: () => h(RouterLink, { to: { name: item.name } }, () => item.label),
-      icon: renderIcon(item.icon),
-    })),
+  MENU.filter((item) => !item.permission || auth.canAny(item.permission)).map((item) => ({
+    key: item.name,
+    label: () => h(RouterLink, { to: { name: item.name } }, () => routeTitle(item.name)),
+    icon: renderIcon(item.icon),
+  })),
+)
+
+/** The pages from the top level down to this one (meta.parent). */
+const trail = computed(() => trailOf(router.getRoutes(), String(route.name ?? '')))
+
+// --- breadcrumb state and scroll position ----------------------------------------------
+
+const content = ref<InstanceType<typeof NLayoutContent> | null>(null)
+/** Scroll offset of the content area, as last reported by its scroll event. */
+let scrollTop = 0
+let cancelRestore: (() => void) | null = null
+
+function onContentScroll(event: Event): void {
+  scrollTop = (event.target as HTMLElement).scrollTop
+}
+
+/**
+ * Scroll to `top` once the page is tall enough: lists render after their data arrives, so
+ * keep trying for a while. Any user scrolling input stops it.
+ */
+function restoreScroll(top: number): void {
+  cancelRestore?.()
+  const deadline = performance.now() + 1500
+  let frame = 0
+  const stop = () => {
+    cancelAnimationFrame(frame)
+    for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const) {
+      window.removeEventListener(type, stop)
+    }
+    cancelRestore = null
+  }
+  const step = () => {
+    content.value?.scrollTo({ top })
+    if (Math.abs(scrollTop - top) <= 1 || performance.now() > deadline) stop()
+    else frame = requestAnimationFrame(step)
+  }
+  for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const) {
+    window.addEventListener(type, stop, { passive: true })
+  }
+  cancelRestore = stop
+  frame = requestAnimationFrame(step)
+}
+
+onBeforeUnmount(() => cancelRestore?.())
+
+// Before the next page renders: drop the labels of the page being left (a new page supplies
+// its own after mounting), and remember how the page was left.
+watch(
+  () => route.fullPath,
+  (to, from) => {
+    if (from !== undefined) crumbs.saveScroll(from, scrollTop)
+    if (route.name !== undefined) crumbs.remember(String(route.name), to)
+  },
+  { immediate: true },
+)
+watch(
+  () => route.path,
+  () => {
+    crumbs.clearLabels()
+    const saved = crumbs.scrollOf(route.fullPath)
+    void nextTick(() => {
+      if (saved !== undefined) restoreScroll(saved)
+      else content.value?.scrollTo({ top: 0 })
+    })
+  },
 )
 
 /** Shown on every page while the password is inside its policy's reminder window. */
@@ -123,9 +151,10 @@ const expiryReminder = computed(() => {
   return t('account.expiryReminder', { n: days, date: labels.dateTime(me.password_expires_at) })
 })
 
+/** The menu item this page sits under: the nearest level of its trail that is in the menu. */
 const activeKey = computed(() => {
-  const name = String(route.name ?? '')
-  return navItems.value.find((i) => i.name === name || i.children?.includes(name))?.name ?? null
+  const names = trail.value.map((r) => String(r.name))
+  return names.reverse().find((name) => MENU_NAMES.has(name)) ?? null
 })
 </script>
 
@@ -185,8 +214,10 @@ const activeKey = computed(() => {
               />
             </n-layout-sider>
             <n-layout-content
+              ref="content"
               class="app-main"
               :content-class="bare ? undefined : 'app-content'"
+              :on-scroll="onContentScroll"
             >
               <n-alert
                 v-if="expiryReminder"
@@ -201,6 +232,7 @@ const activeKey = computed(() => {
                   {{ t('account.changePasswordNow') }}
                 </router-link>
               </n-alert>
+              <app-breadcrumb v-if="showNav && !bare" />
               <router-view :key="route.fullPath.split('?')[0]" />
             </n-layout-content>
           </n-layout>

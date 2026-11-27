@@ -40,6 +40,7 @@ const en: typeof zhTW = {
   },
   nav: {
     menu: 'Main menu',
+    breadcrumb: 'You are here',
     userMenu: 'User menu',
     home: 'Home',
     account: 'My account',
@@ -299,6 +300,7 @@ const en: typeof zhTW = {
   },
   users: {
     title: 'Users',
+    detail: 'User',
     username: 'Username',
     displayName: 'Display name',
     email: 'Email',

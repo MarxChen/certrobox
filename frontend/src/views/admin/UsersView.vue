@@ -25,6 +25,7 @@ import { tableButton } from '@/components/tableButton'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
+import { useListQuery } from '@/composables/useListQuery'
 import { useAuthStore } from '@/stores/auth'
 
 const PLATFORM = '__platform__'
@@ -43,11 +44,14 @@ const error = ref<string | null>(null)
 const tenantName = computed(() => new Map(tenants.value.map((x) => [x.id, x.name])))
 const seesPlatform = computed(() => auth.isPlatform('user.read'))
 
-// --- filters ---------------------------------------------------------------------------
+// --- filters (kept in the URL query, so going back to the list restores them) ----------
 
-const q = ref('')
-const tenantFilter = ref<string | null>(null)
-const statusFilter = ref<'active' | 'inactive' | null>(null)
+const list = useListQuery<{ q: string; tenant: string | null; status: string | null }>({
+  q: '',
+  tenant: null,
+  status: null,
+})
+const filters = list.filters
 
 const tenantOptions = computed<SelectOption[]>(() => [
   ...(seesPlatform.value ? [{ label: t('users.platformAccount'), value: PLATFORM }] : []),
@@ -61,12 +65,13 @@ const statusOptions = computed<SelectOption[]>(() => [
 async function load(): Promise<void> {
   loading.value = true
   error.value = null
+  const { q, tenant, status } = filters.value
   try {
     users.value = await usersApi.list({
-      q: q.value.trim() || null,
-      tenant_id: tenantFilter.value && tenantFilter.value !== PLATFORM ? tenantFilter.value : null,
-      platform: tenantFilter.value === PLATFORM,
-      is_active: statusFilter.value === null ? null : statusFilter.value === 'active',
+      q: q.trim() || null,
+      tenant_id: tenant && tenant !== PLATFORM ? tenant : null,
+      platform: tenant === PLATFORM,
+      is_active: status === 'active' ? true : status === 'inactive' ? false : null,
     })
   } catch (e) {
     error.value = describe(e)
@@ -75,12 +80,26 @@ async function load(): Promise<void> {
   }
 }
 
-function clearFilters(): void {
-  q.value = ''
-  tenantFilter.value = null
-  statusFilter.value = null
+function search(): void {
+  list.page.value = 1
+  list.commit()
   void load()
 }
+
+function clearFilters(): void {
+  list.reset()
+  list.commit()
+  void load()
+}
+
+const pagination = computed(() => ({
+  page: list.page.value,
+  pageSize: list.pageSize.value,
+  onUpdatePage: (page: number) => {
+    list.page.value = page
+    list.commit()
+  },
+}))
 
 // --- table -----------------------------------------------------------------------------
 
@@ -230,11 +249,11 @@ onMounted(async () => {
     <n-form
       inline
       class="filters"
-      @submit.prevent="load"
+      @submit.prevent="search"
     >
       <n-form-item>
         <n-input
-          v-model:value="q"
+          v-model:value="filters.q"
           :placeholder="t('users.searchPlaceholder')"
           clearable
           class="search"
@@ -242,7 +261,7 @@ onMounted(async () => {
       </n-form-item>
       <n-form-item v-if="tenantOptions.length > 1">
         <n-select
-          v-model:value="tenantFilter"
+          v-model:value="filters.tenant"
           :options="tenantOptions"
           :placeholder="t('users.allTenants')"
           clearable
@@ -251,7 +270,7 @@ onMounted(async () => {
       </n-form-item>
       <n-form-item>
         <n-select
-          v-model:value="statusFilter"
+          v-model:value="filters.status"
           :options="statusOptions"
           :placeholder="t('users.allStatus')"
           clearable
@@ -288,7 +307,7 @@ onMounted(async () => {
       :data="users"
       :loading="loading"
       :row-key="(row: UserListItem) => row.id"
-      :pagination="{ pageSize: 20 }"
+      :pagination="pagination"
       :scroll-x="scrollX"
       table-layout="fixed"
     />

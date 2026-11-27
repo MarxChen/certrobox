@@ -332,3 +332,18 @@
 | --- | --- | --- |
 | 頁面 smoke test | `src/views/pages.spec.ts` 對 app router 的每一個路由頁面，用 `createApp` 掛到 happy-dom（經 `RouterView`，含 Naive UI providers；在 `fetch` 層 mock API），確認 Vue 的 `errorHandler` 沒收到錯誤（涵蓋 setup、render、async `onMounted`）、頁面有內容、沒有呼叫未 mock 的 API；另掛載 App shell 檢查密碼到期提醒。路由自動列舉，新增頁面不必改測試；新頁面用到新的 API 時，須在測試的 mock 表補上 | 密碼政策頁曾因 `<script setup>` 在宣告前使用變數（TDZ）而整頁空白，單元測試抓不到；沿用 M1b 不引入 `@vue/test-utils` 的決定 |
 
+## 介面通用改善（2026-11-27）
+
+範圍：路徑導覽、全站表格的欄位設定、側欄選取標示、Logo 改用 SVG。只改前端與文件。
+
+### 路徑導覽（breadcrumb）
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 層級定義 | 每個路由的 `meta.title`（i18n key）是該頁的名稱；側欄選單以外的頁面都要有 `meta.parent`（上一層的路由名稱）。側欄選單項目集中在 `src/router/menu.ts`，選單文字也取自 `meta.title`；巢狀頁的側欄選取改由層級往上找第一個選單項目，不再另列 `children` | 層級只定義一次；新增巢狀頁只要寫 meta |
+| 套用範圍 | 客戶詳細（客戶與 Site › 客戶名稱）、使用者詳細（使用者 › 顯示名稱 (帳號)）、設定 TOTP（我的帳號 › 設定兩階段認證）。機制支援多層與每層的動態名稱；Site 詳細／編輯頁之後的里程碑再加 | 使用者確認，先套用既有巢狀頁 |
+| 動態名稱 | 頁面載入後以 `useBreadcrumbLabel(() => 名稱)` 提供；載入前顯示 `meta.title` 的預設文字（如「客戶資料」）。路徑改變時清空，避免顯示上一頁的名稱 | 名稱來自 API，路由本身不知道 |
+| 呈現 | 頁面標題（卡片）上方；只有巢狀頁顯示，受限 session（待改密碼／待設 TOTP）不顯示。上層為連結（`accent`），最後一節為目前頁（`ink-muted`、`aria-current="page"`、不可點），分隔「›」（`ink-muted`），字級 `caption`。每節最寬 240px，超出時截斷並以 tooltip 顯示全文；寬度 ≤ 640px 只顯示「上一層 › 目前」 | 使用者需求 |
+| ★ 回上一層保留狀態 | 清單的篩選與分頁放在 URL query（`useListQuery`：預設值不寫入 URL、其他 key 保留，`router.replace` 更新；router-view 以 path 為 key，改 query 不會重新掛載）。使用者清單：`q`、`tenant`、`status`、`page`；客戶清單：`page`。麵包屑的上一層連結用該層最後一次的完整網址（同一筆項目時），所以會帶回原本的 query；內容區的捲動位置依完整網址記住，回到該網址時待資料載入撐開高度後還原（最多重試約 1.5 秒，使用者一捲動就停止），新開的頁面捲到頂端。只存在記憶體，重新整理以 URL 為準。目前表格沒有排序功能，`useListQuery` 預留 `sort` | 使用者需求；URL 也能分享、瀏覽器上一頁一樣適用 |
+| 測試 | `pages.spec.ts` 檢查：每個頁面都有可翻譯的 `meta.title`；選單以外（登入、無權限頁除外）的頁面都有 `meta.parent`，層級無循環且最上層是選單項目；從帶 query 的使用者清單進詳細頁，麵包屑連結帶回原 query、最後一節不是連結、側欄仍選取「使用者」；客戶詳細頁顯示客戶名稱 | — |
+
