@@ -440,7 +440,7 @@ describe('breadcrumb meta', () => {
 
 describe('breadcrumb', () => {
   function crumbTexts(nav: Element): string[] {
-    return [...nav.querySelectorAll('li')].map((li) => li.textContent?.replace('›', '').trim() ?? '')
+    return [...nav.querySelectorAll('li')].map((li) => li.textContent?.trim() ?? '')
   }
 
   it('top-level pages have none', async () => {
@@ -476,6 +476,13 @@ describe('breadcrumb', () => {
     const current = nav.querySelector('[aria-current="page"]')
     expect(current?.textContent?.trim()).toBe('Bob (bob)')
     expect(current?.closest('a')).toBeNull()
+    // Arrow blocks: no text separators; one block per level, the current one in accent.
+    expect(nav.textContent).not.toContain('›')
+    expect(nav.querySelectorAll('ol > li > .crumbs__block')).toHaveLength(2)
+    expect(current?.classList.contains('crumbs__block--current')).toBe(true)
+    expect(links[0]?.classList.contains('crumbs__block--link')).toBe(true)
+    // Long names truncate with a tooltip (n-ellipsis).
+    expect(current?.querySelector('.n-ellipsis')).not.toBeNull()
 
     // The side menu keeps the parent's item selected.
     expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
