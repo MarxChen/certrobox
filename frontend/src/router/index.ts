@@ -22,64 +22,84 @@ declare module 'vue-router' {
     public?: boolean
     /** Held anywhere (UI only; the API checks the actual scope). */
     permission?: Permission
+    /** i18n key of the page's label (menu item, breadcrumb). Every page has one. */
+    title?: string
+    /** Route name one level up; every page outside the side menu names one (breadcrumbs.ts). */
+    parent?: string
   }
 }
 
 export const routes: RouteRecordRaw[] = [
-  { path: '/', name: 'home', component: HomeView },
-  { path: '/login', name: 'login', component: LoginView, meta: { public: true } },
+  { path: '/', name: 'home', component: HomeView, meta: { title: 'nav.home' } },
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginView,
+    meta: { public: true, title: 'login.title' },
+  },
   // Lazy-loaded: keeps the QR code library out of the initial bundle.
-  { path: '/account', name: 'account', component: () => import('@/views/AccountView.vue') },
+  {
+    path: '/account',
+    name: 'account',
+    component: () => import('@/views/AccountView.vue'),
+    meta: { title: 'nav.account' },
+  },
   {
     path: '/account/totp',
     name: 'totp-setup',
     component: () => import('@/views/TotpSetupView.vue'),
+    meta: { title: 'totp.title', parent: 'account' },
   },
   {
     path: '/admin/tenants',
     name: 'tenants',
     component: () => import('@/views/admin/TenantsView.vue'),
-    meta: { permission: 'tenant.read' },
+    meta: { permission: 'tenant.read', title: 'nav.tenants' },
   },
   {
     path: '/admin/tenants/:id',
     name: 'tenant-detail',
     component: () => import('@/views/admin/TenantDetailView.vue'),
     props: true,
-    meta: { permission: 'tenant.read' },
+    meta: { permission: 'tenant.read', title: 'tenants.detail', parent: 'tenants' },
   },
   {
     path: '/admin/users',
     name: 'users',
     component: () => import('@/views/admin/UsersView.vue'),
-    meta: { permission: 'user.read' },
+    meta: { permission: 'user.read', title: 'nav.users' },
   },
   {
     path: '/admin/users/:id',
     name: 'user-detail',
     component: () => import('@/views/admin/UserDetailView.vue'),
     props: true,
-    meta: { permission: 'user.read' },
+    meta: { permission: 'user.read', title: 'users.detail', parent: 'users' },
   },
   {
     path: '/admin/password-policies',
     name: 'password-policies',
     component: () => import('@/views/admin/PasswordPoliciesView.vue'),
-    meta: { permission: 'password_policy.manage' },
+    meta: { permission: 'password_policy.manage', title: 'nav.passwordPolicies' },
   },
   {
     path: '/admin/audit',
     name: 'audit',
     component: () => import('@/views/admin/AuditLogView.vue'),
-    meta: { permission: 'audit.read' },
+    meta: { permission: 'audit.read', title: 'nav.audit' },
   },
   {
     path: '/admin/settings',
     name: 'settings',
     component: () => import('@/views/admin/SettingsView.vue'),
-    meta: { permission: 'settings.manage' },
+    meta: { permission: 'settings.manage', title: 'nav.settings' },
   },
-  { path: '/forbidden', name: 'forbidden', component: () => import('@/views/ForbiddenView.vue') },
+  {
+    path: '/forbidden',
+    name: 'forbidden',
+    component: () => import('@/views/ForbiddenView.vue'),
+    meta: { title: 'forbidden.title' },
+  },
   { path: '/:pathMatch(.*)*', redirect: { name: 'home' } },
 ]
 

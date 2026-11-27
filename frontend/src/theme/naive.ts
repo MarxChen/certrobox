@@ -9,6 +9,11 @@ import type { GlobalThemeOverrides } from 'naive-ui'
 
 import { sharedTokens, themeTokens, typeTokens, type ThemeName } from './tokens'
 
+/** Shadow color beside pinned table columns. */
+function pinShadow(theme: ThemeName): string {
+  return theme === 'dark' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(27, 21, 51, 0.2)'
+}
+
 export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
   const c = themeTokens[theme]
   const s = sharedTokens
@@ -110,6 +115,10 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       thColorHover: c['bg-300'],
       tdColor: c['bg-100'],
       tdColorHover: c['bg-200'],
+      // Pinned columns (solid td / th colors above): a hairline at their inner edge plus a
+      // shadow while the other columns scroll under them; darker on the dark theme to show.
+      boxShadowAfter: `inset 1px 0 0 ${c.hairline}, inset 12px 0 8px -12px ${pinShadow(theme)}`,
+      boxShadowBefore: `inset -1px 0 0 ${c.hairline}, inset -12px 0 8px -12px ${pinShadow(theme)}`,
       borderColor: c.hairline,
       thTextColor: c['ink-muted'],
       tdTextColor: c.ink,

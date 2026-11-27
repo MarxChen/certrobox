@@ -2,8 +2,21 @@
 
 CertRoboX 的品牌素材：圖形標誌（X 字形 + 軌道 + 勾選圓）與文字標誌（CertRobo**X**，X 為 `wordmark-x` #b034cc），標語 Automate. Secure. Verify.
 
+## 向量檔（介面使用）
+
+- `certrobox-mark-dark.svg`：圖形標誌，深色主題用（較亮的紫 → 桃紅 → 粉紅漸層，在深色底上清楚），610 × 460，透明背景。
+- `certrobox-mark-light.svg`：圖形標誌，淺色主題用（較深的紫 → 桃紅漸層），形狀與深色版相同，只有漸層顏色不同。
+- `certrobox-favicon.svg`：瀏覽器分頁圖示，32 × 32，單一漸層。
+
+前端的 `BrandMark` 依目前主題用 `<img>` 載入對應的標誌（不內嵌 SVG 標記）；favicon 為 `frontend/public/favicon.svg`。前端的副本在 `frontend/src/assets/brand/` 與 `frontend/public/`（Docker build 讀不到 `docs/`），測試會檢查副本與這裡的檔案一致：更新素材時兩邊一起改。
+
+## 點陣圖（參考用）
+
 - `certrobox-wordmark.png`：品牌識別定稿參考，1048 × 566，黑底，包含文字標誌與標語。介面上請用文字排版重現（`wordmark`、`slogan` 樣式），不要直接貼圖。
-- `certrobox-mark.png`：圖形標誌，透明背景，1362 × 1034。由原稿去白底產生，深淺主題都可用；介面上用這個。
+- `certrobox-mark.png`：圖形標誌的透明背景點陣版，1362 × 1034（由原稿去白底產生）。介面已改用 SVG，留作參考。
 - `certrobox-mark-original.png`：圖形標誌第一版原稿，1304 × 1046 點陣圖，含白色背景。
-- 待補：SVG 向量檔、單色版（深色底用白、淺色底用 `brand-violet`），以及 favicon（32 / 180 / 512px）。
+
+## 使用規則
+
 - 最小顯示高度 24px，四周留標誌高度 25% 的空白；不可拉伸、加陰影或改色。
+- 待補：單色版（深色底用白、淺色底用 `brand-violet`），以及 180 / 512px 的 PNG 圖示（行動裝置主畫面）。

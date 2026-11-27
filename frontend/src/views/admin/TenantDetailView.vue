@@ -15,7 +15,6 @@ import {
   NSpace,
   useDialog,
   useMessage,
-  type DataTableColumns,
 } from 'naive-ui'
 import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -30,10 +29,16 @@ import {
   type Tenant,
   type TenantInput,
 } from '@/api/tenants'
+import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
+import {
+  useTableColumns,
+  type TableColumnDef,
+} from '@/components/table-columns/useTableColumns'
 import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
 
 const props = defineProps<{ id: string }>()
 
@@ -49,6 +54,8 @@ const tenant = ref<Tenant | null>(null)
 const sites = ref<Site[]>([])
 const error = ref<string | null>(null)
 const loading = ref(false)
+
+useBreadcrumbLabel(() => tenant.value?.name)
 
 const scope = computed(() => ({ tenantId: props.id }))
 const canEditTenant = computed(() => auth.can('tenant.update', scope.value))
@@ -182,13 +189,40 @@ function deleteSite(site: Site): void {
   })
 }
 
-const siteColumns = computed<DataTableColumns<Site>>(() => [
-  { title: t('sites.name'), key: 'name' },
-  { title: t('sites.kind'), key: 'kind', render: (row) => labels.siteKind(row.kind) },
-  { title: t('sites.description'), key: 'description', ellipsis: { tooltip: true } },
+// One line per row (see PasswordPoliciesView); name pinned left, actions right.
+const siteColumnDefs = (): TableColumnDef<Site>[] => [
   {
-    title: t('common.actions'),
+    key: 'name',
+    title: t('sites.name'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    pin: 'start',
+    ellipsis: true,
+    render: (row) => row.name,
+  },
+  {
+    key: 'kind',
+    title: t('sites.kind'),
+    defaultVisible: true,
+    defaultWidth: 110,
+    ellipsis: true,
+    render: (row) => labels.siteKind(row.kind),
+  },
+  {
+    key: 'description',
+    title: t('sites.description'),
+    defaultVisible: true,
+    defaultWidth: 280,
+    ellipsis: true,
+    render: (row) => row.description ?? '',
+  },
+  {
     key: 'actions',
+    title: t('common.actions'),
+    defaultVisible: true,
+    defaultWidth: 130,
+    pin: 'end',
+    className: 'crx-nowrap',
     render: (row) =>
       h(NSpace, { size: 4, wrap: false }, () => [
         canEditSite(row) ? tableButton(t('common.edit'), () => openSite(row)) : null,
@@ -197,7 +231,11 @@ const siteColumns = computed<DataTableColumns<Site>>(() => [
           : null,
       ]),
   },
-])
+]
+
+const siteColumnsCtl = useTableColumns<Site>('tenant_sites', siteColumnDefs, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
 
 onMounted(load)
 </script>
@@ -267,14 +305,19 @@ onMounted(load)
           {{ t('sites.create') }}
         </n-button>
       </template>
+      <div class="crx-table-tools">
+        <table-column-settings :controller="siteColumnsCtl" />
+      </div>
       <n-data-table
         size="small"
         :single-line="true"
-        :columns="siteColumns"
+        :columns="siteColumnsCtl.tableColumns.value"
         :data="sites"
         :loading="loading"
         :row-key="(row: Site) => row.id"
-        :scroll-x="640"
+        :scroll-x="siteColumnsCtl.scrollX.value"
+        table-layout="fixed"
+        :data-table-key="siteColumnsCtl.tableKey"
       >
         <template #empty>
           {{ t('sites.empty') }}

@@ -21,7 +21,10 @@ import type { Permission } from '@/auth/permissions'
 import App from '@/App.vue'
 import { i18n } from '@/i18n'
 import { router as appRouter } from '@/router'
+import { hasCycle, trailOf } from '@/router/breadcrumbs'
+import { MENU, MENU_NAMES } from '@/router/menu'
 import { useAuthStore } from '@/stores/auth'
+import { usePreferencesStore } from '@/stores/preferences'
 
 const ALL_PERMISSIONS: Permission[] = [
   'tenant.create',
@@ -325,8 +328,179 @@ describe('every routed page mounts', () => {
       expect(errors).toEqual([])
       expect(unknownCalls).toEqual([])
       expect(el.textContent?.trim().length ?? 0).toBeGreaterThan(0)
+      // Every table has column settings (its preferences key is rendered on the table).
+      for (const table of el.querySelectorAll('.n-data-table')) {
+        expect(table.getAttribute('data-table-key'), path).toMatch(/^[a-z][a-z0-9_]*$/)
+      }
     },
   )
+})
+
+describe('every table has column settings', () => {
+  // Static: also covers tables on tabs or behind dialogs that a plain mount does not render.
+  const sources = import.meta.glob<string>('/src/**/*.vue', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+
+  it('every <n-data-table> renders its tableKey', () => {
+    const tables = Object.entries(sources).flatMap(([file, text]) =>
+      // The opening tag; attribute values may contain ">" (arrow functions).
+      [...text.matchAll(/<n-data-table\b(?:[^>"]|"[^"]*")*>/g)].map((m) => [file, m[0]] as const),
+    )
+    expect(tables.length).toBeGreaterThanOrEqual(6)
+    for (const [file, tag] of tables) {
+      expect(tag, file).toMatch(/:data-table-key="\w+\.tableKey"/)
+      expect(tag, file).toMatch(/:columns="\w+\.tableColumns\.value"/)
+    }
+  })
+
+  it('table keys are unique, and only the audit log has an export (CSV) column', () => {
+    const keys = Object.values(sources).flatMap((text) =>
+      [...text.matchAll(/useTableColumns(?:<[^>]*>)?\(\s*'([^']+)'/g)].map((m) => m[1]),
+    )
+    expect(keys.sort()).toEqual(
+      ['audit_log', 'password_policies', 'tenant_sites', 'tenants', 'user_roles', 'users'].sort(),
+    )
+    const withExport = Object.entries(sources)
+      .filter(([, text]) => text.includes('defaultExport'))
+      .map(([file]) => file)
+    expect(withExport).toEqual(['/src/views/admin/AuditLogView.vue'])
+  })
+})
+
+describe('pinned columns', () => {
+  async function headerClasses(path: string, key: string): Promise<string[][]> {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const table = el.querySelector(`.n-data-table[data-table-key="${key}"]`)
+    expect(table, key).not.toBeNull()
+    return [...(table?.querySelectorAll('thead th') ?? [])].map((th) => [...th.classList])
+  }
+
+  it.each([
+    ['/admin/users', 'users', true],
+    ['/admin/password-policies', 'password_policies', true],
+    ['/admin/tenants', 'tenants', false],
+    ['/admin/tenants/t1', 'tenant_sites', true],
+    ['/admin/users/u2?tab=roles', 'user_roles', true],
+  ])('%s: first column fixed left, actions fixed right', async (path, key, hasActions) => {
+    const th = await headerClasses(path, key)
+    expect(th[0]).toContain('n-data-table-th--fixed-left')
+    const last = th[th.length - 1] ?? []
+    expect(last.includes('n-data-table-th--fixed-right')).toBe(hasActions)
+    // Only the ends stick.
+    for (const classes of th.slice(1, -1)) {
+      expect(classes.some((c) => c.startsWith('n-data-table-th--fixed'))).toBe(false)
+    }
+  })
+})
+
+/** Pages outside the hierarchy: no menu item, no parent. */
+const STANDALONE = new Set(['login', 'forbidden'])
+
+describe('breadcrumb meta', () => {
+  const records = newRouter().getRoutes()
+
+  it('every page has a title that is a known i18n key', () => {
+    for (const r of pageRoutes) {
+      const title = r.meta.title
+      expect(title, String(r.name)).toBeTypeOf('string')
+      expect(i18n.global.te(title ?? ''), `${String(r.name)}: ${title}`).toBe(true)
+    }
+  })
+
+  it('every menu item is a route', () => {
+    const names = new Set(pageRoutes.map((r) => String(r.name)))
+    for (const item of MENU) expect(names.has(item.name), item.name).toBe(true)
+  })
+
+  it('every page below the top level names a parent that leads back to the menu', () => {
+    for (const r of pageRoutes) {
+      const name = String(r.name)
+      if (MENU_NAMES.has(name) || STANDALONE.has(name)) {
+        expect(r.meta.parent, name).toBeUndefined()
+        continue
+      }
+      expect(r.meta.parent, name).toBeTypeOf('string')
+      expect(hasCycle(records, name), name).toBe(false)
+      const trail = trailOf(records, name)
+      expect(trail.length, name).toBeGreaterThan(1)
+      expect(MENU_NAMES.has(String(trail[0]?.name)), name).toBe(true)
+    }
+  })
+})
+
+describe('breadcrumb', () => {
+  function crumbTexts(nav: Element): string[] {
+    return [...nav.querySelectorAll('li')].map((li) => li.textContent?.trim() ?? '')
+  }
+
+  it('top-level pages have none', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/users')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(el.querySelector('nav.crumbs')).toBeNull()
+  })
+
+  it('links back to the list as it was left; the current page is not a link', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/users?q=bob&page=2')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    await router.push('/admin/users/u2')
+    await settle()
+    expect(errors).toEqual([])
+
+    const nav = el.querySelector('nav.crumbs')
+    expect(nav).not.toBeNull()
+    if (!nav) return
+    expect(crumbTexts(nav)).toEqual(['使用者', 'Bob (bob)'])
+    const links = [...nav.querySelectorAll('a')]
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/admin/users?q=bob&page=2'])
+    const current = nav.querySelector('[aria-current="page"]')
+    expect(current?.textContent?.trim()).toBe('Bob (bob)')
+    expect(current?.closest('a')).toBeNull()
+    // Arrow blocks: no text separators; one block per level, the current one in accent.
+    expect(nav.textContent).not.toContain('›')
+    expect(nav.querySelectorAll('ol > li > .crumbs__block')).toHaveLength(2)
+    expect(current?.classList.contains('crumbs__block--current')).toBe(true)
+    expect(links[0]?.classList.contains('crumbs__block--link')).toBe(true)
+    // Long names truncate with a tooltip (n-ellipsis).
+    expect(current?.querySelector('.n-ellipsis')).not.toBeNull()
+
+    // The side menu keeps the parent's item selected.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
+  })
+
+  it('names the customer on its detail page', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/tenants/t1')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const nav = el.querySelector('nav.crumbs')
+    expect(nav && crumbTexts(nav)).toEqual(['客戶與 Site', 'Acme'])
+    expect(nav?.querySelector('a')?.getAttribute('href')).toBe('/admin/tenants')
+  })
 })
 
 describe('password rules page', () => {
@@ -404,6 +578,33 @@ describe('users page', () => {
         td.classList.contains('crx-nowrap') || td.querySelector('.n-ellipsis') !== null
       expect(oneLine, td.textContent ?? '').toBe(true)
     }
+  })
+})
+
+describe('logo', () => {
+  it.each([
+    ['dark', 'certrobox-mark-dark.svg'],
+    ['light', 'certrobox-mark-light.svg'],
+  ] as const)('the %s theme loads %s, and follows a theme switch', async (theme, file) => {
+    const currentMe = me({ preferences: { theme, table_density: 'compact', tables: {} } })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+
+    const img = el.querySelector<HTMLImageElement>('.app-brand img')
+    expect(img?.getAttribute('src')).toMatch(new RegExp(`${file.replace('.', '\\.')}$`))
+    expect(img?.getAttribute('alt')).toBe('')
+    // An <img>, not inlined markup.
+    expect(el.querySelector('.app-brand svg')).toBeNull()
+
+    const other = theme === 'dark' ? 'light' : 'dark'
+    usePreferencesStore().theme = other
+    await settle()
+    expect(img?.getAttribute('src')).toContain(`certrobox-mark-${other}.svg`)
   })
 })
 

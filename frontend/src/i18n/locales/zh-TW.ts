@@ -39,6 +39,7 @@ export default {
   },
   nav: {
     menu: '主選單',
+    breadcrumb: '目前位置',
     userMenu: '使用者選單',
     home: '首頁',
     account: '我的帳號',
@@ -159,6 +160,7 @@ export default {
     table: '表格',
     export: 'CSV',
     dragHandle: '拖拉以調整順序',
+    pinned: '固定欄位：一律顯示，位置不可變更',
     dragHeader: '拖拉到其他欄位以調整順序',
     resize: '調整「{column}」欄寬',
     resizeHint: '拖拉調整寬度，雙擊還原預設寬度；聚焦時可用左右方向鍵調整',
@@ -297,6 +299,7 @@ export default {
   },
   users: {
     title: '使用者',
+    detail: '使用者資料',
     username: '帳號',
     displayName: '顯示名稱',
     email: 'Email',

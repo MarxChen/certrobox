@@ -334,18 +334,12 @@ onMounted(async () => {
 <template>
   <n-card :title="t('audit.title')">
     <template #header-extra>
-      <n-space size="small">
-        <table-column-settings
-          :controller="columnsCtl"
-          :warnings="exportWarnings"
-        />
-        <n-button
-          :loading="exporting"
-          @click="exportCsv"
-        >
-          {{ t('audit.export') }}
-        </n-button>
-      </n-space>
+      <n-button
+        :loading="exporting"
+        @click="exportCsv"
+      >
+        {{ t('audit.export') }}
+      </n-button>
     </template>
 
     <n-form
@@ -480,6 +474,12 @@ onMounted(async () => {
       {{ error }}
     </n-alert>
 
+    <div class="crx-table-tools">
+      <table-column-settings
+        :controller="columnsCtl"
+        :warnings="exportWarnings"
+      />
+    </div>
     <n-data-table
       :columns="columnsCtl.tableColumns.value"
       :data="items"
@@ -490,6 +490,7 @@ onMounted(async () => {
       table-layout="fixed"
       size="small"
       :single-line="true"
+      :data-table-key="columnsCtl.tableKey"
     >
       <template #empty>
         {{ t('audit.empty') }}

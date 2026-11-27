@@ -40,6 +40,7 @@ const en: typeof zhTW = {
   },
   nav: {
     menu: 'Main menu',
+    breadcrumb: 'You are here',
     userMenu: 'User menu',
     home: 'Home',
     account: 'My account',
@@ -161,6 +162,7 @@ const en: typeof zhTW = {
     table: 'Table',
     export: 'CSV',
     dragHandle: 'Drag to reorder',
+    pinned: 'Fixed column: always shown, cannot be moved',
     dragHeader: 'Drag onto another column to reorder',
     resize: 'Resize column "{column}"',
     resizeHint: 'Drag to resize, double-click to restore the default width; arrow keys when focused',
@@ -299,6 +301,7 @@ const en: typeof zhTW = {
   },
   users: {
     title: 'Users',
+    detail: 'User',
     username: 'Username',
     displayName: 'Display name',
     email: 'Email',

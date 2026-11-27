@@ -332,3 +332,43 @@
 | --- | --- | --- |
 | 頁面 smoke test | `src/views/pages.spec.ts` 對 app router 的每一個路由頁面，用 `createApp` 掛到 happy-dom（經 `RouterView`，含 Naive UI providers；在 `fetch` 層 mock API），確認 Vue 的 `errorHandler` 沒收到錯誤（涵蓋 setup、render、async `onMounted`）、頁面有內容、沒有呼叫未 mock 的 API；另掛載 App shell 檢查密碼到期提醒。路由自動列舉，新增頁面不必改測試；新頁面用到新的 API 時，須在測試的 mock 表補上 | 密碼政策頁曾因 `<script setup>` 在宣告前使用變數（TDZ）而整頁空白，單元測試抓不到；沿用 M1b 不引入 `@vue/test-utils` 的決定 |
 
+## 介面通用改善（2026-11-27）
+
+範圍：路徑導覽、全站表格的欄位設定、側欄選取標示、Logo 改用 SVG。只改前端與文件。
+
+### 路徑導覽（breadcrumb）
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 層級定義 | 每個路由的 `meta.title`（i18n key）是該頁的名稱；側欄選單以外的頁面都要有 `meta.parent`（上一層的路由名稱）。側欄選單項目集中在 `src/router/menu.ts`，選單文字也取自 `meta.title`；巢狀頁的側欄選取改由層級往上找第一個選單項目，不再另列 `children` | 層級只定義一次；新增巢狀頁只要寫 meta |
+| 套用範圍 | 客戶詳細（客戶與 Site › 客戶名稱）、使用者詳細（使用者 › 顯示名稱 (帳號)）、設定 TOTP（我的帳號 › 設定兩階段認證）。機制支援多層與每層的動態名稱；Site 詳細／編輯頁之後的里程碑再加 | 使用者確認，先套用既有巢狀頁 |
+| 動態名稱 | 頁面載入後以 `useBreadcrumbLabel(() => 名稱)` 提供；載入前顯示 `meta.title` 的預設文字（如「客戶資料」）。路徑改變時清空，避免顯示上一頁的名稱 | 名稱來自 API，路由本身不知道 |
+| 呈現 | 頁面標題（卡片）上方；只有巢狀頁顯示，受限 session（待改密碼／待設 TOTP）不顯示。語意為 `<nav aria-label>` + `<ol>`，最後一節 `aria-current="page"`、不可點。每節最寬 240px，超出時截斷並以 tooltip 顯示全文；寬度 ≤ 640px 只顯示最後兩節（上一層與目前） | 使用者需求 |
+| ★ 樣式：箭頭色塊 | 手動驗證後改為類似終端機 Powerline 的箭頭色塊，取代原本的文字連結加「›」：每一層一個色塊，高 24px、字級 `caption`，左內距 `space-3`、右內距 `space-2`（各加箭頭寬 8px）；右側以 `clip-path` 切成箭頭，下一塊左側切出對應的凹口，以負邊距疊在前一塊的箭頭下（留 2px 底色當分隔），前面的色塊疊在上層，箭頭尖端點到的是自己那一層。第一塊（手機寬度時為倒數第二塊）左側平直、`radius-sm` 圓角。不再顯示文字分隔符號。上層：`bg-300` 底、`ink-muted` 字，可點；hover 與鍵盤 focus 時文字改 `accent`，focus 另有 `focus-ring` 外框。目前這一層：`accent` 底，深色主題用 `bg-000` 字（14.82:1）、淺色主題用 `on-primary` 白字（5.70:1）。只用中性色與 accent，不用狀態色。色塊底色畫在被裁切的 `::before`，色塊本身不裁切，focus 外框才不會被切掉 | 使用者回饋（手動驗證）；其餘對比：上層 `ink-muted` / `bg-300` 深 9.00、淺 5.51，hover `accent` / `bg-300` 深 11.70、淺 4.51 |
+| ★ 回上一層保留狀態 | 清單的篩選與分頁放在 URL query（`useListQuery`：預設值不寫入 URL、其他 key 保留，`router.replace` 更新；router-view 以 path 為 key，改 query 不會重新掛載）。使用者清單：`q`、`tenant`、`status`、`page`；客戶清單：`page`。麵包屑的上一層連結用該層最後一次的完整網址（同一筆項目時），所以會帶回原本的 query；內容區的捲動位置依完整網址記住，回到該網址時待資料載入撐開高度後還原（最多重試約 1.5 秒，使用者一捲動就停止），新開的頁面捲到頂端。只存在記憶體，重新整理以 URL 為準。目前表格沒有排序功能，`useListQuery` 預留 `sort` | 使用者需求；URL 也能分享、瀏覽器上一頁一樣適用 |
+| 測試 | `pages.spec.ts` 檢查：每個頁面都有可翻譯的 `meta.title`；選單以外（登入、無權限頁除外）的頁面都有 `meta.parent`，層級無循環且最上層是選單項目；從帶 query 的使用者清單進詳細頁，麵包屑連結帶回原 query、最後一節不是連結、側欄仍選取「使用者」；客戶詳細頁顯示客戶名稱；沒有「›」、每層一個色塊、目前這一層為 accent 色塊。`AppBreadcrumb.spec.ts` 從元件原始碼讀出每個主題實際使用的文字／底色 token，計算上層、hover、目前這一層三組對比，深淺主題都必須 ≥ 4.5:1，並檢查沒有使用狀態色 | — |
+
+### 全站表格的欄位設定
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 套用範圍 | M1d 的共用元件（表頭拖拉排序、拖拉欄寬、雙擊還原、勾選顯示、還原預設）套用到所有表格，各有 `tableKey`：`audit_log`（稽核 Log）、`users`（使用者）、`password_policies`（密碼規則）、`tenants`（客戶）、`tenant_sites`（客戶詳細頁的 Site）、`user_roles`（使用者詳細頁的角色指派）。預設欄位、順序與寬度維持原樣；原本沒有寬度的客戶、Site、角色表格補上預設寬度，並套用「每列一行」規則。只有稽核 Log 有 CSV 勾選。信任 IP 是輸入框清單、不是表格，維持現狀 | 使用者需求；使用者確認信任 IP 不改 |
+| ★ 固定欄 | 欄位定義加 `pin: 'start' \| 'end'`。第一欄（名稱、帳號、角色）`start`、「操作」欄 `end`：一律顯示（勾選框停用）、位置不可變（面板顯示鎖頭、上下移停用；表頭不可拖動也不是放置目標），可調寬；已存的設定讀取與每次變更都經 `normalize()` 歸位，所以舊設定或拖拉都不會把它們移開。輸出 Naive UI 的 `fixed: 'left' / 'right'`，橫向捲動時黏在兩側；底色沿用實心的表頭／儲存格色，邊緣加 hairline 與陰影（深色主題陰影較深）。稽核 Log 沒有名稱與操作欄，不固定 | 使用者確認 |
+| 入口 | 每個表格正上方靠右一列（`crx-table-tools`）放「欄位」按鈕；稽核 Log 的欄位按鈕也移到這裡，「匯出 CSV」留在卡片標頭 | 使用者需求：入口統一在表格右上角；分頁籤內的表格沒有卡片標頭 |
+| 實作 | 表頭的 `position: relative`（調寬把手的定位）不套用在固定欄，避免破壞 sticky；每個 `<n-data-table>` 帶 `data-table-key` | — |
+| 測試 | `pages.spec.ts`：每個掛載頁面的表格都有 `data-table-key`；靜態掃描所有 `.vue`，每個 `<n-data-table>` 都綁 `tableKey` 與 `tableColumns`、各 `tableKey` 不重複、只有稽核 Log 有 `defaultExport`；五個表格的第一欄為 fixed-left、操作欄為 fixed-right。`layout.spec.ts`／`useTableColumns.spec.ts`：固定欄在打亂的已存設定中歸位、不可隱藏、移動不越過固定欄、輸出 `fixed` | — |
+
+### 側欄選取標示
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 選取項目 | 取代 M1e「版面」的「左側 2px `accent`」：改為左右對稱的「[ ]」。兩側都是同一個圓角 `::before` 方框的 inset 陰影（`inset 2px 0 0` 與 `inset -2px 0 0`），所以右側與左側線寬、圓角、上下長度完全鏡像；方框左右各內縮 8px 並明確寫在 CSS，展開（220px）與收合（64px）時都對稱。`docs/ui/README.md`「版面」的說明未修改（設計規範副本） | 使用者需求 |
+
+### Logo 改用 SVG
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 品牌圖檔 | 取代 M1e「品牌圖檔」：圖形標誌改用 `docs/ui/assets/certrobox-mark-dark.svg`（深色主題）與 `certrobox-mark-light.svg`（淺色主題），副本放在 `frontend/src/assets/brand/`；`BrandMark` 依 `resolvedTheme` 切換，以 `<img>` 載入（不用 `v-html`，SVG 標記不進入頁面 DOM）。favicon 改為 `certrobox-favicon.svg`（`frontend/public/favicon.svg`）。移除前端的 PNG 縮圖；`docs/ui/assets` 的 PNG 留作參考 | 向量檔任何尺寸都清楚、檔案小（約 5 KB）；深淺主題各有對比合適的漸層 |
+| 文件 | 依使用者要求更新 `docs/ui/README.md`「品牌識別」素材表與 `docs/ui/assets/README.md`（其餘設計規範內容未改） | 使用者需求 |
+| 測試 | `pages.spec.ts`：深色／淺色主題載入對應的 SVG，切換主題時跟著換，且是 `<img>`；`src/assets/brand/brand.spec.ts`：前端副本與 `docs/ui/assets` 完全一致，且不含 script、事件屬性或外部參照 | Docker build 讀不到 `docs/`，副本不可漂移 |
+
