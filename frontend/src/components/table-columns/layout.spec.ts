@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
+  canMove,
   canSwitchOff,
   clampWidth,
   defaultLayout,
@@ -10,6 +11,7 @@ import {
   isDefaultLayout,
   moveItem,
   moveKeyTo,
+  normalize,
   resolveLayout,
   toStored,
   type ColumnDef,
@@ -20,6 +22,55 @@ const DEFS: ColumnDef[] = [
   { key: 'action', defaultVisible: true, defaultExport: true, defaultWidth: 200, minWidth: 120 },
   { key: 'hash', defaultVisible: false, defaultExport: true, defaultWidth: 160 },
 ]
+
+/** A list with a pinned name column and a pinned actions column (no export). */
+const PINNED: ColumnDef[] = [
+  { key: 'name', defaultVisible: true, defaultWidth: 160, pin: 'start' },
+  { key: 'a', defaultVisible: true, defaultWidth: 100 },
+  { key: 'b', defaultVisible: false, defaultWidth: 100 },
+  { key: 'actions', defaultVisible: true, defaultWidth: 120, pin: 'end' },
+]
+
+describe('pinned columns', () => {
+  it('stay at their ends and shown, whatever is stored', () => {
+    const resolved = resolveLayout(PINNED, {
+      columns: [
+        { key: 'actions', visible: false, export: null },
+        { key: 'b', visible: true, export: null },
+        { key: 'name', visible: false, export: null },
+        { key: 'a', visible: true, export: null },
+      ],
+      widths: { name: 240 },
+    })
+    expect(resolved.map((c) => [c.key, c.visible, c.width, c.pin])).toEqual([
+      ['name', true, 240, 'start'],
+      ['b', true, 100, undefined],
+      ['a', true, 100, undefined],
+      ['actions', true, 120, 'end'],
+    ])
+  })
+
+  it('put a pinned definition at its end even when listed elsewhere', () => {
+    const defs: ColumnDef[] = [
+      { key: 'actions', defaultVisible: true, defaultWidth: 120, pin: 'end' },
+      { key: 'a', defaultVisible: true, defaultWidth: 100 },
+    ]
+    expect(defaultLayout(defs).map((c) => c.key)).toEqual(['a', 'actions'])
+  })
+
+  it('cannot be hidden', () => {
+    const columns = defaultLayout(PINNED)
+    expect(canSwitchOff(columns, 'name', 'visible')).toBe(false)
+    expect(canSwitchOff(columns, 'actions', 'visible')).toBe(false)
+    expect(canSwitchOff(columns, 'a', 'visible')).toBe(true)
+  })
+
+  it('normalize undoes a move past them', () => {
+    const moved = moveItem(defaultLayout(PINNED), 2, 0)
+    expect(moved.map((c) => c.key)).toEqual(['b', 'name', 'a', 'actions'])
+    expect(normalize(moved).map((c) => c.key)).toEqual(['name', 'b', 'a', 'actions'])
+  })
+})
 
 describe('resolveLayout', () => {
   it('uses the definitions when nothing is stored', () => {
@@ -121,6 +172,16 @@ describe('exports and guards', () => {
     expect(canSwitchOff(columns, 'ts', 'visible')).toBe(false)
     expect(canSwitchOff(columns, 'action', 'visible')).toBe(true)
     expect(canSwitchOff(columns, 'ts', 'export')).toBe(true)
+  })
+
+  it('never moves a pinned column, nor onto its place', () => {
+    const columns = defaultLayout(PINNED)
+    expect(canMove(columns, 'name', 1)).toBe(false)
+    expect(canMove(columns, 'actions', -1)).toBe(false)
+    expect(canMove(columns, 'a', -1)).toBe(false)
+    expect(canMove(columns, 'a', 1)).toBe(true)
+    expect(canMove(columns, 'b', 1)).toBe(false)
+    expect(canMove(columns, 'b', -1)).toBe(true)
   })
 
   it('clamps widths to the column minimum', () => {

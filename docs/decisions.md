@@ -347,3 +347,13 @@
 | ★ 回上一層保留狀態 | 清單的篩選與分頁放在 URL query（`useListQuery`：預設值不寫入 URL、其他 key 保留，`router.replace` 更新；router-view 以 path 為 key，改 query 不會重新掛載）。使用者清單：`q`、`tenant`、`status`、`page`；客戶清單：`page`。麵包屑的上一層連結用該層最後一次的完整網址（同一筆項目時），所以會帶回原本的 query；內容區的捲動位置依完整網址記住，回到該網址時待資料載入撐開高度後還原（最多重試約 1.5 秒，使用者一捲動就停止），新開的頁面捲到頂端。只存在記憶體，重新整理以 URL 為準。目前表格沒有排序功能，`useListQuery` 預留 `sort` | 使用者需求；URL 也能分享、瀏覽器上一頁一樣適用 |
 | 測試 | `pages.spec.ts` 檢查：每個頁面都有可翻譯的 `meta.title`；選單以外（登入、無權限頁除外）的頁面都有 `meta.parent`，層級無循環且最上層是選單項目；從帶 query 的使用者清單進詳細頁，麵包屑連結帶回原 query、最後一節不是連結、側欄仍選取「使用者」；客戶詳細頁顯示客戶名稱 | — |
 
+### 全站表格的欄位設定
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 套用範圍 | M1d 的共用元件（表頭拖拉排序、拖拉欄寬、雙擊還原、勾選顯示、還原預設）套用到所有表格，各有 `tableKey`：`audit_log`（稽核 Log）、`users`（使用者）、`password_policies`（密碼規則）、`tenants`（客戶）、`tenant_sites`（客戶詳細頁的 Site）、`user_roles`（使用者詳細頁的角色指派）。預設欄位、順序與寬度維持原樣；原本沒有寬度的客戶、Site、角色表格補上預設寬度，並套用「每列一行」規則。只有稽核 Log 有 CSV 勾選。信任 IP 是輸入框清單、不是表格，維持現狀 | 使用者需求；使用者確認信任 IP 不改 |
+| ★ 固定欄 | 欄位定義加 `pin: 'start' \| 'end'`。第一欄（名稱、帳號、角色）`start`、「操作」欄 `end`：一律顯示（勾選框停用）、位置不可變（面板顯示鎖頭、上下移停用；表頭不可拖動也不是放置目標），可調寬；已存的設定讀取與每次變更都經 `normalize()` 歸位，所以舊設定或拖拉都不會把它們移開。輸出 Naive UI 的 `fixed: 'left' / 'right'`，橫向捲動時黏在兩側；底色沿用實心的表頭／儲存格色，邊緣加 hairline 與陰影（深色主題陰影較深）。稽核 Log 沒有名稱與操作欄，不固定 | 使用者確認 |
+| 入口 | 每個表格正上方靠右一列（`crx-table-tools`）放「欄位」按鈕；稽核 Log 的欄位按鈕也移到這裡，「匯出 CSV」留在卡片標頭 | 使用者需求：入口統一在表格右上角；分頁籤內的表格沒有卡片標頭 |
+| 實作 | 表頭的 `position: relative`（調寬把手的定位）不套用在固定欄，避免破壞 sticky；每個 `<n-data-table>` 帶 `data-table-key` | — |
+| 測試 | `pages.spec.ts`：每個掛載頁面的表格都有 `data-table-key`；靜態掃描所有 `.vue`，每個 `<n-data-table>` 都綁 `tableKey` 與 `tableColumns`、各 `tableKey` 不重複、只有稽核 Log 有 `defaultExport`；五個表格的第一欄為 fixed-left、操作欄為 fixed-right。`layout.spec.ts`／`useTableColumns.spec.ts`：固定欄在打亂的已存設定中歸位、不可隱藏、移動不越過固定欄、輸出 `fixed` | — |
+

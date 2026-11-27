@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
  * Column settings panel: show / export each column, reorder by dragging the handle or with
- * the up / down buttons (keyboard), and restore the defaults. Shared by every list.
+ * the up / down buttons (keyboard), and restore the defaults. Shared by every list; placed
+ * at the top right of its table (`crx-table-tools`). Pinned columns (name, actions) show a
+ * lock instead of the handle and can be neither hidden nor moved.
  */
-import { ArrowDown, ArrowUp, Columns, GripVertical } from '@vicons/tabler'
+import { ArrowDown, ArrowUp, Columns, GripVertical, Lock } from '@vicons/tabler'
 import { NAlert, NButton, NCheckbox, NIcon, NPopover, NText } from 'naive-ui'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -30,8 +32,8 @@ function onDragStart(event: DragEvent, key: string): void {
   if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
 }
 
-function onDragOver(event: DragEvent, key: string): void {
-  if (dragging.value === null || dragging.value === key) return
+function onDragOver(event: DragEvent, key: string, pinned: boolean): void {
+  if (pinned || dragging.value === null || dragging.value === key) return
   event.preventDefault()
   over.value = key
 }
@@ -97,15 +99,23 @@ function onDragEnd(): void {
         :aria-label="t('tableColumns.title')"
       >
         <li
-          v-for="(column, index) in controller.columns.value"
+          v-for="column in controller.columns.value"
           :key="column.key"
           class="row"
           :class="{ over: over === column.key, dragging: dragging === column.key }"
-          @dragover="onDragOver($event, column.key)"
+          @dragover="onDragOver($event, column.key, column.pin !== undefined)"
           @dragleave="over === column.key && (over = null)"
           @drop="onDrop($event, column.key)"
         >
           <span
+            v-if="column.pin"
+            class="grip grip--pinned"
+            :title="t('tableColumns.pinned')"
+          >
+            <n-icon size="16"><lock /></n-icon>
+          </span>
+          <span
+            v-else
             class="grip"
             draggable="true"
             :title="t('tableColumns.dragHandle')"
@@ -132,7 +142,7 @@ function onDragEnd(): void {
             <n-button
               quaternary
               size="tiny"
-              :disabled="index === 0"
+              :disabled="!controller.canMove(column.key, -1)"
               :aria-label="t('tableColumns.moveUp', { column: controller.titles.value[column.key] })"
               @click="controller.move(column.key, -1)"
             >
@@ -143,7 +153,7 @@ function onDragEnd(): void {
             <n-button
               quaternary
               size="tiny"
-              :disabled="index === controller.columns.value.length - 1"
+              :disabled="!controller.canMove(column.key, 1)"
               :aria-label="t('tableColumns.moveDown', { column: controller.titles.value[column.key] })"
               @click="controller.move(column.key, 1)"
             >
@@ -214,6 +224,10 @@ function onDragEnd(): void {
   color: var(--ink-muted);
 }
 
+.grip--pinned {
+  cursor: default;
+}
+
 .label {
   overflow: hidden;
   white-space: nowrap;
@@ -227,9 +241,16 @@ function onDragEnd(): void {
 </style>
 
 <style>
-/* Header cells of lists using useTableColumns. */
-.n-data-table-th.crx-col {
+/*
+ * Header cells of lists using useTableColumns. Pinned (fixed) cells are already positioned
+ * (sticky); making them relative would stop them sticking.
+ */
+.n-data-table-th.crx-col:not(.n-data-table-th--fixed-left, .n-data-table-th--fixed-right) {
   position: relative;
+}
+
+.crx-th--pinned {
+  cursor: default;
 }
 
 .crx-th {

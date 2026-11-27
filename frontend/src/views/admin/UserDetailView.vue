@@ -21,7 +21,6 @@ import {
   NText,
   useDialog,
   useMessage,
-  type DataTableColumns,
   type SelectOption,
 } from 'naive-ui'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -45,6 +44,11 @@ import {
 } from '@/auth/roleScopes'
 import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
+import {
+  useTableColumns,
+  type TableColumnDef,
+} from '@/components/table-columns/useTableColumns'
 import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
 import { tableButton } from '@/components/tableButton'
@@ -391,21 +395,53 @@ function removeRole(a: RoleAssignment): void {
   })
 }
 
-const roleColumns = computed<DataTableColumns<RoleAssignment>>(() => [
-  { title: t('assignments.role'), key: 'role', render: (row) => labels.role(row.role) },
-  { title: t('assignments.scope'), key: 'scope', render: (row) => scopeLabel(row) },
-  { title: t('common.createdAt'), key: 'created_at', render: (row) => labels.dateTime(row.created_at) },
+// One line per row (see PasswordPoliciesView); role pinned left, actions (only for those who
+// may manage the account) right.
+const roleColumnDefs = (): TableColumnDef<RoleAssignment>[] => [
+  {
+    key: 'role',
+    title: t('assignments.role'),
+    defaultVisible: true,
+    defaultWidth: 160,
+    pin: 'start',
+    ellipsis: true,
+    render: (row) => labels.role(row.role),
+  },
+  {
+    key: 'scope',
+    title: t('assignments.scope'),
+    defaultVisible: true,
+    defaultWidth: 260,
+    ellipsis: true,
+    render: (row) => scopeLabel(row),
+  },
+  {
+    key: 'created_at',
+    title: t('common.createdAt'),
+    defaultVisible: true,
+    defaultWidth: 180,
+    ellipsis: true,
+    render: (row) => labels.dateTime(row.created_at),
+  },
   ...(canManage.value
     ? [
         {
-          title: t('common.actions'),
           key: 'actions',
+          title: t('common.actions'),
+          defaultVisible: true,
+          defaultWidth: 100,
+          pin: 'end' as const,
+          className: 'crx-nowrap',
           render: (row: RoleAssignment) =>
             tableButton(t('assignments.remove'), () => removeRole(row), { danger: true }),
         },
       ]
     : []),
-])
+]
+
+const roleColumnsCtl = useTableColumns<RoleAssignment>('user_roles', roleColumnDefs, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
 
 // --- trusted IPs -----------------------------------------------------------------------
 
@@ -653,12 +689,18 @@ onMounted(load)
             >
               {{ t('assignments.sessionsNotice') }}
             </n-text>
+            <div class="crx-table-tools">
+              <table-column-settings :controller="roleColumnsCtl" />
+            </div>
             <n-data-table
               size="small"
               :single-line="true"
-              :columns="roleColumns"
+              :columns="roleColumnsCtl.tableColumns.value"
               :data="assignments"
               :row-key="(row: RoleAssignment) => row.id"
+              :scroll-x="roleColumnsCtl.scrollX.value"
+              table-layout="fixed"
+              :data-table-key="roleColumnsCtl.tableKey"
             >
               <template #empty>
                 {{ t('assignments.empty') }}

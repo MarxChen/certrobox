@@ -18,7 +18,6 @@ import {
   NText,
   useDialog,
   useMessage,
-  type DataTableColumns,
   type SelectOption,
 } from 'naive-ui'
 import { computed, h, onMounted, ref } from 'vue'
@@ -39,6 +38,11 @@ import {
 } from '@/api/passwordPolicies'
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import StatusBadge from '@/components/StatusBadge.vue'
+import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
+import {
+  useTableColumns,
+  type TableColumnDef,
+} from '@/components/table-columns/useTableColumns'
 import { tableAction } from '@/components/TableLink'
 import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
@@ -135,85 +139,63 @@ function none(): ReturnType<typeof h> {
 /**
  * One line per row: text columns truncate with the full text in a tooltip, the others never
  * wrap. Widths fit the usual content (e.g. "predefined-pwd-rule", "5 次錯誤鎖 15 分鐘") with the
- * header; the table scrolls sideways when the window is narrower than their sum.
+ * header; the table scrolls sideways when the window is narrower than their sum. The name is
+ * pinned left and the actions right (column settings, M1d component).
  */
-const ONE_LINE = { ellipsis: { tooltip: true } } as const
-const NO_WRAP = { className: 'crx-nowrap' } as const
+const NO_WRAP = 'crx-nowrap'
 
-const columns = computed<DataTableColumns<PasswordPolicy>>(() => [
-  {
-    title: t('policies.name'),
-    key: 'name',
-    width: 190,
-    ...ONE_LINE,
+/** A column shown by default (every column of this list is). */
+function col(
+  key: string,
+  title: string,
+  width: number,
+  extra: Partial<TableColumnDef<PasswordPolicy>>,
+): TableColumnDef<PasswordPolicy> {
+  return { key, title, defaultVisible: true, defaultWidth: width, ...extra }
+}
+
+const columnDefs = (): TableColumnDef<PasswordPolicy>[] => [
+  col('name', t('policies.name'), 190, {
+    pin: 'start',
+    ellipsis: true,
     render: (row) => tableAction(row.name, () => openEdit(row)),
-  },
-  {
-    title: t('policies.description'),
-    key: 'description',
-    width: 200,
-    ...ONE_LINE,
+  }),
+  col('description', t('policies.description'), 200, {
+    ellipsis: true,
     render: (row) => (row.description ? h('span', { class: 'crx-muted' }, row.description) : none()),
-  },
-  { title: t('policies.level'), key: 'level', width: 120, ...ONE_LINE, render: levelText },
-  {
-    title: t('policies.default'),
-    key: 'is_default',
-    width: 150,
-    ...NO_WRAP,
-    render: defaultCell,
-  },
-  {
-    title: t('policies.composition'),
-    key: 'composition',
-    width: 180,
-    ...ONE_LINE,
-    render: summary,
-  },
-  {
-    title: t('policies.maxAge'),
-    key: 'max_age_days',
-    width: 100,
-    ...ONE_LINE,
+  }),
+  col('level', t('policies.level'), 120, { ellipsis: true, render: levelText }),
+  col('is_default', t('policies.default'), 150, { className: NO_WRAP, render: defaultCell }),
+  col('composition', t('policies.composition'), 180, { ellipsis: true, render: summary }),
+  col('max_age_days', t('policies.maxAge'), 100, {
+    ellipsis: true,
     render: (row) =>
       row.max_age_days ? t('policies.days', { n: row.max_age_days }) : t('policies.noExpiry'),
-  },
-  {
-    title: t('policies.history'),
-    key: 'history_count',
-    width: 100,
+  }),
+  col('history_count', t('policies.history'), 100, {
     className: 'crx-num crx-nowrap',
-  },
-  {
-    title: t('policies.lockout'),
-    key: 'lockout',
-    width: 180,
-    ...ONE_LINE,
+    render: (row) => String(row.history_count),
+  }),
+  col('lockout', t('policies.lockout'), 180, {
+    ellipsis: true,
     render: (row) =>
       t('policies.lockoutSummary', { n: row.lockout_max_failures, m: row.lockout_minutes }),
-  },
-  {
-    title: t('policies.userCount'),
-    key: 'user_count',
-    width: 110,
+  }),
+  col('user_count', t('policies.userCount'), 110, {
     className: 'crx-num crx-nowrap',
-  },
-  {
-    title: t('policies.floor'),
-    key: 'floor',
-    width: 160,
-    ...NO_WRAP,
+    render: (row) => String(row.user_count),
+  }),
+  col('floor', t('policies.floor'), 160, {
+    className: NO_WRAP,
     // Only rules looser than the system default are flagged.
     render: (row) =>
       row.looser_than_system_default.length
         ? h(StatusBadge, { status: 'soon', label: t('policies.looser') })
         : none(),
-  },
-  {
-    title: t('common.actions'),
-    key: 'actions',
-    width: 130,
-    ...NO_WRAP,
+  }),
+  col('actions', t('common.actions'), 130, {
+    pin: 'end',
+    className: NO_WRAP,
     render: (row) =>
       h(NSpace, { size: 4, wrap: false }, () => [
         levelOptions.value.length
@@ -225,12 +207,11 @@ const columns = computed<DataTableColumns<PasswordPolicy>>(() => [
           ? tableButton(t('common.delete'), () => remove(row), { danger: true })
           : null,
       ]),
-  },
-])
+  }),
+]
 
-/** Sum of the column widths: below it the table scrolls instead of squeezing the columns. */
-const scrollX = computed(() =>
-  columns.value.reduce((sum, c) => sum + ('width' in c && typeof c.width === 'number' ? c.width : 0), 0),
+const columnsCtl = useTableColumns<PasswordPolicy>('password_policies', columnDefs, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
 )
 
 async function setDefault(policy: PasswordPolicy, value: boolean): Promise<void> {
@@ -455,15 +436,19 @@ onMounted(async () => {
     >
       {{ error }}
     </n-alert>
+    <div class="crx-table-tools">
+      <table-column-settings :controller="columnsCtl" />
+    </div>
     <n-data-table
-      :columns="columns"
+      :columns="columnsCtl.tableColumns.value"
       :data="policies"
       :loading="loading"
       :row-key="(row: PasswordPolicy) => row.id"
-      :scroll-x="scrollX"
+      :scroll-x="columnsCtl.scrollX.value"
       table-layout="fixed"
       size="small"
       :single-line="true"
+      :data-table-key="columnsCtl.tableKey"
     />
   </n-card>
 

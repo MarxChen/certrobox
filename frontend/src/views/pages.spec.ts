@@ -327,8 +327,79 @@ describe('every routed page mounts', () => {
       expect(errors).toEqual([])
       expect(unknownCalls).toEqual([])
       expect(el.textContent?.trim().length ?? 0).toBeGreaterThan(0)
+      // Every table has column settings (its preferences key is rendered on the table).
+      for (const table of el.querySelectorAll('.n-data-table')) {
+        expect(table.getAttribute('data-table-key'), path).toMatch(/^[a-z][a-z0-9_]*$/)
+      }
     },
   )
+})
+
+describe('every table has column settings', () => {
+  // Static: also covers tables on tabs or behind dialogs that a plain mount does not render.
+  const sources = import.meta.glob<string>('/src/**/*.vue', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+
+  it('every <n-data-table> renders its tableKey', () => {
+    const tables = Object.entries(sources).flatMap(([file, text]) =>
+      // The opening tag; attribute values may contain ">" (arrow functions).
+      [...text.matchAll(/<n-data-table\b(?:[^>"]|"[^"]*")*>/g)].map((m) => [file, m[0]] as const),
+    )
+    expect(tables.length).toBeGreaterThanOrEqual(6)
+    for (const [file, tag] of tables) {
+      expect(tag, file).toMatch(/:data-table-key="\w+\.tableKey"/)
+      expect(tag, file).toMatch(/:columns="\w+\.tableColumns\.value"/)
+    }
+  })
+
+  it('table keys are unique, and only the audit log has an export (CSV) column', () => {
+    const keys = Object.values(sources).flatMap((text) =>
+      [...text.matchAll(/useTableColumns(?:<[^>]*>)?\(\s*'([^']+)'/g)].map((m) => m[1]),
+    )
+    expect(keys.sort()).toEqual(
+      ['audit_log', 'password_policies', 'tenant_sites', 'tenants', 'user_roles', 'users'].sort(),
+    )
+    const withExport = Object.entries(sources)
+      .filter(([, text]) => text.includes('defaultExport'))
+      .map(([file]) => file)
+    expect(withExport).toEqual(['/src/views/admin/AuditLogView.vue'])
+  })
+})
+
+describe('pinned columns', () => {
+  async function headerClasses(path: string, key: string): Promise<string[][]> {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const table = el.querySelector(`.n-data-table[data-table-key="${key}"]`)
+    expect(table, key).not.toBeNull()
+    return [...(table?.querySelectorAll('thead th') ?? [])].map((th) => [...th.classList])
+  }
+
+  it.each([
+    ['/admin/users', 'users', true],
+    ['/admin/password-policies', 'password_policies', true],
+    ['/admin/tenants', 'tenants', false],
+    ['/admin/tenants/t1', 'tenant_sites', true],
+    ['/admin/users/u2?tab=roles', 'user_roles', true],
+  ])('%s: first column fixed left, actions fixed right', async (path, key, hasActions) => {
+    const th = await headerClasses(path, key)
+    expect(th[0]).toContain('n-data-table-th--fixed-left')
+    const last = th[th.length - 1] ?? []
+    expect(last.includes('n-data-table-th--fixed-right')).toBe(hasActions)
+    // Only the ends stick.
+    for (const classes of th.slice(1, -1)) {
+      expect(classes.some((c) => c.startsWith('n-data-table-th--fixed'))).toBe(false)
+    }
+  })
 })
 
 /** Pages outside the hierarchy: no menu item, no parent. */

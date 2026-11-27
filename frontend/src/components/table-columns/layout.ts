@@ -19,7 +19,14 @@ export interface ColumnDef {
   defaultExport?: boolean
   defaultWidth: number
   minWidth?: number
+  /**
+   * Fixed to the start (the name / account column) or the end (row actions): always shown,
+   * never moved, and sticky while the table scrolls sideways. Its width can still change.
+   */
+  pin?: ColumnPin
 }
+
+export type ColumnPin = 'start' | 'end'
 
 export interface ResolvedColumn {
   key: string
@@ -27,6 +34,27 @@ export interface ResolvedColumn {
   /** null when the list has no export. */
   export: boolean | null
   width: number
+  pin?: ColumnPin
+}
+
+function pinned(def: ColumnDef): { pin?: ColumnPin } {
+  return def.pin ? { pin: def.pin } : {}
+}
+
+/**
+ * Pinned columns back at their ends and shown; the others keep their relative order. Applied
+ * to every layout, stored or edited, so no move or stored setting can displace them.
+ */
+export function normalize(columns: readonly ResolvedColumn[]): ResolvedColumn[] {
+  const start: ResolvedColumn[] = []
+  const middle: ResolvedColumn[] = []
+  const end: ResolvedColumn[] = []
+  for (const column of columns) {
+    if (column.pin === 'start') start.push({ ...column, visible: true })
+    else if (column.pin === 'end') end.push({ ...column, visible: true })
+    else middle.push(column)
+  }
+  return [...start, ...middle, ...end]
 }
 
 export function minWidthOf(def: ColumnDef): number {
@@ -44,12 +72,15 @@ function exportDefault(def: ColumnDef): boolean | null {
 
 /** The defaults: definition order, default visibility and widths. */
 export function defaultLayout(defs: readonly ColumnDef[]): ResolvedColumn[] {
-  return defs.map((def) => ({
-    key: def.key,
-    visible: def.defaultVisible,
-    export: exportDefault(def),
-    width: def.defaultWidth,
-  }))
+  return normalize(
+    defs.map((def) => ({
+      key: def.key,
+      visible: def.defaultVisible,
+      export: exportDefault(def),
+      width: def.defaultWidth,
+      ...pinned(def),
+    })),
+  )
 }
 
 /** Stored layout merged onto the definitions. */
@@ -69,6 +100,7 @@ export function resolveLayout(
       visible,
       export: fallback === null ? null : (exported ?? fallback),
       width: clampWidth(stored.widths[def.key] ?? def.defaultWidth, def),
+      ...pinned(def),
     })
   }
   for (const column of stored.columns) {
@@ -78,7 +110,7 @@ export function resolveLayout(
   for (const def of defs) {
     if (!seen.has(def.key)) add(def, def.defaultVisible, undefined)
   }
-  return out
+  return normalize(out)
 }
 
 /** What to store: every column in order, and only the widths that differ from the default. */
@@ -146,14 +178,23 @@ export function exportKeys(columns: readonly ResolvedColumn[]): string[] {
 }
 
 /**
- * Whether `field` of `key` may be switched off: at least one column must stay visible in the
- * table, and at least one in the export.
+ * Whether `field` of `key` may be switched off: pinned columns always stay in the table, and
+ * at least one column must stay visible in the table, and at least one in the export.
  */
 export function canSwitchOff(
   columns: readonly ResolvedColumn[],
   key: string,
   field: 'visible' | 'export',
 ): boolean {
+  if (field === 'visible' && columns.find((c) => c.key === key)?.pin) return false
   const on = columns.filter((c) => c[field] === true)
   return !(on.length === 1 && on[0]?.key === key)
+}
+
+/** Whether `key` can move by `delta` positions without crossing or moving a pinned column. */
+export function canMove(columns: readonly ResolvedColumn[], key: string, delta: number): boolean {
+  const from = columns.findIndex((c) => c.key === key)
+  const to = from + delta
+  const target = columns[to]
+  return from >= 0 && delta !== 0 && !columns[from]?.pin && target !== undefined && !target.pin
 }

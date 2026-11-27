@@ -41,7 +41,10 @@ function me(): Me {
 }
 
 /** Run the composable inside a real (tiny) app so useI18n and Pinia work. */
-function setup(): ReturnType<typeof useTableColumns<Row>> {
+function setup(
+  tableKey = 'audit_log',
+  defs: TableColumnDef<Row>[] = DEFS,
+): ReturnType<typeof useTableColumns<Row>> {
   let result: ReturnType<typeof useTableColumns<Row>> | undefined
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -52,7 +55,7 @@ function setup(): ReturnType<typeof useTableColumns<Row>> {
   useAuthStore().me = me()
   const app = createApp({
     setup() {
-      result = useTableColumns<Row>('audit_log', () => DEFS)
+      result = useTableColumns<Row>(tableKey, () => defs)
       return () => null
     },
   })
@@ -115,6 +118,47 @@ describe('useTableColumns', () => {
     ctl.set('action', 'export', false)
     ctl.set('hash', 'export', false)
     expect(ctl.exportKeys.value).toEqual(['hash'])
+  })
+
+  it('pins the name column left and the actions right', () => {
+    const pinnedDefs: TableColumnDef<Row>[] = [
+      { key: 'name', title: 'Name', defaultVisible: true, defaultWidth: 160, pin: 'start' },
+      {
+        key: 'note',
+        title: 'Note',
+        defaultVisible: true,
+        defaultWidth: 200,
+        className: 'crx-nowrap',
+        align: 'right',
+      },
+      { key: 'extra', title: 'Extra', defaultVisible: true, defaultWidth: 100 },
+      { key: 'actions', title: 'Actions', defaultVisible: true, defaultWidth: 120, pin: 'end' },
+    ]
+    const ctl = setup('users', pinnedDefs)
+    expect(ctl.tableKey).toBe('users')
+    expect(ctl.hasExport.value).toBe(false)
+    const out = ctl.tableColumns.value.map((c) =>
+      'key' in c ? [c.key, c.fixed, c.className, c.align] : null,
+    )
+    expect(out).toEqual([
+      ['name', 'left', 'crx-col', undefined],
+      ['note', undefined, 'crx-col crx-nowrap', 'right'],
+      ['extra', undefined, 'crx-col', undefined],
+      ['actions', 'right', 'crx-col', undefined],
+    ])
+
+    // Neither hidden nor moved; others cannot take their place.
+    ctl.set('name', 'visible', false)
+    ctl.move('actions', -1)
+    ctl.moveTo('extra', 'name')
+    expect(ctl.columns.value.map((c) => [c.key, c.visible])).toEqual([
+      ['name', true],
+      ['extra', true],
+      ['note', true],
+      ['actions', true],
+    ])
+    expect(ctl.canMove('extra', -1)).toBe(false)
+    expect(ctl.canMove('extra', 1)).toBe(true)
   })
 
   it('a layout equal to the defaults is stored as "no layout"', () => {

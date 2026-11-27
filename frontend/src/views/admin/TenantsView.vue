@@ -11,13 +11,17 @@ import {
   NModal,
   NSpace,
   useMessage,
-  type DataTableColumns,
 } from 'naive-ui'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { sitesApi, tenantsApi, type Tenant, type TenantInput } from '@/api/tenants'
+import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
+import {
+  useTableColumns,
+  type TableColumnDef,
+} from '@/components/table-columns/useTableColumns'
 import { tableLink } from '@/components/TableLink'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
@@ -65,28 +69,56 @@ async function load(): Promise<void> {
   }
 }
 
-const columns = computed<DataTableColumns<Tenant>>(() => [
+// One line per row (see PasswordPoliciesView); the name is pinned left (column settings).
+const columnDefs = (): TableColumnDef<Tenant>[] => [
   {
-    title: t('tenants.name'),
     key: 'name',
+    title: t('tenants.name'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    pin: 'start',
+    ellipsis: true,
     render: (row) => tableLink({ name: 'tenant-detail', params: { id: row.id } }, row.name),
   },
-  { title: t('tenants.contact'), key: 'contact', ellipsis: { tooltip: true } },
   {
-    title: t('tenants.sites'),
+    key: 'contact',
+    title: t('tenants.contact'),
+    defaultVisible: true,
+    defaultWidth: 240,
+    ellipsis: true,
+    render: (row) => row.contact ?? '',
+  },
+  {
     key: 'sites',
+    title: t('tenants.sites'),
+    defaultVisible: true,
+    defaultWidth: 90,
     align: 'right',
-    className: 'crx-num',
+    className: 'crx-num crx-nowrap',
     render: (row) => String(siteCounts.value[row.id] ?? 0),
   },
   {
-    title: t('tenants.expiryDays'),
     key: 'expiry_threshold_days',
+    title: t('tenants.expiryDays'),
+    defaultVisible: true,
+    defaultWidth: 150,
     align: 'right',
-    className: 'crx-num',
+    className: 'crx-num crx-nowrap',
+    render: (row) => String(row.expiry_threshold_days),
   },
-  { title: t('common.createdAt'), key: 'created_at', render: (row) => labels.dateTime(row.created_at) },
-])
+  {
+    key: 'created_at',
+    title: t('common.createdAt'),
+    defaultVisible: true,
+    defaultWidth: 180,
+    ellipsis: true,
+    render: (row) => labels.dateTime(row.created_at),
+  },
+]
+
+const columnsCtl = useTableColumns<Tenant>('tenants', columnDefs, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
 
 // --- create ------------------------------------------------------------------------------
 
@@ -142,15 +174,20 @@ onMounted(load)
     >
       {{ error }}
     </n-alert>
+    <div class="crx-table-tools">
+      <table-column-settings :controller="columnsCtl" />
+    </div>
     <n-data-table
       size="small"
       :single-line="true"
-      :columns="columns"
+      :columns="columnsCtl.tableColumns.value"
       :data="tenants"
       :loading="loading"
       :row-key="(row: Tenant) => row.id"
       :pagination="pagination"
-      :scroll-x="720"
+      :scroll-x="columnsCtl.scrollX.value"
+      table-layout="fixed"
+      :data-table-key="columnsCtl.tableKey"
     >
       <template #empty>
         {{ t('tenants.empty') }}
