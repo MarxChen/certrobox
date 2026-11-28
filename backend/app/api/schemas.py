@@ -10,6 +10,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    StrictBool,
     StringConstraints,
     ValidationError,
     model_validator,
@@ -162,6 +163,8 @@ class UserPreferences(BaseModel):
 
     theme: ThemePreference = "system"
     table_density: TableDensity = "compact"
+    # The side menu shows icons only (collapsed); saved from wide screens only.
+    sidebar_collapsed: StrictBool = False
     tables: dict[PrefKey, TableLayout] = Field(default_factory=dict, max_length=MAX_TABLE_LAYOUTS)
 
     @classmethod
@@ -203,6 +206,7 @@ class UserPreferencesUpdate(BaseModel):
 
     theme: ThemePreference | None = None
     table_density: TableDensity | None = None
+    sidebar_collapsed: StrictBool | None = None
     tables: dict[PrefKey, TableLayout | None] | None = Field(
         default=None, max_length=MAX_TABLE_LAYOUTS
     )

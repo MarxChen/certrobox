@@ -202,7 +202,7 @@ function me(overrides: Partial<Me> = {}): Me {
     permissions: ALL_PERMISSIONS,
     restriction: null,
     client_ip: '198.51.100.1',
-    preferences: { theme: 'system', table_density: 'compact', tables: {} },
+    preferences: { theme: 'system', table_density: 'compact', sidebar_collapsed: false, tables: {} },
     password_expires_at: null,
     password_expiry_reminder: false,
     totp_required: false,
@@ -467,6 +467,7 @@ describe('buttons', () => {
    * be added outside the top bar.
    */
   const BUTTON_EXCEPTIONS: { file: string; count: number; reason: string }[] = [
+    { file: '/src/components/SiderToggle.vue', count: 1, reason: '頂欄最左側的側欄收合（漢堡）圖示' },
     {
       file: '/src/components/ThemeSwitcher.vue',
       count: 1,
@@ -489,7 +490,7 @@ describe('buttons', () => {
         total += 1
         if (file === '/src/components/ActionButton.vue') continue
         if (exception) {
-          expect(tag, file).toMatch(/class="crx-toolbar-button"/)
+          expect(tag, file).toMatch(/class="crx-toolbar-button\b/)
           continue
         }
         expect(tag, `${file}: ${tag}`).toMatch(/\stype="primary"/)
@@ -511,7 +512,7 @@ describe('buttons', () => {
     }
     // crx-toolbar-button appears nowhere else.
     const users = Object.entries(vueSources)
-      .filter(([, text]) => text.includes('class="crx-toolbar-button"'))
+      .filter(([, text]) => /class="crx-toolbar-button\b/.test(text))
       .map(([file]) => file)
       .sort()
     expect(users).toEqual(BUTTON_EXCEPTIONS.map((e) => e.file).sort())
@@ -788,7 +789,9 @@ describe('logo', () => {
     ['dark', 'certrobox-mark-dark.svg'],
     ['light', 'certrobox-mark-light.svg'],
   ] as const)('the %s theme loads %s, and follows a theme switch', async (theme, file) => {
-    const currentMe = me({ preferences: { theme, table_density: 'compact', tables: {} } })
+    const currentMe = me({
+      preferences: { theme, table_density: 'compact', sidebar_collapsed: false, tables: {} },
+    })
     mockApi(currentMe)
     const router = newRouter()
     await router.push('/')
@@ -827,6 +830,74 @@ describe('app shell', () => {
     expect(el.textContent).toContain('依據 NIST SP 800-63B')
     // The top bar follows the button rule too (its icon buttons are the whitelisted ones).
     expectButtonsFollowRule(el, 'app shell')
-    expect(el.querySelectorAll('.app-header button.crx-toolbar-button').length).toBeGreaterThan(0)
+    expect(el.querySelectorAll('.app-header button.crx-toolbar-button')).toHaveLength(3)
+  })
+
+  it.each([
+    ['signed in', '/admin/users', null, true],
+    ['TOTP enrolment (restricted)', '/account/totp', 'totp_enrollment_required', false],
+    ['forbidden', '/forbidden', null, true],
+    ['login', '/login', null, false],
+  ] as const)('%s: rendered inside the full-height shell', async (_, path, restriction, nav) => {
+    const currentMe = path === '/login' ? null : me({ restriction })
+    mockApi(currentMe ?? me())
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe ?? me())
+    if (currentMe === null) useAuthStore().me = null
+    await settle()
+    expect(errors).toEqual([])
+    const shell = el.querySelector('.app-shell')
+    expect(shell).not.toBeNull()
+    expect(shell?.querySelector('main.app-main')?.textContent?.trim().length).toBeGreaterThan(0)
+    expect(el.querySelector('.app-sider') !== null).toBe(nav)
+    expect(el.querySelector('[data-testid="sider-toggle"]') !== null).toBe(nav)
+    // No Naive UI layout (its own scroll containers) and no trigger on the divider.
+    expect(el.querySelector('.n-layout')).toBeNull()
+    expect(el.querySelector('.n-layout-toggle-button')).toBeNull()
+  })
+
+  it('the side menu toggle sits left of the logo and saves the choice', async () => {
+    const currentMe = me()
+    mockApi(currentMe, [['PATCH', /^\/api\/me\/preferences$/, currentMe.preferences]])
+    const router = newRouter()
+    await router.push('/')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    const header = el.querySelector('.app-header')
+    expect(header?.children[0]?.querySelector('[data-testid="sider-toggle"]')).not.toBeNull()
+    expect(header?.children[1]?.classList.contains('app-brand')).toBe(true)
+
+    const toggle = el.querySelector<HTMLButtonElement>('[data-testid="sider-toggle"]')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle?.getAttribute('aria-controls')).toBe('app-sider')
+    expect(el.querySelector('#app-sider')?.classList.contains('app-sider--collapsed')).toBe(false)
+    toggle?.click()
+    await settle()
+    expect(el.querySelector('#app-sider')?.classList.contains('app-sider--collapsed')).toBe(true)
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    // The mock above is called as fetch(path: string, init).
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    const patch = calls.find(
+      ([url, init]) => url.endsWith('/api/me/preferences') && init?.method === 'PATCH',
+    )
+    expect(JSON.parse(patch?.[1]?.body as string)).toEqual({ sidebar_collapsed: true })
+    expect(errors).toEqual([])
+  })
+
+  it('an account that collapsed the side menu gets it collapsed on load', async () => {
+    const currentMe = me({
+      preferences: { theme: 'system', table_density: 'compact', sidebar_collapsed: true, tables: {} },
+    })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(el.querySelector('#app-sider')?.classList.contains('app-sider--collapsed')).toBe(true)
+    expect(el.querySelector('.n-menu--collapsed')).not.toBeNull()
   })
 })

@@ -11,7 +11,12 @@ from app.models import Role, User
 from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
 
-DEFAULTS: dict[str, Any] = {"theme": "system", "table_density": "compact", "tables": {}}
+DEFAULTS: dict[str, Any] = {
+    "theme": "system",
+    "table_density": "compact",
+    "sidebar_collapsed": False,
+    "tables": {},
+}
 AUDIT_LAYOUT: dict[str, Any] = {
     "columns": [
         {"key": "ts", "visible": True, "export": True},
@@ -49,6 +54,19 @@ async def test_partial_update_and_read_back(alice: AsyncClient) -> None:
     assert me["preferences"] == {**DEFAULTS, "theme": "dark", "table_density": "comfortable"}
 
 
+async def test_sidebar_collapsed_is_saved_and_read_back(alice: AsyncClient) -> None:
+    response = await alice.patch("/api/me/preferences", json={"sidebar_collapsed": True})
+    assert response.status_code == 200, response.text
+    assert response.json() == {**DEFAULTS, "sidebar_collapsed": True}
+    # Other changes keep it.
+    await alice.patch("/api/me/preferences", json={"theme": "dark"})
+    me = (await alice.get("/api/me")).json()
+    assert me["preferences"] == {**DEFAULTS, "theme": "dark", "sidebar_collapsed": True}
+
+    response = await alice.patch("/api/me/preferences", json={"sidebar_collapsed": False})
+    assert response.json()["sidebar_collapsed"] is False
+
+
 async def test_table_layouts_merge_per_list_and_null_resets(alice: AsyncClient) -> None:
     other = {"columns": [{"key": "name", "visible": True}], "widths": {}}
     response = await alice.patch(
@@ -77,6 +95,8 @@ async def test_table_layouts_merge_per_list_and_null_resets(alice: AsyncClient) 
         {"theme": "neon"},
         {"table_density": "tiny"},
         {"theme": 1},
+        {"sidebar_collapsed": "yes"},
+        {"sidebar_collapsed": 1},
         {"tables": {"Audit-Log": {"columns": []}}},
         {"tables": {"audit_log": {"columns": [{"key": "ts"}]}}},
         {"tables": {"audit_log": {"columns": [], "widths": {"ts": 10}}}},
@@ -155,6 +175,7 @@ async def test_only_own_account_changes(
     alice_prefs = {
         "theme": "dark",
         "table_density": "comfortable",
+        "sidebar_collapsed": False,
         "tables": {"audit_log": AUDIT_LAYOUT},
     }
     assert (await bob.get("/api/me")).json()["preferences"] == bob_prefs
@@ -183,6 +204,7 @@ async def test_invalid_stored_values_fall_back_to_defaults(
                 preferences={
                     "theme": "neon",
                     "table_density": "comfortable",
+                    "sidebar_collapsed": "true",
                     "old": 1,
                     # One valid layout survives; the broken ones are dropped individually.
                     "tables": {
@@ -198,6 +220,7 @@ async def test_invalid_stored_values_fall_back_to_defaults(
     assert me["preferences"] == {
         "theme": "system",
         "table_density": "comfortable",
+        "sidebar_collapsed": False,
         "tables": {"audit_log": AUDIT_LAYOUT},
     }
 

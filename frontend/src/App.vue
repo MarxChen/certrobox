@@ -3,10 +3,6 @@ import {
   NAlert,
   NConfigProvider,
   NDialogProvider,
-  NLayout,
-  NLayoutContent,
-  NLayoutHeader,
-  NLayoutSider,
   NMenu,
   NMessageProvider,
   darkTheme,
@@ -17,13 +13,15 @@ import {
   type MenuOption,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import AppBreadcrumb from './components/AppBreadcrumb.vue'
 import AppUserMenu from './components/AppUserMenu.vue'
 import BrandMark from './components/BrandMark.vue'
 import { renderIcon } from './components/icons'
+import { NARROW_SCREEN_QUERY } from './components/layout'
+import SiderToggle from './components/SiderToggle.vue'
 import ThemeSwitcher from './components/ThemeSwitcher.vue'
 import { useLabels } from './composables/useLabels'
 import { trailOf } from './router/breadcrumbs'
@@ -52,9 +50,16 @@ const bare = computed(() => route.name === 'login' || route.name === 'login-sso'
 // --- navigation ------------------------------------------------------------------------
 
 const showNav = computed(() => auth.me !== null && auth.restriction === null)
-// On narrow screens the menu starts collapsed (icons only) and collapses again after navigating.
-const narrow = window.matchMedia('(max-width: 768px)')
-const collapsed = ref(narrow.matches)
+// Wide screens: the account's choice (preferences.sidebar_collapsed, saved by SiderToggle).
+// Narrow screens: the menu starts collapsed (icons only) and collapses again after navigating.
+const narrow = window.matchMedia(NARROW_SCREEN_QUERY)
+const collapsed = ref(narrow.matches || prefs.sidebarCollapsed)
+watch(
+  () => prefs.sidebarCollapsed,
+  (value) => {
+    if (!narrow.matches) collapsed.value = value
+  },
+)
 watch(
   () => route.name,
   () => {
@@ -80,14 +85,17 @@ const trail = computed(() => trailOf(router.getRoutes(), String(route.name ?? ''
 
 // --- breadcrumb state and scroll position ----------------------------------------------
 
-const content = ref<InstanceType<typeof NLayoutContent> | null>(null)
-/** Scroll offset of the content area, as last reported by its scroll event. */
+// The page (window) scrolls; the top bar and the side menu are sticky.
+/** Scroll offset of the page, as last reported by its scroll event. */
 let scrollTop = 0
 let cancelRestore: (() => void) | null = null
 
-function onContentScroll(event: Event): void {
-  scrollTop = (event.target as HTMLElement).scrollTop
+function onScroll(): void {
+  scrollTop = window.scrollY
 }
+
+onMounted(() => window.addEventListener('scroll', onScroll, { passive: true }))
+onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 
 /**
  * Scroll to `top` once the page is tall enough: lists render after their data arrives, so
@@ -105,7 +113,7 @@ function restoreScroll(top: number): void {
     cancelRestore = null
   }
   const step = () => {
-    content.value?.scrollTo({ top })
+    window.scrollTo({ top })
     if (Math.abs(scrollTop - top) <= 1 || performance.now() > deadline) stop()
     else frame = requestAnimationFrame(step)
   }
@@ -135,7 +143,7 @@ watch(
     const saved = crumbs.scrollOf(route.fullPath)
     void nextTick(() => {
       if (saved !== undefined) restoreScroll(saved)
-      else content.value?.scrollTo({ top: 0 })
+      else window.scrollTo({ top: 0 })
     })
   },
 )
@@ -167,12 +175,21 @@ const activeKey = computed(() => {
   >
     <n-message-provider>
       <n-dialog-provider>
-        <n-layout class="app-shell">
-          <n-layout-header
+        <!-- The shell is at least as tall as the window, so the background reaches the bottom
+             on short pages; the page itself scrolls, under a sticky top bar and side menu. -->
+        <div
+          class="app-shell"
+          :class="{ 'app-shell--bare': bare }"
+        >
+          <header
             v-if="!bare"
-            bordered
             class="app-header"
           >
+            <sider-toggle
+              v-if="showNav"
+              v-model:collapsed="collapsed"
+              controls="app-sider"
+            />
             <router-link
               to="/"
               class="app-brand"
@@ -184,24 +201,13 @@ const activeKey = computed(() => {
               <theme-switcher />
               <app-user-menu v-if="auth.me" />
             </div>
-          </n-layout-header>
-          <n-layout
-            has-sider
-            class="app-body"
-            :class="{ 'app-body--bare': bare }"
-          >
-            <n-layout-sider
+          </header>
+          <div class="app-body">
+            <aside
               v-if="showNav && !bare"
-              bordered
+              id="app-sider"
               class="app-sider"
-              collapse-mode="width"
-              :collapsed-width="64"
-              :width="220"
-              :collapsed="collapsed"
-              show-trigger="arrow-circle"
-              :native-scrollbar="false"
-              @collapse="collapsed = true"
-              @expand="collapsed = false"
+              :class="{ 'app-sider--collapsed': collapsed }"
             >
               <n-menu
                 :aria-label="t('nav.menu')"
@@ -212,12 +218,10 @@ const activeKey = computed(() => {
                 :collapsed-icon-size="20"
                 :icon-size="18"
               />
-            </n-layout-sider>
-            <n-layout-content
-              ref="content"
+            </aside>
+            <main
               class="app-main"
-              :content-class="bare ? undefined : 'app-content'"
-              :on-scroll="onContentScroll"
+              :class="{ 'app-content': !bare }"
             >
               <n-alert
                 v-if="expiryReminder"
@@ -236,17 +240,27 @@ const activeKey = computed(() => {
               <!-- Keyed by path only: query (list filters) and hash (SSO ticket) changes keep
                    the page mounted. -->
               <router-view :key="route.path" />
-            </n-layout-content>
-          </n-layout>
-        </n-layout>
+            </main>
+          </div>
+        </div>
       </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
 </template>
 
 <style>
+/*
+ * Page frame (layout.spec.ts checks these rules): the shell is at least the window's height,
+ * so its background reaches the bottom of short pages (login, TOTP, errors included). The
+ * window scrolls; the top bar sticks to the top and the side menu below it, at full height,
+ * so neither moves with the content.
+ */
 .app-shell {
-  height: 100%;
+  --crx-header-height: 56px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
   background:
     radial-gradient(
       900px circle at 0 0,
@@ -265,12 +279,50 @@ const activeKey = computed(() => {
 }
 
 .app-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-4);
-  height: 56px;
+  height: var(--crx-header-height);
   box-sizing: border-box;
   padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+}
+
+.app-sider {
+  position: sticky;
+  top: var(--crx-header-height);
+  flex: none;
+  box-sizing: border-box;
+  width: 220px;
+  height: calc(100vh - var(--crx-header-height));
+  height: calc(100dvh - var(--crx-header-height));
+  overflow: hidden auto;
+  border-right: 1px solid var(--glass-border);
+  transition: width 0.2s ease;
+}
+
+.app-sider--collapsed {
+  width: 64px;
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Without the top bar (login), the page fills the window by itself (.login-page). */
+.app-shell--bare .app-main {
+  align-self: stretch;
 }
 
 .app-brand {
@@ -290,18 +342,6 @@ const activeKey = computed(() => {
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
-}
-
-.app-body {
-  height: calc(100% - 56px);
-}
-
-.app-body--bare {
-  height: 100%;
-}
-
-.app-main {
-  background: transparent;
 }
 
 .app-content {

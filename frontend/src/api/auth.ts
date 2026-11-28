@@ -92,6 +92,8 @@ export interface TableLayout {
 export interface UserPreferences {
   theme: ThemePreference
   table_density: TableDensity
+  /** The side menu shows icons only. */
+  sidebar_collapsed: boolean
   tables: Record<string, TableLayout>
 }
 
@@ -99,6 +101,7 @@ export interface UserPreferences {
 export interface UserPreferencesUpdate {
   theme?: ThemePreference
   table_density?: TableDensity
+  sidebar_collapsed?: boolean
   tables?: Record<string, TableLayout | null>
 }
 

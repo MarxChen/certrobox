@@ -447,7 +447,9 @@ function changeAccount(): void {
   align-items: center;
   gap: var(--space-6);
   box-sizing: border-box;
-  min-height: 100%;
+  /* No top bar here: the page itself fills the window (layout.spec.ts). */
+  min-height: 100vh;
+  min-height: 100dvh;
   padding: 8vh var(--space-4) var(--space-6);
 }
 

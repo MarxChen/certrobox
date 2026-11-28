@@ -29,7 +29,7 @@ function me(restriction: Restriction | null, totpEnabled = false): Me {
     permissions: [],
     restriction,
     client_ip: null,
-    preferences: { theme: 'system', table_density: 'compact', tables: {} },
+    preferences: { theme: 'system', table_density: 'compact', sidebar_collapsed: false, tables: {} },
     password_expires_at: null,
     password_expiry_reminder: false,
     totp_required: true,
