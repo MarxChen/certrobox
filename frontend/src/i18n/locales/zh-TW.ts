@@ -23,6 +23,7 @@ export default {
   },
   theme: {
     label: '主題',
+    switch: '切換主題',
     system: '跟隨系統',
     dark: '深色',
     light: '淺色',
@@ -41,6 +42,8 @@ export default {
     menu: '主選單',
     breadcrumb: '目前位置',
     userMenu: '使用者選單',
+    collapseSider: '收合側欄',
+    expandSider: '展開側欄',
     home: '首頁',
     account: '我的帳號',
     logout: '登出',

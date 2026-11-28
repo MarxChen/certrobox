@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { NAlert, NButton, NInput, NSpace, NText, useDialog, useMessage } from 'naive-ui'
+import { NAlert, NButton, NInput, NSpace, NText, useMessage } from 'naive-ui'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
+import ActionButton from '@/components/ActionButton.vue'
 import { useApiError } from '@/composables/useApiError'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useTrustedIpEditor, type TrustedIpSource } from '@/composables/useTrustedIpEditor'
 import { useAuthStore } from '@/stores/auth'
 
@@ -15,7 +17,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const dialog = useDialog()
+const confirm = useConfirmDialog()
 const message = useMessage()
 const router = useRouter()
 const auth = useAuthStore()
@@ -23,7 +25,8 @@ const describe = useApiError()
 
 function confirmLockout(clientIp: string | null): Promise<boolean> {
   return new Promise((resolve) => {
-    dialog.warning({
+    confirm({
+      danger: true,
       title: t('trustedIp.lockoutTitle'),
       content: t('trustedIp.lockoutBody', { ip: clientIp ?? t('trustedIp.unknownIp') }),
       positiveText: t('trustedIp.lockoutConfirm'),
@@ -126,27 +129,27 @@ onMounted(editor.reload)
           :maxlength="200"
           class="ip-note"
         />
-        <n-button
-          quaternary
+        <action-button
+          danger
           @click="editor.removeRow(index)"
         >
           {{ t('trustedIp.remove') }}
-        </n-button>
+        </action-button>
       </div>
       <n-space>
-        <n-button
+        <action-button
           :disabled="!canAdd"
           @click="editor.addRow()"
         >
           {{ t('trustedIp.add') }}
-        </n-button>
-        <n-button
+        </action-button>
+        <action-button
           v-if="list.client_ip"
           :disabled="!canAdd"
           @click="editor.addRow(list.client_ip)"
         >
           {{ t('trustedIp.addCurrent') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           :loading="busy"

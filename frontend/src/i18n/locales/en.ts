@@ -24,6 +24,7 @@ const en: typeof zhTW = {
   },
   theme: {
     label: 'Theme',
+    switch: 'Switch theme',
     system: 'System',
     dark: 'Dark',
     light: 'Light',
@@ -42,6 +43,8 @@ const en: typeof zhTW = {
     menu: 'Main menu',
     breadcrumb: 'You are here',
     userMenu: 'User menu',
+    collapseSider: 'Collapse side menu',
+    expandSider: 'Expand side menu',
     home: 'Home',
     account: 'My account',
     logout: 'Sign out',

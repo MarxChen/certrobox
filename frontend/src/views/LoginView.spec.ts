@@ -307,6 +307,22 @@ describe('external sign-in', () => {
     setInput(el, 0, 'bob@acme.test')
     await submit(el)
     expect(testId(el, 'login-sso-choice')?.textContent).toContain('Acme SSO')
+    // One primary button; "use a password" and "change account" are outlined secondary
+    // buttons side by side in one row below it.
+    const step = testId(el, 'login-sso-choice')
+    const primary = step?.querySelectorAll('button.n-button--primary-type:not(.n-button--ghost)')
+    expect(primary).toHaveLength(1)
+    expect(primary?.[0]?.getAttribute('data-testid')).toBe('sso-continue')
+    const row = step?.querySelector('.login-secondary')
+    const secondary = [...(row?.querySelectorAll('button') ?? [])]
+    expect(secondary.map((b) => b.getAttribute('data-testid'))).toEqual([
+      'use-password',
+      'change-account',
+    ])
+    for (const b of secondary) {
+      expect(b.classList.contains('crx-action-button')).toBe(true)
+      expect(b.classList.contains('n-button--ghost')).toBe(true)
+    }
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, assign })
     testId(el, 'sso-continue')?.click()

@@ -107,6 +107,10 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       colorDisabledPrimary: c['primary-disabled'],
       textColorDisabledPrimary: c['on-primary-disabled'],
       borderDisabledPrimary: `1px solid ${c['primary-disabled']}`,
+      // Quaternary is only allowed for the three top-bar icon buttons (crx-toolbar-button):
+      // a bg-300 fill on hover / press shows they can be pressed.
+      colorQuaternaryHover: c['bg-300'],
+      colorQuaternaryPressed: c['bg-300'],
     },
     Dialog: { borderRadius: s['radius-lg'] },
     Drawer: { color: c['bg-100'] },

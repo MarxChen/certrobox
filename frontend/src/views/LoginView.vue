@@ -16,7 +16,6 @@ import {
   NForm,
   NFormItem,
   NInput,
-  NSpace,
   NSpin,
   NText,
   type InputInst,
@@ -26,6 +25,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
 import { authApi, ssoStartUrl, type Discovered, type LoginResponse } from '@/api/auth'
+import ActionButton from '@/components/ActionButton.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useApiError } from '@/composables/useApiError'
@@ -329,10 +329,7 @@ function changeAccount(): void {
           {{ identifier }}
         </p>
         <n-text>{{ t('login.ssoWith', { name: source?.idp_name ?? '' }) }}</n-text>
-        <n-space
-          vertical
-          class="login-actions"
-        >
+        <div class="login-actions">
           <n-button
             type="primary"
             block
@@ -341,22 +338,23 @@ function changeAccount(): void {
           >
             {{ t('login.ssoContinue') }}
           </n-button>
-          <n-button
-            text
-            block
-            data-testid="use-password"
-            @click="usePassword"
-          >
-            {{ t('login.usePassword') }}
-          </n-button>
-          <n-button
-            text
-            block
-            @click="changeAccount"
-          >
-            {{ t('login.changeAccount') }}
-          </n-button>
-        </n-space>
+          <div class="login-secondary">
+            <action-button
+              block
+              data-testid="use-password"
+              @click="usePassword"
+            >
+              {{ t('login.usePassword') }}
+            </action-button>
+            <action-button
+              block
+              data-testid="change-account"
+              @click="changeAccount"
+            >
+              {{ t('login.changeAccount') }}
+            </action-button>
+          </div>
+        </div>
       </div>
 
       <n-form
@@ -376,7 +374,7 @@ function changeAccount(): void {
             autocomplete="current-password"
           />
         </n-form-item>
-        <n-space vertical>
+        <div class="login-stack">
           <n-button
             type="primary"
             attr-type="submit"
@@ -386,14 +384,14 @@ function changeAccount(): void {
           >
             {{ t('login.submit') }}
           </n-button>
-          <n-button
-            text
+          <action-button
             block
+            data-testid="change-account"
             @click="changeAccount"
           >
             {{ t('login.changeAccount') }}
-          </n-button>
-        </n-space>
+          </action-button>
+        </div>
       </n-form>
 
       <n-form
@@ -419,7 +417,7 @@ function changeAccount(): void {
             :input-props="{ inputmode: 'numeric', pattern: '[0-9]*' }"
           />
         </n-form-item>
-        <n-space vertical>
+        <div class="login-stack">
           <n-button
             type="primary"
             attr-type="submit"
@@ -429,14 +427,13 @@ function changeAccount(): void {
           >
             {{ t('login.verify') }}
           </n-button>
-          <n-button
-            text
+          <action-button
             block
             @click="changeAccount"
           >
             {{ t('login.back') }}
-          </n-button>
-        </n-space>
+          </action-button>
+        </div>
       </n-form>
     </n-card>
   </div>
@@ -484,6 +481,27 @@ function changeAccount(): void {
 
 .login-actions {
   margin-top: var(--space-4);
+}
+
+/* A primary button with its outlined secondary button(s) below, space-3 apart. */
+.login-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* SSO step: the two secondary buttons side by side under the primary one. */
+.login-secondary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+@media (max-width: 640px) {
+  .login-secondary {
+    grid-template-columns: 1fr;
+  }
 }
 
 .code-item {

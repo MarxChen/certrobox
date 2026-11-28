@@ -322,6 +322,30 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
+/**
+ * The full-site button rule (docs/decisions.md「全站按鈕樣式」): every rendered button is a
+ * solid primary button, an outlined ActionButton, or one of the whitelisted top-bar buttons.
+ */
+function expectButtonsFollowRule(el: Element, where: string): void {
+  const OUTLINE_LESS = ['ghost', 'secondary', 'tertiary', 'quaternary', 'text', 'dashed']
+  // Buttons Naive UI draws inside its own controls (InputNumber's +/-, picker panels) are not
+  // written by us; the static scan covers every button we write.
+  const NAIVE_INTERNAL = '.n-input-number, .n-date-panel, .n-time-picker-panel'
+  for (const button of el.querySelectorAll('button.n-button')) {
+    if (button.closest(NAIVE_INTERNAL)) continue
+    const classes = button.classList
+    const label = `${where}: "${button.textContent?.trim() ?? ''}" ${button.className}`
+    if (classes.contains('crx-toolbar-button')) continue
+    if (classes.contains('crx-action-button')) {
+      expect(classes.contains('n-button--ghost'), label).toBe(true)
+      expect(classes.contains('n-button--text'), label).toBe(false)
+      continue
+    }
+    expect(classes.contains('n-button--primary-type'), label).toBe(true)
+    for (const kind of OUTLINE_LESS) expect(classes.contains(`n-button--${kind}`), label).toBe(false)
+  }
+}
+
 /** A concrete URL for a route record, with every `:param` filled in. */
 function concretePath(path: string): string {
   return path.replace(/:[A-Za-z]+/g, 'x1')
@@ -372,6 +396,7 @@ describe('every routed page mounts', () => {
       expect(errors).toEqual([])
       expect(unknownCalls).toEqual([])
       expect(el.textContent?.trim().length ?? 0).toBeGreaterThan(0)
+      expectButtonsFollowRule(el, path)
       // Every table has column settings (its preferences key is rendered on the table).
       for (const table of el.querySelectorAll('.n-data-table')) {
         expect(table.getAttribute('data-table-key'), path).toMatch(/^[a-z][a-z0-9_]*$/)
@@ -420,6 +445,85 @@ describe('every table has column settings', () => {
       .filter(([, text]) => text.includes('defaultExport'))
       .map(([file]) => file)
     expect(withExport).toEqual(['/src/views/admin/AuditLogView.vue'])
+  })
+})
+
+describe('buttons', () => {
+  // Static: also covers buttons behind tabs, dialogs and v-if that a plain mount does not render.
+  const vueSources = import.meta.glob<string>('/src/**/*.vue', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+  const tsSources = import.meta.glob<string>(['/src/**/*.ts', '!/src/**/*.spec.ts'], {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+
+  /**
+   * The only outline-less buttons: icon buttons on the glass top bar, whose shape alone says
+   * what they are. Each shows bg-300 on hover, the focus ring and a tooltip. No exception may
+   * be added outside the top bar.
+   */
+  const BUTTON_EXCEPTIONS: { file: string; count: number; reason: string }[] = [
+    {
+      file: '/src/components/ThemeSwitcher.vue',
+      count: 1,
+      reason: '頂欄的主題切換圖示（登入頁右上角也用同一個元件）',
+    },
+    { file: '/src/components/AppUserMenu.vue', count: 1, reason: '頂欄的使用者選單' },
+  ]
+
+  /** Opening `<n-button …>` tags; attribute values may contain ">" (arrow functions). */
+  function buttonTags(text: string): string[] {
+    return [...text.matchAll(/<n-button\b(?:[^>"]|"[^"]*")*>/g)].map((m) => m[0])
+  }
+
+  it('every <n-button> is a solid primary button, or ActionButton itself', () => {
+    const OUTLINE_LESS = /\s(?:ghost|secondary|tertiary|quaternary|text|dashed)\b(?!-)/
+    let total = 0
+    for (const [file, text] of Object.entries(vueSources)) {
+      const exception = BUTTON_EXCEPTIONS.find((e) => e.file === file)
+      for (const tag of buttonTags(text)) {
+        total += 1
+        if (file === '/src/components/ActionButton.vue') continue
+        if (exception) {
+          expect(tag, file).toMatch(/class="crx-toolbar-button"/)
+          continue
+        }
+        expect(tag, `${file}: ${tag}`).toMatch(/\stype="primary"/)
+        expect(tag, `${file}: ${tag}`).not.toMatch(OUTLINE_LESS)
+        expect(tag, `${file}: ${tag}`).not.toMatch(/:type=/)
+      }
+    }
+    expect(total).toBeGreaterThan(20)
+  })
+
+  it('exceptions are exactly the listed top-bar buttons, each with a reason', () => {
+    for (const exception of BUTTON_EXCEPTIONS) {
+      expect(exception.reason.length, exception.file).toBeGreaterThan(0)
+      const text = vueSources[exception.file]
+      expect(text, exception.file).toBeTypeOf('string')
+      expect(buttonTags(text ?? '').length, exception.file).toBe(exception.count)
+      // The button explains itself: a tooltip around it.
+      expect(text, exception.file).toMatch(/<toolbar-tooltip\b/)
+    }
+    // crx-toolbar-button appears nowhere else.
+    const users = Object.entries(vueSources)
+      .filter(([, text]) => text.includes('class="crx-toolbar-button"'))
+      .map(([file]) => file)
+      .sort()
+    expect(users).toEqual(BUTTON_EXCEPTIONS.map((e) => e.file).sort())
+  })
+
+  it('no button is built in TypeScript, and confirmations go through useConfirmDialog', () => {
+    for (const [file, text] of Object.entries({ ...vueSources, ...tsSources })) {
+      expect(text, file).not.toMatch(/\bh\(\s*NButton\b/)
+      if (file === '/src/composables/useConfirmDialog.ts') continue
+      expect(text, file).not.toMatch(/\bdialog\.(?:warning|error|info|success|create)\(/)
+      expect(text, file).not.toMatch(/\buseDialog\(/)
+    }
   })
 })
 
@@ -721,5 +825,8 @@ describe('app shell', () => {
     expect(el.textContent).toContain('5 天後')
     expect(el.textContent).toContain('predefined-pwd-rule')
     expect(el.textContent).toContain('依據 NIST SP 800-63B')
+    // The top bar follows the button rule too (its icon buttons are the whitelisted ones).
+    expectButtonsFollowRule(el, 'app shell')
+    expect(el.querySelectorAll('.app-header button.crx-toolbar-button').length).toBeGreaterThan(0)
   })
 })

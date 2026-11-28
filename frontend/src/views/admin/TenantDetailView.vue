@@ -13,7 +13,6 @@ import {
   NModal,
   NSelect,
   NSpace,
-  useDialog,
   useMessage,
 } from 'naive-ui'
 import { computed, h, onMounted, ref } from 'vue'
@@ -29,6 +28,7 @@ import {
   type Tenant,
   type TenantInput,
 } from '@/api/tenants'
+import ActionButton from '@/components/ActionButton.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
@@ -36,6 +36,7 @@ import {
 } from '@/components/table-columns/useTableColumns'
 import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
@@ -44,7 +45,7 @@ const props = defineProps<{ id: string }>()
 
 const { t } = useI18n()
 const router = useRouter()
-const dialog = useDialog()
+const confirm = useConfirmDialog()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
@@ -113,7 +114,8 @@ async function saveTenant(): Promise<void> {
 
 function deleteTenant(): void {
   if (!tenant.value) return
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('tenants.deleteTitle'),
     content: t('tenants.deleteConfirm', { name: tenant.value.name }),
     positiveText: t('common.delete'),
@@ -172,7 +174,8 @@ async function saveSite(): Promise<void> {
 }
 
 function deleteSite(site: Site): void {
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('sites.deleteTitle'),
     content: t('sites.deleteConfirm', { name: site.name }),
     positiveText: t('common.delete'),
@@ -258,21 +261,19 @@ onMounted(load)
     >
       <template #header-extra>
         <n-space>
-          <n-button
+          <action-button
             v-if="canEditTenant"
-            secondary
             @click="editTenant"
           >
             {{ t('common.edit') }}
-          </n-button>
-          <n-button
+          </action-button>
+          <action-button
             v-if="canDeleteTenant"
-            type="error"
-            ghost
+            danger
             @click="deleteTenant"
           >
             {{ t('common.delete') }}
-          </n-button>
+          </action-button>
         </n-space>
       </template>
       <n-descriptions
@@ -366,9 +367,9 @@ onMounted(load)
         />
       </n-form-item>
       <n-space justify="end">
-        <n-button @click="showTenantForm = false">
+        <action-button @click="showTenantForm = false">
           {{ t('common.cancel') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           attr-type="submit"
@@ -417,9 +418,9 @@ onMounted(load)
         />
       </n-form-item>
       <n-space justify="end">
-        <n-button @click="showSiteForm = false">
+        <action-button @click="showSiteForm = false">
           {{ t('common.cancel') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           attr-type="submit"

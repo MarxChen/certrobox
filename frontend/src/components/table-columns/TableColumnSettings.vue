@@ -6,9 +6,11 @@
  * lock instead of the handle and can be neither hidden nor moved.
  */
 import { ArrowDown, ArrowUp, Columns, GripVertical, Lock } from '@vicons/tabler'
-import { NAlert, NButton, NCheckbox, NIcon, NPopover, NText } from 'naive-ui'
+import { NAlert, NCheckbox, NIcon, NPopover, NText } from 'naive-ui'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+import ActionButton from '@/components/ActionButton.vue'
 
 import type { TableColumnsController } from './useTableColumns'
 
@@ -59,12 +61,12 @@ function onDragEnd(): void {
     class="crx-column-settings"
   >
     <template #trigger>
-      <n-button :aria-label="t('tableColumns.open')">
+      <action-button :aria-label="t('tableColumns.open')">
         <template #icon>
           <n-icon><columns /></n-icon>
         </template>
         {{ t('tableColumns.open') }}
-      </n-button>
+      </action-button>
     </template>
 
     <div class="panel">
@@ -139,8 +141,7 @@ function onDragEnd(): void {
             @update:checked="(v: boolean) => controller.set(column.key, 'export', v)"
           />
           <span class="moves">
-            <n-button
-              quaternary
+            <action-button
               size="tiny"
               :disabled="!controller.canMove(column.key, -1)"
               :aria-label="t('tableColumns.moveUp', { column: controller.titles.value[column.key] })"
@@ -149,9 +150,8 @@ function onDragEnd(): void {
               <template #icon>
                 <n-icon><arrow-up /></n-icon>
               </template>
-            </n-button>
-            <n-button
-              quaternary
+            </action-button>
+            <action-button
               size="tiny"
               :disabled="!controller.canMove(column.key, 1)"
               :aria-label="t('tableColumns.moveDown', { column: controller.titles.value[column.key] })"
@@ -160,17 +160,17 @@ function onDragEnd(): void {
               <template #icon>
                 <n-icon><arrow-down /></n-icon>
               </template>
-            </n-button>
+            </action-button>
           </span>
         </li>
       </ol>
-      <n-button
+      <action-button
         size="small"
         :disabled="controller.isDefault.value"
         @click="controller.reset()"
       >
         {{ t('tableColumns.reset') }}
-      </n-button>
+      </action-button>
     </div>
   </n-popover>
 </template>

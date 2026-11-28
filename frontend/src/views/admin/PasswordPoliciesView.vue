@@ -16,7 +16,6 @@ import {
   NSwitch,
   NTag,
   NText,
-  useDialog,
   useMessage,
   type SelectOption,
 } from 'naive-ui'
@@ -37,6 +36,7 @@ import {
   type SwitchRule,
 } from '@/api/passwordPolicies'
 import { tenantsApi, type Tenant } from '@/api/tenants'
+import ActionButton from '@/components/ActionButton.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -46,12 +46,13 @@ import {
 import { tableAction } from '@/components/TableLink'
 import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useAuthStore } from '@/stores/auth'
 
 const SYSTEM = '__system__'
 
 const { t } = useI18n()
-const dialog = useDialog()
+const confirm = useConfirmDialog()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
@@ -239,7 +240,8 @@ async function copy(policy: PasswordPolicy): Promise<void> {
 }
 
 function remove(policy: PasswordPolicy): void {
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('policies.deleteTitle'),
     content: t('policies.deleteConfirm', { name: policy.name }),
     positiveText: t('common.delete'),
@@ -575,9 +577,9 @@ onMounted(async () => {
           v-if="!readOnly"
           justify="end"
         >
-          <n-button @click="show = false">
+          <action-button @click="show = false">
             {{ t('common.cancel') }}
-          </n-button>
+          </action-button>
           <n-button
             type="primary"
             attr-type="submit"

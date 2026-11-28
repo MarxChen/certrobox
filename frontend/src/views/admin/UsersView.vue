@@ -18,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import { usersApi, type UserListItem } from '@/api/users'
+import ActionButton from '@/components/ActionButton.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -315,9 +316,9 @@ onMounted(async () => {
           >
             {{ t('common.search') }}
           </n-button>
-          <n-button @click="clearFilters">
+          <action-button @click="clearFilters">
             {{ t('common.reset') }}
-          </n-button>
+          </action-button>
         </n-space>
       </n-form-item>
     </n-form>

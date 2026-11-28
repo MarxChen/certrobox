@@ -18,7 +18,6 @@ import {
   NSwitch,
   NTag,
   NText,
-  useDialog,
   useMessage,
   type SelectOption,
 } from 'naive-ui'
@@ -36,9 +35,11 @@ import {
   type RoleMapping,
 } from '@/api/identityProviders'
 import { sitesApi, type Site } from '@/api/tenants'
+import ActionButton from '@/components/ActionButton.vue'
 import CopyField from '@/components/CopyField.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useApiError } from '@/composables/useApiError'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
@@ -53,7 +54,7 @@ const props = defineProps<{ idpId: string }>()
 
 const { t } = useI18n()
 const router = useRouter()
-const dialog = useDialog()
+const confirm = useConfirmDialog()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
@@ -149,7 +150,7 @@ function toggleEnabled(): void {
     void save({ enabled: true }, t('idp.enableDone'))
     return
   }
-  dialog.warning({
+  confirm({
     title: t('idp.disable'),
     content: t('idp.disableConfirm', { name: source.name }),
     positiveText: t('idp.disable'),
@@ -161,7 +162,8 @@ function toggleEnabled(): void {
 function remove(): void {
   const source = idp.value
   if (!source) return
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('idp.deleteTitle'),
     content: t('idp.deleteConfirm', { name: source.name }),
     positiveText: t('common.delete'),
@@ -181,7 +183,7 @@ function remove(): void {
 function rotate(): void {
   const source = idp.value
   if (!source) return
-  dialog.warning({
+  confirm({
     title: t('idp.rotateSpKey'),
     content: t('idp.rotateConfirm'),
     positiveText: t('idp.rotateSpKey'),
@@ -331,22 +333,29 @@ const missingText = computed(() =>
       <n-card :title="idp.name">
         <template #header-extra>
           <n-space>
-            <n-button
-              v-if="idp.enabled || idp.configured"
-              :type="idp.enabled ? 'default' : 'primary'"
+            <action-button
+              v-if="idp.enabled"
               :loading="busy"
               data-testid="toggle-enabled"
               @click="toggleEnabled"
             >
-              {{ idp.enabled ? t('idp.disable') : t('idp.enable') }}
-            </n-button>
+              {{ t('idp.disable') }}
+            </action-button>
             <n-button
-              type="error"
-              ghost
+              v-else-if="idp.configured"
+              type="primary"
+              :loading="busy"
+              data-testid="toggle-enabled"
+              @click="toggleEnabled"
+            >
+              {{ t('idp.enable') }}
+            </n-button>
+            <action-button
+              danger
               @click="remove"
             >
               {{ t('common.delete') }}
-            </n-button>
+            </action-button>
           </n-space>
         </template>
         <n-descriptions
@@ -439,12 +448,12 @@ const missingText = computed(() =>
                 <n-text v-if="idp.sp_cert">
                   {{ labels.dateTime(idp.sp_cert.not_after) }}
                 </n-text>
-                <n-button
+                <action-button
                   size="small"
                   @click="rotate"
                 >
                   {{ t('idp.rotateSpKey') }}
-                </n-button>
+                </action-button>
               </n-space>
             </n-form-item>
           </template>
@@ -579,14 +588,14 @@ const missingText = computed(() =>
                       "
                       data-testid="secret-status"
                     />
-                    <n-button
+                    <action-button
                       v-if="idp.secrets_set.includes('client_secret')"
                       size="small"
-                      quaternary
+                      danger
                       @click="clearSecret"
                     >
                       {{ t('idp.secretClear') }}
-                    </n-button>
+                    </action-button>
                   </n-space>
                   <n-input
                     v-model:value="clientSecret"
@@ -631,14 +640,14 @@ const missingText = computed(() =>
                       : t('idp.discoveryNone')
                   }}
                 </n-text>
-                <n-button
+                <action-button
                   size="small"
                   :loading="busy"
                   :disabled="!idp.config.issuer"
                   @click="refreshDiscovery"
                 >
                   {{ t('idp.refresh') }}
-                </n-button>
+                </action-button>
               </n-space>
             </n-form-item>
           </template>
@@ -745,16 +754,16 @@ const missingText = computed(() =>
                     :aria-label="t('idp.mappingSite')"
                   />
                   <span v-else />
-                  <n-button
-                    quaternary
+                  <action-button
+                    danger
                     @click="removeMapping(index)"
                   >
                     {{ t('idp.removeMapping') }}
-                  </n-button>
+                  </action-button>
                 </div>
-                <n-button @click="addMapping">
+                <action-button @click="addMapping">
                   {{ t('idp.addMapping') }}
-                </n-button>
+                </action-button>
               </n-space>
             </n-form-item>
           </template>
