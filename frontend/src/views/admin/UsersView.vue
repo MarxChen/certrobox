@@ -28,7 +28,6 @@ import {
 import { tableLink } from '@/components/TableLink'
 import { tableButton } from '@/components/tableButton'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
-import UsersTabs from '@/components/UsersTabs.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useListQuery } from '@/composables/useListQuery'
@@ -265,8 +264,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <users-tabs current="users" />
-  <n-card :title="t('users.title')">
+  <n-card :title="t('users.localAccounts')">
     <template #header-extra>
       <n-button
         v-if="canCreate"

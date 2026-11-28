@@ -74,15 +74,15 @@ export const routes: RouteRecordRaw[] = [
     path: '/admin/users',
     name: 'users',
     component: () => import('@/views/admin/UsersView.vue'),
-    meta: { permission: 'user.read', title: 'nav.users' },
+    meta: { permission: 'user.read', title: 'users.localAccounts' },
   },
-  // Second tab of the users page: external account sources (SAML / OIDC). Before
-  // /admin/users/:id so "sources" is never taken for an account id.
+  // External account sources (SAML / OIDC), next to the local accounts in the 使用者 menu
+  // group. Before /admin/users/:id so "sources" is never taken for an account id.
   {
     path: '/admin/users/sources',
     name: 'user-sources',
     component: () => import('@/views/admin/IdentitySourcesView.vue'),
-    meta: { permission: 'idp.manage', title: 'idp.title', parent: 'users' },
+    meta: { permission: 'idp.manage', title: 'idp.title' },
   },
   {
     path: '/admin/users/sources/:idpId',

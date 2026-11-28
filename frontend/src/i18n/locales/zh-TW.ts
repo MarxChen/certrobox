@@ -309,7 +309,6 @@ export default {
     },
   },
   users: {
-    title: '使用者',
     detail: '使用者資料',
     username: '帳號',
     displayName: '顯示名稱',
@@ -393,7 +392,7 @@ export default {
     auditAsActor: '此帳號執行的動作',
     auditAsObject: '對此帳號的動作',
     selfHint: '自己的密碼、兩階段認證請到「我的帳號」設定',
-    tabLocal: '本機帳號',
+    localAccounts: '本機帳號',
     accountType: '帳號類型',
     accountTypes: {
       local: '本機',

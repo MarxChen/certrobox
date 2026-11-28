@@ -22,7 +22,7 @@ import App from '@/App.vue'
 import { i18n } from '@/i18n'
 import { router as appRouter } from '@/router'
 import { hasCycle, trailOf } from '@/router/breadcrumbs'
-import { MENU, MENU_NAMES } from '@/router/menu'
+import { MENU, MENU_GROUPS, MENU_NAMES } from '@/router/menu'
 import { useAuthStore } from '@/stores/auth'
 import { usePreferencesStore } from '@/stores/preferences'
 
@@ -578,7 +578,22 @@ describe('breadcrumb meta', () => {
 
   it('every menu item is a route', () => {
     const names = new Set(pageRoutes.map((r) => String(r.name)))
-    for (const item of MENU) expect(names.has(item.name), item.name).toBe(true)
+    for (const name of MENU_NAMES) expect(names.has(name), name).toBe(true)
+    // Groups are not routes, and every group title is translated.
+    for (const group of MENU_GROUPS) {
+      expect(names.has(group.key), group.key).toBe(false)
+      expect(i18n.global.te(group.title), group.key).toBe(true)
+    }
+  })
+
+  it('the 使用者 group holds local accounts, external sources and password rules, in order', () => {
+    const group = MENU_GROUPS.find((g) => g.key === 'users-group')
+    expect(group?.children.map((c) => c.name)).toEqual([
+      'users',
+      'user-sources',
+      'password-policies',
+    ])
+    expect(MENU.some((entry) => 'name' in entry && entry.name === 'password-policies')).toBe(false)
   })
 
   it('every page below the top level names a parent that leads back to the menu', () => {
@@ -606,12 +621,41 @@ describe('breadcrumb', () => {
     const currentMe = me()
     mockApi(currentMe)
     const router = newRouter()
-    await router.push('/admin/users')
+    await router.push('/admin/tenants')
     await router.isReady()
     const el = mount(() => h(App), router, currentMe)
     await settle()
     expect(errors).toEqual([])
     expect(el.querySelector('nav.crumbs')).toBeNull()
+  })
+
+  it.each([
+    ['/admin/users', ['使用者', '本機帳號']],
+    ['/admin/users/sources', ['使用者', '外部帳號來源']],
+    ['/admin/password-policies', ['使用者', '密碼規則']],
+  ])('%s: pages in the 使用者 group start with it, as plain text', async (path, texts) => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const nav = el.querySelector('nav.crumbs')
+    expect(nav && crumbTexts(nav)).toEqual(texts)
+    // The group is not a page: no link, and not the current level.
+    expect(nav?.querySelectorAll('a')).toHaveLength(0)
+    const first = nav?.querySelector('li .crumbs__block')
+    expect(first?.classList.contains('crumbs__block--link')).toBe(false)
+    expect(first?.classList.contains('crumbs__block--current')).toBe(false)
+    // The group is open, and the page's sub-item is the selected one.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent?.trim()).toBe(
+      texts[1],
+    )
+    expect(el.querySelector('.n-menu-item-content--child-active')?.textContent).toContain('使用者')
+    // No tabs above the page any more.
+    expect(el.querySelector('.n-tabs')).toBeNull()
   })
 
   it('links back to the list as it was left; the current page is not a link', async () => {
@@ -629,7 +673,7 @@ describe('breadcrumb', () => {
     const nav = el.querySelector('nav.crumbs')
     expect(nav).not.toBeNull()
     if (!nav) return
-    expect(crumbTexts(nav)).toEqual(['使用者', 'Bob (bob)'])
+    expect(crumbTexts(nav)).toEqual(['使用者', '本機帳號', 'Bob (bob)'])
     const links = [...nav.querySelectorAll('a')]
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/admin/users?q=bob&page=2'])
     const current = nav.querySelector('[aria-current="page"]')
@@ -637,14 +681,16 @@ describe('breadcrumb', () => {
     expect(current?.closest('a')).toBeNull()
     // Arrow blocks: no text separators; one block per level, the current one in accent.
     expect(nav.textContent).not.toContain('›')
-    expect(nav.querySelectorAll('ol > li > .crumbs__block')).toHaveLength(2)
+    expect(nav.querySelectorAll('ol > li > .crumbs__block')).toHaveLength(3)
     expect(current?.classList.contains('crumbs__block--current')).toBe(true)
     expect(links[0]?.classList.contains('crumbs__block--link')).toBe(true)
     // Long names truncate with a tooltip (n-ellipsis).
     expect(current?.querySelector('.n-ellipsis')).not.toBeNull()
 
-    // The side menu keeps the parent's item selected.
-    expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
+    // The side menu keeps the parent's sub-item selected, inside the open group.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent?.trim()).toBe(
+      '本機帳號',
+    )
   })
 
   it('external account sources sit under 使用者, and come back with their filter', async () => {
@@ -655,26 +701,25 @@ describe('breadcrumb', () => {
     await router.isReady()
     const el = mount(() => h(App), router, currentMe)
     await settle()
-    // Two tabs on the users page; this one is selected.
-    const tabs = el.querySelector('[data-testid="users-tabs"]')
-    expect(tabs?.textContent).toContain('本機帳號')
-    expect(tabs?.querySelector('.n-tabs-tab--active')?.textContent).toContain('外部帳號來源')
     await router.push('/admin/users/sources/idp1')
     await settle()
     expect(errors).toEqual([])
     const nav = el.querySelector('nav.crumbs')
     expect(nav && crumbTexts(nav)).toEqual(['使用者', '外部帳號來源', 'Acme Google'])
     const hrefs = [...(nav?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
-    expect(hrefs).toEqual(['/admin/users', '/admin/users/sources?level=t1'])
-    // Both tabs keep 使用者 selected in the side menu.
-    expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
+    expect(hrefs).toEqual(['/admin/users/sources?level=t1'])
+    // The 使用者 group is open with 外部帳號來源 selected.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent?.trim()).toBe(
+      '外部帳號來源',
+    )
+    expect(el.querySelector('.n-submenu-children')?.textContent).toContain('本機帳號')
     // What to give the IdP, and the secret only as set / not set.
     const values = [...el.querySelectorAll<HTMLInputElement>('input[readonly]')].map((i) => i.value)
     expect(values).toContain('https://localhost:8443/api/auth/sso/oidc/idp1/callback')
     expect(el.querySelector('[data-testid="secret-status"]')?.textContent).toContain('已設定')
   })
 
-  it('hides the sources tab from roles without idp.manage', async () => {
+  it('hides the sources sub-item from roles without idp.manage', async () => {
     const perms: Permission[] = ['tenant.read', 'user.read', 'user.manage']
     const currentMe = me({
       tenant_id: 't1',
@@ -688,7 +733,29 @@ describe('breadcrumb', () => {
     const el = mount(() => h(App), router, currentMe)
     await settle()
     expect(errors).toEqual([])
-    expect(el.querySelector('[data-testid="users-tabs"]')).toBeNull()
+    const items = [...el.querySelectorAll('.n-submenu-children .n-menu-item')].map((i) =>
+      i.textContent?.trim(),
+    )
+    expect(items).toEqual(['本機帳號'])
+  })
+
+  it('collapsed to icons, the group carries the selection of its open page', async () => {
+    const currentMe = me({
+      preferences: { theme: 'system', table_density: 'compact', sidebar_collapsed: true, tables: {} },
+    })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/password-policies')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(el.querySelector('.n-menu--collapsed')).not.toBeNull()
+    // Sub-items live in the hover popup; the group shows as the active entry.
+    expect(el.querySelector('.n-submenu-children')).toBeNull()
+    expect(
+      el.querySelector('.n-menu--collapsed .n-menu-item-content--child-active'),
+    ).not.toBeNull()
   })
 
   it('names the customer on its detail page', async () => {

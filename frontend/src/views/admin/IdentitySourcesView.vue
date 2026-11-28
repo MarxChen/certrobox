@@ -39,7 +39,6 @@ import {
 } from '@/components/table-columns/useTableColumns'
 import { tableLink } from '@/components/TableLink'
 import { tableButton } from '@/components/tableButton'
-import UsersTabs from '@/components/UsersTabs.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
@@ -327,7 +326,6 @@ onMounted(async () => {
 </script>
 
 <template>
-  <users-tabs current="user-sources" />
   <n-card :title="t('idp.title')">
     <template #header-extra>
       <n-button

@@ -10,6 +10,7 @@ import {
   dateZhTW,
   enUS,
   zhTW,
+  type DropdownProps,
   type MenuOption,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -25,7 +26,8 @@ import SiderToggle from './components/SiderToggle.vue'
 import ThemeSwitcher from './components/ThemeSwitcher.vue'
 import { useLabels } from './composables/useLabels'
 import { trailOf } from './router/breadcrumbs'
-import { MENU, MENU_NAMES } from './router/menu'
+import type { Permission } from './auth/permissions'
+import { MENU, MENU_NAMES, groupOf, isGroup } from './router/menu'
 import { useAuthStore } from './stores/auth'
 import { useBreadcrumbStore } from './stores/breadcrumbs'
 import { usePreferencesStore } from './stores/preferences'
@@ -72,12 +74,27 @@ function routeTitle(name: string): string {
   return title ? t(title) : name
 }
 
+function allowed(entry: { permission?: Permission }): boolean {
+  return !entry.permission || auth.canAny(entry.permission)
+}
+
+function pageOption(name: string): MenuOption {
+  return {
+    key: name,
+    label: () => h(RouterLink, { to: { name } }, () => routeTitle(name)),
+  }
+}
+
+/** Groups expand into their sub-items; a group with no visible sub-item is left out. */
 const menuOptions = computed<MenuOption[]>(() =>
-  MENU.filter((item) => !item.permission || auth.canAny(item.permission)).map((item) => ({
-    key: item.name,
-    label: () => h(RouterLink, { to: { name: item.name } }, () => routeTitle(item.name)),
-    icon: renderIcon(item.icon),
-  })),
+  MENU.flatMap((entry): MenuOption[] => {
+    if (!isGroup(entry)) {
+      return allowed(entry) ? [{ ...pageOption(entry.name), icon: renderIcon(entry.icon) }] : []
+    }
+    const children = entry.children.filter(allowed).map((child) => pageOption(child.name))
+    if (!children.length) return []
+    return [{ key: entry.key, label: t(entry.title), icon: renderIcon(entry.icon), children }]
+  }),
 )
 
 /** The pages from the top level down to this one (meta.parent). */
@@ -164,6 +181,22 @@ const activeKey = computed(() => {
   const names = trail.value.map((r) => String(r.name))
   return names.reverse().find((name) => MENU_NAMES.has(name)) ?? null
 })
+
+/** Collapsed to icons, a group's sub-items show in this hover popup (styled below). */
+const siderPopupProps: DropdownProps & { class: string } = { class: 'app-sider-popup' }
+
+// Open groups: the user opens and closes them freely; reaching a page inside a group opens it.
+const expandedKeys = ref<string[]>([])
+watch(
+  activeKey,
+  (key) => {
+    const group = key ? groupOf(key) : undefined
+    if (group && !expandedKeys.value.includes(group.key)) {
+      expandedKeys.value = [...expandedKeys.value, group.key]
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -213,10 +246,13 @@ const activeKey = computed(() => {
                 :aria-label="t('nav.menu')"
                 :value="activeKey"
                 :options="menuOptions"
+                :expanded-keys="expandedKeys"
+                :dropdown-props="siderPopupProps"
                 :collapsed="collapsed"
                 :collapsed-width="64"
                 :collapsed-icon-size="20"
                 :icon-size="18"
+                @update:expanded-keys="(keys: string[]) => (expandedKeys = keys)"
               />
             </aside>
             <main
@@ -360,9 +396,28 @@ const activeKey = computed(() => {
  * so the two sides stay symmetric whatever Naive UI does.
  */
 .app-sider .n-menu .n-menu-item-content--selected::before,
-.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected::before {
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected::before,
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active::before {
   left: 8px;
   right: 8px;
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    inset -2px 0 0 var(--accent);
+}
+
+/*
+ * Collapsed to icons, a group's sub-items only show in its hover popup, so the group itself
+ * carries the selection ("[ ]" on bg-200) while one of its pages is open.
+ */
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active::before {
+  background-color: var(--bg-200);
+}
+
+/* That popup marks the open page the same way. */
+.app-sider-popup .n-dropdown-option-body--active::before {
+  left: 8px;
+  right: 8px;
+  background-color: var(--bg-200);
   box-shadow:
     inset 2px 0 0 var(--accent),
     inset -2px 0 0 var(--accent);

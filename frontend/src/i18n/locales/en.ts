@@ -311,7 +311,6 @@ const en: typeof zhTW = {
     },
   },
   users: {
-    title: 'Users',
     detail: 'User',
     username: 'Username',
     displayName: 'Display name',
@@ -395,7 +394,7 @@ const en: typeof zhTW = {
     auditAsActor: 'Actions by this account',
     auditAsObject: 'Actions on this account',
     selfHint: 'Change your own password and two-factor authentication under "My account"',
-    tabLocal: 'Accounts',
+    localAccounts: 'Local accounts',
     accountType: 'Account type',
     accountTypes: {
       local: 'Local',

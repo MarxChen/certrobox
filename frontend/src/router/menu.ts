@@ -1,8 +1,10 @@
 /**
- * The side menu: the top-level pages, in order. Labels come from each route's `meta.title`.
+ * The side menu: the top-level pages, in order, and groups that expand into sub-items. Labels
+ * come from each route's `meta.title` (a group has its own title).
  *
  * Every other page names its parent in `meta.parent` (see breadcrumbs.ts), so a nested page
- * highlights the menu item it sits under without being listed here.
+ * highlights the menu item it sits under without being listed here. A group is not a page: its
+ * name heads the breadcrumb of the pages under it ("使用者 › 本機帳號 › …") without a link.
  */
 
 import {
@@ -10,7 +12,6 @@ import {
   Home,
   ListDetails,
   Settings,
-  ShieldLock,
   UserCircle,
   Users,
 } from '@vicons/tabler'
@@ -26,14 +27,53 @@ export interface MenuItem {
   permission?: Permission
 }
 
-export const MENU: readonly MenuItem[] = [
+/** A sub-item of a group: a page, without an icon of its own. */
+export interface MenuChild {
+  name: string
+  permission?: Permission
+}
+
+export interface MenuGroup {
+  /** Menu key; not a route. */
+  key: string
+  /** i18n key of the group's label. */
+  title: string
+  icon: Component
+  children: readonly MenuChild[]
+}
+
+export type MenuEntry = MenuItem | MenuGroup
+
+export function isGroup(entry: MenuEntry): entry is MenuGroup {
+  return 'children' in entry
+}
+
+export const MENU: readonly MenuEntry[] = [
   { name: 'home', icon: Home },
   { name: 'tenants', icon: BuildingSkyscraper, permission: 'tenant.read' },
-  { name: 'users', icon: Users, permission: 'user.read' },
-  { name: 'password-policies', icon: ShieldLock, permission: 'password_policy.manage' },
+  {
+    key: 'users-group',
+    title: 'nav.users',
+    icon: Users,
+    children: [
+      { name: 'users', permission: 'user.read' },
+      { name: 'user-sources', permission: 'idp.manage' },
+      { name: 'password-policies', permission: 'password_policy.manage' },
+    ],
+  },
   { name: 'audit', icon: ListDetails, permission: 'audit.read' },
   { name: 'settings', icon: Settings, permission: 'settings.manage' },
   { name: 'account', icon: UserCircle },
 ]
 
-export const MENU_NAMES: ReadonlySet<string> = new Set(MENU.map((item) => item.name))
+export const MENU_GROUPS: readonly MenuGroup[] = MENU.filter(isGroup)
+
+/** Route names of every menu page, top-level items and group sub-items alike. */
+export const MENU_NAMES: ReadonlySet<string> = new Set(
+  MENU.flatMap((entry) => (isGroup(entry) ? entry.children.map((c) => c.name) : [entry.name])),
+)
+
+/** The group a menu page sits in, if any. */
+export function groupOf(name: string): MenuGroup | undefined {
+  return MENU_GROUPS.find((group) => group.children.some((child) => child.name === name))
+}

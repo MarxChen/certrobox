@@ -9,7 +9,8 @@
  * is cut into an arrow, the next block notched to receive it. Upper levels are neutral
  * (bg-300 / ink-muted, accent on hover and focus), the current level accent; no status
  * colors. Long names truncate with a tooltip; on narrow screens only the last two levels
- * ("parent › current") are shown. Renders nothing on top-level pages.
+ * ("parent › current") are shown. Renders nothing on top-level pages; pages in a menu group
+ * start with the group's name (plain text, not a link), so they always have one.
  */
 import { NEllipsis } from 'naive-ui'
 import { computed } from 'vue'
@@ -17,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
 import { trailOf } from '@/router/breadcrumbs'
+import { groupOf } from '@/router/menu'
 import { useBreadcrumbStore } from '@/stores/breadcrumbs'
 
 interface Crumb {
@@ -57,7 +59,7 @@ function locationOf(name: string): RouteLocationRaw | null {
 
 const crumbs = computed<Crumb[]>(() => {
   const records = trailOf(router.getRoutes(), String(route.name ?? ''))
-  return records.map((record, index) => {
+  const pages = records.map((record, index) => {
     const name = String(record.name)
     const title = record.meta.title
     return {
@@ -66,6 +68,10 @@ const crumbs = computed<Crumb[]>(() => {
       to: index === records.length - 1 ? null : locationOf(name),
     }
   })
+  // A page in a menu group starts with the group's name, which is not a page (no link):
+  // 使用者 › 本機帳號 › …, 使用者 › 密碼規則.
+  const group = records[0] ? groupOf(String(records[0].name)) : undefined
+  return group ? [{ name: group.key, label: t(group.title), to: null }, ...pages] : pages
 })
 </script>
 
