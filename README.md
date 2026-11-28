@@ -64,9 +64,11 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 | 客戶與 Site | `tenant.read` | 客戶與 Site 的新增、編輯、刪除（依 `tenant.*` / `site.*` 與範圍） |
 | 使用者 › 本機帳號 | `user.read` | 搜尋、新增帳號（本機或外部；可同時指派角色、自動產生初始密碼）、複製帳號、解鎖、停用 / 啟用、重設密碼（可自動產生）與 TOTP（撤銷該帳號所有登入）、刪除、角色指派、指定密碼規則、管理他人信任 IP、外部帳號的身分綁定 |
 | 使用者 › 外部帳號來源 | `idp.manage`（系統管理員、客戶管理員） | SAML / OIDC 來源的新增、設定、啟用 / 停用、刪除；顯示要填到 IdP 的網址與 SP metadata。系統層級來源與允許的 email 網域只有系統管理員能改 |
-| 密碼規則 | `password_policy.manage`（系統管理員、客戶管理員） | 新增、編輯、複製、刪除密碼規則、設定 / 取消系統與客戶預設；客戶管理員只能管自己客戶的規則（可複製系統規則到自己的客戶），且每一項不得比系統預設寬鬆 |
+| 使用者 › 密碼規則 | `password_policy.manage`（系統管理員、客戶管理員） | 新增、編輯、複製、刪除密碼規則、設定 / 取消系統與客戶預設；客戶管理員只能管自己客戶的規則（可複製系統規則到自己的客戶），且每一項不得比系統預設寬鬆 |
 | 稽核 Log | `audit.read` | 依時間、客戶、Site、執行者、類別、動作、結果、追蹤編號篩選；匯出 CSV；「顯示稽核存取紀錄」切換；「欄位」可自選表格與 CSV 欄位、拖拉排序、調整寬度 |
-| 系統設定 | `settings.manage`（系統管理員） | 信任 IP 上限、管理員 TOTP / 信任 IP 政策、是否記錄稽核 Log 查詢 |
+| 系統設定 | `settings.manage`（系統管理員） | 信任 IP 上限、管理員 TOTP / 信任 IP 政策、是否記錄稽核 Log 查詢、公用信箱網域 |
+
+側欄的「使用者」是可展開的子選單，依序為「本機帳號」「外部帳號來源」「密碼規則」（各自依權限顯示）。
 
 查詢稽核 Log 預設會寫入 `audit.read`（同一人同一組條件 5 分鐘內只記一筆，可在系統設定關閉）；匯出一律寫入 `audit.export`。單次匯出上限由 `CRX_AUDIT_EXPORT_MAX_ROWS` 設定（預設 100000 筆）。CSV 預設含全部 18 欄（含 `prev_hash`、`hash`，可離線驗證）；在「欄位」取消任何驗證所需的欄位時，畫面會提示該檔案無法離線驗證。詳見 [docs/decisions.md](docs/decisions.md) 的 M1b、M1d 章節。
 
@@ -101,12 +103,14 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
   - 以 IdP 的唯一識別（SAML NameID / OIDC sub）綁定帳號。
   - 首次登入時以 email 比對同客戶的外部帳號。
   - 可開啟「首次登入自動建立」，預設角色唯讀，也可依屬性 / 群組做角色對應。
-  - 每次登入都檢查 email 網域屬於該來源。允許的網域全系統唯一，只有系統管理員能設定。
+  - 允許的 email 網域全系統唯一（一個網域只屬於一個來源），只有系統管理員能設定；用於依網域導向與「自動建立」，自動建立時 email 網域必須屬於該來源。已綁定的帳號與管理員預先建立的外部帳號不受網域限制。
+  - 公用信箱網域（gmail.com、outlook.com、yahoo.com、icloud.com 等，清單在系統設定調整）不可設為允許網域；這類使用者須由管理員預先建立外部帳號，首次登入時以 email 綁定。
 - **MFA 與信任 IP**：
   - 外部帳號不套用密碼規則與「強制兩階段認證」，MFA 由 IdP 負責。
   - 可在來源開啟「另要求本機兩階段認證」。
   - 帳號信任 IP 照常檢查。
 - **登入頁**：沒有任何啟用中的來源時，維持帳號 + 密碼同一頁；有啟用中的來源時改為先輸入帳號或 Email。依綁定或網域導向 IdP，或顯示密碼欄，並一律保留「改用密碼登入」。
+  - 尚未綁定的外部帳號：所屬客戶只有一個啟用中的來源時直接導向；有多個時顯示該客戶的來源清單供選擇（只列該客戶的來源，不會出現其他客戶的）。規則見 [docs/decisions.md](docs/decisions.md)「多 IdP 導向規則」。
 - **查詢限流**：`/api/auth/discover` 依來源 IP 每分鐘 30 次（`CRX_DISCOVER_RATE_PER_MINUTE`），超過回 429，也不計入帳號鎖定。
 - **OIDC 對外連線**：discovery、token、JWKS 由 worker 代連。依設計只有 worker 在 crx_egress 上對外連線，api 不連外。
   - 走專用佇列 `crx:auth`，有自己的併發額度，不會排在推送後面。
@@ -195,9 +199,11 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 - 規範在 `docs/ui/`（設計規範的匯出副本，不直接修改）。`npm run tokens` 由 `docs/ui/tokens.json` 與 `components.css` 產生 `src/styles/tokens.css`（`[data-theme="dark"]` / `[data-theme="light"]` 兩組 CSS 變數）、`src/theme/tokens.ts`（給 Naive UI themeOverrides 用）與 `src/styles/components.css`。產物要 commit：Docker build 的 context 不含 `docs/`；測試會檢查產物與 `docs/ui` 一致。
 - 字型 Noto Sans TC、JetBrains Mono 以 `@fontsource` 打包進前端，不連外部 CDN（正式環境離線也能顯示）。
 - 圖示只用 `@vicons/tabler`。
-- 主題（跟隨系統 / 深色 / 淺色）與表格密度（緊湊 32px / 寬鬆 40px）是個人偏好：登入後存在帳號（`PATCH /api/me/preferences`），未登入時存在瀏覽器 localStorage。頂欄可切換主題，使用者選單與「我的帳號」可切換密度。
-- 共用元件：`BrandMark`（圖形標誌 SVG，依深淺主題切換 + 文字標誌）、`StatusBadge`（狀態徽章）、`KpiTile`（KPI 磚）、`ThemeSwitcher`、`AppBreadcrumb`（路徑導覽）。
-- 路徑導覽：巢狀頁面（例如客戶詳細、使用者詳細）的標題上方顯示「上層 › 目前」，每層可點回；層級由路由的 `meta.parent` 與 `meta.title` 定義，側欄選單在 `src/router/menu.ts`。清單的篩選與分頁放在網址（`useListQuery`），從麵包屑或瀏覽器上一頁回到清單時，篩選、頁碼與捲動位置都會保留。
+- 主題（跟隨系統 / 深色 / 淺色）、表格密度（緊湊 32px / 寬鬆 40px）與側欄收合是個人偏好：登入後存在帳號（`PATCH /api/me/preferences`），主題與密度另記在瀏覽器 localStorage 供登入頁使用。頂欄可切換主題，使用者選單與「我的帳號」可切換密度。
+- 版面：整頁捲動，外框至少與視窗等高（內容不足一頁時背景仍延伸到底）；頂欄與側欄 sticky，捲動內容時不動。側欄收合按鈕（漢堡圖示）在頂欄 Logo 左側；窄螢幕預設收合，切換頁面後再收合。
+- 按鈕（全站規則）：除了實心的主要按鈕（`type="primary"`）與真正的文字連結，按鈕一律用 `ActionButton`（一般操作 accent 外框與文字，危險操作 `danger` 為 status-critical）；表格內用 `TableActionButton` / `tableButton()`（tiny 尺寸），確認對話框用 `useConfirmDialog`。唯一例外是頂欄的三個圖示按鈕（側欄收合、主題切換、使用者選單）。`pages.spec.ts` 會靜態掃描所有 `.vue` 並檢查掛載後的按鈕。
+- 共用元件：`BrandMark`（圖形標誌 SVG，依深淺主題切換 + 文字標誌）、`StatusBadge`（狀態徽章）、`KpiTile`（KPI 磚）、`ActionButton`（外框按鈕）、`ThemeSwitcher`、`AppBreadcrumb`（路徑導覽）。
+- 路徑導覽：巢狀頁面（例如客戶詳細、使用者詳細）的標題上方顯示「上層 › 目前」，每層可點回；層級由路由的 `meta.parent` 與 `meta.title` 定義，側欄選單（含可展開的群組）在 `src/router/menu.ts`。群組內的頁面前面加上群組名稱（不可點），例如「使用者 › 密碼規則」。清單的篩選與分頁放在網址（`useListQuery`），從麵包屑或瀏覽器上一頁回到清單時，篩選、頁碼與捲動位置都會保留。
 - 表格欄位設定：每個表格右上角的「欄位」可勾選顯示欄位、拖拉排序（面板或表頭）、拖拉表頭右緣調整寬度（雙擊還原）、還原預設，設定存在帳號偏好；第一欄（名稱、帳號）與「操作」欄固定在兩側、不可隱藏，橫向捲動時保持可見。稽核 Log 另可勾選 CSV 匯出欄位。
 
 ## Docker 網路

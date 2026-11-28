@@ -130,6 +130,7 @@
 | 鍵 | 預設 | 說明 |
 | --- | --- | --- |
 | `audit_log_read_access` | `true` | 查詢稽核 Log 時寫 `audit.read`（匯出不受影響） |
+| `public_email_domains` | gmail.com、outlook.com 等 22 個（見「介面修正」的「公用信箱網域」） | 不可設為外部帳號來源允許網域的公用信箱網域（2026-11-29 新增） |
 
 ### CSV 匯出
 
@@ -183,7 +184,7 @@
 | 字型 | `@fontsource/noto-sans-tc`（400 / 600 / 700）、`@fontsource/jetbrains-mono`（400 / 600），授權 OFL-1.1；Vite 打包進 dist，不連外部 CDN | 正式 appliance 離線。字型以 `unicode-range` 切片，瀏覽器只下載用到的部分；dist 約 19 MB，其中約一半是舊瀏覽器用的 `.woff` 備援 |
 | 圖示 | `@vicons/tabler`（MIT），全站只用這一套；以 CSS 把線寬調成 1.5px | 規範建議的兩套之一；outline 線條風格、圖示齊全；每個圖示是獨立的 Vue 元件，個別 import 可 tree-shake |
 | 品牌圖檔 | `docs/ui/assets/certrobox-mark.png` 去除透明邊後縮成 128px 高（約 25 KB），放在 `frontend/src/assets/brand/`；文字標誌用文字排版；favicon 待設計師提供 SVG 後再換 | Docker build 讀不到 `docs/`；原圖 450 KB 對頂欄 24px 太大 |
-| 版面 | 頂欄、側欄為玻璃（`glass-fill` + blur）；側欄 220px、收合 64px 只顯示圖示，選取項目 `bg-200` 底加左側 2px `accent`；手機寬度預設收合；登入頁不顯示頂欄，改為大尺寸標誌 + 標語 + 主題切換 | 規範「版面」 |
+| 版面 | 頂欄、側欄為玻璃（`glass-fill` + blur）；側欄 220px、收合 64px 只顯示圖示，選取項目 `bg-200` 底加左側 2px `accent`；手機寬度預設收合；登入頁不顯示頂欄，改為大尺寸標誌 + 標語 + 主題切換。（收合按鈕的位置、整頁捲動與 sticky 側欄由「介面修正（2026-11-29）」的「整頁版面與側欄」補充） | 規範「版面」 |
 | 首頁 KPI | 既有的系統狀態改為 KPI 磚（API 狀態、版本、最後檢查時間），不新增資料 | KPI 磚先有實際用處，Dashboard 里程碑再加憑證指標 |
 
 ### 狀態對應
@@ -282,7 +283,7 @@
 
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
-| ★ 表格內的操作按鈕 | 一律用 `TableActionButton`（render function 用 `components/tableButton.ts` 的 `tableButton()`）：小尺寸（tiny）外框按鈕；一般操作（複製、編輯、解鎖、設為預設、取消預設…）用 accent 色外框與文字，危險操作（刪除、移除）用 status-critical 外框與文字。不再混用 secondary、quaternary、warning 等樣式。顏色取自 tokens 的實際色碼（Naive UI 需要實際色碼才能算出 hover 色），隨深淺主題切換。已套用：密碼規則、使用者、使用者詳細頁的角色指派、客戶詳細頁的 Site 列表 | 使用者確認；同一種操作在每個表格看起來都一樣，危險操作一眼可辨 |
+| ★ 表格內的操作按鈕 | 一律用 `TableActionButton`（render function 用 `components/tableButton.ts` 的 `tableButton()`）：小尺寸（tiny）外框按鈕；一般操作（複製、編輯、解鎖、設為預設、取消預設…）用 accent 色外框與文字，危險操作（刪除、移除）用 status-critical 外框與文字。不再混用 secondary、quaternary、warning 等樣式。顏色取自 tokens 的實際色碼（Naive UI 需要實際色碼才能算出 hover 色），隨深淺主題切換。已套用：密碼規則、使用者、使用者詳細頁的角色指派、客戶詳細頁的 Site 列表。（2026-11-29 起擴充為全站規則，表格外的按鈕也一樣，見「介面修正」的「全站按鈕樣式」） | 使用者確認；同一種操作在每個表格看起來都一樣，危險操作一眼可辨 |
 | ★ 每列一行 | 表格每列只顯示一行：文字欄位設 `ellipsis: { tooltip: true }`（超出時截斷，tooltip 顯示全文），徽章、按鈕、數字欄位加 `crx-nowrap`；各欄給預設寬度，讓常見內容（如「predefined-pwd-rule」「5 次錯誤鎖 15 分鐘」）連同表頭都不被截斷，`scroll-x` 為各欄寬度總和，視窗較窄時橫向捲動而不擠壓欄位。已套用：密碼規則、使用者列表 | 使用者確認；列高固定，掃讀容易 |
 | 空值 | 沒有內容的欄位顯示 ink-muted 的「—」（例如沒有說明、「與系統預設比較」沒有比較寬鬆時）；比系統預設寬鬆時維持「比系統預設寬鬆」警示徽章 | 使用者確認；空白容易被誤會成還在載入 |
 | 測試 | 頁面掛載測試檢查：表格內操作按鈕都是 `crx-table-action`（tiny、ghost），只有刪除帶 `--danger`；每個儲存格不是截斷（`n-ellipsis`）就是 `crx-nowrap`；「與系統預設比較」的「—」與警示 | 新增的表格照規則做 |
@@ -412,7 +413,7 @@
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | Provider | `app/auth/providers/external.py` 的 `ExternalSourceProvider` 把通過驗證的身分（`ExternalIdentity`）對應到帳號，各類型共用。`PrimaryAuthOutcome` 新增 `idp_id`、`idp_requires_totp`、`count_failure`、`unknown_user_reason`、`audit_tenant_id`、`audit_details` | M1a 預留的 provider 介面；之後的步驟都沿用 `login_flow` |
-| 帳號對應 | 依序比對：① `(來源, subject)` 已綁定；② 首次以 Email 綁定同客戶（系統層級則為平台帳號）的外部帳號；③ 來源開啟自動建立時建立外部帳號（帳號名稱為 Email）。每次登入都檢查斷言的 Email 網域屬於該來源。下列情況不綁定、登入失敗：Email 屬於本機帳號（`sso_email_is_local_account`）、該帳號已綁定此來源的另一個 subject（`sso_account_bound_to_other_subject`）、帳號名稱已被使用（`sso_auto_create_username_taken`） | design.md「以唯一識別綁定，email 只用於首次比對」 |
+| 帳號對應 | 依序比對：① `(來源, subject)` 已綁定；② 首次以 Email 綁定同客戶（系統層級則為平台帳號）的外部帳號；③ 來源開啟自動建立時建立外部帳號（帳號名稱為 Email）。~~每次登入都檢查斷言的 Email 網域屬於該來源。~~（2026-11-29 起只有 ③ 自動建立時檢查網域，見「介面修正」的「多 IdP 導向規則」）下列情況不綁定、登入失敗：Email 屬於本機帳號（`sso_email_is_local_account`）、該帳號已綁定此來源的另一個 subject（`sso_account_bound_to_other_subject`）、帳號名稱已被使用（`sso_auto_create_username_taken`） | design.md「以唯一識別綁定，email 只用於首次比對」 |
 | ★ 一次性票交接 | 回呼端點（SAML ACS 為跨站 POST，OIDC 為跨站 GET）只驗證回應，然後把身分存成一次性票，303 導向 `/login/sso#ticket=…`。票放在 fragment，不會進入 log 與 Referer。前端以同站請求 `POST /api/auth/sso/complete` 送出票，由後端完成登入 | session cookie 維持 `SameSite=Strict`，不必改成 Lax；需要 TOTP 時直接沿用既有的第二步畫面 |
 | 防登入 CSRF | `/start` 設 `crx_sso` cookie（HttpOnly、Secure、Strict、Path=/api/auth/sso），state 記錄它的雜湊。complete 時必須是同一個瀏覽器（cookie 相符）且來源 IP 相同，否則 `sso_browser_mismatch` / `sso_ticket_ip_mismatch`。state 與票都只能用一次 | 別人瀏覽器取得的票拿來也沒用 |
 | 回呼錯誤 | 導向 `/login?sso_error=<代碼>`。驗證類失敗一律只顯示「登入失敗」，原因只寫在稽核；只有 `sso_idp_timeout`、`sso_idp_unreachable`、`sso_idp_error` 會顯示明確訊息 | 使用者需求「逾時與失敗時登入頁顯示明確錯誤」，同時不透露驗證細節 |
@@ -458,7 +459,7 @@
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | ★ 登入頁 | `GET /api/auth/options` 只回 `{sso_enabled}`，不透露來源名稱或數量。沒有啟用中的來源時，維持帳號 + 密碼同一頁；有的話先輸入帳號或 Email，`POST /api/auth/discover` 回應改走密碼欄或某個來源（會顯示來源名稱與「前往登入」）。一律提供「改用密碼登入」 | 使用者需求；系統管理員緊急登入永遠可用 |
-| ★ 判斷順序 | 帳號（帳號名稱，或 Email 在全系統唯一時）存在時：本機帳號 → 密碼；外部帳號 → 最近使用的綁定來源，沒有時依帳號 Email 的網域。帳號不存在時：識別值的 Email 網域屬於啟用中的來源 → 該來源（可自動建立）；其他情況 → 密碼。不存在的帳號與本機帳號的回應相同 | 使用者需求「依綁定或網域決定」。代價是已存在的外部帳號看得出是外部帳號（常見作法，有限流） |
+| ★ 判斷順序 | 帳號（帳號名稱，或 Email 在全系統唯一時）存在時：本機帳號 → 密碼；外部帳號 → 最近使用的綁定來源，沒有時依帳號 Email 的網域（2026-11-29 起再沒有時依所屬客戶的啟用中來源，見「介面修正」的「多 IdP 導向規則」）。帳號不存在時：識別值的 Email 網域屬於啟用中的來源 → 該來源（可自動建立）；其他情況 → 密碼。不存在的帳號與本機帳號的回應相同 | 使用者需求「依綁定或網域決定」。代價是已存在的外部帳號看得出是外部帳號（常見作法，有限流） |
 | ★ 限流 | discover 依來源 IP 每分鐘 30 次（`CRX_DISCOVER_RATE_PER_MINUTE`），超過回 429 `rate_limited`，不累加任何帳號的錯誤次數。計數用 `rate_limit_counter`（`INSERT … ON CONFLICT DO UPDATE … RETURNING`，多個 api 實例共用）。一般查詢不寫稽核，每個時間窗第一次超過限制時寫一筆 `auth.discover.rate_limited` | 使用者需求 |
 | 回應時間 | 每次查詢都執行同樣幾個查詢（帳號、網域、綁定、帳號網域），不做 argon2 | 使用者需求「回應時間不因帳號是否存在而明顯不同」 |
 
@@ -469,7 +470,7 @@
 | 權限 | 新增 `idp.manage`，給 system_admin 與 tenant_admin。客戶來源需要該客戶的整個客戶範圍（tenant-wide），系統層級來源需要平台範圍；範圍外一律 404 | 與密碼規則相同的範圍語意 |
 | ★ 網域權限 | 只有系統管理員能設定允許的 email 網域，客戶管理員修改時回 403 `idp_domains_platform_only`；畫面上為唯讀並說明（使用者確認） | 防止某客戶搶先登記別人的網域，讓其他客戶的使用者被導到錯的 IdP |
 | 啟用條件 | 必要設定（SAML：IdP Entity ID / SSO URL / 憑證、SP 憑證與私鑰；OIDC：issuer、client ID、client secret）都齊全才能啟用，否則 422 `idp_not_configured` 並列出欄位。新建立的來源預設停用 | 避免啟用一個無法登入的來源 |
-| ★ 畫面位置 | 使用者頁改為兩個分頁籤（使用者確認）：「本機帳號」（`/admin/users`，原本的清單，外部帳號也列在這裡並以「帳號類型」欄區分）與「外部帳號來源」（`/admin/users/sources`）。來源詳細頁為 `/admin/users/sources/:idpId`，路徑導覽為「使用者 › 外部帳號來源 › 名稱」，點「外部帳號來源」會帶回原本的層級篩選。兩個分頁籤都在側欄選取「使用者」；沒有 `idp.manage` 時不顯示分頁籤。客戶詳細頁與系統設定不放 IdP | 使用者確認 |
+| ★ 畫面位置 | ~~使用者頁改為兩個分頁籤（使用者確認）：~~「本機帳號」（`/admin/users`，原本的清單，外部帳號也列在這裡並以「帳號類型」欄區分）與「外部帳號來源」（`/admin/users/sources`）。來源詳細頁為 `/admin/users/sources/:idpId`，路徑導覽為「使用者 › 外部帳號來源 › 名稱」，點「外部帳號來源」會帶回原本的層級篩選。~~兩個分頁籤都在側欄選取「使用者」；沒有 `idp.manage` 時不顯示分頁籤。~~（2026-11-29 起改為側欄「使用者」子選單，見「介面修正」的「使用者子選單」）客戶詳細頁與系統設定不放 IdP | 使用者確認 |
 | 角色對應 | 共用結構 `[{source, match: equals\|contains, value, role, site_id}]`。`source` 是 SAML 屬性或 OIDC claim 的名稱，日後也可以是 LDAP 群組或 RADIUS 屬性；只能對應客戶範圍的角色（不含 system_admin），site_admin 必須指定該客戶的 Site。自動建立帳號時套用所有符合的對應，都不符合時使用預設角色（唯讀 / 操作員 / 稽核員，預設唯讀） | 使用者要求角色對應做成各類型共用的結構 |
 | 使用者頁 | 建立帳號可選帳號類型。外部帳號隱藏密碼與密碼規則欄位、Email 必填、角色不能選系統管理員。詳細頁對外部帳號新增「外部身分」分頁（表格 `user_identities`，可解除綁定），並隱藏重設密碼 | — |
 | 表格 | 新表格 `identity_providers`、`user_identities` 沿用共用的欄位設定、固定欄與 `tableButton` 樣式（刪除、解除綁定為 danger） | 全站表格規則 |
@@ -514,4 +515,74 @@
 - 憑證到期與 IdP 故障的通知管道（等通知模組）
 - 同一帳號短時間內多次 SSO 失敗時開事件（等 incident 模組）
 - OIDC UserInfo 端點（目前只用 ID Token 的 claims）
+
+## 介面修正（2026-11-29）
+
+範圍：M1c 後手動驗證的回饋，包括：
+
+- 全站按鈕外框規則；
+- 整頁版面延伸到底與 sticky 側欄；
+- 側欄「使用者」子選單；
+- 收合按鈕移到頂欄並存成個人偏好；
+- 登入頁 SSO 步驟的按鈕；
+- 多 IdP 的導向規則與公用信箱網域。
+
+> 標 ★ 的項目屬於設計面的變更或補充，需同步回設計文件（design.md 為匯出副本，repo 內不直接修改）。
+
+### 全站按鈕樣式
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 規則 | 除了實心的主要按鈕（`type="primary"`）與真正的文字連結（`RouterLink` / `.crx-link`），所有按鈕都有可見外框：一律用 `components/ActionButton.vue`（ghost + 實際色碼）。一般操作（新增、編輯、重設、複製、停用 / 啟用、解鎖、取消…）用 accent 外框與文字；危險操作（刪除、移除、解除綁定、清除機密）加 `danger`，用 status-critical。M1d 的表格按鈕規則擴充為全站：`TableActionButton` 改為 tiny 尺寸的 `ActionButton`，`tableButton()` 不變。不再使用 text、quaternary、secondary、tertiary、dashed，以及 warning / success / error 的 ghost 按鈕 | 使用者需求：手動驗證時發現無外框的按鈕（IdP 詳細頁的「加入對應」「移除」、各頁的「新增」「重設」、對話框的次要按鈕）看不出可以按 |
+| 導覽用途 | 只是換頁的按鈕改為文字連結：使用者詳細頁的「以此帳號為執行者 / 對象查稽核」（原本是 `router-link` 包 `n-button text`）。403 頁的「回首頁」改為主要按鈕 | 連結就該是連結；不在 `<a>` 裡放 `<button>` |
+| 確認對話框 | 一律經 `composables/useConfirmDialog.ts`：「取消」帶 `negativeButtonProps`（ghost、accent、`crx-action-button`），確認鈕為實心（一般操作 primary，`danger: true` 時 error）。不再直接呼叫 `useDialog()` | Naive UI 對話框的次要按鈕預設無 accent 外框 |
+| ★ 例外（白名單） | 只有頂欄的三個圖示按鈕：側欄收合（`SiderToggle.vue`）、主題切換（`ThemeSwitcher.vue`，登入頁右上角也用同一個元件）、使用者選單（`AppUserMenu.vue`）。維持 quaternary，class `crx-toolbar-button`；hover 時 `bg-300` 底色（`naive.ts` 的 `colorQuaternaryHover`），鍵盤 focus 時顯示 `focus-ring`，並以 `ToolbarTooltip` 顯示說明（「收合側欄 / 展開側欄」「切換主題」「使用者選單」；下拉選單打開時隱藏 tooltip）。不得新增頂欄以外的例外 | 使用者確認：玻璃頂欄上的工具列圖示，形狀本身可辨識 |
+| 自動檢查 | `pages.spec.ts` 的 `buttons`：<br>① 靜態掃描所有 `.vue` 的 `<n-button>` 開頭標籤，必須是 `type="primary"` 且不帶無外框屬性或 `:type`。`ActionButton.vue` 本身與白名單 `BUTTON_EXCEPTIONS`（檔案、數量、理由）除外，白名單內的按鈕必須帶 `crx-toolbar-button` 並有 tooltip，`crx-toolbar-button` 不得出現在其他檔案。<br>② `.ts` 不得以 `h(NButton` 建立按鈕。<br>③ `useConfirmDialog.ts` 以外不得呼叫 `useDialog()` / `dialog.warning(…)`。<br>④ 每個路由頁面與 App shell 掛載後，每個 `button.n-button` 都必須是實心主要按鈕、`crx-action-button` + ghost，或 `crx-toolbar-button`。Naive UI 在自己的元件內畫的按鈕（InputNumber 的 +/-、日期面板）不檢查，這些不是我們寫的，靜態掃描已涵蓋我們寫的每個按鈕 | 避免再發生 |
+
+### 整頁版面與側欄
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 外框高度 | App shell 不再用 Naive UI 的 Layout（`n-layout` 有自己的捲動容器，搭配 `height: 100%` 時背景只到第一個畫面）。改為一般元素 `div.app-shell > header.app-header + div.app-body > aside.app-sider + main.app-main`：`.app-shell` 為 flex 直排、`min-height: 100vh`（另給 `100dvh`），背景（`bg-000` + 品牌光暈）畫在外框上，內容不足一頁時也延伸到視窗底部。登入頁沒有頂欄，`.login-page` 自己 `min-height: 100vh`；TOTP 設定頁（受限 session、無側欄）與 403 頁都在外框內 | 使用者需求「整頁風格延續到底」 |
+| ★ 捲動 | 改為整頁（window）捲動：頂欄 `position: sticky; top: 0`；側欄 `position: sticky; top: var(--crx-header-height)`、高 `calc(100vh - var(--crx-header-height))`、自己捲動（`overflow: hidden auto`），內容捲動時側欄不動。`.app-body` 以 `align-items: flex-start` 讓側欄不被內容撐高（否則 sticky 無效）。捲動位置的記憶與還原改用 `window.scrollY` / `window.scrollTo` | 使用者需求 |
+| ★ 收合按鈕 | 移到頂欄最左側、Logo 之前（漢堡圖示 `Menu2`，`aria-expanded` / `aria-controls`），任何頁面長度都在固定位置；移除分隔欄中間的收合按鈕（Naive UI `show-trigger`）。只有顯示側欄時出現 | 使用者需求 |
+| 收合偏好 | `app_user.preferences.sidebar_collapsed`（布林，預設 false，`StrictBool`，不合法的存值退回預設），沿用 M1e 的偏好 API 與「不寫稽核」例外；只存在帳號，不寫 localStorage（登入頁沒有側欄）。寬螢幕的切換會存回帳號；窄螢幕（≤ 768px）維持原本行為：預設收合、換頁後再收合，切換不存 | 使用者需求；手機上的臨時展開不應改掉桌面的設定 |
+| 測試 | `src/layout.spec.ts` 從 `App.vue` / `LoginView.vue` 原始碼讀出 CSS 規則（happy-dom 不套用 SFC 樣式），檢查外框 `min-height: 100vh`、頂欄與側欄的 sticky 與高度、登入頁 `min-height: 100vh`、不再有 `n-layout`。`pages.spec.ts` 檢查已登入、TOTP 設定、403、登入頁都在 `.app-shell` 內，有無側欄與收合按鈕正確，沒有 Naive UI 的分隔欄按鈕；收合按鈕在 Logo 之前，點擊後收合並 `PATCH {sidebar_collapsed: true}`；偏好為收合的帳號載入即收合 | 不用無頭瀏覽器 |
+
+### 使用者子選單
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 選單 | 取代 M1c「畫面位置」的分頁籤：側欄「使用者」為可展開的群組，子項目依序為「本機帳號」（`/admin/users`，`user.read`）、「外部帳號來源」（`/admin/users/sources`，`idp.manage`）、「密碼規則」（`/admin/password-policies`，`password_policy.manage`，從頂層移入）。子項目各依權限顯示，沒有任何子項目時不顯示群組。移除 `UsersTabs`。`users` 路由的 `meta.title` 改為「本機帳號」，`user-sources` 不再有 `meta.parent` | 使用者需求 |
+| 結構 | `src/router/menu.ts` 的 `MENU` 可放群組 `{key, title, icon, children}`；群組不是路由。`MENU_NAMES` 含所有子項目，`groupOf(name)` 查頁面所屬群組 | 層級仍只定義一次 |
+| 展開 | `expanded-keys` 受控：目前頁面所屬的群組自動展開；使用者手動展開 / 收合的狀態保留 | 使用者需求 |
+| 選取標示 | 子項目沿用「[ ]」（同一組 CSS 規則，左右各內縮 8px）。收合成圖示列時，滑過「使用者」以 Naive UI 內建的浮出選單顯示子項目；看不到子項目時，由群組本身（`--child-active`）顯示「[ ]」，浮出選單中的目前頁面也有「[ ]」（`dropdown-props` 的 class `app-sider-popup`） | 使用者需求 |
+| ★ 路徑導覽 | 群組內的頁面前面加上群組名稱：「使用者 › 本機帳號 › 名稱 (帳號)」「使用者 › 外部帳號來源 › 名稱」「使用者 › 密碼規則」。群組不是頁面，這一節是純文字（不可點、不是目前層級，沒有 hover）；所以群組內的選單頁本身也顯示路徑導覽 | 使用者需求 |
+
+### 登入頁 SSO 步驟
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 按鈕 | 「前往登入」維持主要按鈕（block）；「改用密碼登入」「更換帳號」為兩個外框的 `ActionButton`，並排一列（`grid` 兩欄、間距 `space-3`），與主要按鈕間距 `space-3`；寬度 ≤ 640px 改為上下排列。密碼步驟的「更換帳號」與 TOTP 步驟的「返回」同樣改為外框按鈕，與主要按鈕間距 `space-3` | 使用者需求 |
+| 多個來源 | 回應為 `sso_choice` 時，以單選清單列出來源名稱（預設選第一個），再按「前往登入」 | 只有一個主要按鈕 |
+
+### 多 IdP 導向規則
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 判斷順序 | `POST /api/auth/discover`：<br>① 帳號存在（帳號名稱，或 Email 在全系統唯一時）：本機帳號 → 密碼。外部帳號 → 最近使用的綁定來源（啟用中）；沒有綁定時 → 本客戶內擁有帳號 Email 網域的來源；再沒有時 → 所屬客戶的啟用中來源（平台帳號為系統層級來源）：一個就直接導向（`sso`），多個就回 `sso_choice` 並以 `idps` 列出（依名稱排序，最多 20 個），沒有則為密碼。<br>② 帳號不存在：識別值的 Email 網域屬於啟用中的來源 → 該來源。<br>③ 其他 → 密碼 | 使用者需求：不同客戶各有 OIDC / SAML 時依網域導向；已存在但未綁定的外部帳號依所屬客戶的來源決定 |
+| ★ 不洩漏 | 回應只含被選中的來源（一個，或該帳號所屬客戶的多個），不會出現其他客戶的來源名稱或 id。即使帳號 Email 落在其他客戶的網域，也只看本客戶的來源。帳號不存在時只依網域（全系統唯一）導向 | 不讓其他客戶的 IdP 名稱外流 |
+| 回應時間 | 每次都執行同樣的查詢（帳號、網域、綁定、帳號網域、本客戶來源清單；不存在的帳號以不存在的 id 代入） | 沿用 M1c「回應時間不因帳號是否存在而明顯不同」 |
+| ★ 登入時的網域檢查 | 取代 M1c「帳號對應」的「每次登入都檢查網域」：來源的允許網域只用於 ③ 自動建立。已綁定的帳號（依 subject）與管理員在來源所屬客戶內預先建立的外部帳號（首次以 Email 綁定），不論 Email 網域都可登入；自動建立時 Email 網域必須屬於該來源，否則 `sso_email_domain_not_allowed`。斷言沒有 Email 時，未綁定的帳號登入失敗（`sso_email_missing`） | 使用者確認：公用信箱網域不能是任何來源的網域，若每次都檢查，預建的 gmail 帳號將永遠無法登入。跨客戶綁定仍由「同客戶」查詢條件與 DB trigger 擋下 |
+| 同一網域 | 一個網域只屬於一個來源（`tenant_idp_domain.domain` 為主鍵，API 回 409 `idp_domain_taken`），客戶之間、客戶與系統層級之間都一樣。新增測試涵蓋跨客戶、跨層級與直接寫入 DB 的情況 | 既有規則，補測試 |
+| 已知限制 | 同一個 Email 在多個客戶都有帳號時（Email 只在同客戶內唯一），以 Email 查不到唯一帳號，會走 ② / ③；此時請以帳號名稱登入 | 不能依 Email 猜是哪個客戶 |
+
+### 公用信箱網域
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 設定 | 系統設定 `public_email_domains`（清單，最多 200 個；儲存時以 IDNA 正規化、去重、排序）。預設：126.com、163.com、aol.com、gmail.com、gmx.com、googlemail.com、hotmail.com、icloud.com、live.com、mac.com、mail.com、me.com、msa.hinet.net、msn.com、outlook.com、proton.me、protonmail.com、qq.com、yahoo.com、yahoo.com.tw、yandex.com、ymail.com。存值格式不對時退回預設。系統設定頁以多行輸入框編輯（一行一個），依內容比較是否有變更 | 使用者需求「清單可在系統設定調整」 |
+| ★ 交叉檢查 | 來源的允許網域不可包含公用信箱網域：422 `{"code": "idp_domain_public", "domains": [...]}`，失敗稽核的 `details.domains_public` 記錄網域。已是某個來源允許網域的網域不可加入清單：422 `{"code": "public_domain_in_use", "domains": [...]}`。前端錯誤訊息直接列出網域 | 公用網域的任何使用者都會被導到、或自動建立在同一個客戶 |
+| 使用方式 | 這類使用者須由管理員預先建立外部帳號（填 Email），首次經該客戶的來源登入時以 Email 綁定，之後依 subject 登入 | 使用者需求 |
+| 稽核 | 沿用 `settings.update`，`details.changes.public_email_domains` 記錄前後清單；內容相同（順序、大小寫不同）不算變更 | — |
 

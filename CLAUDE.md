@@ -23,6 +23,7 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 - 容器不掛 docker.sock；所有 Docker 操作只經主機上的 crx-docker（白名單動作）。
 - Docker 網段不寫死在程式裡，一律讀 .env（預設 10.77.77.0/24）。
 - 開發環境的 Compose 只把 nginx 開在 127.0.0.1:8443，不可開在 0.0.0.0（Docker 會繞過 UFW）。
+- 按鈕一律要有可見外框：除了實心主要按鈕（n-button type="primary"）與真正的文字連結（RouterLink / crx-link），一律用 components/ActionButton.vue（一般操作 accent、危險操作 danger）；表格內用 tableButton()，確認對話框用 useConfirmDialog。不得使用 text、quaternary、secondary、tertiary、ghost 等無外框的 n-button；唯一例外是頂欄三個圖示按鈕（側欄收合、主題切換、使用者選單），白名單在 pages.spec.ts，不得新增頂欄以外的例外。
 
 ## 測試規則
 - Connector 必須有 respx/模擬測試，涵蓋：成功、推完不是新憑證→回滾成功、回滾失敗、推送前不可達。
