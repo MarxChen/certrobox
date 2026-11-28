@@ -91,9 +91,12 @@ class ExternalSourceProvider:
         if not idp.enabled:
             return self._outcome(None, ok=False, reason="idp_disabled")
         email = (identity.email or "").strip().lower()
-        domain = email_domain(email) if email else None
-        if domain is None or domain not in await idp_domains(db, idp.id):
-            return self._outcome(None, ok=False, reason="sso_email_domain_not_allowed")
+        # The source's email domains only gate auto-creation (docs/decisions.md「多 IdP 導向
+        # 規則」): accounts already bound, or created beforehand by an administrator in the
+        # source's own customer (e.g. on a public mail domain such as gmail.com, which can never
+        # be a source's domain), sign in whatever their domain. Other customers' accounts are
+        # never reached: matching is limited to the source's customer, and a DB trigger
+        # rejects any cross-customer binding.
 
         binding = await db.scalar(
             select(UserIdentity).where(
@@ -102,10 +105,13 @@ class ExternalSourceProvider:
         )
         if binding is not None:
             user = await db.get(User, binding.user_id)
-            binding.email = email
+            if email:
+                binding.email = email
             binding.last_login_at = utcnow()
             return self._outcome(user, ok=True)
 
+        if not email:
+            return self._outcome(None, ok=False, reason="sso_email_missing")
         user = await db.scalar(
             select(User).where(
                 User.tenant_id.is_not_distinct_from(idp.tenant_id),
@@ -128,6 +134,9 @@ class ExternalSourceProvider:
 
         if not idp.auto_create or idp.tenant_id is None:
             return self._outcome(None, ok=False, reason="sso_no_account")
+        domain = email_domain(email)
+        if domain is None or domain not in await idp_domains(db, idp.id):
+            return self._outcome(None, ok=False, reason="sso_email_domain_not_allowed")
         created = await self._create(db, email)
         if created is None:
             return self._outcome(None, ok=False, reason="sso_auto_create_username_taken")

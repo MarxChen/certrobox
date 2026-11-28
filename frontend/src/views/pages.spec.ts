@@ -254,6 +254,7 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
         require_admin_totp: false,
         require_admin_trusted_ip: false,
         audit_log_read_access: true,
+        public_email_domains: ['gmail.com', 'outlook.com'],
       },
     ],
   ]
@@ -848,6 +849,44 @@ describe('users page', () => {
         td.classList.contains('crx-nowrap') || td.querySelector('.n-ellipsis') !== null
       expect(oneLine, td.textContent ?? '').toBe(true)
     }
+  })
+})
+
+describe('system settings page', () => {
+  it('edits the public mail domains one per line, sending only a real change', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/settings')
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const area = el.querySelector<HTMLTextAreaElement>('[data-testid="public-email-domains"] textarea')
+    expect(area?.value).toBe('gmail.com\noutlook.com')
+    const save = [...el.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === '儲存',
+    )
+    // Same list, other order and case: nothing to save.
+    if (area) {
+      area.value = 'Outlook.com\n\n@gmail.com'
+      area.dispatchEvent(new Event('input'))
+    }
+    await settle()
+    expect(save?.disabled).toBe(true)
+    if (area) {
+      area.value = 'gmail.com\noutlook.com\nicloud.com'
+      area.dispatchEvent(new Event('input'))
+    }
+    await settle()
+    expect(save?.disabled).toBe(false)
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    save?.click()
+    await settle()
+    const patch = calls.find(([url, init]) => url === '/api/settings' && init?.method === 'PATCH')
+    expect(JSON.parse(patch?.[1]?.body as string)).toEqual({
+      public_email_domains: ['gmail.com', 'icloud.com', 'outlook.com'],
+    })
   })
 })
 

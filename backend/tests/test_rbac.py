@@ -5,6 +5,7 @@ from httpx import AsyncClient
 
 from app.auth.rbac import ROLE_PERMISSIONS, Permission
 from app.models import Role, Site, Tenant
+from app.services.system_settings import DEFAULT_PUBLIC_EMAIL_DOMAINS
 from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
 
@@ -250,6 +251,7 @@ async def test_system_admin_manages_tenants_and_settings(
         "require_admin_totp": True,
         "require_admin_trusted_ip": False,
         "audit_log_read_access": True,
+        "public_email_domains": list(DEFAULT_PUBLIC_EMAIL_DOMAINS),
     }
     (row,) = await factory.audit("settings.update")
     assert row.details == {"changes": {"require_admin_totp": {"old": False, "new": True}}}

@@ -50,8 +50,30 @@ interface Scenario {
   complete?: LoginStatus | number
 }
 
-const SSO: Discovered = { next: 'sso', idp_id: 'idp-1', idp_name: 'Acme SSO', idp_type: 'saml' }
-const PASSWORD: Discovered = { next: 'password', idp_id: null, idp_name: null, idp_type: null }
+const SSO: Discovered = {
+  next: 'sso',
+  idp_id: 'idp-1',
+  idp_name: 'Acme SSO',
+  idp_type: 'saml',
+  idps: null,
+}
+const PASSWORD: Discovered = {
+  next: 'password',
+  idp_id: null,
+  idp_name: null,
+  idp_type: null,
+  idps: null,
+}
+const CHOICE: Discovered = {
+  next: 'sso_choice',
+  idp_id: null,
+  idp_name: null,
+  idp_type: null,
+  idps: [
+    { idp_id: 'idp-saml', idp_name: 'Acme ADFS', idp_type: 'saml' },
+    { idp_id: 'idp-oidc', idp_name: 'Acme Google', idp_type: 'oidc' },
+  ],
+}
 
 let calls: string[] = []
 let bodies: string[] = []
@@ -333,6 +355,29 @@ describe('external sign-in', () => {
     testId(el, 'use-password')?.click()
     await settle()
     expect(testId(el, 'login-password')).not.toBeNull()
+  })
+
+  it('lets the user pick among the sources of their own customer', async () => {
+    mockApi({ login: 'ok', me: me(null), ssoEnabled: true, discover: CHOICE })
+    const { el } = await mountAt('/login')
+    setInput(el, 0, 'amy@gmail.com')
+    await submit(el)
+    const step = testId(el, 'login-sso-choice')
+    const radios = [...(step?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])]
+    expect(radios.map((r) => r.value)).toEqual(['idp-saml', 'idp-oidc'])
+    expect(step?.textContent).toContain('Acme ADFS')
+    expect(step?.textContent).toContain('Acme Google')
+    // The first is preselected; picking the other one goes there.
+    expect(radios[0]?.checked).toBe(true)
+    radios[1]?.click()
+    await settle()
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    testId(el, 'sso-continue')?.click()
+    expect(assign).toHaveBeenCalledWith('/api/auth/sso/idp-oidc/start?login_hint=amy%40gmail.com')
+    // Same secondary buttons as with one source.
+    expect(step?.querySelectorAll('.login-secondary button.crx-action-button')).toHaveLength(2)
+    expect(errors).toEqual([])
   })
 
   it('says so when there were too many lookups', async () => {

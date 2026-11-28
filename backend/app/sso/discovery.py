@@ -1,10 +1,19 @@
 """Login page: which sign-in method an identifier leads to, and its rate limit.
 
-Order: an existing account (username, or email when it is unique) decides — local accounts
-get the password field, external ones their source; otherwise an email domain registered to
-an enabled source leads there; everything else (unknown identifiers included) gets the
-password field, indistinguishable from a local account. The same queries run every time, so
-the response time does not depend on whether the account exists.
+Order (docs/decisions.md「多 IdP 導向規則」):
+
+1. An existing account (username, or email when it is unique) decides. Local accounts get the
+   password field. External accounts go to their most recently used enabled source; when not
+   yet bound, to the source of their own customer that owns their email domain; otherwise to
+   their customer's enabled sources (platform accounts: the system-level ones). One source is
+   used directly; several are offered as a choice, listing only that customer's sources.
+2. Otherwise an email domain registered to an enabled source leads there (a domain belongs
+   to one source only, system-wide).
+3. Everything else (unknown identifiers included) gets the password field, indistinguishable
+   from a local account.
+
+Only the chosen source(s) are named, never another customer's. The same queries run every
+time, so the response time does not depend on whether the account exists.
 """
 
 import datetime as dt
@@ -19,12 +28,16 @@ from app.models import AccountType, RateLimitCounter, TenantIdp, TenantIdpDomain
 from app.sso.config import email_domain
 
 MAX_IDENTIFIER = 320
+# Upper bound on the sources offered as a choice (a customer has a handful at most).
+MAX_CHOICES = 20
 _NO_ID = uuid.UUID(int=0)
 
 
 @dataclass(frozen=True)
 class Discovered:
-    idp: TenantIdp | None  # None: show the password field
+    """Empty: show the password field; one: go to that source; several: let the user pick."""
+
+    idps: tuple[TenantIdp, ...] = ()
 
 
 async def sso_enabled(db: AsyncSession) -> bool:
@@ -70,11 +83,26 @@ async def discover(db: AsyncSession, identifier: str) -> Discovered:
         )
     )
 
+    # The enabled sources of the account's customer (system level for platform accounts),
+    # for an external account that is not bound yet and whose domain names none of them.
+    tenant_idps = tuple(
+        await db.scalars(
+            select(TenantIdp)
+            .where(
+                TenantIdp.enabled.is_(True),
+                TenantIdp.tenant_id.is_not_distinct_from(account.tenant_id if account else _NO_ID),
+            )
+            .order_by(TenantIdp.name, TenantIdp.id)
+            .limit(MAX_CHOICES)
+        )
+    )
+
     if account is not None:
         if account.account_type is AccountType.LOCAL:
-            return Discovered(None)
-        return Discovered(bound_idp or account_domain_idp)
-    return Discovered(domain_idp)
+            return Discovered()
+        chosen = bound_idp or account_domain_idp
+        return Discovered((chosen,)) if chosen is not None else Discovered(tenant_idps)
+    return Discovered((domain_idp,)) if domain_idp is not None else Discovered()
 
 
 @dataclass(frozen=True)

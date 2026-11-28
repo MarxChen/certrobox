@@ -16,6 +16,8 @@ import {
   NForm,
   NFormItem,
   NInput,
+  NRadio,
+  NRadioGroup,
   NSpin,
   NText,
   type InputInst,
@@ -24,7 +26,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
-import { authApi, ssoStartUrl, type Discovered, type LoginResponse } from '@/api/auth'
+import { authApi, ssoStartUrl, type Discovered, type IdpChoice, type LoginResponse } from '@/api/auth'
 import ActionButton from '@/components/ActionButton.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
@@ -48,7 +50,9 @@ const identifier = ref('')
 const password = ref('')
 const code = ref('')
 const challengeToken = ref<string | null>(null)
-const source = ref<Extract<Discovered, { next: 'sso' }> | null>(null)
+/** The sources offered for this account (one, or the customer's several to choose from). */
+const sources = ref<IdpChoice[]>([])
+const chosenId = ref<string | null>(null)
 const ssoRedirect = ref<string | null>(null)
 const error = ref<string | null>(null)
 const busy = ref(false)
@@ -153,6 +157,13 @@ onMounted(async () => {
   await startOver()
 })
 
+function sourcesOf(found: Discovered): IdpChoice[] {
+  if (found.next === 'sso') {
+    return [{ idp_id: found.idp_id, idp_name: found.idp_name, idp_type: found.idp_type }]
+  }
+  return found.next === 'sso_choice' ? found.idps : []
+}
+
 async function submitIdentifier(): Promise<void> {
   const value = identifier.value.trim()
   if (!value) return
@@ -160,8 +171,10 @@ async function submitIdentifier(): Promise<void> {
   error.value = null
   try {
     const found = await authApi.discover(value)
-    if (found.next === 'sso') {
-      source.value = found
+    const offered = sourcesOf(found)
+    if (offered.length) {
+      sources.value = offered
+      chosenId.value = offered[0]?.idp_id ?? null
       step.value = 'sso'
     } else {
       step.value = 'password'
@@ -174,9 +187,9 @@ async function submitIdentifier(): Promise<void> {
 }
 
 function goToSource(): void {
-  if (!source.value) return
+  if (!chosenId.value) return
   const hint = identifier.value.includes('@') ? identifier.value.trim() : null
-  window.location.assign(ssoStartUrl(source.value.idp_id, hint, redirectTarget()))
+  window.location.assign(ssoStartUrl(chosenId.value, hint, redirectTarget()))
 }
 
 function usePassword(): void {
@@ -219,7 +232,8 @@ async function submitCode(): Promise<void> {
 
 function changeAccount(): void {
   challengeToken.value = null
-  source.value = null
+  sources.value = []
+  chosenId.value = null
   password.value = ''
   code.value = ''
   error.value = null
@@ -328,12 +342,32 @@ function changeAccount(): void {
         <p class="login-account crx-mono">
           {{ identifier }}
         </p>
-        <n-text>{{ t('login.ssoWith', { name: source?.idp_name ?? '' }) }}</n-text>
+        <n-text v-if="sources.length === 1">
+          {{ t('login.ssoWith', { name: sources[0]?.idp_name ?? '' }) }}
+        </n-text>
+        <!-- Several sources of the account's own customer: pick one. -->
+        <template v-else>
+          <n-text>{{ t('login.ssoChoose') }}</n-text>
+          <n-radio-group
+            v-model:value="chosenId"
+            name="sso-source"
+            class="login-sources"
+            data-testid="sso-sources"
+          >
+            <n-radio
+              v-for="choice in sources"
+              :key="choice.idp_id"
+              :value="choice.idp_id"
+              :label="choice.idp_name"
+            />
+          </n-radio-group>
+        </template>
         <div class="login-actions">
           <n-button
             type="primary"
             block
             data-testid="sso-continue"
+            :disabled="!chosenId"
             @click="goToSource"
           >
             {{ t('login.ssoContinue') }}
@@ -483,6 +517,13 @@ function changeAccount(): void {
 
 .login-actions {
   margin-top: var(--space-4);
+}
+
+.login-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 /* A primary button with its outlined secondary button(s) below, space-3 apart. */

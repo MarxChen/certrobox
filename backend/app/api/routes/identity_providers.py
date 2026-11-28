@@ -43,6 +43,7 @@ from app.models import (
     TenantIdpDomain,
     UserSession,
 )
+from app.services.system_settings import load_settings
 from app.sso import documents, saml
 from app.sso.config import (
     REQUIRED_SECRETS,
@@ -229,6 +230,14 @@ async def _set_domains(
         wanted = sorted({normalize_domain(d) for d in domains})
     except ValueError:
         raise unprocessable("invalid_domain") from None
+    # Public mail domains (system settings) can never route to one customer's source.
+    public = set((await load_settings(db)).public_email_domains)
+    shared = [d for d in wanted if d in public]
+    if shared:
+        rec.details["domains_public"] = shared
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": "idp_domain_public", "domains": shared}
+        )
     owners = await db.execute(
         select(TenantIdpDomain.domain).where(
             TenantIdpDomain.domain.in_(wanted), TenantIdpDomain.idp_id != idp.id

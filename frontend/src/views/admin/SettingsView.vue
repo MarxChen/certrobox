@@ -5,6 +5,7 @@ import {
   NCard,
   NForm,
   NFormItem,
+  NInput,
   NInputNumber,
   NSwitch,
   NText,
@@ -20,24 +21,43 @@ const { t } = useI18n()
 const message = useMessage()
 const describe = useApiError()
 
+type ScalarSettings = Omit<SystemSettings, 'public_email_domains'>
+
 const current = ref<SystemSettings | null>(null)
-const form = ref<SystemSettings | null>(null)
+const form = ref<ScalarSettings | null>(null)
+/** Public mail domains, one per line (the server normalizes, de-duplicates and sorts). */
+const publicDomainsText = ref('')
 const error = ref<string | null>(null)
 const saving = ref(false)
+
+/** The domains as the server will store them, to tell whether the list really changed. */
+function normalizedDomains(text: string): string[] {
+  const domains = text
+    .split(/[\s,]+/)
+    .map((d) => d.trim().replace(/^@/, '').replace(/\.$/, '').toLowerCase())
+    .filter(Boolean)
+  return [...new Set(domains)].sort()
+}
 
 const changes = computed<Partial<SystemSettings>>(() => {
   if (!current.value || !form.value) return {}
   const out: Partial<SystemSettings> = {}
-  for (const key of Object.keys(form.value) as (keyof SystemSettings)[]) {
+  for (const key of Object.keys(form.value) as (keyof ScalarSettings)[]) {
     if (form.value[key] !== current.value[key]) Object.assign(out, { [key]: form.value[key] })
   }
+  // Lists compare by content, not by reference.
+  const domains = normalizedDomains(publicDomainsText.value)
+  const before = normalizedDomains(current.value.public_email_domains.join('\n'))
+  if (domains.join('\n') !== before.join('\n')) out.public_email_domains = domains
   return out
 })
 const dirty = computed(() => Object.keys(changes.value).length > 0)
 
 function apply(next: SystemSettings): void {
   current.value = next
-  form.value = { ...next }
+  const { public_email_domains: domains, ...scalars } = next
+  form.value = scalars
+  publicDomainsText.value = domains.join('\n')
 }
 
 async function load(): Promise<void> {
@@ -146,6 +166,28 @@ onMounted(load)
           </n-text>
         </div>
       </n-form-item>
+      <n-form-item
+        :label="t('settings.publicEmailDomains')"
+        :show-feedback="false"
+        class="field"
+      >
+        <div class="control control--wide">
+          <n-input
+            v-model:value="publicDomainsText"
+            type="textarea"
+            :autosize="{ minRows: 4, maxRows: 12 }"
+            class="crx-mono"
+            data-testid="public-email-domains"
+            :input-props="{ spellcheck: false, autocapitalize: 'off' }"
+          />
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
+            {{ t('settings.publicEmailDomainsHint') }}
+          </n-text>
+        </div>
+      </n-form-item>
       <n-button
         type="primary"
         attr-type="submit"
@@ -172,6 +214,12 @@ onMounted(load)
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+}
+
+.control--wide {
+  align-items: stretch;
+  width: 100%;
+  max-width: 420px;
 }
 
 .gap {

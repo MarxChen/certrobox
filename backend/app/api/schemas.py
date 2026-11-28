@@ -21,6 +21,7 @@ from app.auth.passwords import MAX_PASSWORD_LENGTH
 from app.models import AccountType, AuditResult, ProviderType, Role, SiteKind
 from app.models import password_policy as pp
 from app.services.passwords import PolicySource
+from app.services.system_settings import MAX_PUBLIC_EMAIL_DOMAINS
 
 Username = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9._@-]+$")
 Password = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
@@ -60,11 +61,21 @@ class DiscoverRequest(BaseModel):
     identifier: str = Field(min_length=1, max_length=320)
 
 
+class IdpChoice(BaseModel):
+    idp_id: uuid.UUID
+    idp_name: str
+    idp_type: ProviderType
+
+
 class DiscoverResponse(BaseModel):
-    next: Literal["password", "sso"]
+    """``password``: the password field. ``sso``: the one source (``idp_*``). ``sso_choice``:
+    the account's customer has several enabled sources; ``idps`` lists only those."""
+
+    next: Literal["password", "sso", "sso_choice"]
     idp_id: uuid.UUID | None = None
     idp_name: str | None = None
     idp_type: ProviderType | None = None
+    idps: list[IdpChoice] | None = None
 
 
 class SsoCompleteRequest(BaseModel):
@@ -561,23 +572,6 @@ class AuditScopes(BaseModel):
     sites: list[AuditScopeSite]
 
 
-class SettingsOut(BaseModel):
-    trusted_ip_max_per_user: int
-    require_admin_totp: bool
-    require_admin_trusted_ip: bool
-    audit_log_read_access: bool
-
-
-class SettingsUpdate(BaseModel):
-    trusted_ip_max_per_user: int | None = Field(default=None, ge=1, le=100)
-    require_admin_totp: bool | None = None
-    require_admin_trusted_ip: bool | None = None
-    audit_log_read_access: bool | None = None
-
-
-# --- external account sources ----------------------------------------------------------
-
-IdpName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Domain = Annotated[
     str,
     StringConstraints(
@@ -588,6 +582,30 @@ Domain = Annotated[
         pattern=r"^@?([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?$",
     ),
 ]
+
+
+class SettingsOut(BaseModel):
+    trusted_ip_max_per_user: int
+    require_admin_totp: bool
+    require_admin_trusted_ip: bool
+    audit_log_read_access: bool
+    public_email_domains: list[str]
+
+
+class SettingsUpdate(BaseModel):
+    trusted_ip_max_per_user: int | None = Field(default=None, ge=1, le=100)
+    require_admin_totp: bool | None = None
+    require_admin_trusted_ip: bool | None = None
+    audit_log_read_access: bool | None = None
+    # Replaces the whole list (normalized, de-duplicated and sorted on save).
+    public_email_domains: list[Domain] | None = Field(
+        default=None, max_length=MAX_PUBLIC_EMAIL_DOMAINS
+    )
+
+
+# --- external account sources ----------------------------------------------------------
+
+IdpName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 DefaultRole = Literal["readonly", "operator", "auditor"]
 
 

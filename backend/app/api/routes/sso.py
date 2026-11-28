@@ -14,6 +14,7 @@ from app.api.schemas import (
     AuthOptions,
     DiscoverRequest,
     DiscoverResponse,
+    IdpChoice,
     LoginResponse,
     SsoCompleteRequest,
 )
@@ -57,10 +58,14 @@ async def discover(body: DiscoverRequest, db: DB, ctx: Ctx) -> DiscoverResponse:
             )
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "rate_limited")
     found = await discovery.discover(db, body.identifier)
-    if found.idp is None:
+    if not found.idps:
         return DiscoverResponse(next="password")
+    if len(found.idps) == 1:
+        idp = found.idps[0]
+        return DiscoverResponse(next="sso", idp_id=idp.id, idp_name=idp.name, idp_type=idp.type)
     return DiscoverResponse(
-        next="sso", idp_id=found.idp.id, idp_name=found.idp.name, idp_type=found.idp.type
+        next="sso_choice",
+        idps=[IdpChoice(idp_id=i.id, idp_name=i.name, idp_type=i.type) for i in found.idps],
     )
 
 
