@@ -32,6 +32,7 @@ import {
   type PasswordPolicy,
 } from '@/api/passwordPolicies'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
+import type { AccountType } from '@/api/auth'
 import { usersApi, type RoleAssignmentInput, type User, type UserCreated } from '@/api/users'
 import type { Role } from '@/auth/permissions'
 import { roleChoicesFor, siteAllowed, siteMissing } from '@/auth/roleScopes'
@@ -64,6 +65,8 @@ const saving = ref(false)
 const scope = ref<string | null>(null)
 const tenantId = computed(() => (scope.value === PLATFORM ? null : scope.value))
 
+const accountType = ref<AccountType>('local')
+const external = computed(() => accountType.value === 'external')
 const username = ref('')
 const displayName = ref('')
 const email = ref('')
@@ -120,9 +123,16 @@ const selectedPolicy = computed(() =>
 const newRole = ref<Role | null>(null)
 const newSite = ref<string | null>(null)
 const siteName = computed(() => new Map(sites.value.map((s) => [s.id, s.name])))
+// System administrators must be local accounts (emergency local sign-in).
 const roleOptions = computed<SelectOption[]>(() =>
-  roleChoicesFor(tenantId.value).map((r) => ({ label: labels.role(r), value: r })),
+  roleChoicesFor(tenantId.value)
+    .filter((r) => !(external.value && r === 'system_admin'))
+    .map((r) => ({ label: labels.role(r), value: r })),
 )
+
+watch(external, (value) => {
+  if (value) roles.value = roles.value.filter((r) => r.role !== 'system_admin')
+})
 const siteOptions = computed<SelectOption[]>(() =>
   sites.value.map((s) => ({ label: s.name, value: s.id })),
 )
@@ -180,6 +190,7 @@ async function changeScope(value: string): Promise<void> {
 }
 
 function reset(): void {
+  accountType.value = 'local'
   username.value = ''
   displayName.value = ''
   email.value = ''
@@ -203,6 +214,7 @@ async function open(): Promise<void> {
     if (!tenants.value.length) tenants.value = await tenantsApi.list()
     const source = props.source
     if (source) {
+      accountType.value = source.account_type
       scope.value = source.tenant_id ?? PLATFORM
       policyChoice.value = source.password_policy_id ?? INHERIT
       canEditOwnIps.value = source.can_edit_own_trusted_ips
@@ -243,7 +255,9 @@ const canSubmit = computed(
   () =>
     scope.value !== null &&
     username.value.trim() !== '' &&
-    (passwordMode.value === 'generate' || password.value !== ''),
+    (external.value
+      ? email.value.trim() !== ''
+      : passwordMode.value === 'generate' || password.value !== ''),
 )
 
 async function submit(): Promise<void> {
@@ -253,10 +267,12 @@ async function submit(): Promise<void> {
   try {
     const result = await usersApi.create({
       username: username.value.trim(),
-      password: passwordMode.value === 'manual' ? password.value : null,
-      generate_password: passwordMode.value === 'generate',
+      account_type: accountType.value,
+      password: !external.value && passwordMode.value === 'manual' ? password.value : null,
+      generate_password: !external.value && passwordMode.value === 'generate',
       tenant_id: tenantId.value,
-      password_policy_id: policyChoice.value === INHERIT ? null : policyChoice.value,
+      password_policy_id:
+        external.value || policyChoice.value === INHERIT ? null : policyChoice.value,
       display_name: displayName.value.trim() || null,
       email: email.value.trim() || null,
       can_edit_own_trusted_ips: canEditOwnIps.value,
@@ -366,6 +382,25 @@ async function copyGenerated(): Promise<void> {
           @update:value="changeScope"
         />
       </n-form-item>
+      <n-form-item
+        :label="t('users.accountType')"
+        :feedback="external ? t('users.accountTypeHint') : undefined"
+      >
+        <n-radio-group
+          v-model:value="accountType"
+          name="account-type"
+          :disabled="copying"
+        >
+          <n-space>
+            <n-radio value="local">
+              {{ t('users.accountTypes.local') }}
+            </n-radio>
+            <n-radio value="external">
+              {{ t('users.accountTypes.external') }}
+            </n-radio>
+          </n-space>
+        </n-radio-group>
+      </n-form-item>
       <n-form-item :label="t('users.username')">
         <n-input
           v-model:value="username"
@@ -379,7 +414,10 @@ async function copyGenerated(): Promise<void> {
           :maxlength="200"
         />
       </n-form-item>
-      <n-form-item :label="t('users.email')">
+      <n-form-item
+        :label="t('users.email')"
+        :feedback="external && !email.trim() ? t('users.emailRequired') : undefined"
+      >
         <n-input
           v-model:value="email"
           autocomplete="off"
@@ -387,6 +425,7 @@ async function copyGenerated(): Promise<void> {
       </n-form-item>
 
       <n-form-item
+        v-if="!external"
         :label="t('users.initialPassword')"
         :feedback="t('users.initialPasswordHint')"
       >
@@ -404,7 +443,7 @@ async function copyGenerated(): Promise<void> {
           </n-space>
         </n-radio-group>
       </n-form-item>
-      <template v-if="passwordMode === 'manual'">
+      <template v-if="!external && passwordMode === 'manual'">
         <n-form-item
           :label="t('users.initialPassword')"
           :show-label="false"
@@ -426,7 +465,7 @@ async function copyGenerated(): Promise<void> {
       </template>
 
       <n-form-item
-        v-if="policies.length"
+        v-if="!external && policies.length"
         :label="t('users.policyAssign')"
         :feedback="t('users.policyAssignHint')"
       >

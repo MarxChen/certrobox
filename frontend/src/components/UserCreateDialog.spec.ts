@@ -21,6 +21,7 @@ const NOW = '2026-11-27T00:00:00+00:00'
 const SOURCE: User = {
   id: 'u2',
   tenant_id: 't1',
+  account_type: 'local',
   username: 'template',
   email: 'template@example.com',
   display_name: 'Template',
@@ -81,6 +82,7 @@ function tenantAdmin(): Me {
     password_expires_at: null,
     password_expiry_reminder: false,
     totp_required: false,
+    account_type: 'local',
   }
 }
 
@@ -228,6 +230,8 @@ describe('UserCreateDialog (copy)', () => {
     expect(posted).toEqual([
       {
         username: 'copy',
+        // The copy keeps the source's account type (local: with a password).
+        account_type: 'local',
         password: null,
         generate_password: true,
         tenant_id: 't1',

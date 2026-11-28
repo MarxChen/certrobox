@@ -37,6 +37,7 @@ function me(): Me {
     password_expires_at: null,
     password_expiry_reminder: false,
     totp_required: false,
+    account_type: 'local',
   }
 }
 

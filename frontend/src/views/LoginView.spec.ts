@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App as VueApp } from 'vue'
 import { createMemoryHistory, type Router } from 'vue-router'
 
-import type { LoginStatus, Me, Restriction } from '@/api/auth'
+import type { Discovered, LoginStatus, Me, Restriction } from '@/api/auth'
 import App from '@/App.vue'
 import { i18n } from '@/i18n'
 import { createAppRouter } from '@/router'
@@ -33,6 +33,7 @@ function me(restriction: Restriction | null, totpEnabled = false): Me {
     password_expires_at: null,
     password_expiry_reminder: false,
     totp_required: true,
+    account_type: 'local',
   }
 }
 
@@ -41,9 +42,19 @@ interface Scenario {
   login: LoginStatus
   /** /api/me once signed in. */
   me: Me
+  /** GET /api/auth/options (default: no external source). */
+  ssoEnabled?: boolean
+  /** POST /api/auth/discover: response body, or an HTTP status to fail with. */
+  discover?: Discovered | number
+  /** POST /api/auth/sso/complete: login status, or an HTTP status to fail with. */
+  complete?: LoginStatus | number
 }
 
+const SSO: Discovered = { next: 'sso', idp_id: 'idp-1', idp_name: 'Acme SSO', idp_type: 'saml' }
+const PASSWORD: Discovered = { next: 'password', idp_id: null, idp_name: null, idp_type: null }
+
 let calls: string[] = []
+let bodies: string[] = []
 let errors: unknown[] = []
 let mounted: VueApp[] = []
 
@@ -64,6 +75,22 @@ function mockApi(scenario: Scenario): void {
       const method = (init?.method ?? 'GET').toUpperCase()
       const path = input.split('?')[0] ?? input
       calls.push(`${method} ${path}`)
+      bodies.push(typeof init?.body === 'string' ? init.body : '')
+      if (path === '/api/auth/options') return json(200, { sso_enabled: !!scenario.ssoEnabled })
+      if (method === 'POST' && path === '/api/auth/discover') {
+        const d = scenario.discover ?? PASSWORD
+        return typeof d === 'number' ? json(d, { detail: 'rate_limited' }) : json(200, d)
+      }
+      if (method === 'POST' && path === '/api/auth/sso/complete') {
+        const c = scenario.complete ?? 'ok'
+        if (typeof c === 'number') return json(c, { detail: 'login_failed' })
+        signedIn = c !== 'totp_required'
+        return json(200, {
+          status: c,
+          challenge_token: c === 'totp_required' ? 'challenge' : null,
+          redirect: '/forbidden',
+        })
+      }
       if (method === 'POST' && path === '/api/auth/login') {
         signedIn = scenario.login !== 'totp_required'
         return json(200, {
@@ -144,6 +171,7 @@ function alertText(el: HTMLElement): string {
 
 beforeEach(() => {
   calls = []
+  bodies = []
   errors = []
   mounted = []
   window.localStorage.clear()
@@ -238,5 +266,100 @@ describe('login page', () => {
     const { el } = await mountAt('/login')
     await signIn(el)
     expect(alertText(el)).toContain('操作失敗（403 some_new_code）')
+  })
+})
+
+function testId(el: HTMLElement, id: string): HTMLElement | null {
+  return el.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+}
+
+describe('external sign-in', () => {
+  it('keeps the single step while no external source is enabled', async () => {
+    mockApi({ login: 'ok', me: me(null) })
+    const { el } = await mountAt('/login')
+    expect(calls).toContain('GET /api/auth/options')
+    expect(testId(el, 'login-single')).not.toBeNull()
+    expect(testId(el, 'login-identify')).toBeNull()
+    expect(el.querySelectorAll('input')).toHaveLength(2)
+  })
+
+  it('asks for the identifier first, then the password for local accounts', async () => {
+    mockApi({ login: 'ok', me: me(null), ssoEnabled: true, discover: PASSWORD })
+    const { router, el } = await mountAt('/login')
+    expect(testId(el, 'login-identify')).not.toBeNull()
+    expect(el.querySelectorAll('input')).toHaveLength(1)
+    setInput(el, 0, 'alice')
+    await submit(el)
+    expect(calls).toContain('POST /api/auth/discover')
+    expect(testId(el, 'login-password')).not.toBeNull()
+    expect(el.textContent).toContain('alice')
+    setInput(el, 0, 'correct horse battery')
+    await submit(el)
+    const login = bodies[calls.indexOf('POST /api/auth/login')] ?? ''
+    expect(JSON.parse(login)).toEqual({ username: 'alice', password: 'correct horse battery' })
+    await expectRoute(router, 'home')
+    expect(errors).toEqual([])
+  })
+
+  it('sends external accounts to their source, with a way back to the password', async () => {
+    mockApi({ login: 'ok', me: me(null), ssoEnabled: true, discover: SSO })
+    const { el } = await mountAt('/login?redirect=/admin/users')
+    setInput(el, 0, 'bob@acme.test')
+    await submit(el)
+    expect(testId(el, 'login-sso-choice')?.textContent).toContain('Acme SSO')
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    testId(el, 'sso-continue')?.click()
+    expect(assign).toHaveBeenCalledWith(
+      '/api/auth/sso/idp-1/start?login_hint=bob%40acme.test&redirect=%2Fadmin%2Fusers',
+    )
+    // Emergency local sign-in is always offered.
+    testId(el, 'use-password')?.click()
+    await settle()
+    expect(testId(el, 'login-password')).not.toBeNull()
+  })
+
+  it('says so when there were too many lookups', async () => {
+    mockApi({ login: 'ok', me: me(null), ssoEnabled: true, discover: 429 })
+    const { el } = await mountAt('/login')
+    setInput(el, 0, 'alice')
+    await submit(el)
+    expect(alertText(el)).toContain('嘗試次數過多')
+  })
+
+  it.each([
+    ['sso_idp_timeout', '外部身分來源回應逾時'],
+    ['sso_idp_unreachable', '無法連線到外部身分來源'],
+    ['saml_invalid_signature', '登入失敗'],
+    ['login_failed', '登入失敗'],
+  ])('shows the outcome of a failed external sign-in (%s)', async (code, text) => {
+    mockApi({ login: 'ok', me: me(null), ssoEnabled: true })
+    const { el } = await mountAt(`/login?sso_error=${code}`)
+    expect(alertText(el)).toContain(text)
+    expect(alertText(el)).not.toContain('saml')
+  })
+
+  it('completes the sign-in with the ticket, then the TOTP step', async () => {
+    mockApi({ login: 'ok', me: me(null, true), ssoEnabled: true, complete: 'totp_required' })
+    const { router, el } = await mountAt('/login/sso#ticket=t-123')
+    expect(calls).toContain('POST /api/auth/sso/complete')
+    expect(JSON.parse(bodies[calls.indexOf('POST /api/auth/sso/complete')] ?? '')).toEqual({
+      ticket: 't-123',
+    })
+    // The single-use ticket is dropped from the address.
+    expect(router.currentRoute.value.hash).toBe('')
+    expect(testId(el, 'login-totp')).not.toBeNull()
+    setInput(el, 0, '123456')
+    await submit(el)
+    // Back to where the sign-in started (the redirect kept by the server).
+    await expectRoute(router, 'forbidden')
+    expect(errors).toEqual([])
+  })
+
+  it('falls back to the first step when the ticket is refused', async () => {
+    mockApi({ login: 'ok', me: me(null), ssoEnabled: true, complete: 401 })
+    const { el } = await mountAt('/login/sso#ticket=used')
+    expect(alertText(el)).toContain('登入失敗')
+    expect(testId(el, 'login-identify')).not.toBeNull()
   })
 })

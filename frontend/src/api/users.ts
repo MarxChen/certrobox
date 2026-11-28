@@ -1,4 +1,4 @@
-import type { TrustedIPInput, TrustedIPList } from './auth'
+import type { AccountType, IdpType, TrustedIPInput, TrustedIPList } from './auth'
 import { api } from './client'
 import type { EffectivePasswordPolicy } from './passwordPolicies'
 import type { Role } from '@/auth/permissions'
@@ -6,6 +6,8 @@ import type { Role } from '@/auth/permissions'
 export interface User {
   id: string
   tenant_id: string | null
+  /** External accounts have no local password and sign in through an external source. */
+  account_type: AccountType
   username: string
   email: string | null
   display_name: string | null
@@ -56,9 +58,13 @@ export interface RoleAssignmentInput {
   site_id: string | null
 }
 
-/** Exactly one of `password` and `generate_password: true`. */
+/**
+ * Local accounts: exactly one of `password` and `generate_password: true`. External accounts:
+ * neither, and an email (it binds the account on its first external login).
+ */
 export interface UserCreateInput {
   username: string
+  account_type: AccountType
   password: string | null
   generate_password: boolean
   /** null creates a platform account. */
@@ -78,6 +84,19 @@ export interface UserCreateInput {
 export interface UserCreated extends User {
   /** Only when generated. Shown once; never stored or logged. */
   generated_password: string | null
+}
+
+/** Binding of an external account to an identity at one source. */
+export interface UserIdentity {
+  id: string
+  idp_id: string
+  idp_name: string
+  idp_type: IdpType
+  /** SAML NameID / OIDC sub. */
+  subject: string
+  email: string | null
+  last_login_at: string | null
+  created_at: string
 }
 
 export interface UserUpdateInput {
@@ -122,6 +141,9 @@ export const usersApi = {
     }),
   removeRole: (id: string, assignmentId: string) =>
     api<void>(`/api/users/${id}/roles/${assignmentId}`, { method: 'DELETE' }),
+  identities: (id: string) => api<UserIdentity[]>(`/api/users/${id}/identities`),
+  removeIdentity: (id: string, identityId: string) =>
+    api<void>(`/api/users/${id}/identities/${identityId}`, { method: 'DELETE' }),
   trustedIps: (id: string) => api<TrustedIPList>(`/api/users/${id}/trusted-ips`),
   replaceTrustedIps: (id: string, entries: TrustedIPInput[], confirmLockout = false) =>
     api<TrustedIPList>(`/api/users/${id}/trusted-ips`, {

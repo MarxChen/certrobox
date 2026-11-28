@@ -39,6 +39,7 @@ const ALL_PERMISSIONS: Permission[] = [
   'user.manage',
   'trusted_ip.manage',
   'password_policy.manage',
+  'idp.manage',
   'audit.read',
   'settings.manage',
   'cert.read',
@@ -66,6 +67,7 @@ const SITE = {
 const USER = {
   id: 'u2',
   tenant_id: 't1',
+  account_type: 'local',
   username: 'bob',
   email: null,
   display_name: 'Bob',
@@ -146,6 +148,43 @@ const AUDIT = {
   site_name: null,
 }
 const TRUSTED_IPS = { entries: [], max_entries: 10, can_edit: true, client_ip: '198.51.100.1' }
+const IDP = {
+  id: 'idp1',
+  tenant_id: 't1',
+  tenant_name: 'Acme',
+  type: 'oidc',
+  name: 'Acme Google',
+  enabled: true,
+  configured: true,
+  missing: [],
+  config: {
+    issuer: 'https://accounts.google.com',
+    client_id: 'cid',
+    scopes: ['openid', 'email', 'profile'],
+    token_auth_method: 'client_secret_basic',
+    name_claim: 'name',
+    hosted_domain: null,
+  },
+  secrets_set: ['client_secret'],
+  domains: ['acme.test'],
+  auto_create: false,
+  default_role: 'readonly',
+  role_mappings: [],
+  require_totp: false,
+  cert_not_after: null,
+  created_at: NOW,
+  updated_at: NOW,
+  redirect_urls: {
+    entity_id: null,
+    acs_url: null,
+    metadata_url: null,
+    redirect_uri: 'https://localhost:8443/api/auth/sso/oidc/idp1/callback',
+  },
+  login_url: 'https://localhost:8443/api/auth/sso/idp1/start',
+  sp_cert: null,
+  idp_certs: [],
+  discovery: { fetched_at: NOW, expires_at: NOW },
+}
 
 function me(overrides: Partial<Me> = {}): Me {
   return {
@@ -167,6 +206,7 @@ function me(overrides: Partial<Me> = {}): Me {
     password_expires_at: null,
     password_expiry_reminder: false,
     totp_required: false,
+    account_type: 'local',
     ...overrides,
   }
 }
@@ -175,6 +215,7 @@ function me(overrides: Partial<Me> = {}): Me {
 function respond(currentMe: Me): [string, RegExp, unknown][] {
   return [
     ['GET', /^\/health$/, { status: 'ok', version: '0.0.0' }],
+    ['GET', /^\/api\/auth\/options$/, { sso_enabled: false }],
     ['GET', /^\/api\/me$/, currentMe],
     ['GET', /^\/api\/me\/password-policy$/, EFFECTIVE],
     ['GET', /^\/api\/me\/trusted-ips$/, TRUSTED_IPS],
@@ -194,6 +235,9 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
     ['GET', /^\/api\/users\/[^/]+\/roles$/, [ROLE]],
     ['GET', /^\/api\/users\/[^/]+\/password-policy$/, EFFECTIVE],
     ['GET', /^\/api\/users\/[^/]+\/trusted-ips$/, TRUSTED_IPS],
+    ['GET', /^\/api\/users\/[^/]+\/identities$/, []],
+    ['GET', /^\/api\/identity-providers$/, [IDP]],
+    ['GET', /^\/api\/identity-providers\/[^/]+$/, IDP],
     ['GET', /^\/api\/password-policies$/, [POLICY, TENANT_POLICY]],
     ['GET', /^\/api\/password-policies\/[^/]+$/, POLICY],
     ['GET', /^\/api\/audit-logs$/, { items: [AUDIT], next_before_id: null }],
@@ -361,7 +405,16 @@ describe('every table has column settings', () => {
       [...text.matchAll(/useTableColumns(?:<[^>]*>)?\(\s*'([^']+)'/g)].map((m) => m[1]),
     )
     expect(keys.sort()).toEqual(
-      ['audit_log', 'password_policies', 'tenant_sites', 'tenants', 'user_roles', 'users'].sort(),
+      [
+        'audit_log',
+        'identity_providers',
+        'password_policies',
+        'tenant_sites',
+        'tenants',
+        'user_identities',
+        'user_roles',
+        'users',
+      ].sort(),
     )
     const withExport = Object.entries(sources)
       .filter(([, text]) => text.includes('defaultExport'))
@@ -391,6 +444,7 @@ describe('pinned columns', () => {
     ['/admin/tenants', 'tenants', false],
     ['/admin/tenants/t1', 'tenant_sites', true],
     ['/admin/users/u2?tab=roles', 'user_roles', true],
+    ['/admin/users/sources', 'identity_providers', true],
   ])('%s: first column fixed left, actions fixed right', async (path, key, hasActions) => {
     const th = await headerClasses(path, key)
     expect(th[0]).toContain('n-data-table-th--fixed-left')
@@ -404,7 +458,7 @@ describe('pinned columns', () => {
 })
 
 /** Pages outside the hierarchy: no menu item, no parent. */
-const STANDALONE = new Set(['login', 'forbidden'])
+const STANDALONE = new Set(['login', 'login-sso', 'forbidden'])
 
 describe('breadcrumb meta', () => {
   const records = newRouter().getRoutes()
@@ -486,6 +540,50 @@ describe('breadcrumb', () => {
 
     // The side menu keeps the parent's item selected.
     expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
+  })
+
+  it('external account sources sit under 使用者, and come back with their filter', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/users/sources?level=t1')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    // Two tabs on the users page; this one is selected.
+    const tabs = el.querySelector('[data-testid="users-tabs"]')
+    expect(tabs?.textContent).toContain('本機帳號')
+    expect(tabs?.querySelector('.n-tabs-tab--active')?.textContent).toContain('外部帳號來源')
+    await router.push('/admin/users/sources/idp1')
+    await settle()
+    expect(errors).toEqual([])
+    const nav = el.querySelector('nav.crumbs')
+    expect(nav && crumbTexts(nav)).toEqual(['使用者', '外部帳號來源', 'Acme Google'])
+    const hrefs = [...(nav?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
+    expect(hrefs).toEqual(['/admin/users', '/admin/users/sources?level=t1'])
+    // Both tabs keep 使用者 selected in the side menu.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
+    // What to give the IdP, and the secret only as set / not set.
+    const values = [...el.querySelectorAll<HTMLInputElement>('input[readonly]')].map((i) => i.value)
+    expect(values).toContain('https://localhost:8443/api/auth/sso/oidc/idp1/callback')
+    expect(el.querySelector('[data-testid="secret-status"]')?.textContent).toContain('已設定')
+  })
+
+  it('hides the sources tab from roles without idp.manage', async () => {
+    const perms: Permission[] = ['tenant.read', 'user.read', 'user.manage']
+    const currentMe = me({
+      tenant_id: 't1',
+      roles: [{ role: 'tenant_admin', tenant_id: 't1', site_id: null, permissions: perms }],
+      permissions: perms,
+    })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/users')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(el.querySelector('[data-testid="users-tabs"]')).toBeNull()
   })
 
   it('names the customer on its detail page', async () => {
