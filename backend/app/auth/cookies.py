@@ -1,7 +1,8 @@
-"""The single place where session and CSRF cookie attributes are defined.
+"""The single place where session, CSRF and SSO cookie attributes are defined.
 
-Every Set-Cookie for authentication goes through :class:`CookiePolicy`. M1c (SAML POST
-callback) may need ``SameSite=Lax``; that is a settings change here, not a hunt through routes.
+Every Set-Cookie for authentication goes through :class:`CookiePolicy`. SSO callbacks do not
+set the session: they hand a one-time ticket to the SPA, which completes the login from our
+own origin, so every cookie here can stay ``SameSite=Strict``.
 """
 
 from dataclasses import dataclass
@@ -14,6 +15,9 @@ from app.core.config import Settings
 SESSION_COOKIE = "crx_session"
 CSRF_COOKIE = "crx_csrf"
 CSRF_HEADER = "X-CSRF-Token"
+# Binds an SSO round trip to the browser that started it (checked when the ticket is used).
+SSO_COOKIE = "crx_sso"
+SSO_COOKIE_PATH = "/api/auth/sso"
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,22 @@ class CookiePolicy:
             secure=self.secure,
             httponly=False,
             samesite=self.samesite,
+        )
+
+    def set_sso_binding(self, response: Response, token: str, max_age_seconds: int) -> None:
+        response.set_cookie(
+            SSO_COOKIE,
+            token,
+            max_age=max_age_seconds,
+            path=SSO_COOKIE_PATH,
+            secure=self.secure,
+            httponly=True,
+            samesite="strict",
+        )
+
+    def clear_sso_binding(self, response: Response) -> None:
+        response.delete_cookie(
+            SSO_COOKIE, path=SSO_COOKIE_PATH, secure=self.secure, httponly=True, samesite="strict"
         )
 
     def clear(self, response: Response) -> None:

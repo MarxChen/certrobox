@@ -2,9 +2,14 @@
 
 憑證派送與檢測平台：集中保管憑證，推送到設備、連線確認，失敗自動換回；另附線上站台與憑證檔檢測工具。
 
-> 目前進度：**M1d 密碼規則**——在 M1a（客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log）、
-> M1b（管理畫面、稽核 Log 查詢與 CSV 匯出）、M1e（介面風格）之上，加入可設定的密碼規則（系統預設 → 客戶預設 → 個別帳號，
-> 可複製、可強制兩階段認證）、密碼歷史與到期、自動產生密碼、複製與解鎖帳號，以及可自選欄位、順序與寬度的稽核 Log 表格與 CSV 匯出。
+> 目前進度：**M1c 外部身分登入**。已完成的里程碑：
+>
+> - M1a：客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log。
+> - M1b：管理畫面、稽核 Log 查詢與 CSV 匯出。
+> - M1e：介面風格。
+> - M1d：密碼規則。
+> - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
+>
 > 憑證、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
@@ -25,7 +30,7 @@ backend/    FastAPI、worker、scheduler、Alembic（uv 專案，Python 3.13）
 frontend/   Vue 3 前端
 deploy/     docker-compose.yml、.env.example、nginx 映像
 docs/       設計文件與決策紀錄
-lab/        實驗室設備清單（inventory.yaml 不進版控）
+lab/        實驗室設備清單（inventory.yaml 不進版控）、lab/idp 手動測試用的 Keycloak
 ```
 
 ## 需求
@@ -57,7 +62,8 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 | 畫面 | 需要的權限 | 內容 |
 | --- | --- | --- |
 | 客戶與 Site | `tenant.read` | 客戶與 Site 的新增、編輯、刪除（依 `tenant.*` / `site.*` 與範圍） |
-| 使用者 | `user.read` | 搜尋、新增帳號（可同時指派角色、自動產生初始密碼）、複製帳號、解鎖、停用 / 啟用、重設密碼（可自動產生）與 TOTP（撤銷該帳號所有登入）、刪除、角色指派、指定密碼規則、管理他人信任 IP |
+| 使用者 › 本機帳號 | `user.read` | 搜尋、新增帳號（本機或外部；可同時指派角色、自動產生初始密碼）、複製帳號、解鎖、停用 / 啟用、重設密碼（可自動產生）與 TOTP（撤銷該帳號所有登入）、刪除、角色指派、指定密碼規則、管理他人信任 IP、外部帳號的身分綁定 |
+| 使用者 › 外部帳號來源 | `idp.manage`（系統管理員、客戶管理員） | SAML / OIDC 來源的新增、設定、啟用 / 停用、刪除；顯示要填到 IdP 的網址與 SP metadata。系統層級來源與允許的 email 網域只有系統管理員能改 |
 | 密碼規則 | `password_policy.manage`（系統管理員、客戶管理員） | 新增、編輯、複製、刪除密碼規則、設定 / 取消系統與客戶預設；客戶管理員只能管自己客戶的規則（可複製系統規則到自己的客戶），且每一項不得比系統預設寬鬆 |
 | 稽核 Log | `audit.read` | 依時間、客戶、Site、執行者、類別、動作、結果、追蹤編號篩選；匯出 CSV；「顯示稽核存取紀錄」切換；「欄位」可自選表格與 CSV 欄位、拖拉排序、調整寬度 |
 | 系統設定 | `settings.manage`（系統管理員） | 信任 IP 上限、管理員 TOTP / 信任 IP 政策、是否記錄稽核 Log 查詢 |
@@ -66,7 +72,7 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 ### 密碼規則
 
-本機帳號的密碼要求由密碼規則決定（SSO 帳號不適用）：最短長度、各類字元最少碼數、不可包含帳號名稱、有效期限與到期提醒、密碼歷史、鎖定次數與時間、弱密碼清單檢查、強制啟用兩階段認證。升級後內建一組系統預設規則「predefined-pwd-rule」（依據 NIST SP 800-63B：12 字元、不要求字元組成、不可含帳號名稱、不限期限、不檢查歷史、5 次錯誤鎖 15 分鐘、檢查弱密碼、不強制 TOTP）。
+本機帳號的密碼要求由密碼規則決定（外部帳號不適用）：最短長度、各類字元最少碼數、不可包含帳號名稱、有效期限與到期提醒、密碼歷史、鎖定次數與時間、弱密碼清單檢查、強制啟用兩階段認證。升級後內建一組系統預設規則「predefined-pwd-rule」（依據 NIST SP 800-63B：12 字元、不要求字元組成、不可含帳號名稱、不限期限、不檢查歷史、5 次錯誤鎖 15 分鐘、檢查弱密碼、不強制 TOTP）。
 
 - 套用順序：帳號指定的規則 → 客戶預設 → 系統預設。客戶規則每一項都不會比目前的系統預設寬鬆（儲存時檢查，執行時也逐項取較嚴的值）。
 - 改密碼、管理員重設、建立帳號時依適用的規則檢查。登入時若密碼已到期，或目前的密碼不符合適用的規則（例如系統預設調嚴後），須先改密碼才能繼續使用（稽核 `password.expired` / `password.noncompliant`）。
@@ -77,6 +83,40 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 - 弱密碼清單內建於 `backend/app/auth/data/`（來源與授權見該目錄的 README），離線 appliance 也能使用。
 - 開發機若已套用過本分支早期版本的 migration 0003，需重建資料庫或先 downgrade 到 0002，做法見 [docs/decisions.md](docs/decisions.md) M1d「修改 migration 0003」。
 
+### 外部身分登入（SAML / OIDC）
+
+客戶可用自己的身分系統登入：SAML 2.0（Entra ID、Google Workspace、FortiAuthenticator…）與 OIDC（Google 帳號、Entra ID、Okta、Keycloak…）。Google 以通用 OIDC 設定，issuer 填 `https://accounts.google.com`。
+
+- **帳號類型**：
+  - 本機帳號用密碼（+ TOTP）登入。
+  - 外部帳號沒有本機密碼，只能經外部帳號來源登入。
+  - 系統管理員必須是本機帳號，IdP 故障時永遠能用密碼 + TOTP 登入。
+- **設定**：在「使用者 › 外部帳號來源」新增來源（類型 SAML 或 OIDC，層級為系統或某個客戶）。詳細頁會顯示要填到 IdP 的資訊，都由 `CRX_PUBLIC_BASE_URL` 產生（開發環境為 `https://localhost:8443/…`）：
+  - SAML：Entity ID、ACS URL、SP metadata 下載。
+  - OIDC：Redirect URI。
+- **IdP 設定**：
+  - SAML 貼上或選擇 IdP metadata XML；平台不會從網址下載 metadata。
+  - OIDC 填 issuer、client ID 與 client secret。secret 存入 vault，畫面只顯示「已設定 / 未設定」，不寫進 log 與稽核。
+- **帳號對應**：
+  - 以 IdP 的唯一識別（SAML NameID / OIDC sub）綁定帳號。
+  - 首次登入時以 email 比對同客戶的外部帳號。
+  - 可開啟「首次登入自動建立」，預設角色唯讀，也可依屬性 / 群組做角色對應。
+  - 每次登入都檢查 email 網域屬於該來源。允許的網域全系統唯一，只有系統管理員能設定。
+- **MFA 與信任 IP**：
+  - 外部帳號不套用密碼規則與「強制兩階段認證」，MFA 由 IdP 負責。
+  - 可在來源開啟「另要求本機兩階段認證」。
+  - 帳號信任 IP 照常檢查。
+- **登入頁**：沒有任何啟用中的來源時，維持帳號 + 密碼同一頁；有啟用中的來源時改為先輸入帳號或 Email。依綁定或網域導向 IdP，或顯示密碼欄，並一律保留「改用密碼登入」。
+- **查詢限流**：`/api/auth/discover` 依來源 IP 每分鐘 30 次（`CRX_DISCOVER_RATE_PER_MINUTE`），超過回 429，也不計入帳號鎖定。
+- **OIDC 對外連線**：discovery、token、JWKS 由 worker 代連。依設計只有 worker 在 crx_egress 上對外連線，api 不連外。
+  - 走專用佇列 `crx:auth`，有自己的併發額度，不會排在推送後面。
+  - 只連到依來源設定產生的網址。
+  - discovery 與 JWKS 依 Cache-Control 快取（預設 1 小時）。
+  - Google 需要 worker 能連外網；離線 appliance 只能用 SAML 或本機登入。
+- **手動測試用 IdP**：見 [lab/idp/README.md](lab/idp/README.md)（Keycloak，不在正式 compose 內）。
+
+詳細決定（安全檢查項目、稽核內容、LDAP / RADIUS 的擴充點）見 [docs/decisions.md](docs/decisions.md) M1c。
+
 登入頁右上角的主題切換只是預覽，不會儲存；登入後套用帳號的偏好，並記在瀏覽器供下次的登入頁使用。
 
 停止並清除資料：`docker compose -f deploy/docker-compose.yml down -v`
@@ -85,7 +125,7 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 ### Vault 主金鑰
 
-TOTP secret（之後還有憑證私鑰、設備帳密）以 AES-256-GCM 信封加密後才寫入資料庫；主金鑰不放在資料庫、`.env` 或映像內，而是 `deploy/secrets/master.key`（base64 編碼的 32 bytes），以 Compose secret 掛到 api 與 worker 的 `/run/secrets/crx_master_key`。
+TOTP secret、外部帳號來源的機密（OIDC client secret、SAML SP 簽章私鑰），以及之後的憑證私鑰、設備帳密，都以 AES-256-GCM 信封加密後才寫入資料庫；主金鑰不放在資料庫、`.env` 或映像內，而是 `deploy/secrets/master.key`（base64 編碼的 32 bytes），以 Compose secret 掛到 api 與 worker 的 `/run/secrets/crx_master_key`。
 
 - `deploy/secrets/` 已列入 `.gitignore`，**不可 commit**。目錄設 0700 保護；檔案本身需可被容器內的非 root 使用者讀取，所以用 `umask 022` 產生。
 - 主金鑰遺失＝已加密的資料無法解開（TOTP 需全部重新綁定）。請與資料庫備份**分開**保管。
@@ -122,7 +162,12 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 | `CRX_SESSION_IDLE_MINUTES` / `CRX_SESSION_ABSOLUTE_HOURS` | 30 / 12 | 工作階段閒置逾時與絕對時限 |
 | `CRX_AUDIT_EXPORT_MAX_ROWS` | 100000 | 單次稽核 Log CSV 匯出的筆數上限（超過回 `export_too_large`） |
 | `CRX_SESSION_COOKIE_SECURE` | `true` | 只在純 HTTP 的本機開發才可設 `false` |
-| `CRX_SESSION_COOKIE_SAMESITE` | `strict` | 所有 cookie 屬性集中在 `app/auth/cookies.py` |
+| `CRX_SESSION_COOKIE_SAMESITE` | `strict` | 所有 cookie 屬性集中在 `app/auth/cookies.py`；SSO 回呼以一次性票交給前端完成登入，維持 `strict` 即可 |
+| `CRX_PUBLIC_BASE_URL` | `https://localhost:8443` | 管理入口的對外網址；SSO 的 Redirect URI、SAML Entity ID 與 ACS URL 由它產生，變更後要更新所有 IdP |
+| `CRX_SSO_ALLOW_INSECURE_HTTP` | `false` | 只在 lab 允許 http 的 OIDC issuer |
+| `CRX_DOCKER_NETWORK` | 空（Compose 必填） | 平台的 Docker 網段；worker 代連一律不連到這個範圍 |
+| `CRX_WORKER_MAX_JOBS` / `CRX_AUTH_WORKER_MAX_JOBS` | 10 / 10 | worker 一般佇列與登入佇列（`crx:auth`）的併發數 |
+| `CRX_DISCOVER_RATE_PER_MINUTE` | 30 | 登入頁帳號查詢每個來源 IP 每分鐘的上限 |
 
 登入鎖定的次數與時間改由密碼規則設定（M1d），不再有對應的環境變數。
 
@@ -164,7 +209,7 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 | docker0 | —（由 Docker daemon 設定） | 10.77.77.0/27 | 不使用 |
 | crx_ingress | `CRX_INGRESS_SUBNET` | 10.77.77.32/27 | nginx（固定 `CRX_NGINX_IP`，預設 10.77.77.62）、api |
 | crx_internal（internal，無法對外） | `CRX_INTERNAL_SUBNET` | 10.77.77.64/27 | api、worker、scheduler、migrate、postgres、valkey |
-| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker |
+| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker（推送、檢測、OIDC 代連；api 不對外連線） |
 | 保留 | — | 10.77.77.128/25 | 日後擴充 |
 
 所有容器都不掛 `docker.sock`；日後的 Docker 操作只經主機上的 crx-docker。

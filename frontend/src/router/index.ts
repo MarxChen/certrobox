@@ -37,6 +37,13 @@ export const routes: RouteRecordRaw[] = [
     component: LoginView,
     meta: { public: true, title: 'login.title' },
   },
+  // SSO callbacks land here with a one-time ticket in the URL fragment (same login page).
+  {
+    path: '/login/sso',
+    name: 'login-sso',
+    component: LoginView,
+    meta: { public: true, title: 'login.title' },
+  },
   // Lazy-loaded: keeps the QR code library out of the initial bundle.
   {
     path: '/account',
@@ -68,6 +75,21 @@ export const routes: RouteRecordRaw[] = [
     name: 'users',
     component: () => import('@/views/admin/UsersView.vue'),
     meta: { permission: 'user.read', title: 'nav.users' },
+  },
+  // Second tab of the users page: external account sources (SAML / OIDC). Before
+  // /admin/users/:id so "sources" is never taken for an account id.
+  {
+    path: '/admin/users/sources',
+    name: 'user-sources',
+    component: () => import('@/views/admin/IdentitySourcesView.vue'),
+    meta: { permission: 'idp.manage', title: 'idp.title', parent: 'users' },
+  },
+  {
+    path: '/admin/users/sources/:idpId',
+    name: 'user-source-detail',
+    component: () => import('@/views/admin/IdentitySourceDetailView.vue'),
+    props: true,
+    meta: { permission: 'idp.manage', title: 'idp.detail', parent: 'user-sources' },
   },
   {
     path: '/admin/users/:id',

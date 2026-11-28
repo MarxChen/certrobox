@@ -67,6 +67,8 @@ export const ACTION_CATEGORIES = [
   'trusted_ip.',
   'password.',
   'password_policy.',
+  'idp.',
+  'user_identity.',
   'tenant.',
   'site.',
   'settings.',

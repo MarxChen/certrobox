@@ -19,7 +19,7 @@ from app.auth.sessions import find_active_session, load_grants, revoke_session, 
 from app.auth.tokens import token_matches
 from app.auth.trusted_ip import is_allowed, load_networks
 from app.core.context import AppResources, RequestContext, get_request_context
-from app.models import AuditResult, User
+from app.models import AccountType, AuditResult, TenantIdp, User
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 LAST_SEEN_RESOLUTION = timedelta(seconds=60)
@@ -94,13 +94,23 @@ async def get_any_principal(request: Request, db: DB, ctx: Ctx) -> Principal:
 
 def restriction_of(principal: Principal) -> str | None:
     """The step the session must complete first. A pending password change comes before TOTP
-    enrolment: changing the password ends the session, and the next login asks for TOTP."""
-    if principal.user.must_change_password:
+    enrolment: changing the password ends the session, and the next login asks for TOTP.
+    External accounts have no local password, so a password change never applies to them."""
+    if principal.user.must_change_password and principal.user.account_type is AccountType.LOCAL:
         return RESTRICTION_PASSWORD_CHANGE
     session = principal.session
     if session is not None and session.totp_enrollment_only and not principal.user.totp_enabled:
         return RESTRICTION_TOTP_ENROLLMENT
     return None
+
+
+async def session_idp_requires_totp(db: AsyncSession, principal: Principal) -> bool:
+    """The external source this session signed in through also requires local TOTP."""
+    session = principal.session
+    if session is None or session.login_idp_id is None:
+        return False
+    idp = await db.get(TenantIdp, session.login_idp_id)
+    return idp is not None and idp.require_totp
 
 
 AnyPrincipal = Annotated[Principal, Depends(get_any_principal)]

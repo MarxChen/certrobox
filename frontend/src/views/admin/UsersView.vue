@@ -27,6 +27,7 @@ import {
 import { tableLink } from '@/components/TableLink'
 import { tableButton } from '@/components/tableButton'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
+import UsersTabs from '@/components/UsersTabs.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useListQuery } from '@/composables/useListQuery'
@@ -133,6 +134,14 @@ const columnDefs = (): TableColumnDef<UserListItem>[] => [
     defaultWidth: 160,
     ellipsis: true,
     render: (row) => row.display_name ?? '',
+  },
+  {
+    key: 'account_type',
+    title: t('users.accountType'),
+    defaultVisible: true,
+    defaultWidth: 110,
+    className: NO_WRAP,
+    render: (row) => h(NTag, { size: 'small' }, () => t(`users.accountTypes.${row.account_type}`)),
   },
   {
     key: 'tenant',
@@ -255,6 +264,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <users-tabs current="users" />
   <n-card :title="t('users.title')">
     <template #header-extra>
       <n-button

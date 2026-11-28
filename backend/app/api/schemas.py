@@ -17,7 +17,7 @@ from pydantic import (
 
 from app.auth.login_flow import LoginStatus
 from app.auth.passwords import MAX_PASSWORD_LENGTH
-from app.models import AuditResult, Role, SiteKind
+from app.models import AccountType, AuditResult, ProviderType, Role, SiteKind
 from app.models import password_policy as pp
 from app.services.passwords import PolicySource
 
@@ -44,6 +44,30 @@ class LoginResponse(BaseModel):
     status: LoginStatus
     # Only for status=totp_required; send it back with the code to /api/auth/login/totp.
     challenge_token: str | None = None
+    # SSO only: the same-origin path the login was started from.
+    redirect: str | None = None
+
+
+class AuthOptions(BaseModel):
+    """Public: whether the login page asks for the identifier first. Nothing more is revealed
+    (no source names or counts)."""
+
+    sso_enabled: bool
+
+
+class DiscoverRequest(BaseModel):
+    identifier: str = Field(min_length=1, max_length=320)
+
+
+class DiscoverResponse(BaseModel):
+    next: Literal["password", "sso"]
+    idp_id: uuid.UUID | None = None
+    idp_name: str | None = None
+    idp_type: ProviderType | None = None
+
+
+class SsoCompleteRequest(BaseModel):
+    ticket: str = Field(min_length=1, max_length=200)
 
 
 class TotpLoginRequest(BaseModel):
@@ -203,14 +227,16 @@ class MeResponse(BaseModel):
     password_expires_at: datetime | None = None
     # Inside the policy's reminder window before expiry.
     password_expiry_reminder: bool = False
-    # TOTP is required for this account (by the password policy or require_admin_totp), so
-    # it cannot be switched off.
+    # TOTP is required for this account (by the password policy, require_admin_totp, or the
+    # external source it signed in through), so it cannot be switched off.
     totp_required: bool = False
+    account_type: AccountType = AccountType.LOCAL
 
 
 class UserOut(ORMModel):
     id: uuid.UUID
     tenant_id: uuid.UUID | None
+    account_type: AccountType
     username: str
     email: str | None
     display_name: str | None
@@ -233,7 +259,9 @@ class RoleAssignmentCreate(BaseModel):
 
 
 class UserCreate(BaseModel):
-    """A new account; exactly one of ``password`` and ``generate_password``.
+    """A new account. Local: exactly one of ``password`` and ``generate_password``. External:
+    neither (it signs in through an external source), and ``email`` is required (used to bind
+    the account on its first external login).
 
     Copying an account (``copied_from``) only pre-fills the form on the client; the server
     still validates every field here, and copies nothing but the trusted IP list (when
@@ -243,6 +271,7 @@ class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str = Username
+    account_type: AccountType = AccountType.LOCAL
     password: str | None = Field(default=None, min_length=1, max_length=MAX_PASSWORD_LENGTH)
     # Generate an initial password under the account's policy; returned once, never stored.
     generate_password: bool = False
@@ -262,7 +291,12 @@ class UserCreate(BaseModel):
 
     @model_validator(mode="after")
     def _one_password_source(self) -> "UserCreate":
-        if (self.password is None) == (not self.generate_password):
+        if self.account_type is AccountType.EXTERNAL:
+            if self.password is not None or self.generate_password:
+                raise ValueError("external accounts have no local password")
+            if self.email is None:
+                raise ValueError("external accounts need an email")
+        elif (self.password is None) == (not self.generate_password):
             raise ValueError("give either password or generate_password=true")
         if self.copy_trusted_ips and self.copied_from is None:
             raise ValueError("copy_trusted_ips requires copied_from")
@@ -535,3 +569,109 @@ class SettingsUpdate(BaseModel):
     require_admin_totp: bool | None = None
     require_admin_trusted_ip: bool | None = None
     audit_log_read_access: bool | None = None
+
+
+# --- external account sources ----------------------------------------------------------
+
+IdpName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Domain = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        min_length=3,
+        max_length=253,
+        pattern=r"^@?([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?$",
+    ),
+]
+DefaultRole = Literal["readonly", "operator", "auditor"]
+
+
+class IdpRedirectUrls(BaseModel):
+    """What to enter at the IdP (SAML: entity ID / ACS / metadata; OIDC: redirect URI)."""
+
+    entity_id: str | None = None
+    acs_url: str | None = None
+    metadata_url: str | None = None
+    redirect_uri: str | None = None
+
+
+class IdpCertInfo(BaseModel):
+    subject: str
+    not_after: datetime
+
+
+class IdpDocumentStatus(BaseModel):
+    fetched_at: datetime
+    expires_at: datetime
+
+
+class IdpOut(BaseModel):
+    id: uuid.UUID
+    # None = system level (platform accounts).
+    tenant_id: uuid.UUID | None
+    tenant_name: str | None
+    type: ProviderType
+    name: str
+    enabled: bool
+    # Every required setting and secret is present (only then can it be enabled).
+    configured: bool
+    missing: list[str]
+    # Type-specific settings (never secrets).
+    config: dict[str, Any]
+    # Names of the secrets that are set; the values are never returned.
+    secrets_set: list[str]
+    domains: list[str]
+    auto_create: bool
+    default_role: Role
+    role_mappings: list[dict[str, Any]]
+    require_totp: bool
+    cert_not_after: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    redirect_urls: IdpRedirectUrls
+    # Direct sign-in link (bookmarkable; also what the login page uses).
+    login_url: str
+    sp_cert: IdpCertInfo | None = None
+    idp_certs: list[IdpCertInfo] = []
+    discovery: IdpDocumentStatus | None = None
+
+
+class IdpCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: ProviderType
+    name: IdpName
+    # None = system level (platform scope only).
+    tenant_id: uuid.UUID | None = None
+
+
+class IdpUpdate(BaseModel):
+    """Partial update. ``config`` is merged into the stored settings and validated per type.
+    ``client_secret`` is write-only (OIDC); "" removes it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: IdpName | None = None
+    enabled: bool | None = None
+    # Platform scope only (a domain decides which tenant an email signs in to).
+    domains: list[Domain] | None = Field(default=None, max_length=50)
+    auto_create: bool | None = None
+    default_role: DefaultRole | None = None
+    role_mappings: list[dict[str, Any]] | None = Field(default=None, max_length=50)
+    require_totp: bool | None = None
+    config: dict[str, Any] | None = None
+    # SAML: IdP metadata XML (entity ID, SSO URL and signing certificates are taken from it).
+    saml_metadata_xml: str | None = Field(default=None, max_length=1_000_000)
+    client_secret: str | None = Field(default=None, max_length=4000)
+
+
+class UserIdentityOut(BaseModel):
+    id: uuid.UUID
+    idp_id: uuid.UUID
+    idp_name: str
+    idp_type: ProviderType
+    subject: str
+    email: str | None
+    last_login_at: datetime | None
+    created_at: datetime

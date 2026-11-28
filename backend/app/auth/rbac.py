@@ -25,6 +25,9 @@ class Permission(StrEnum):
     TRUSTED_IP_MANAGE = "trusted_ip.manage"
     # Create / edit / delete password policies (system level only with platform scope).
     PASSWORD_POLICY_MANAGE = "password_policy.manage"  # noqa: S105 - a permission name
+    # External account sources (SAML / OIDC). System-level sources and email domains need
+    # platform scope.
+    IDP_MANAGE = "idp.manage"
     AUDIT_READ = "audit.read"
     SETTINGS_MANAGE = "settings.manage"
     # Used from the certificate / push milestones onwards.
@@ -50,6 +53,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.USER_MANAGE,
             P.TRUSTED_IP_MANAGE,
             P.PASSWORD_POLICY_MANAGE,
+            P.IDP_MANAGE,
             P.AUDIT_READ,
             P.CERT_READ,
             P.CERT_WRITE,

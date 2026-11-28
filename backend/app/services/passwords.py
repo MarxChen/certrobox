@@ -4,8 +4,9 @@ Resolution order, most specific first: the account's own ``password_policy_id``,
 default policy, the system default. Tenant policies never apply looser than the current system
 default (``app.auth.password_policy.with_floor``).
 
-SSO-only accounts (no local password) are not subject to password policies; their lockout uses
-the system default's lockout rules.
+External accounts (``account_type = external``, no local password) are not subject to password
+policies or enforced TOTP; their lockout (TOTP failures, when the source asks for local TOTP)
+uses the system default's lockout rules.
 """
 
 import asyncio
@@ -29,7 +30,7 @@ from app.auth.password_policy import (
 from app.auth.passwords import hash_password, matches_any
 from app.auth.rbac import ADMIN_ROLES
 from app.auth.sessions import utcnow
-from app.models import PasswordHistory, PasswordPolicy, Role, User
+from app.models import AccountType, PasswordHistory, PasswordPolicy, Role, User
 from app.services.system_settings import load_settings
 
 
@@ -110,26 +111,35 @@ async def effective_policy(db: AsyncSession, user: User) -> EffectivePolicy:
 
 
 def is_local(user: User) -> bool:
-    """Has a local password (SSO-only accounts have none and are not subject to policies)."""
-    return user.password_hash is not None
+    """A local account (password + TOTP). External accounts are not subject to policies."""
+    return user.account_type is AccountType.LOCAL
 
 
 TOTP_BY_ADMIN_SETTING = "require_admin_totp"
 TOTP_BY_PASSWORD_POLICY = "password_policy"  # noqa: S105 - a reason code, not a secret
+TOTP_BY_IDP = "idp"
 
 
 async def totp_required_by(
-    db: AsyncSession, user: User, roles: Iterable[Role], *, password_login: bool = True
+    db: AsyncSession,
+    user: User,
+    roles: Iterable[Role],
+    *,
+    password_login: bool = True,
+    idp_requires_totp: bool = False,
 ) -> list[str]:
     """Why ``user`` must have TOTP enabled (empty when it is optional).
 
-    ``require_admin_totp`` covers the administrator roles; the password policy's
-    ``require_totp`` covers local accounts signing in with their password (not SSO).
+    Local accounts: ``require_admin_totp`` covers the administrator roles; the password
+    policy's ``require_totp`` covers password logins. External accounts: the source handles
+    MFA, so only the source's own "also require local TOTP" (``idp_requires_totp``) counts.
     """
+    if not is_local(user):
+        return [TOTP_BY_IDP] if idp_requires_totp else []
     reasons: list[str] = []
     if (await load_settings(db)).require_admin_totp and set(roles) & ADMIN_ROLES:
         reasons.append(TOTP_BY_ADMIN_SETTING)
-    if password_login and is_local(user) and (await effective_policy(db, user)).rules.require_totp:
+    if password_login and (await effective_policy(db, user)).rules.require_totp:
         reasons.append(TOTP_BY_PASSWORD_POLICY)
     return reasons
 

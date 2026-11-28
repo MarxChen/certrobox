@@ -11,11 +11,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import __version__
-from app.api.routes import audit, auth, me, password_policies, settings, tenants, users
+from app.api.routes import (
+    audit,
+    auth,
+    identity_providers,
+    me,
+    password_policies,
+    settings,
+    sso,
+    tenants,
+    users,
+)
 from app.auth.client_ip import resolve_client_ip
 from app.auth.cookies import CookiePolicy
 from app.core.config import Settings, get_settings
 from app.core.context import AppResources
+from app.egress.client import ArqEgressClient, EgressClient
 from app.vault import Vault
 
 TRACE_HEADER = "X-Trace-Id"
@@ -26,23 +37,31 @@ class HealthResponse(BaseModel):
     version: str
 
 
-def create_app(app_settings: Settings | None = None, vault: Vault | None = None) -> FastAPI:
-    """Build the app. The engine connects lazily, so creating the app never touches the DB."""
+def create_app(
+    app_settings: Settings | None = None,
+    vault: Vault | None = None,
+    egress: EgressClient | None = None,
+) -> FastAPI:
+    """Build the app. The engine and the queue connect lazily, so creating the app never
+    touches the DB or Valkey."""
     cfg = app_settings or get_settings()
     if vault is None and cfg.master_key_file is not None:
         # Fail fast at startup when a configured master key cannot be loaded.
         vault = Vault.from_file(cfg.master_key_file)
     engine = create_async_engine(cfg.database_url, pool_pre_ping=True)
+    egress_client: EgressClient = egress or ArqEgressClient(cfg)
     resources = AppResources(
         settings=cfg,
         sessionmaker=async_sessionmaker(engine, expire_on_commit=False),
         cookies=CookiePolicy.from_settings(cfg),
         vault=vault,
+        egress=egress_client,
     )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        await egress_client.close()
         await engine.dispose()
 
     app = FastAPI(
@@ -80,7 +99,17 @@ def create_app(app_settings: Settings | None = None, vault: Vault | None = None)
         """Liveness probe. Does not touch the database or the queue."""
         return HealthResponse(status="ok", version=__version__)
 
-    for module in (auth, me, tenants, users, password_policies, audit, settings):
+    for module in (
+        auth,
+        sso,
+        me,
+        tenants,
+        users,
+        password_policies,
+        identity_providers,
+        audit,
+        settings,
+    ):
         app.include_router(module.router)
 
     return app

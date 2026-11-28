@@ -10,9 +10,11 @@ from dataclasses import dataclass
 import pytest
 from httpx import AsyncClient
 
-from app.models import Role, Site, Tenant, User
+from app.models import ProviderType, Role, Site, Tenant, TenantIdp, User, UserIdentity
 from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
+from tests.sso_fixtures import SamlTestIdp
+from tests.sso_helpers import saml_idp
 
 
 @dataclass
@@ -182,6 +184,58 @@ async def test_cannot_change_other_tenant_objects(
         r for r in await factory.audit() if r.actor_user_id == member.id and r.result == "failure"
     ]
     assert len(failures) == len(attempts) + 2
+
+
+async def test_external_sources_and_identities_stay_in_tenant(
+    client_a: AsyncClient, world: World, factory: Factory
+) -> None:
+    """Tenant B's sources, system-level sources and B's identity bindings are invisible."""
+    idp_b = await saml_idp(factory, SamlTestIdp(), world.b, name="B SSO", domains=("b.test",))
+    system = await saml_idp(factory, SamlTestIdp(), None, name="Staff", domains=("crx.test",))
+    ext_b = await factory.user("ext-b", tenant=world.b, sso_only=True, email="ext@b.test")
+    async with factory.sessionmaker() as db:
+        ident = UserIdentity(
+            user_id=ext_b.id,
+            provider_type=ProviderType.SAML,
+            provider_id=idp_b.id,
+            subject="ext@b.test",
+            email="ext@b.test",
+        )
+        db.add(ident)
+        await db.commit()
+        await db.refresh(ident)
+    for other in (idp_b, system):
+        for method, url in (
+            ("GET", f"/api/identity-providers/{other.id}"),
+            ("PATCH", f"/api/identity-providers/{other.id}"),
+            ("DELETE", f"/api/identity-providers/{other.id}"),
+            ("POST", f"/api/identity-providers/{other.id}/sp-key/rotate"),
+            ("POST", f"/api/identity-providers/{other.id}/refresh"),
+        ):
+            body = {"enabled": False} if method == "PATCH" else None
+            response = await client_a.request(method, url, json=body)
+            assert response.status_code in (403, 404), (method, url)
+            if response.status_code == 403:  # roles without idp.manage stop earlier
+                continue
+            assert response.json() == {"detail": "not_found"}, (method, url)
+    listing = await client_a.get("/api/identity-providers")
+    if listing.status_code == 200:
+        assert {i["id"] for i in listing.json()} & {str(idp_b.id), str(system.id)} == set()
+        for query in (f"?tenant_id={world.b.id}", "?level=system"):
+            assert (await client_a.get(f"/api/identity-providers{query}")).json() == []
+    assert (await client_a.get(f"/api/users/{ext_b.id}/identities")).status_code == 404
+    unbind = await client_a.delete(f"/api/users/{ext_b.id}/identities/{ident.id}")
+    assert unbind.status_code == 404
+    # Creating a source in tenant B or at system level is refused.
+    in_b = await client_a.post(
+        "/api/identity-providers", json={"type": "oidc", "name": "x", "tenant_id": str(world.b.id)}
+    )
+    assert in_b.status_code == 404
+    at_system = await client_a.post("/api/identity-providers", json={"type": "oidc", "name": "x"})
+    assert at_system.status_code == 403
+    async with factory.sessionmaker() as db:
+        assert await db.get(UserIdentity, ident.id) is not None
+        assert (await db.get(TenantIdp, idp_b.id)) is not None
 
 
 async def test_site_scoped_role_sees_only_its_site(

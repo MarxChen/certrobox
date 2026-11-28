@@ -19,10 +19,22 @@ class Role(StrEnum):
 
 
 class ProviderType(StrEnum):
-    """External identity providers (implemented in M1c). Local login has no identity row."""
+    """External account sources (``tenant_idp.type``). Local login has no identity row.
+
+    LDAP / RADIUS are future values: add them here and to the CHECK, nothing else changes in
+    the table layout (type-specific settings live in ``tenant_idp.config``).
+    """
 
     SAML = "saml"
     OIDC = "oidc"
+
+
+class AccountType(StrEnum):
+    """Local accounts sign in with a password (+ TOTP); external accounts only through an
+    external source. Password rules and enforced TOTP never apply to external accounts."""
+
+    LOCAL = "local"
+    EXTERNAL = "external"
 
 
 class AuditResult(StrEnum):

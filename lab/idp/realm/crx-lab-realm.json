@@ -1,0 +1,89 @@
+{
+  "realm": "crx-lab",
+  "enabled": true,
+  "sslRequired": "none",
+  "groups": [{ "name": "crx-operators" }],
+  "users": [
+    {
+      "username": "${LAB_USER_EMAIL}",
+      "email": "${LAB_USER_EMAIL}",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Lab",
+      "lastName": "User",
+      "groups": ["/crx-operators"],
+      "credentials": [{ "type": "password", "value": "${LAB_USER_PASSWORD}", "temporary": false }]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "certrobox",
+      "name": "CertRoboX (OIDC)",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${CRX_OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["${CRX_OIDC_REDIRECT_URI}"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "${CRX_SAML_ENTITY_ID}",
+      "name": "CertRoboX (SAML)",
+      "protocol": "saml",
+      "enabled": true,
+      "frontchannelLogout": false,
+      "redirectUris": ["${CRX_SAML_ACS_URL}"],
+      "attributes": {
+        "saml_assertion_consumer_url_post": "${CRX_SAML_ACS_URL}",
+        "saml.assertion.signature": "true",
+        "saml.server.signature": "false",
+        "saml.signature.algorithm": "RSA_SHA256",
+        "saml.client.signature": "false",
+        "saml.force.name.id.format": "true",
+        "saml_name_id_format": "email",
+        "saml.authnstatement": "true"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "config": {
+            "user.attribute": "email",
+            "attribute.name": "email",
+            "attribute.nameformat": "Basic"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "saml",
+          "protocolMapper": "saml-group-membership-mapper",
+          "config": {
+            "attribute.name": "groups",
+            "attribute.nameformat": "Basic",
+            "full.path": "false",
+            "single": "false"
+          }
+        }
+      ]
+    }
+  ]
+}

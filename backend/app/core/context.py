@@ -1,6 +1,7 @@
 """Per-request context: shared app resources plus the resolved client IP and trace id."""
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -9,6 +10,9 @@ from app.auth.client_ip import IPAddress
 from app.auth.cookies import CookiePolicy
 from app.core.config import Settings
 from app.vault import Vault
+
+if TYPE_CHECKING:
+    from app.egress.client import EgressClient
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,8 @@ class AppResources:
     sessionmaker: async_sessionmaker[AsyncSession]
     cookies: CookiePolicy
     vault: Vault | None
+    # Outbound requests through the worker's login queue (app.egress).
+    egress: "EgressClient"
 
 
 @dataclass(frozen=True)
@@ -27,6 +33,7 @@ class RequestContext:
     sessionmaker: async_sessionmaker[AsyncSession]
     cookies: CookiePolicy
     vault: Vault | None
+    egress: "EgressClient"
     client_ip: IPAddress | None
     trace_id: str
     user_agent: str | None
@@ -40,6 +47,7 @@ def get_request_context(request: Request) -> RequestContext:
         sessionmaker=res.sessionmaker,
         cookies=res.cookies,
         vault=res.vault,
+        egress=res.egress,
         client_ip=request.state.client_ip,
         trace_id=request.state.trace_id,
         user_agent=ua[:500] if ua else None,

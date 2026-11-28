@@ -9,6 +9,30 @@ export type Restriction = 'totp_enrollment_required' | 'password_change_required
 export interface LoginResponse {
   status: LoginStatus
   challenge_token: string | null
+  /** SSO only: the same-origin path the login was started from. */
+  redirect?: string | null
+}
+
+/** Public: whether the login page asks for the identifier first (nothing else is revealed). */
+export interface AuthOptions {
+  sso_enabled: boolean
+}
+
+export type IdpType = 'saml' | 'oidc'
+
+export type Discovered =
+  | { next: 'password'; idp_id: null; idp_name: null; idp_type: null }
+  | { next: 'sso'; idp_id: string; idp_name: string; idp_type: IdpType }
+
+export type AccountType = 'local' | 'external'
+
+/** Where the browser goes to sign in through an external source. */
+export function ssoStartUrl(idpId: string, loginHint: string | null, redirect: string): string {
+  const query = new URLSearchParams()
+  if (loginHint) query.set('login_hint', loginHint)
+  if (redirect !== '/') query.set('redirect', redirect)
+  const qs = query.toString()
+  return `/api/auth/sso/${encodeURIComponent(idpId)}/start${qs ? `?${qs}` : ''}`
 }
 
 export interface Grant {
@@ -37,8 +61,13 @@ export interface Me {
   password_expires_at: string | null
   /** Inside the policy's reminder window before expiry. */
   password_expiry_reminder: boolean
-  /** TOTP is mandatory (password rule or require_admin_totp), so it cannot be switched off. */
+  /**
+   * TOTP is mandatory (password rule, require_admin_totp, or the external source the session
+   * signed in through), so it cannot be switched off.
+   */
   totp_required: boolean
+  /** Local (password + TOTP) or external (signs in through an external source). */
+  account_type: AccountType
 }
 
 export type ThemePreference = 'system' | 'dark' | 'light'
@@ -108,6 +137,20 @@ export const authApi = {
     api<LoginResponse>('/api/auth/login/totp', {
       method: 'POST',
       body: { challenge_token: challengeToken, code },
+      skipAuthRedirect: true,
+    }),
+  options: () => api<AuthOptions>('/api/auth/options', { skipAuthRedirect: true }),
+  discover: (identifier: string) =>
+    api<Discovered>('/api/auth/discover', {
+      method: 'POST',
+      body: { identifier },
+      skipAuthRedirect: true,
+    }),
+  /** Finish an SSO login with the one-time ticket from the callback. */
+  ssoComplete: (ticket: string) =>
+    api<LoginResponse>('/api/auth/sso/complete', {
+      method: 'POST',
+      body: { ticket },
       skipAuthRedirect: true,
     }),
   logout: () => api<void>('/api/auth/logout', { method: 'POST', skipAuthRedirect: true }),

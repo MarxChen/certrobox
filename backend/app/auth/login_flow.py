@@ -18,9 +18,11 @@ timing is the same whichever check fails):
 The client always sees the same generic failure; the reason is only in the audit log.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,6 +80,8 @@ async def _fail(
     user: User | None,
     label: str,
     provider: str,
+    extra: dict[str, Any] | None = None,
+    tenant_id: uuid.UUID | None = None,
 ) -> LoginFailedError:
     await auditor.record(
         db,
@@ -85,10 +89,12 @@ async def _fail(
         AuditResult.FAILURE,
         actor=user,
         actor_label=label,
+        # No account: the external source's tenant, so its auditors see the attempt.
+        tenant_id=user.tenant_id if user else tenant_id,
         object_type="user",
         object_id=user.id if user else None,
         reason=reason,
-        details={"provider": provider},
+        details={"provider": provider, **(extra or {})},
     )
     await db.commit()
     return LoginFailedError(reason)
@@ -187,18 +193,32 @@ async def _precheck(
     user: User | None,
     label: str,
     prov: str,
+    extra: dict[str, Any] | None = None,
+    unknown_reason: str = "unknown_user",
+    tenant_id: uuid.UUID | None = None,
 ) -> User:
     """Steps 1-2. Returns the user or raises; none of these failures touch the counter."""
-    if user is None:
-        raise await _fail(db, auditor, "unknown_user", user=None, label=label, provider=prov)
-    if not user.is_active:
-        raise await _fail(db, auditor, "account_disabled", user=user, label=label, provider=prov)
-    if user.locked_until is not None and user.locked_until > utcnow():
-        raise await _fail(db, auditor, "account_locked", user=user, label=label, provider=prov)
-    if not is_allowed(await load_networks(db, user.id), ctx.client_ip):
-        raise await _fail(
-            db, auditor, "source_ip_not_trusted", user=user, label=label, provider=prov
+
+    async def fail(reason: str, who: User | None) -> LoginFailedError:
+        return await _fail(
+            db,
+            auditor,
+            reason,
+            user=who,
+            label=label,
+            provider=prov,
+            extra=extra,
+            tenant_id=tenant_id,
         )
+
+    if user is None:
+        raise await fail(unknown_reason, None)
+    if not user.is_active:
+        raise await fail("account_disabled", user)
+    if user.locked_until is not None and user.locked_until > utcnow():
+        raise await fail("account_locked", user)
+    if not is_allowed(await load_networks(db, user.id), ctx.client_ip):
+        raise await fail("source_ip_not_trusted", user)
     return user
 
 
@@ -208,12 +228,24 @@ async def complete_primary_auth(
     auditor = Auditor(ctx)
     prov = outcome.provider_type
     label = outcome.attempted_identity
-    user = await _precheck(db, ctx, auditor, outcome.user, label, prov)
+    extra = outcome.audit_details
+    user = await _precheck(
+        db,
+        ctx,
+        auditor,
+        outcome.user,
+        label,
+        prov,
+        extra,
+        outcome.unknown_user_reason,
+        outcome.audit_tenant_id,
+    )
 
     if not outcome.credential_ok:
-        await _count_failure(db, auditor, user, prov)
+        if outcome.count_failure:
+            await _count_failure(db, auditor, user, prov)
         reason = outcome.failure_detail or "invalid_credentials"
-        raise await _fail(db, auditor, reason, user=user, label=label, provider=prov)
+        raise await _fail(db, auditor, reason, user=user, label=label, provider=prov, extra=extra)
 
     user.failed_login_count = 0
     user.locked_until = None
@@ -225,6 +257,7 @@ async def complete_primary_auth(
                 user_id=user.id,
                 token_hash=token_hash(token),
                 login_provider=prov,
+                login_idp_id=outcome.idp_id,
                 client_ip=ctx.client_ip,
                 password_violations=list(outcome.password_violations),
                 expires_at=utcnow() + timedelta(minutes=ctx.settings.login_challenge_minutes),
@@ -237,7 +270,7 @@ async def complete_primary_auth(
             actor=user,
             object_type="user",
             object_id=user.id,
-            details={"provider": prov, "next": "totp"},
+            details={"provider": prov, "next": "totp", **extra},
         )
         await db.commit()
         return LoginResult(LoginStatus.TOTP_REQUIRED, user, challenge_token=token)
@@ -246,7 +279,11 @@ async def complete_primary_auth(
     if outcome.local_totp_applies:
         grants = await load_grants(db, user.id)
         required_by = await totp_required_by(
-            db, user, (g.role for g in grants), password_login=prov == PROVIDER_LOCAL
+            db,
+            user,
+            (g.role for g in grants),
+            password_login=prov == PROVIDER_LOCAL,
+            idp_requires_totp=outcome.idp_requires_totp,
         )
     return await _start_session(
         db,
@@ -257,6 +294,8 @@ async def complete_primary_auth(
         totp_verified=False,
         totp_required_by=required_by,
         password_violations=outcome.password_violations,
+        idp_id=outcome.idp_id,
+        extra=extra,
     )
 
 
@@ -284,6 +323,7 @@ async def complete_totp_challenge(
         raise await _fail(db, auditor, "invalid_totp", user=user, label=label, provider=prov)
 
     violations = tuple(challenge.password_violations or ())
+    idp_id = challenge.login_idp_id
     await db.execute(delete(LoginChallenge).where(LoginChallenge.user_id == user.id))
     user.failed_login_count = 0
     user.locked_until = None
@@ -296,6 +336,8 @@ async def complete_totp_challenge(
         totp_verified=True,
         totp_required_by=[],
         password_violations=violations,
+        idp_id=idp_id,
+        extra={"idp_id": str(idp_id)} if idp_id else None,
     )
 
 
@@ -309,6 +351,8 @@ async def _start_session(
     totp_verified: bool,
     totp_required_by: list[str],
     password_violations: tuple[str, ...] = (),
+    idp_id: uuid.UUID | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> LoginResult:
     """``totp_required_by``: reasons TOTP is mandatory (see ``totp_required_by``); an account
     without TOTP then gets an enrolment-only session. A pending password change comes first
@@ -324,6 +368,7 @@ async def _start_session(
         provider=provider,
         totp_verified=totp_verified,
         enrollment_only=enrollment_only,
+        idp_id=idp_id,
     )
     if enrollment_only and not user.must_change_password:
         await auditor.record(
@@ -348,6 +393,7 @@ async def _start_session(
             "provider": provider,
             "totp": totp_verified,
             "totp_enrollment_only": issued.session.totp_enrollment_only,
+            **(extra or {}),
         },
     )
     await db.commit()

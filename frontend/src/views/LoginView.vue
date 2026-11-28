@@ -1,4 +1,14 @@
 <script setup lang="ts">
+/**
+ * Sign-in page.
+ *
+ * - No enabled external source (GET /api/auth/options): one step, username + password.
+ * - Otherwise identifier first: the identifier decides (POST /api/auth/discover) between the
+ *   password field and an external source; "use a password instead" always stays available
+ *   (system administrators keep local sign-in).
+ * - /login/sso: an SSO callback's one-time ticket (URL fragment) completes the sign-in; a TOTP
+ *   step may follow when the source also asks for local TOTP.
+ */
 import {
   NAlert,
   NButton,
@@ -7,19 +17,25 @@ import {
   NFormItem,
   NInput,
   NSpace,
+  NSpin,
   NText,
   type InputInst,
 } from 'naive-ui'
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
-import { authApi } from '@/api/auth'
+import { authApi, ssoStartUrl, type Discovered, type LoginResponse } from '@/api/auth'
 import BrandMark from '@/components/BrandMark.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useApiError } from '@/composables/useApiError'
 import { isChunkLoadError, pendingStepRoute } from '@/router/navigation'
 import { useAuthStore } from '@/stores/auth'
+
+type Step = 'loading' | 'single' | 'identify' | 'sso' | 'password' | 'totp' | 'completing'
+
+/** SSO error codes shown as such on return; anything else is the generic "login failed". */
+const VISIBLE_SSO_ERRORS = new Set(['sso_idp_timeout', 'sso_idp_unreachable', 'sso_idp_error'])
 
 const { t } = useI18n()
 const route = useRoute()
@@ -27,29 +43,42 @@ const router = useRouter()
 const auth = useAuthStore()
 const describe = useApiError()
 
-const username = ref('')
+const step = ref<Step>('loading')
+const identifier = ref('')
 const password = ref('')
 const code = ref('')
 const challengeToken = ref<string | null>(null)
+const source = ref<Extract<Discovered, { next: 'sso' }> | null>(null)
+const ssoRedirect = ref<string | null>(null)
 const error = ref<string | null>(null)
 const busy = ref(false)
+/** Identifier first (an external source is enabled) rather than the single-step form. */
+const identifierFirst = ref(false)
 
-// The cursor starts in the field the current step needs: username, then the TOTP code.
+// The cursor starts in the field the current step needs.
 // (The native autofocus attribute is ignored for fields inserted after page load.)
-const usernameInput = ref<InputInst | null>(null)
+const identifierInput = ref<InputInst | null>(null)
+const passwordInput = ref<InputInst | null>(null)
 const codeInput = ref<InputInst | null>(null)
 
-onMounted(() => usernameInput.value?.focus())
-watch(challengeToken, async (token) => {
+watch(step, async (value) => {
   await nextTick()
-  if (token) codeInput.value?.focus()
-  else usernameInput.value?.focus()
+  if (value === 'totp') codeInput.value?.focus()
+  else if (value === 'password') passwordInput.value?.focus()
+  else if (value === 'single' || value === 'identify') identifierInput.value?.focus()
 })
 
+const cardTitle = computed(() => (step.value === 'totp' ? t('login.totpTitle') : t('login.title')))
+
 /** Only same-origin paths are accepted as a post-login target (no open redirect). */
+function safePath(value: unknown): string | null {
+  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//')
+    ? value
+    : null
+}
+
 function redirectTarget(): string {
-  const value = route.query.redirect
-  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/'
+  return safePath(ssoRedirect.value) ?? safePath(route.query.redirect) ?? '/'
 }
 
 /**
@@ -70,18 +99,99 @@ async function finish(): Promise<void> {
   }
 }
 
-async function submitPassword(): Promise<void> {
-  if (!username.value || !password.value) return
+async function afterPrimary(result: LoginResponse): Promise<void> {
+  if (result.status === 'totp_required' && result.challenge_token) {
+    challengeToken.value = result.challenge_token
+    step.value = 'totp'
+  } else {
+    await finish()
+  }
+}
+
+function ssoErrorFromQuery(): string | null {
+  const value = route.query.sso_error
+  if (typeof value !== 'string' || !value) return null
+  return VISIBLE_SSO_ERRORS.has(value) ? t(`errors.${value}`) : t('errors.login_failed')
+}
+
+async function completeSso(): Promise<void> {
+  step.value = 'completing'
+  const ticket = new URLSearchParams(route.hash.replace(/^#/, '')).get('ticket')
+  // The ticket is single-use; keep it out of the address bar and the history either way.
+  await router.replace({ name: 'login-sso' })
+  if (!ticket) {
+    error.value = t('login.ticketMissing')
+    await startOver()
+    return
+  }
+  try {
+    const result = await authApi.ssoComplete(ticket)
+    ssoRedirect.value = result.redirect ?? null
+    await afterPrimary(result)
+  } catch (e) {
+    error.value = describe(e)
+    await startOver()
+  }
+}
+
+/** The first step: single form, or identifier first when an external source is enabled. */
+async function startOver(): Promise<void> {
+  try {
+    identifierFirst.value = (await authApi.options()).sso_enabled
+  } catch {
+    identifierFirst.value = false
+  }
+  step.value = identifierFirst.value ? 'identify' : 'single'
+}
+
+onMounted(async () => {
+  if (route.name === 'login-sso') {
+    await completeSso()
+    return
+  }
+  error.value = ssoErrorFromQuery()
+  await startOver()
+})
+
+async function submitIdentifier(): Promise<void> {
+  const value = identifier.value.trim()
+  if (!value) return
   busy.value = true
   error.value = null
   try {
-    const result = await authApi.login(username.value, password.value)
-    password.value = ''
-    if (result.status === 'totp_required' && result.challenge_token) {
-      challengeToken.value = result.challenge_token
+    const found = await authApi.discover(value)
+    if (found.next === 'sso') {
+      source.value = found
+      step.value = 'sso'
     } else {
-      await finish()
+      step.value = 'password'
     }
+  } catch (e) {
+    error.value = describe(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+function goToSource(): void {
+  if (!source.value) return
+  const hint = identifier.value.includes('@') ? identifier.value.trim() : null
+  window.location.assign(ssoStartUrl(source.value.idp_id, hint, redirectTarget()))
+}
+
+function usePassword(): void {
+  error.value = null
+  step.value = 'password'
+}
+
+async function submitPassword(): Promise<void> {
+  if (!identifier.value || !password.value) return
+  busy.value = true
+  error.value = null
+  try {
+    const result = await authApi.login(identifier.value.trim(), password.value)
+    password.value = ''
+    await afterPrimary(result)
   } catch (e) {
     error.value = describe(e)
   } finally {
@@ -97,19 +207,23 @@ async function submitCode(): Promise<void> {
     await authApi.loginTotp(challengeToken.value, code.value)
     await finish()
   } catch (e) {
-    // The challenge may be spent or expired; start over from the password step.
+    // The challenge may be spent or expired; start over.
     error.value = describe(e)
     challengeToken.value = null
+    step.value = identifierFirst.value ? 'identify' : 'single'
   } finally {
     code.value = ''
     busy.value = false
   }
 }
 
-function back(): void {
+function changeAccount(): void {
   challengeToken.value = null
+  source.value = null
+  password.value = ''
   code.value = ''
   error.value = null
+  step.value = identifierFirst.value ? 'identify' : 'single'
 }
 </script>
 
@@ -124,25 +238,41 @@ function back(): void {
     />
     <n-card
       class="login-card"
-      :title="challengeToken ? t('login.totpTitle') : t('login.title')"
+      :title="cardTitle"
     >
       <n-alert
         v-if="error"
         type="error"
         :show-icon="false"
         class="login-error"
+        data-testid="login-error"
       >
         {{ error }}
       </n-alert>
 
+      <div
+        v-if="step === 'loading' || step === 'completing'"
+        class="login-wait"
+      >
+        <n-spin size="small" />
+        <n-text
+          v-if="step === 'completing'"
+          depth="3"
+        >
+          {{ t('login.completing') }}
+        </n-text>
+      </div>
+
+      <!-- No external source: username and password together. -->
       <n-form
-        v-if="!challengeToken"
+        v-else-if="step === 'single'"
+        data-testid="login-single"
         @submit.prevent="submitPassword"
       >
         <n-form-item :label="t('login.username')">
           <n-input
-            ref="usernameInput"
-            v-model:value="username"
+            ref="identifierInput"
+            v-model:value="identifier"
             autocomplete="username"
             :input-props="{ autocapitalize: 'off', spellcheck: false }"
           />
@@ -160,14 +290,115 @@ function back(): void {
           attr-type="submit"
           block
           :loading="busy"
-          :disabled="!username || !password"
+          :disabled="!identifier || !password"
         >
           {{ t('login.submit') }}
         </n-button>
       </n-form>
 
+      <!-- Identifier first. -->
       <n-form
-        v-else
+        v-else-if="step === 'identify'"
+        data-testid="login-identify"
+        @submit.prevent="submitIdentifier"
+      >
+        <n-form-item :label="t('login.identifier')">
+          <n-input
+            ref="identifierInput"
+            v-model:value="identifier"
+            autocomplete="username"
+            :input-props="{ autocapitalize: 'off', spellcheck: false }"
+          />
+        </n-form-item>
+        <n-button
+          type="primary"
+          attr-type="submit"
+          block
+          :loading="busy"
+          :disabled="!identifier.trim()"
+        >
+          {{ t('login.next') }}
+        </n-button>
+      </n-form>
+
+      <div
+        v-else-if="step === 'sso'"
+        data-testid="login-sso-choice"
+      >
+        <p class="login-account crx-mono">
+          {{ identifier }}
+        </p>
+        <n-text>{{ t('login.ssoWith', { name: source?.idp_name ?? '' }) }}</n-text>
+        <n-space
+          vertical
+          class="login-actions"
+        >
+          <n-button
+            type="primary"
+            block
+            data-testid="sso-continue"
+            @click="goToSource"
+          >
+            {{ t('login.ssoContinue') }}
+          </n-button>
+          <n-button
+            text
+            block
+            data-testid="use-password"
+            @click="usePassword"
+          >
+            {{ t('login.usePassword') }}
+          </n-button>
+          <n-button
+            text
+            block
+            @click="changeAccount"
+          >
+            {{ t('login.changeAccount') }}
+          </n-button>
+        </n-space>
+      </div>
+
+      <n-form
+        v-else-if="step === 'password'"
+        data-testid="login-password"
+        @submit.prevent="submitPassword"
+      >
+        <p class="login-account crx-mono">
+          {{ identifier }}
+        </p>
+        <n-form-item :label="t('login.password')">
+          <n-input
+            ref="passwordInput"
+            v-model:value="password"
+            type="password"
+            show-password-on="click"
+            autocomplete="current-password"
+          />
+        </n-form-item>
+        <n-space vertical>
+          <n-button
+            type="primary"
+            attr-type="submit"
+            block
+            :loading="busy"
+            :disabled="!password"
+          >
+            {{ t('login.submit') }}
+          </n-button>
+          <n-button
+            text
+            block
+            @click="changeAccount"
+          >
+            {{ t('login.changeAccount') }}
+          </n-button>
+        </n-space>
+      </n-form>
+
+      <n-form
+        v-else-if="step === 'totp'"
+        data-testid="login-totp"
         @submit.prevent="submitCode"
       >
         <n-text
@@ -201,7 +432,7 @@ function back(): void {
           <n-button
             text
             block
-            @click="back"
+            @click="changeAccount"
           >
             {{ t('login.back') }}
           </n-button>
@@ -236,6 +467,23 @@ function back(): void {
 
 .login-error {
   margin-bottom: 16px;
+}
+
+.login-wait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: 96px;
+}
+
+.login-account {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.login-actions {
+  margin-top: var(--space-4);
 }
 
 .code-item {

@@ -9,7 +9,7 @@ from app.auth.password_policy import check_password
 from app.auth.passwords import hash_password, needs_rehash, verify_password
 from app.auth.providers.base import PrimaryAuthOutcome
 from app.models import User
-from app.services.passwords import effective_policy
+from app.services.passwords import effective_policy, is_local
 
 PROVIDER_LOCAL = "local"
 MAX_USERNAME_LENGTH = 150
@@ -36,11 +36,20 @@ class LocalPasswordProvider:
             # not checked (the current password is always in it).
             eff = await effective_policy(db, user)
             violations = tuple(check_password(eff.rules, self.password, user.username))
+        external = user is not None and not is_local(user)
         return PrimaryAuthOutcome(
             provider_type=self.provider_type,
             attempted_identity=username or "(empty)",
             user=user,
             credential_ok=ok,
-            failure_detail=None if ok else "invalid_password",
+            failure_detail=(
+                None
+                if ok
+                else "external_account_password_login"
+                if external
+                else "invalid_password"
+            ),
             password_violations=violations,
+            # Nobody can lock an external account by typing passwords for it.
+            count_failure=not external,
         )

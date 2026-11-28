@@ -1,4 +1,4 @@
-"""Accounts, role assignments, trusted source IPs and (reserved for M1c) external identities."""
+"""Accounts, role assignments, trusted source IPs and external identity bindings."""
 
 import uuid
 from datetime import datetime
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.config import IPNetwork
 from app.db.base import Base, created_at, str_enum, uuid_pk
-from app.models.enums import ProviderType, Role
+from app.models.enums import AccountType, ProviderType, Role
 
 
 class User(Base):
@@ -44,9 +44,17 @@ class User(Base):
             unique=True,
             postgresql_where=text("email IS NOT NULL AND tenant_id IS NULL"),
         ),
+        # External accounts have no local password; local accounts always have one.
+        CheckConstraint(
+            "(account_type = 'external') = (password_hash IS NULL)",
+            name="account_type_password",
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
+    account_type: Mapped[AccountType] = mapped_column(
+        str_enum(AccountType, "account_type"), server_default=AccountType.LOCAL.value
+    )
     # NULL = platform account (system administrators, platform auditors). Immutable (trigger).
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("tenant.id", ondelete="RESTRICT"), index=True
@@ -54,7 +62,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(CITEXT, unique=True)
     email: Mapped[str | None] = mapped_column(CITEXT)
     display_name: Mapped[str | None] = mapped_column(String(200))
-    # NULL for SSO-only accounts (M1c).
+    # NULL exactly for external accounts (CHECK account_type_password).
     password_hash: Mapped[str | None] = mapped_column(Text)
     # Vault-encrypted TOTP secrets; the pending one exists only during enrolment.
     totp_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
@@ -84,20 +92,14 @@ class User(Base):
 
 
 class UserIdentity(Base):
-    """Binding between an account and an external identity (SAML NameID / OIDC sub).
-
-    Reserved for M1c: ``provider_id`` will reference ``tenant_idp`` then.
-    """
+    """Binding between an external account and an identity at one source (SAML NameID /
+    OIDC sub). A trigger requires the source's tenant and type to match the account's, and
+    the account to be external."""
 
     __tablename__ = "user_identity"
     __table_args__ = (
-        UniqueConstraint(
-            "provider_type",
-            "provider_id",
-            "subject",
-            name="uq_user_identity_provider_subject",
-            postgresql_nulls_not_distinct=True,
-        ),
+        UniqueConstraint("provider_id", "subject", name="uq_user_identity_provider_subject"),
+        UniqueConstraint("user_id", "provider_id", name="uq_user_identity_user_provider"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -105,7 +107,9 @@ class UserIdentity(Base):
         ForeignKey("app_user.id", ondelete="CASCADE"), index=True
     )
     provider_type: Mapped[ProviderType] = mapped_column(str_enum(ProviderType, "provider_type"))
-    provider_id: Mapped[uuid.UUID | None] = mapped_column()
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenant_idp.id", ondelete="CASCADE"), index=True
+    )
     subject: Mapped[str] = mapped_column(Text)
     email: Mapped[str | None] = mapped_column(CITEXT)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

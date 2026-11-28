@@ -32,6 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from alembic import command
 from app.core.config import Settings
+from app.egress.client import InlineEgressClient
+from app.egress.guard import IPAddress
+from app.egress.jobs import EgressDeps
 from app.main import create_app
 from app.vault import Vault
 from tests.helpers import Factory
@@ -42,6 +45,9 @@ TEMPLATE_DB = "crx_test_template"
 # nginx on crx_ingress in production; tests send "proxied" requests from this peer.
 PROXY_SUBNET = "10.77.77.32/27"
 PROXY_PEER = "10.77.77.34"
+# Same origin as the test clients' base_url, so SSO redirects come back to them.
+PUBLIC_BASE_URL = "https://crx.test"
+EGRESS_TEST_IP = "203.0.113.10"
 
 
 @dataclass(frozen=True)
@@ -148,6 +154,8 @@ def settings(pg_server: PgServer, database: str) -> Settings:
         db_password=SecretStr(pg_server.password),
         trusted_proxies=(ipaddress.ip_network(PROXY_SUBNET),),
         master_key_file=None,
+        public_base_url=PUBLIC_BASE_URL,
+        docker_network=ipaddress.ip_network("10.77.77.0/24"),
     )
 
 
@@ -156,9 +164,24 @@ def vault() -> Vault:
     return Vault(os.urandom(32))
 
 
+async def fake_resolver(host: str, port: int) -> list[IPAddress]:
+    """Every name resolves to one public test address (respx answers for it)."""
+    return [ipaddress.ip_address(EGRESS_TEST_IP)]
+
+
 @pytest.fixture
-async def app(settings: Settings, vault: Vault) -> AsyncIterator[FastAPI]:
-    application = create_app(settings, vault)
+def egress() -> InlineEgressClient:
+    return InlineEgressClient()
+
+
+@pytest.fixture
+async def app(
+    settings: Settings, vault: Vault, egress: InlineEgressClient
+) -> AsyncIterator[FastAPI]:
+    application = create_app(settings, vault, egress)
+    egress.deps = EgressDeps(
+        application.state.resources.sessionmaker, vault, settings, resolver=fake_resolver
+    )
     yield application
     await application.state.engine.dispose()
 

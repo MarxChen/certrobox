@@ -23,6 +23,10 @@ class UserSession(Base):
     # Session issued only so the account can enrol TOTP (require_admin_totp policy).
     totp_enrollment_only: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     login_provider: Mapped[str] = mapped_column(String(32))
+    # External account source used for this login (NULL for local logins).
+    login_idp_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenant_idp.id", ondelete="SET NULL")
+    )
     login_ip: Mapped[IPAddress | None] = mapped_column(INET)
     user_agent: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = created_at()
@@ -44,6 +48,9 @@ class LoginChallenge(Base):
     )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     login_provider: Mapped[str] = mapped_column(String(32))
+    login_idp_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenant_idp.id", ondelete="CASCADE")
+    )
     client_ip: Mapped[IPAddress | None] = mapped_column(INET)
     # Policy violation codes of the password used in the first step (never the password).
     password_violations: Mapped[list[str]] = mapped_column(

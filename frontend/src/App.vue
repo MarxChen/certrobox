@@ -47,7 +47,7 @@ const uiLocale = computed(() => (locale.value === 'en' ? enUS : zhTW))
 const uiDateLocale = computed(() => (locale.value === 'en' ? dateEnUS : dateZhTW))
 
 /** The login page draws its own full-page brand; no top bar there. */
-const bare = computed(() => route.name === 'login')
+const bare = computed(() => route.name === 'login' || route.name === 'login-sso')
 
 // --- navigation ------------------------------------------------------------------------
 
@@ -233,7 +233,9 @@ const activeKey = computed(() => {
                 </router-link>
               </n-alert>
               <app-breadcrumb v-if="showNav && !bare" />
-              <router-view :key="route.fullPath.split('?')[0]" />
+              <!-- Keyed by path only: query (list filters) and hash (SSO ticket) changes keep
+                   the page mounted. -->
+              <router-view :key="route.path" />
             </n-layout-content>
           </n-layout>
         </n-layout>

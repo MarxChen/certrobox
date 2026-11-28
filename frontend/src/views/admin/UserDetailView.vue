@@ -35,7 +35,7 @@ import {
   type PolicySource,
 } from '@/api/passwordPolicies'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
-import { usersApi, type RoleAssignment, type User } from '@/api/users'
+import { usersApi, type RoleAssignment, type User, type UserIdentity } from '@/api/users'
 import type { Role } from '@/auth/permissions'
 import {
   roleChoicesFor,
@@ -105,7 +105,7 @@ async function load(): Promise<void> {
     tenant.value = tenantInfo
     sites.value = siteList
     resetProfileForm()
-    await loadPolicy(found)
+    await Promise.all([loadPolicy(found), loadIdentities()])
   } catch (e) {
     error.value = describe(e)
   }
@@ -443,6 +443,100 @@ const roleColumnsCtl = useTableColumns<RoleAssignment>('user_roles', roleColumnD
   message.error(t('preferences.saveFailed', { error: describe(e) })),
 )
 
+// --- external identities -----------------------------------------------------------------
+
+const isExternal = computed(() => user.value?.account_type === 'external')
+const identities = ref<UserIdentity[]>([])
+
+async function loadIdentities(): Promise<void> {
+  identities.value = isExternal.value ? await usersApi.identities(props.id) : []
+}
+
+function removeIdentity(row: UserIdentity): void {
+  dialog.warning({
+    title: t('users.unbind'),
+    content: t('users.unbindConfirm', { name: row.idp_name }),
+    positiveText: t('users.unbind'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: async () => {
+      try {
+        await usersApi.removeIdentity(props.id, row.id)
+        message.success(t('users.unbindDone'))
+        await loadIdentities()
+      } catch (e) {
+        message.error(describe(e))
+      }
+    },
+  })
+}
+
+const identityColumnDefs = (): TableColumnDef<UserIdentity>[] => [
+  {
+    key: 'idp_name',
+    title: t('users.identitySource'),
+    defaultVisible: true,
+    defaultWidth: 180,
+    pin: 'start',
+    ellipsis: true,
+    render: (row) => `${row.idp_name} · ${t(`idp.types.${row.idp_type}`)}`,
+  },
+  {
+    key: 'subject',
+    title: t('users.identitySubject'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: (row) => row.subject,
+  },
+  {
+    key: 'email',
+    title: t('users.identityEmail'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    ellipsis: true,
+    render: (row) => row.email ?? t('common.none'),
+  },
+  {
+    key: 'last_login_at',
+    title: t('users.identityLastLogin'),
+    defaultVisible: true,
+    defaultWidth: 170,
+    ellipsis: true,
+    render: (row) => (row.last_login_at ? labels.dateTime(row.last_login_at) : t('users.never')),
+  },
+  {
+    key: 'created_at',
+    title: t('users.identityCreated'),
+    defaultVisible: false,
+    defaultWidth: 170,
+    ellipsis: true,
+    render: (row) => labels.dateTime(row.created_at),
+  },
+  ...(canManage.value
+    ? [
+        {
+          key: 'actions',
+          title: t('common.actions'),
+          defaultVisible: true,
+          defaultWidth: 110,
+          pin: 'end' as const,
+          className: 'crx-nowrap',
+          render: (row: UserIdentity) =>
+            tableButton(t('users.unbind'), () => removeIdentity(row), {
+              danger: true,
+              ariaLabel: t('users.unbindLabel', { name: row.idp_name }),
+            }),
+        },
+      ]
+    : []),
+]
+
+const identityColumnsCtl = useTableColumns<UserIdentity>(
+  'user_identities',
+  identityColumnDefs,
+  (e) => message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
+
 // --- trusted IPs -----------------------------------------------------------------------
 
 const trustedSource: TrustedIpSource = {
@@ -587,6 +681,9 @@ onMounted(load)
               <n-descriptions-item :label="t('users.tenant')">
                 {{ user.tenant_id === null ? t('users.platformAccount') : (tenant?.name ?? user.tenant_id) }}
               </n-descriptions-item>
+              <n-descriptions-item :label="t('users.accountType')">
+                {{ t(`users.accountTypes.${user.account_type}`) }}
+              </n-descriptions-item>
               <n-descriptions-item :label="t('users.totp')">
                 <status-badge
                   :status="user.totp_enabled ? 'valid' : 'unknown'"
@@ -643,8 +740,18 @@ onMounted(load)
               <n-text strong>
                 {{ t('users.security') }}
               </n-text>
+              <n-text
+                v-if="isExternal"
+                depth="3"
+                class="crx-help"
+              >
+                {{ t('users.externalNoPassword') }}
+              </n-text>
               <n-space>
-                <n-button @click="openPassword">
+                <n-button
+                  v-if="!isExternal"
+                  @click="openPassword"
+                >
                   {{ t('users.resetPassword') }}
                 </n-button>
                 <n-button
@@ -843,6 +950,32 @@ onMounted(load)
                 {{ t('common.save') }}
               </n-button>
             </n-form>
+          </n-space>
+        </n-tab-pane>
+
+        <n-tab-pane
+          v-if="isExternal"
+          name="identities"
+          :tab="t('users.identities')"
+        >
+          <n-space vertical>
+            <div class="crx-table-tools">
+              <table-column-settings :controller="identityColumnsCtl" />
+            </div>
+            <n-data-table
+              size="small"
+              :single-line="true"
+              :columns="identityColumnsCtl.tableColumns.value"
+              :data="identities"
+              :row-key="(row: UserIdentity) => row.id"
+              :scroll-x="identityColumnsCtl.scrollX.value"
+              table-layout="fixed"
+              :data-table-key="identityColumnsCtl.tableKey"
+            >
+              <template #empty>
+                {{ t('users.noIdentities') }}
+              </template>
+            </n-data-table>
           </n-space>
         </n-tab-pane>
 

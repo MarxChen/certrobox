@@ -15,6 +15,7 @@ from app.auth.cookies import CSRF_COOKIE, CSRF_HEADER
 from app.auth.mfa import seal_secret
 from app.auth.passwords import hash_password
 from app.models import (
+    AccountType,
     AuditLog,
     PasswordPolicy,
     Role,
@@ -73,12 +74,15 @@ class Factory:
         must_change_password: bool = False,
         password_policy: PasswordPolicy | None = None,
         sso_only: bool = False,
+        email: str | None = None,
     ) -> User:
         async with self.sessionmaker() as db:
             user = User(
                 username=username,
                 tenant_id=tenant.id if tenant else None,
                 password_hash=None if sso_only else _hash(password),
+                account_type=AccountType.EXTERNAL if sso_only else AccountType.LOCAL,
+                email=email,
                 can_edit_own_trusted_ips=can_edit_own_trusted_ips,
                 must_change_password=must_change_password,
                 password_policy_id=password_policy.id if password_policy else None,

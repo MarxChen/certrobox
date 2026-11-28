@@ -22,6 +22,14 @@ x-backend-env: &backend-env
   CRX_SESSION_IDLE_MINUTES: ${CRX_SESSION_IDLE_MINUTES:-30}
   CRX_SESSION_ABSOLUTE_HOURS: ${CRX_SESSION_ABSOLUTE_HOURS:-12}
   CRX_AUDIT_EXPORT_MAX_ROWS: ${CRX_AUDIT_EXPORT_MAX_ROWS:-100000}
+  # External sign-in (SAML / OIDC): the portal address the IdP redirects back to.
+  CRX_PUBLIC_BASE_URL: ${CRX_PUBLIC_BASE_URL:-https://localhost:8443}
+  # Lab only: allow http:// OIDC issuers (never in production).
+  CRX_SSO_ALLOW_INSECURE_HTTP: ${CRX_SSO_ALLOW_INSECURE_HTTP:-false}
+  # Outbound calls (worker) never go to the platform's own Docker range.
+  CRX_DOCKER_NETWORK: ${CRX_DOCKER_NETWORK:?set CRX_DOCKER_NETWORK in deploy/.env}
+  CRX_WORKER_MAX_JOBS: ${CRX_WORKER_MAX_JOBS:-10}
+  CRX_AUTH_WORKER_MAX_JOBS: ${CRX_AUTH_WORKER_MAX_JOBS:-10}
 
 x-backend: &backend
   image: certrobox/backend:dev
@@ -104,9 +112,11 @@ services:
       retries: 10
 
   # Push / probe / check / notify. In all-in-one mode the crx-agent runs here.
+  # Two queues in one process: general work, and crx:auth for login-time outbound calls
+  # (OIDC discovery / JWKS / token), each with its own concurrency (app/worker.py).
   worker:
     <<: *backend
-    command: ["arq", "app.worker.WorkerSettings"]
+    command: ["python", "-m", "app.worker"]
     environment:
       <<: *backend-env
       CRX_MASTER_KEY_FILE: /run/secrets/crx_master_key

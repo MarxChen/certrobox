@@ -4,6 +4,7 @@ import ipaddress
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -38,8 +39,29 @@ class Settings(BaseSettings):
     session_idle_minutes: int = Field(default=30, ge=1)
     session_absolute_hours: int = Field(default=12, ge=1)
     session_cookie_secure: bool = True
-    # M1c (SAML POST callback) may need "lax"; all cookie attributes live in app/auth/cookies.py.
+    # SSO callbacks hand over to the SPA with a one-time ticket, so "strict" works with SAML
+    # and OIDC too. All cookie attributes live in app/auth/cookies.py.
     session_cookie_samesite: Literal["strict", "lax"] = "strict"
+
+    # Public address of the management portal (behind nginx / Cloudflare), without a trailing
+    # slash. SSO redirect URLs, the SAML Entity ID and the ACS URL are built from it.
+    public_base_url: str = "https://localhost:8443"
+    # Lab only: allow http:// OIDC issuers and endpoints (never in production).
+    sso_allow_insecure_http: bool = False
+    # How long an SSO round trip may take, and how long the callback's ticket stays valid.
+    sso_state_minutes: int = Field(default=10, ge=1, le=60)
+    sso_ticket_seconds: int = Field(default=60, ge=10, le=600)
+    # Identifier lookups on the login page per source IP and minute.
+    discover_rate_per_minute: int = Field(default=30, ge=1)
+
+    # Whole Docker range (crx_ingress / internal / egress); outbound calls never go there.
+    docker_network: IPNetwork | None = None
+    # Concurrent jobs of the worker's general queue and of its dedicated login queue.
+    worker_max_jobs: int = Field(default=10, ge=1)
+    auth_worker_max_jobs: int = Field(default=10, ge=1)
+    # Outbound request timeout in the worker, and how long the API waits for the result.
+    egress_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    egress_wait_seconds: float = Field(default=10.0, gt=0, le=120)
 
     # Lockout threshold and duration come from password policies (M1d), not from settings.
     login_challenge_minutes: int = Field(default=5, ge=1)
@@ -55,6 +77,17 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             items = [v.strip() for v in value.split(",") if v.strip()]
             return tuple(ipaddress.ip_network(v, strict=True) for v in items)
+        return value
+
+    @field_validator("public_base_url")
+    @classmethod
+    def _check_base_url(cls, value: str) -> str:
+        value = value.rstrip("/")
+        parsed = urlsplit(value)
+        if parsed.scheme not in ("https", "http") or not parsed.netloc:
+            raise ValueError("public_base_url must be an absolute http(s) URL")
+        if parsed.path or parsed.query or parsed.fragment:
+            raise ValueError("public_base_url must not have a path, query or fragment")
         return value
 
     @property
