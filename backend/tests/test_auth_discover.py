@@ -61,9 +61,8 @@ async def test_discovery_paths(make_client: ClientFactory, factory: Factory, acm
         await db.execute(update(TenantIdp).values(enabled=True))
         await db.commit()
     await factory.set_user(await factory.by_username("ext-bob"), email="bob@acme.test")
-    assert (await saml_login(make_client(), idp, test_idp, name_id="bob@acme.test")).status_code == (
-        200
-    )
+    login = await saml_login(make_client(), idp, test_idp, name_id="bob@acme.test")
+    assert login.status_code == 200
     await factory.set_user(await factory.by_username("ext-bob"), email="bob@elsewhere.test")
     assert await ask("ext-bob") == sso
 

@@ -67,9 +67,9 @@ class ExternalSourceProvider:
     def provider_type(self) -> str:
         return self.idp.type.value
 
-    def _outcome(self, user: User | None, *, ok: bool, reason: str | None = None) -> (
-        PrimaryAuthOutcome
-    ):
+    def _outcome(
+        self, user: User | None, *, ok: bool, reason: str | None = None
+    ) -> PrimaryAuthOutcome:
         idp = self.idp
         return PrimaryAuthOutcome(
             provider_type=self.provider_type,

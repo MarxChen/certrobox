@@ -30,7 +30,7 @@ DOCKER = ipaddress.ip_network("10.77.77.0/24")
         ("::1", True),
         ("169.254.169.254", True),  # cloud metadata
         ("fd00:ec2::254", True),
-        ("0.0.0.0", True),
+        ("0.0.0.0", True),  # noqa: S104 - an address under test, not a bind
         ("224.0.0.1", True),
         ("::ffff:127.0.0.1", True),
         ("10.77.77.65", True),  # the platform's own Docker range

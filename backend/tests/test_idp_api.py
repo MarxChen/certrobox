@@ -10,7 +10,7 @@ from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
 from tests.sso_fixtures import SamlTestIdp
 
-SECRET = "super-secret-client-value-1234"  # noqa: S105 - test value
+SECRET = "super-secret-client-value-1234"
 
 
 @pytest.fixture
@@ -215,9 +215,16 @@ async def test_names_mappings_and_system_level_rules(
     url = f"/api/identity-providers/{first['id']}"
     foreign = await root.patch(
         url,
-        json={"role_mappings": [
-            {"source": "groups", "value": "x", "role": "site_admin", "site_id": str(other_site.id)}
-        ]},
+        json={
+            "role_mappings": [
+                {
+                    "source": "groups",
+                    "value": "x",
+                    "role": "site_admin",
+                    "site_id": str(other_site.id),
+                }
+            ]
+        },
     )
     assert foreign.json()["detail"] == "site_not_in_idp_tenant"
     admin = await root.patch(
@@ -226,9 +233,11 @@ async def test_names_mappings_and_system_level_rules(
     assert admin.json()["detail"] == "invalid_role_mapping"
     good = await root.patch(
         url,
-        json={"role_mappings": [
-            {"source": "groups", "value": "dc", "role": "site_admin", "site_id": str(site.id)}
-        ]},
+        json={
+            "role_mappings": [
+                {"source": "groups", "value": "dc", "role": "site_admin", "site_id": str(site.id)}
+            ]
+        },
     )
     assert good.status_code == 200
     system = await _create(root, "oidc", None, name="Staff")
@@ -236,9 +245,7 @@ async def test_names_mappings_and_system_level_rules(
     assert auto.json()["detail"] == "idp_system_no_auto_create"
 
 
-async def test_external_account_creation(
-    root: AsyncClient, factory: Factory, acme: Tenant
-) -> None:
+async def test_external_account_creation(root: AsyncClient, factory: Factory, acme: Tenant) -> None:
     created = await root.post(
         "/api/users",
         json={
@@ -281,7 +288,12 @@ async def test_external_account_creation(
     # External accounts need an email and take no password.
     for bad in (
         {"username": "x1", "account_type": "external"},
-        {"username": "x2", "account_type": "external", "email": "x@a-corp.com", "password": "y" * 20},
+        {
+            "username": "x2",
+            "account_type": "external",
+            "email": "x@a-corp.com",
+            "password": "y" * 20,
+        },
     ):
         assert (await root.post("/api/users", json=bad)).status_code == 422
 

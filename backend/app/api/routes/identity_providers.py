@@ -153,9 +153,7 @@ async def list_idps(
 ) -> list[IdpOut]:
     query = select(TenantIdp).where(principal.tenant_filter(P.IDP_MANAGE, TenantIdp.tenant_id))
     if not principal.can_platform(P.IDP_MANAGE):
-        query = query.where(
-            TenantIdp.tenant_id.in_(principal.tenant_wide_ids_for(P.IDP_MANAGE))
-        )
+        query = query.where(TenantIdp.tenant_id.in_(principal.tenant_wide_ids_for(P.IDP_MANAGE)))
     if tenant_id is not None:
         query = query.where(TenantIdp.tenant_id == tenant_id)
     if level == "system":
@@ -323,9 +321,7 @@ def _apply_config(idp: TenantIdp, body: IdpUpdate, rec: ActionRecord) -> bool:
     return idp.type is ProviderType.OIDC and old.get("issuer") != new.get("issuer")
 
 
-def _apply_secret(
-    ctx: RequestContext, idp: TenantIdp, body: IdpUpdate, rec: ActionRecord
-) -> None:
+def _apply_secret(ctx: RequestContext, idp: TenantIdp, body: IdpUpdate, rec: ActionRecord) -> None:
     if body.client_secret is None:
         return
     if idp.type is not ProviderType.OIDC:
@@ -419,9 +415,7 @@ async def delete_idp(idp_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx
 
 
 @router.post("/{idp_id}/sp-key/rotate", response_model=IdpOut)
-async def rotate_sp_key(
-    idp_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx
-) -> IdpOut:
+async def rotate_sp_key(idp_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx) -> IdpOut:
     """New SP signing key and certificate; the IdP must import the new SP metadata."""
     async with Auditor(ctx, principal).action(
         db, "idp.sp_key_rotate", object_type="idp", object_id=idp_id

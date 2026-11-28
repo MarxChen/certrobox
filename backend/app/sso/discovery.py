@@ -84,9 +84,7 @@ class RateDecision:
     first_rejection: bool
 
 
-async def hit(db: AsyncSession, bucket: str, limit: int, window_seconds: int = 60) -> (
-    RateDecision
-):
+async def hit(db: AsyncSession, bucket: str, limit: int, window_seconds: int = 60) -> RateDecision:
     """Count one request in a fixed window shared by every API instance (in the DB)."""
     now = dt.datetime.now(dt.UTC)
     epoch = int(now.timestamp())

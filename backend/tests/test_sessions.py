@@ -170,6 +170,7 @@ async def test_all_auth_cookies_follow_the_policy(
         sessionmaker=app.state.resources.sessionmaker,
         cookies=policy,
         vault=app.state.resources.vault,
+        egress=app.state.resources.egress,
     )
     await factory.user("alice")
     client = make_client()

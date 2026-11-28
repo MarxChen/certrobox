@@ -52,7 +52,11 @@ async def _reasons(factory: Factory) -> list[str | None]:
 
 
 async def test_first_login_binds_by_email_then_by_subject(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     alice = await factory.user("alice", tenant=acme, sso_only=True, email="alice@acme.test")
     client = make_client()
@@ -87,7 +91,11 @@ async def test_first_login_binds_by_email_then_by_subject(
 
 
 async def test_state_and_assertion_cannot_be_replayed(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     await factory.user("alice", tenant=acme, sso_only=True, email="alice@acme.test")
     client = make_client()
@@ -158,7 +166,11 @@ async def test_expired_response(
 
 
 async def test_email_domain_must_belong_to_the_source(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     await factory.user("bob", tenant=acme, sso_only=True, email="bob@other.test")
     done = await saml_login(make_client(), idp, test_idp, name_id="bob@other.test")
@@ -183,7 +195,11 @@ async def test_other_tenants_accounts_are_never_bound(
 
 
 async def test_local_accounts_are_not_bound(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     await factory.user("alice", tenant=acme, email="alice@acme.test")
     done = await saml_login(make_client(), idp, test_idp)
@@ -230,9 +246,10 @@ async def test_auto_create_with_default_role_and_mappings(
         assert carol.password_hash is None
         assert carol.tenant_id == acme.id
         roles = {
-            u: {(r.role, r.site_id) for r in await db.scalars(
-                select(RoleAssignment).where(RoleAssignment.user_id == u)
-            )}
+            u: {
+                (r.role, r.site_id)
+                for r in await db.scalars(select(RoleAssignment).where(RoleAssignment.user_id == u))
+            }
             for u in (carol.id, dave.id)
         }
     assert roles[carol.id] == {(Role.READONLY, None)}
@@ -251,7 +268,11 @@ async def test_without_auto_create_unknown_identities_fail(
 
 
 async def test_account_state_and_trusted_ip_still_apply(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     alice = await factory.user(
         "alice", tenant=acme, sso_only=True, email="alice@acme.test", trusted_ips=["192.0.2.0/24"]
@@ -300,7 +321,11 @@ async def test_source_can_require_local_totp(
 
 
 async def test_mfa_is_the_sources_job_by_default(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     """require_admin_totp and the password rule's TOTP do not apply to external accounts."""
     await factory.policy("TOTP", tenant=acme, require_totp=True, is_default=True)
@@ -322,7 +347,11 @@ async def test_mfa_is_the_sources_job_by_default(
 
 
 async def test_ticket_needs_the_same_browser_and_is_single_use(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     await factory.user("alice", tenant=acme, sso_only=True, email="alice@acme.test")
     victim, attacker = make_client(), make_client()
@@ -343,7 +372,11 @@ async def test_ticket_needs_the_same_browser_and_is_single_use(
 
 
 async def test_ticket_expires_and_is_bound_to_the_source_ip(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     await factory.user("alice", tenant=acme, sso_only=True, email="alice@acme.test")
     client = make_client()
@@ -365,7 +398,11 @@ async def test_ticket_expires_and_is_bound_to_the_source_ip(
 
 
 async def test_disabled_source(
-    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, idp: TenantIdp, acme: Tenant
+    make_client: ClientFactory,
+    factory: Factory,
+    test_idp: SamlTestIdp,
+    idp: TenantIdp,
+    acme: Tenant,
 ) -> None:
     await factory.user("alice", tenant=acme, sso_only=True, email="alice@acme.test")
     async with factory.sessionmaker() as db:

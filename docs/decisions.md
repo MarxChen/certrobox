@@ -99,7 +99,7 @@
 
 ### 延後項目
 
-- **SAML / OIDC 與 `tenant_idp` 於 M1c**（含 xmlsec、回呼網址、email 網域綁定、首次登入自動建立帳號）
+- ~~**SAML / OIDC 與 `tenant_idp` 於 M1c**（含 xmlsec、回呼網址、email 網域綁定、首次登入自動建立帳號）~~（M1c 完成）
 - API token（design.md「API token 同樣套用所屬帳號的清單」）
 - LDAP / AD
 - 同一帳號短時間內多次因來源不符被拒時開事件通知（等 incident 模組）
@@ -224,7 +224,7 @@
 | 權限 | 新增 `password_policy.manage`，給 system_admin 與 tenant_admin。系統政策只有平台範圍能改；tenant_admin 看得到系統政策（唯讀）並可指派給自己客戶的帳號；其他客戶的政策一律 404 | 客戶管理員管自己的政策 |
 | ★ tenant 政策下限 | 非平台範圍的呼叫者建立、修改的政策，每一項都不得比目前的系統預設寬鬆（最短長度、各類字元、歷史筆數不可更小；有效天數在系統預設有期限時必須介於 1 到系統值；鎖定次數不可更多、鎖定時間不可更短；系統預設開啟弱密碼檢查、不可含帳號名稱、強制 TOTP 時，客戶政策不可關閉），違反回 422 `policy_below_system_default` 並列出欄位。指派比系統預設寬鬆的系統政策也一樣被擋。system_admin 不受此限 | 客戶管理員不能放寬平台的最低要求 |
 | ★ 下限在執行時也成立 | 系統預設之後調嚴，既有的客戶政策不會被改寫，但檢查密碼、計算到期、鎖定時逐項取客戶政策與系統預設中較嚴的值（到期提醒會縮到有效天數 −1）；清單、編輯畫面、使用者詳細頁顯示「比系統預設寬鬆」 | 調嚴系統預設立即生效，不必逐一修改客戶政策 |
-| SSO 帳號 | 沒有本機密碼（`password_hash` 為 NULL）即為 SSO 帳號，不套用密碼政策（不檢查、不到期、不檢查合規）；TOTP 連錯的鎖定沿用系統預設政策的鎖定規則 | design.md「SSO 帳號不套用」 |
+| SSO 帳號 | （M1c 起改依 `account_type` 判斷，見「M1c 本機帳號與外部帳號」）沒有本機密碼（`password_hash` 為 NULL）即為 SSO 帳號，不套用密碼政策（不檢查、不到期、不檢查合規）；TOTP 連錯的鎖定沿用系統預設政策的鎖定規則 | design.md「SSO 帳號不套用」 |
 | 稽核 | `password_policy.create/update/delete`（含修改前後差異與被拒原因）、`user.password_policy_assign`、`password.expired`、`password.noncompliant`。`details` 中名稱含 `password` 的鍵會被稽核遮蔽（M1a），因此用 `require_change`、`changed_at` 這類鍵名 | design.md「政策變更、套用、密碼到期都寫稽核」 |
 
 ### 密碼檢查
@@ -371,4 +371,147 @@
 | ★ 品牌圖檔 | 取代 M1e「品牌圖檔」：圖形標誌改用 `docs/ui/assets/certrobox-mark-dark.svg`（深色主題）與 `certrobox-mark-light.svg`（淺色主題），副本放在 `frontend/src/assets/brand/`；`BrandMark` 依 `resolvedTheme` 切換，以 `<img>` 載入（不用 `v-html`，SVG 標記不進入頁面 DOM）。favicon 改為 `certrobox-favicon.svg`（`frontend/public/favicon.svg`）。移除前端的 PNG 縮圖；`docs/ui/assets` 的 PNG 留作參考 | 向量檔任何尺寸都清楚、檔案小（約 5 KB）；深淺主題各有對比合適的漸層 |
 | 文件 | 依使用者要求更新 `docs/ui/README.md`「品牌識別」素材表與 `docs/ui/assets/README.md`（其餘設計規範內容未改） | 使用者需求 |
 | 測試 | `pages.spec.ts`：深色／淺色主題載入對應的 SVG，切換主題時跟著換，且是 `<img>`；`src/assets/brand/brand.spec.ts`：前端副本與 `docs/ui/assets` 完全一致，且不含 script、事件屬性或外部參照 | Docker build 讀不到 `docs/`，副本不可漂移 |
+
+## M1c 外部身分登入（2026-11-28）
+
+範圍：design.md「外部身分登入（SAML / OIDC）」。包括：
+
+- SAML 2.0 與 OIDC（含 Google）登入；
+- 客戶層級與系統層級的外部帳號來源、email 網域綁定；
+- 帳號綁定與選配的自動建立、角色對應；
+- MFA 與信任 IP 規則、系統管理員保留本機登入、稽核；
+- 識別優先的登入頁與外部帳號來源的設定畫面。
+
+> 標 ★ 的項目屬於設計面的變更或補充，需同步回設計文件（design.md 為匯出副本，repo 內不直接修改）。
+
+### 本機帳號與外部帳號
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 帳號類型 | `app_user.account_type`：`local`（密碼 + TOTP）或 `external`（只經外部帳號來源登入）。CHECK 要求外部帳號沒有本機密碼、本機帳號一定有。migration 0004 依 `password_hash` 回填。程式一律以 `is_local()`（依帳號類型）區分，不再以「有沒有密碼」判斷 | 使用者要求程式以「本機帳號 / 外部帳號」區分，日後 LDAP / RADIUS 帳號也屬於外部帳號 |
+| ★ 不混用 | 本機帳號只能用密碼登入，不綁定外部身分；外部帳號只能經外部帳號來源登入。以密碼登入外部帳號一律失敗，原因記為 `external_account_password_login`，且**不累加**錯誤次數 | 規則單純；外部帳號不會被人以亂試密碼的方式鎖住 |
+| ★ 系統管理員 | `system_admin` 只能指派給本機帳號：API 回 422 `system_admin_requires_local`，DB 也有 trigger（指派角色時，以及把帳號改成外部帳號時） | design.md「系統管理員永遠保留本機登入（密碼 + TOTP），不可關閉」 |
+| ★ MFA | 外部帳號不套用密碼規則的 `require_totp`，也不套用系統設定 `require_admin_totp`，MFA 由 IdP 負責。只有來源的「另要求本機兩階段認證」會要求 TOTP：已綁定的帳號進 TOTP 步驟，未綁定的帳號給既有的「待設定 TOTP」受限 session。停用 TOTP 時回 409 `totp_required_by_idp` | 使用者需求「SSO 帳號不套用密碼規則與強制兩階段認證」 |
+| 受限狀態 | 外部帳號不因 `must_change_password` 受限（沒有密碼可改）；`/api/me` 的 `totp_required` 依帳號類型與 session 的來源計算；`/api/me` 新增 `account_type` | 探查時發現的缺口 |
+| 信任 IP、停用、鎖定 | 沿用 `login_flow` 的共用後段：外部登入同樣先檢查帳號狀態與信任 IP（不符時稽核 `source_ip_not_trusted`） | design.md「信任 IP：SSO 登入回來後一樣檢查」 |
+| 建立外部帳號 | `POST /api/users` 新增 `account_type`。外部帳號不帶密碼、必須有 Email（首次登入時以 Email 綁定），也不設 `must_change_password`。重設密碼與改密碼回 409 `no_local_password` | 「預設由管理員先建帳號，首次 SSO 登入時綁定」 |
+
+### 資料模型（migration 0004）
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 單一資料表 | 所有外部帳號來源都放在 `tenant_idp`：`type`（saml / oidc，VARCHAR + CHECK）、類型專屬設定放在 `config` JSONB（以 `app/sso/config.py` 依類型的 Pydantic 模型驗證）、所有機密放在 `secrets_enc`（一個 vault blob，purpose `tenant_idp.secrets:<id>`），`secrets_set` 只記哪些機密已設定 | 使用者要求預留 LDAP / RADIUS：新增類型只要加 enum 值與一組設定 / 機密模型 |
+| 系統層級 | `tenant_id` 為 NULL 表示系統層級，給平台帳號用。CHECK 規定系統層級不可自動建立帳號，也不能有角色對應（API 422 `idp_system_no_auto_create`） | design.md 只寫「可依客戶開啟自動建立」；平台帳號範圍是全部客戶，不宜自動產生 |
+| 網域 | `tenant_idp_domain`（domain citext PK）：一個網域在全系統只能屬於一個來源。網域以 IDNA 正規化、不分大小寫 | 避免 A 客戶的身分登入到 B 客戶，也讓識別優先的登入能依網域導向唯一的來源 |
+| 身分綁定 | `user_identity.provider_id` 改為必填並參照 `tenant_idp`（CASCADE），唯一鍵改為 `(provider_id, subject)` 與 `(user_id, provider_id)`。trigger 要求來源的客戶與類型都和帳號一致，且帳號是外部帳號 | 即使程式有漏洞，A 客戶的來源也無法綁定 B 客戶或平台的帳號 |
+| 不可變 | `tenant_idp` 的 `tenant_id` 與 `type` 不可變更（trigger） | 與密碼規則相同的作法 |
+| 流程狀態 | `sso_login_state`（state 雜湊、瀏覽器綁定雜湊、SAML request ID、OIDC nonce、vault 加密的 PKCE verifier、來源 IP、10 分鐘）、`sso_ticket`（一次性、60 秒）、`saml_assertion_seen`（防重放，保留到 assertion 到期 + 時鐘誤差）、`idp_metadata_cache`（discovery / JWKS）、`rate_limit_counter`（固定時間窗計數）；session 與 TOTP challenge 加 `login_idp_id` | 全部存在資料庫，多個 api 實例共用，不依賴 Valkey |
+
+### 登入流程
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| Provider | `app/auth/providers/external.py` 的 `ExternalSourceProvider` 把通過驗證的身分（`ExternalIdentity`）對應到帳號，各類型共用。`PrimaryAuthOutcome` 新增 `idp_id`、`idp_requires_totp`、`count_failure`、`unknown_user_reason`、`audit_tenant_id`、`audit_details` | M1a 預留的 provider 介面；之後的步驟都沿用 `login_flow` |
+| 帳號對應 | 依序比對：① `(來源, subject)` 已綁定；② 首次以 Email 綁定同客戶（系統層級則為平台帳號）的外部帳號；③ 來源開啟自動建立時建立外部帳號（帳號名稱為 Email）。每次登入都檢查斷言的 Email 網域屬於該來源。下列情況不綁定、登入失敗：Email 屬於本機帳號（`sso_email_is_local_account`）、該帳號已綁定此來源的另一個 subject（`sso_account_bound_to_other_subject`）、帳號名稱已被使用（`sso_auto_create_username_taken`） | design.md「以唯一識別綁定，email 只用於首次比對」 |
+| ★ 一次性票交接 | 回呼端點（SAML ACS 為跨站 POST，OIDC 為跨站 GET）只驗證回應，然後把身分存成一次性票，303 導向 `/login/sso#ticket=…`。票放在 fragment，不會進入 log 與 Referer。前端以同站請求 `POST /api/auth/sso/complete` 送出票，由後端完成登入 | session cookie 維持 `SameSite=Strict`，不必改成 Lax；需要 TOTP 時直接沿用既有的第二步畫面 |
+| 防登入 CSRF | `/start` 設 `crx_sso` cookie（HttpOnly、Secure、Strict、Path=/api/auth/sso），state 記錄它的雜湊。complete 時必須是同一個瀏覽器（cookie 相符）且來源 IP 相同，否則 `sso_browser_mismatch` / `sso_ticket_ip_mismatch`。state 與票都只能用一次 | 別人瀏覽器取得的票拿來也沒用 |
+| 回呼錯誤 | 導向 `/login?sso_error=<代碼>`。驗證類失敗一律只顯示「登入失敗」，原因只寫在稽核；只有 `sso_idp_timeout`、`sso_idp_unreachable`、`sso_idp_error` 會顯示明確訊息 | 使用者需求「逾時與失敗時登入頁顯示明確錯誤」，同時不透露驗證細節 |
+| 停用 / 刪除來源 | 停用或刪除來源時，撤銷經它登入的所有 session（`idp_disabled` / `idp_deleted`）；解除綁定時撤銷該帳號所有 session | 與停用帳號的處理一致 |
+
+### SAML
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 套件 | python3-saml（strict 模式，以 xmlsec 驗章）。要求 Assertion 一定要有簽章，驗 Audience、Destination、Issuer、時間範圍與 SubjectConfirmation，拒絕已淘汰的演算法；錯誤碼對應到稽核原因（`saml_invalid_signature`、`saml_audience_mismatch`、`saml_destination_mismatch`、`saml_expired`…） | design.md 實作注意 |
+| ★ xmlsec 系統套件 | PyPI 的 xmlsec 1.3.18 manylinux wheel 已靜態連結 libxmlsec1 / libxml2，而且與 lxml 6.1.3 用同一版 libxml2（2.14.6），所以 api 映像不另外安裝 apt 套件。Dockerfile 建置時檢查兩者的 libxml2 版本相同，不同就讓建置失敗 | 另裝系統套件反而可能造成 libxml2 版本不一致（python3-saml 會把 lxml 的樹交給 xmlsec）。design.md「需要 xmlsec 系統套件，裝在 api 映像內」改以 wheel 內建的 xmlsec 達成 |
+| InResponseTo | 只接受 SP 發起的登入：回應的 InResponseTo 必須等於這次 AuthnRequest 的 ID。python3-saml 對沒有 InResponseTo 的回應會放行，所以另外檢查；IdP 發起的登入（未請求的回應）一律拒絕 | 防重放與注入；IdP-initiated 列為延後項目 |
+| 重放 | Assertion ID 寫入 `saml_assertion_seen`（主鍵為 來源 + ID），保留到 NotOnOrAfter + 300 秒；重複時記為 `saml_replay`。state 也只能用一次（`sso_state_reused`） | design.md「防止重放」 |
+| 時鐘誤差 | 採用 python3-saml 預設的 `ALLOWED_CLOCK_DRIFT`（300 秒） | 與常見 IdP 的設定相容 |
+| SP 金鑰 | 建立 SAML 來源時產生 RSA 3072 金鑰與 5 年期的自簽憑證：私鑰存 vault，憑證放在 config 並出現在 SP metadata。AuthnRequest 以 HTTP-Redirect 送出並簽章（RSA-SHA256）。提供「重新產生 SP 金鑰」（`idp.sp_key_rotate`） | 使用者要求簽章金鑰存進 vault |
+| IdP 設定 | 貼上或上傳 IdP metadata，取出 Entity ID、HTTP-Redirect 的 SSO URL 與簽章憑證（最多 4 張，供金鑰輪替）。也可在 config 直接給這三項。平台不從網址下載 metadata。Email 預設取 email 格式的 NameID 或常見屬性，可指定屬性名稱 | 離線 appliance、避免 SSRF |
+| 到期 | `tenant_idp.cert_not_after` 記錄 SP 與 IdP 憑證中最早的到期日，清單與詳細頁會顯示；通知管道等通知模組 | design.md「SP 簽章憑證與 IdP 憑證的到期日納入到期通知」 |
+| SP metadata | `GET /api/auth/sso/saml/{id}/metadata` 公開，Entity ID 就是這個網址 | 一般 SP metadata 本來就公開；IdP 可直接匯入 |
+
+### OIDC
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 流程 | Authorization Code + PKCE（S256），帶 state 與 nonce。Redirect URI 每個來源各自一個：`…/api/auth/sso/oidc/<id>/callback`。若回呼帶有 RFC 9207 的 `iss` 參數，必須等於設定的 issuer | 防 mix-up 攻擊 |
+| ID Token | 以 PyJWT 驗證：<br>① 簽章只接受 RS256 / PS256 / ES256，且需在 discovery 宣告的演算法內；拒絕 none 與 HS*。<br>② `iss` 必須完全相同，`aud` 必須包含 client ID；有多個 aud 或帶 `azp` 時，`azp` 必須等於 client ID。<br>③ `exp` / `iat` 容許 60 秒誤差。<br>④ `nonce` 需相符。<br>⑤ `email_verified` 必須為 true。<br>⑥ 有設定時檢查 Google Workspace 的 `hd`。<br>token 端點的 4xx 回應記為 `oidc_token_rejected`（登入失敗），不視為 IdP 故障 | design.md「驗證 state、nonce、iss、aud、exp 與簽章」 |
+| Google | 以通用 OIDC 設定，issuer 為 `https://accounts.google.com`，不寫死廠商。開發環境的 Redirect URI 為 `https://localhost:8443/api/auth/sso/oidc/<id>/callback` | 使用者需求 |
+| Client secret | 唯寫：API 只回 `secrets_set`，畫面顯示「已設定 / 未設定」。修改時稽核只記 `secrets_changed: ["client_secret"]`；傳 `""` 表示移除 | 使用者需求 |
+
+### Worker 代連
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 代連 | OIDC 的 discovery、token、JWKS 由 worker 連線，api 不直接連外（使用者確認） | 維持 design.md 的網路表：只有 worker 在 crx_egress |
+| ★ 專用佇列 | worker 容器內同一個程序跑兩個 arq Worker：一般佇列（`CRX_WORKER_MAX_JOBS`）與 `crx:auth`（`CRX_AUTH_WORKER_MAX_JOBS`，預設 10）。登入用的工作不重試、逾時 30 秒，api 等候 `CRX_EGRESS_WAIT_SECONDS`（10 秒），job 在等候結束後很快過期，不會留下過時的登入工作。compose 的 worker 指令改為 `python -m app.worker` | 使用者需求「登入不可因推送忙碌而卡住」 |
+| ★ 不送網址 | api 只送「來源 id + 用途（`oidc_discovery` / `oidc_jwks` / `oidc_token`）+ 參數」。worker 依該來源已存的設定與快取的 discovery 產生網址，再比對 allowlist（`app/egress/targets.py`：`{issuer}/.well-known/openid-configuration`、快取中的 `token_endpoint` 與 `jwks_uri`，scheme / 主機 / 埠 / 路徑必須完全相同）。client secret 由 worker 自己從 vault 讀取，不經 Valkey；只回傳 `id_token`，access / refresh token 都丟棄 | 使用者需求「依設定動態產生 allowlist，其他網址一律拒絕」 |
+| 位址防護 | 解析出的位址只要有一個屬於 loopback、link-local（含 169.254.169.254）、multicast、unspecified、reserved、`fd00:ec2::254` 或 `CRX_DOCKER_NETWORK`，就拒絕（`egress_not_allowed`）。私有網段允許（客戶自建的 IdP）。連線改用解析後、已檢查過的 IP，Host 標頭與 TLS SNI 仍是原主機名稱（憑證照常驗證主機名稱），以防 DNS rebinding。不跟隨轉址，逾時 5 秒，回應最多 1 MiB。只允許 https；lab 可用 `CRX_SSO_ALLOW_INSECURE_HTTP` 放行 http | 與檢測功能相同的 SSRF 原則 |
+| ★ 快取 | discovery 與 JWKS 存在 `idp_metadata_cache`：TTL 依 Cache-Control 的 `max-age`，限制在 5 分鐘到 24 小時，沒有時為 1 小時，`no-store` / `no-cache` 視為 5 分鐘。JWKS 遇到未知 kid 時強制重抓一次，且同一來源每 60 秒最多一次。issuer 變更時清除快取 | 使用者需求 |
+| 錯誤 | 逾時 `sso_idp_timeout`；無法連線或 worker 不可用 `sso_idp_unreachable`；IdP 回應錯誤 `sso_idp_error`。登入頁顯示明確訊息並寫 `auth.login` 失敗稽核。設定頁的「重新取得設定」失敗時回 502 與同樣的代碼 | 使用者需求 |
+| log | arq 會在 log 印出 job 參數（含授權碼與 PKCE verifier）和結果（ID Token）：登入佇列關閉結果 log（`log_results=False`），並以 filter 濾掉該 job 的 log 行；結果在 Valkey 只保留 30 秒 | 「任何 log 不得含密碼或機密」 |
+
+### 識別優先登入與限流
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 登入頁 | `GET /api/auth/options` 只回 `{sso_enabled}`，不透露來源名稱或數量。沒有啟用中的來源時，維持帳號 + 密碼同一頁；有的話先輸入帳號或 Email，`POST /api/auth/discover` 回應改走密碼欄或某個來源（會顯示來源名稱與「前往登入」）。一律提供「改用密碼登入」 | 使用者需求；系統管理員緊急登入永遠可用 |
+| ★ 判斷順序 | 帳號（帳號名稱，或 Email 在全系統唯一時）存在時：本機帳號 → 密碼；外部帳號 → 最近使用的綁定來源，沒有時依帳號 Email 的網域。帳號不存在時：識別值的 Email 網域屬於啟用中的來源 → 該來源（可自動建立）；其他情況 → 密碼。不存在的帳號與本機帳號的回應相同 | 使用者需求「依綁定或網域決定」。代價是已存在的外部帳號看得出是外部帳號（常見作法，有限流） |
+| ★ 限流 | discover 依來源 IP 每分鐘 30 次（`CRX_DISCOVER_RATE_PER_MINUTE`），超過回 429 `rate_limited`，不累加任何帳號的錯誤次數。計數用 `rate_limit_counter`（`INSERT … ON CONFLICT DO UPDATE … RETURNING`，多個 api 實例共用）。一般查詢不寫稽核，每個時間窗第一次超過限制時寫一筆 `auth.discover.rate_limited` | 使用者需求 |
+| 回應時間 | 每次查詢都執行同樣幾個查詢（帳號、網域、綁定、帳號網域），不做 argon2 | 使用者需求「回應時間不因帳號是否存在而明顯不同」 |
+
+### 權限與畫面
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 權限 | 新增 `idp.manage`，給 system_admin 與 tenant_admin。客戶來源需要該客戶的整個客戶範圍（tenant-wide），系統層級來源需要平台範圍；範圍外一律 404 | 與密碼規則相同的範圍語意 |
+| ★ 網域權限 | 只有系統管理員能設定允許的 email 網域，客戶管理員修改時回 403 `idp_domains_platform_only`；畫面上為唯讀並說明（使用者確認） | 防止某客戶搶先登記別人的網域，讓其他客戶的使用者被導到錯的 IdP |
+| 啟用條件 | 必要設定（SAML：IdP Entity ID / SSO URL / 憑證、SP 憑證與私鑰；OIDC：issuer、client ID、client secret）都齊全才能啟用，否則 422 `idp_not_configured` 並列出欄位。新建立的來源預設停用 | 避免啟用一個無法登入的來源 |
+| ★ 畫面位置 | 使用者頁改為兩個分頁籤（使用者確認）：「本機帳號」（`/admin/users`，原本的清單，外部帳號也列在這裡並以「帳號類型」欄區分）與「外部帳號來源」（`/admin/users/sources`）。來源詳細頁為 `/admin/users/sources/:idpId`，路徑導覽為「使用者 › 外部帳號來源 › 名稱」，點「外部帳號來源」會帶回原本的層級篩選。兩個分頁籤都在側欄選取「使用者」；沒有 `idp.manage` 時不顯示分頁籤。客戶詳細頁與系統設定不放 IdP | 使用者確認 |
+| 角色對應 | 共用結構 `[{source, match: equals\|contains, value, role, site_id}]`。`source` 是 SAML 屬性或 OIDC claim 的名稱，日後也可以是 LDAP 群組或 RADIUS 屬性；只能對應客戶範圍的角色（不含 system_admin），site_admin 必須指定該客戶的 Site。自動建立帳號時套用所有符合的對應，都不符合時使用預設角色（唯讀 / 操作員 / 稽核員，預設唯讀） | 使用者要求角色對應做成各類型共用的結構 |
+| 使用者頁 | 建立帳號可選帳號類型。外部帳號隱藏密碼與密碼規則欄位、Email 必填、角色不能選系統管理員。詳細頁對外部帳號新增「外部身分」分頁（表格 `user_identities`，可解除綁定），並隱藏重設密碼 | — |
+| 表格 | 新表格 `identity_providers`、`user_identities` 沿用共用的欄位設定、固定欄與 `tableButton` 樣式（刪除、解除綁定為 danger） | 全站表格規則 |
+| router-view key | 由「fullPath 去掉 query」改為 `route.path` | 回呼後移除網址上的 `#ticket=` 時不應重新掛載登入頁；原本的用意就是「以 path 為 key」 |
+
+### 稽核
+
+| 動作 | 內容 |
+| --- | --- |
+| `auth.login`（成功 / 失敗） | `details` 含 `provider`（saml / oidc）、`idp_id`、`idp_name`、`subject`；帳號不存在時 `tenant_id` 為來源的客戶，客戶稽核員看得到自己客戶的 SSO 失敗。原因代碼見上方各節 |
+| `user_identity.create` / `user_identity.delete` | 首次登入綁定、管理員解除綁定 |
+| `user.create` | 自動建立時執行者為 `sso:<來源名稱>`，`details` 含 `auto_created`、角色 |
+| `idp.create` / `idp.update` / `idp.delete` / `idp.sp_key_rotate` / `idp.refresh` | 修改前後差異；機密只記名稱（`secrets_changed`）；憑證只記張數 |
+| `auth.discover.rate_limited` | 每個時間窗第一次超過限制時記一筆 |
+
+`details` 的鍵名避開會被遮蔽的字詞（`token`、`key`、`secret`、`code`…）。測試確認 client secret 與 SP 私鑰不會出現在 API 回應、稽核紀錄與 log（caplog DEBUG）中。
+
+### 測試
+
+自動化測試不依賴外部 IdP：
+
+- 測試用的 IdP 金鑰與憑證在測試執行時以 `cryptography` 產生；SAML 回應以 xmlsec 簽章，OIDC ID Token 以 PyJWT 簽章（`backend/tests/sso_fixtures.py`）。repo 不放任何私鑰。
+- OIDC 的 HTTP 由 respx 模擬：`InlineEgressClient` 在同一個程序內執行 worker 的處理器，resolver 固定解析到 203.0.113.10，所以測試也驗證了連線固定 IP，以及 Host / SNI 帶原主機名稱。
+- 手動測試用的 Keycloak 放在 `lab/idp/`，不在正式 compose 內。realm 範本以環境變數帶入 client secret 與測試密碼。
+
+### LDAP / RADIUS 擴充點（本次不實作）
+
+| 擴充點 | 預留方式 |
+| --- | --- |
+| 來源資料表 | `tenant_idp.type` 加 `ldap` / `radius`，`app/sso/config.py` 加對應的設定與機密模型（例如 LDAP bind 密碼、RADIUS shared secret 放進 `secrets_enc`），再登記到 `CONFIG_MODELS` / `SECRET_MODELS` / `REQUIRED_SECRETS` |
+| 登入頁 | 識別優先流程的「密碼欄」分支也會用於 LDAP / RADIUS：discover 改為回應「密碼欄 + 驗證來源」，由對應的 provider 驗證密碼 |
+| Provider | 新增 provider 產生 `ExternalIdentity` 後交給 `ExternalSourceProvider`，綁定、自動建立、角色對應、網域檢查與 `login_flow` 都共用 |
+| 代連 | `EgressTarget.kind` 已預留 `tcp`（LDAP）與 `udp`（RADIUS），`TARGET_BUILDERS` 依類型產生 allowlist，`HANDLERS` 依（類型, 用途）註冊；worker 的位址防護、登入佇列與錯誤代碼通用 |
+| 角色對應 | `RoleMapping.source` 可以是 LDAP 群組或 RADIUS 屬性，比對與套用邏輯不變 |
+| 帳號類型 | LDAP / RADIUS 帳號屬於外部帳號，自動排除在密碼規則與強制兩階段認證之外 |
+
+### 延後項目
+
+- 每次登入依角色對應同步角色（目前只在自動建立時套用）
+- SAML Single Logout、IdP 發起的登入（IdP-initiated）、加密的 Assertion
+- 從網址自動更新 SAML metadata
+- 憑證到期與 IdP 故障的通知管道（等通知模組）
+- 同一帳號短時間內多次 SSO 失敗時開事件（等 incident 模組）
+- OIDC UserInfo 端點（目前只用 ID Token 的 claims）
 

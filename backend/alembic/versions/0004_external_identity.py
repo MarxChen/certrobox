@@ -157,9 +157,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("auto_create", sa.Boolean(), server_default=sa.text("false"), nullable=False),
-        sa.Column(
-            "default_role", sa.String(length=32), server_default="readonly", nullable=False
-        ),
+        sa.Column("default_role", sa.String(length=32), server_default="readonly", nullable=False),
         sa.Column(
             "role_mappings",
             postgresql.JSONB(astext_type=sa.Text()),
@@ -230,9 +228,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_sso_login_state")),
         sa.UniqueConstraint("state_hash", name=op.f("uq_sso_login_state_state_hash")),
     )
-    op.create_index(
-        op.f("ix_sso_login_state_idp_id"), "sso_login_state", ["idp_id"], unique=False
-    )
+    op.create_index(op.f("ix_sso_login_state_idp_id"), "sso_login_state", ["idp_id"], unique=False)
 
     op.create_table(
         "sso_ticket",

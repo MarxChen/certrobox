@@ -186,9 +186,7 @@ async def _consume_state(
     if not state:
         raise SsoError("sso_state_missing")
     row = await db.scalar(
-        select(SsoLoginState)
-        .where(SsoLoginState.state_hash == token_hash(state))
-        .with_for_update()
+        select(SsoLoginState).where(SsoLoginState.state_hash == token_hash(state)).with_for_update()
     )
     if row is None or row.idp_id != idp.id:
         raise SsoError("sso_state_invalid")
@@ -250,9 +248,7 @@ async def saml_callback(
     await db.execute(delete(SamlAssertionSeen).where(SamlAssertionSeen.expires_at < now))
     inserted = await db.scalar(
         insert(SamlAssertionSeen)
-        .values(
-            idp_id=idp.id, assertion_id=assertion.assertion_id, expires_at=assertion.expires_at
-        )
+        .values(idp_id=idp.id, assertion_id=assertion.assertion_id, expires_at=assertion.expires_at)
         .on_conflict_do_nothing()
         .returning(SamlAssertionSeen.assertion_id)
     )

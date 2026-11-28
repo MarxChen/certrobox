@@ -28,7 +28,8 @@ async def test_login_sets_hardened_cookies_and_audits(
     client = make_client()
     response = await _password_step(client)
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "challenge_token": None}
+    # `redirect` is only filled in for SSO completions.
+    assert response.json() == {"status": "ok", "challenge_token": None, "redirect": None}
 
     cookies = response.headers.get_list("set-cookie")
     session = next(c for c in cookies if c.startswith("crx_session="))

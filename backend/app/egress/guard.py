@@ -37,8 +37,10 @@ def is_blocked(ip: IPAddress, docker_network: IPNetwork | None) -> bool:
         or ip == _METADATA_V6
     ):
         return True
-    return docker_network is not None and ip.version == docker_network.version and (
-        ip in docker_network
+    return (
+        docker_network is not None
+        and ip.version == docker_network.version
+        and (ip in docker_network)
     )
 
 

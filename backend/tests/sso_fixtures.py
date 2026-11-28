@@ -101,14 +101,14 @@ class SamlTestIdp:
         nooa = not_on_or_after or now + dt.timedelta(minutes=5)
         irt = f" InResponseTo={quoteattr(request_id)}" if request_id else ""
         attrs = "".join(
-            f'<saml:Attribute Name={quoteattr(k)}>'
+            f"<saml:Attribute Name={quoteattr(k)}>"
             + "".join(f"<saml:AttributeValue>{escape(v)}</saml:AttributeValue>" for v in vals)
             + "</saml:Attribute>"
             for k, vals in (attributes or {}).items()
         )
         statement = f"<saml:AttributeStatement>{attrs}</saml:AttributeStatement>" if attrs else ""
         xml = (
-            f'<saml:Assertion {NS} ID={quoteattr(assertion_id or "_a" + uuid.uuid4().hex)}'
+            f"<saml:Assertion {NS} ID={quoteattr(assertion_id or '_a' + uuid.uuid4().hex)}"
             f' Version="2.0" IssueInstant="{_iso(now)}">'
             f"<saml:Issuer>{escape(issuer or self.entity_id)}</saml:Issuer>"
             f'<saml:Subject><saml:NameID Format="{EMAIL_FORMAT}">{escape(name_id)}</saml:NameID>'

@@ -21,7 +21,7 @@ from tests.conftest import EGRESS_TEST_IP, PUBLIC_BASE_URL
 from tests.helpers import Factory, arm_csrf
 from tests.sso_fixtures import OidcTestIdp, SamlTestIdp
 
-CLIENT_SECRET = "oidc-client-secret-value-for-tests"  # noqa: S105 - test value
+CLIENT_SECRET = "oidc-client-secret-value-for-tests"
 
 
 async def create_idp(

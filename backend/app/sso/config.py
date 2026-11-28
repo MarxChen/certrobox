@@ -96,12 +96,10 @@ class OidcConfig(BaseModel):
     client_id: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = (
         None
     )
-    scopes: list[Annotated[str, StringConstraints(pattern=r"^[\x21\x23-\x5b\x5d-\x7e]+$")]] = (
-        Field(default_factory=lambda: ["openid", "email", "profile"], max_length=20)
+    scopes: list[Annotated[str, StringConstraints(pattern=r"^[\x21\x23-\x5b\x5d-\x7e]+$")]] = Field(
+        default_factory=lambda: ["openid", "email", "profile"], max_length=20
     )
-    token_auth_method: Literal["client_secret_basic", "client_secret_post"] = (
-        "client_secret_basic"  # noqa: S105 - a method name
-    )
+    token_auth_method: Literal["client_secret_basic", "client_secret_post"] = "client_secret_basic"  # noqa: S105 - a method name
     name_claim: Text200 = "name"
     # Google Workspace: require the "hd" claim to equal this domain.
     hosted_domain: Text200 | None = None

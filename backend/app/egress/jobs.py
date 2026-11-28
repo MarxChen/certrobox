@@ -71,9 +71,9 @@ async def _store(
     await db.commit()
 
 
-async def _get_json(deps: EgressDeps, db: AsyncSession, idp: TenantIdp, url: str) -> tuple[
-    dict[str, Any], int
-]:
+async def _get_json(
+    deps: EgressDeps, db: AsyncSession, idp: TenantIdp, url: str
+) -> tuple[dict[str, Any], int]:
     result = await http.request(
         "GET",
         url,
@@ -89,9 +89,9 @@ async def _get_json(deps: EgressDeps, db: AsyncSession, idp: TenantIdp, url: str
     return document, http.cache_ttl(result.headers)
 
 
-async def _discovery(deps: EgressDeps, db: AsyncSession, idp: TenantIdp, req: EgressRequest) -> (
-    dict[str, Any]
-):
+async def _discovery(
+    deps: EgressDeps, db: AsyncSession, idp: TenantIdp, req: EgressRequest
+) -> dict[str, Any]:
     config = oidc_config(idp.config)
     if not config.issuer:
         raise EgressError(EGRESS_NOT_ALLOWED)
@@ -111,9 +111,9 @@ async def _discovery_doc(db: AsyncSession, idp: TenantIdp) -> dict[str, Any]:
     return cached.document
 
 
-async def _jwks(deps: EgressDeps, db: AsyncSession, idp: TenantIdp, req: EgressRequest) -> (
-    dict[str, Any]
-):
+async def _jwks(
+    deps: EgressDeps, db: AsyncSession, idp: TenantIdp, req: EgressRequest
+) -> dict[str, Any]:
     url = (await _discovery_doc(db, idp)).get("jwks_uri")
     if not isinstance(url, str):
         raise EgressError(EGRESS_NOT_ALLOWED)
@@ -124,9 +124,9 @@ async def _jwks(deps: EgressDeps, db: AsyncSession, idp: TenantIdp, req: EgressR
     return {"document": document}
 
 
-async def _token(deps: EgressDeps, db: AsyncSession, idp: TenantIdp, req: EgressRequest) -> (
-    dict[str, Any]
-):
+async def _token(
+    deps: EgressDeps, db: AsyncSession, idp: TenantIdp, req: EgressRequest
+) -> dict[str, Any]:
     config = oidc_config(idp.config)
     discovery = await _discovery_doc(db, idp)
     url = discovery.get("token_endpoint")
