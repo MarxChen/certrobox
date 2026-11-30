@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { buildThemeOverrides } from './naive'
-import { THEMES } from './tokens'
+import { THEMES, themeTokens } from './tokens'
 
 /** WCAG 2.x contrast ratio of two #rrggbb colors. */
 function contrast(a: string, b: string): number {
@@ -47,5 +47,37 @@ describe('Naive UI theme overrides', () => {
         expect(ratio, `${name} on ${String(fill)}`).toBeGreaterThanOrEqual(4.5)
       }
     }
+  })
+
+  it.each(THEMES)('side menu: the current path is accent in every state (%s)', (theme) => {
+    const c = themeTokens[theme]
+    const menu = buildThemeOverrides(theme).Menu as Record<string, unknown>
+    const popup = (menu.peers as { Dropdown: Record<string, unknown> }).Dropdown
+    const path = {
+      ...Object.fromEntries(
+        ['itemTextColor', 'itemIconColor', 'arrowColor'].flatMap((part) =>
+          ['Active', 'ActiveHover', 'ChildActive', 'ChildActiveHover'].map((state) => [
+            `${part}${state}`,
+            menu[`${part}${state}`],
+          ]),
+        ),
+      ),
+      popupActive: popup.optionTextColorActive,
+      popupChildActive: popup.optionTextColorChildActive,
+    }
+    // What the colors are really drawn on: the selected fill, the panel, and the hover fill.
+    for (const [name, value] of Object.entries(path)) {
+      expect(value, name).toBe(c.accent)
+      for (const bg of ['nav-selected-bg', 'bg-100', 'bg-200'] as const) {
+        expect(contrast(hex(value, name), c[bg]), `${name} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    for (const key of ['itemColorActive', 'itemColorActiveHover', 'itemColorActiveCollapsed']) {
+      expect(menu[key], key).toBe(c['nav-selected-bg'])
+    }
+    expect(popup.optionColorActive).toBe(c['nav-selected-bg'])
+    // Hover on any other item keeps bg-200.
+    expect(menu.itemColorHover).toBe(c['bg-200'])
+    expect(popup.optionColorHover).toBe(c['bg-200'])
   })
 })

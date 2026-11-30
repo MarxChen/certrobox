@@ -389,7 +389,8 @@ watch(
 }
 
 /*
- * Selected menu item: bg-200 with a 2px accent bracket on each side, "[ ]". Both lines are
+ * Selected menu item: nav-selected-bg (naive.ts, like the accent text and icon of the current
+ * path) with a 2px accent bracket on each side, "[ ]". Both lines are
  * inset shadows of the same rounded ::before box, so the right one mirrors the left exactly
  * (thickness, corner radius, height). The box is inset by the same 8px on both sides,
  * expanded or collapsed (the collapsed menu only changes the content padding), and set here
@@ -407,20 +408,79 @@ watch(
 
 /*
  * Collapsed to icons, a group's sub-items only show in its hover popup, so the group itself
- * carries the selection ("[ ]" on bg-200) while one of its pages is open.
+ * carries the selection ("[ ]" on nav-selected-bg) while one of its pages is open. The doubled
+ * class outranks Naive UI's hover fill, also while the popup is open.
  */
-.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active::before {
-  background-color: var(--bg-200);
+.app-sider
+  .n-menu.n-menu--collapsed
+  .n-menu-item-content.n-menu-item-content--child-active::before {
+  background-color: var(--nav-selected-bg);
 }
 
-/* That popup marks the open page the same way. */
-.app-sider-popup .n-dropdown-option-body--active::before {
+/* Naive UI gives every collapsed icon one color; the current one is accent. */
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected .n-menu-item-content__icon,
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active .n-menu-item-content__icon {
+  color: var(--accent);
+}
+
+/* That popup marks the open page the same way (fill and text color from naive.ts). */
+.app-sider-popup.n-dropdown-menu
+  .n-dropdown-option
+  .n-dropdown-option-body.n-dropdown-option-body--active::before {
   left: 8px;
   right: 8px;
-  background-color: var(--bg-200);
   box-shadow:
     inset 2px 0 0 var(--accent),
     inset -2px 0 0 var(--accent);
+}
+
+/*
+ * Tree lines before the sub-items: "├", and "└" for the last one. The trunk runs down from
+ * under the group's icon, along the icon's center: the root indent (32px) plus half the icon
+ * box (20px). Each item's trunk also spans the 6px margin above it, so the pieces join. The
+ * lines sit above the selected fill and never take clicks. Only in the expanded menu: the
+ * collapsed menu's popup is outside .app-sider.
+ */
+.app-sider {
+  --nav-branch-x: 42px;
+  --nav-item-gap: 6px;
+}
+
+.app-sider .n-submenu-children .n-menu-item::before,
+.app-sider .n-submenu-children .n-menu-item::after,
+.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)::after {
+  content: '';
+  position: absolute;
+  left: var(--nav-branch-x);
+  z-index: 1;
+  background: var(--ink-faint);
+  pointer-events: none;
+}
+
+/* Trunk, from the group's icon to the bottom of its row (only while it is open). */
+.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)::after {
+  top: calc(50% + 12px);
+  bottom: 0;
+  width: 1px;
+}
+
+/* Trunk beside a sub-item: its whole height... */
+.app-sider .n-submenu-children .n-menu-item::before {
+  top: calc(-1 * var(--nav-item-gap));
+  bottom: 0;
+  width: 1px;
+}
+
+/* ...or, at the last one, down to the branch. */
+.app-sider .n-submenu-children .n-menu-item:last-child::before {
+  bottom: calc(50% - 1px);
+}
+
+/* Branch towards the sub-item's label. */
+.app-sider .n-submenu-children .n-menu-item::after {
+  top: 50%;
+  width: 14px;
+  height: 1px;
 }
 
 .app-sider .n-menu-item-content a {

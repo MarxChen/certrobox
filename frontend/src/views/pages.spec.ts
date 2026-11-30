@@ -754,9 +754,49 @@ describe('breadcrumb', () => {
     expect(el.querySelector('.n-menu--collapsed')).not.toBeNull()
     // Sub-items live in the hover popup; the group shows as the active entry.
     expect(el.querySelector('.n-submenu-children')).toBeNull()
-    expect(
-      el.querySelector('.n-menu--collapsed .n-menu-item-content--child-active'),
-    ).not.toBeNull()
+    const group = el.querySelector('.n-menu--collapsed .n-menu-item-content--child-active')
+    expect(group).not.toBeNull()
+
+    // The popup: outside the side menu (no tree lines there), with the open page marked. The
+    // structure is what App.vue's .app-sider-popup rule selects.
+    group?.closest('.n-submenu')?.dispatchEvent(new MouseEvent('mouseenter'))
+    await vi.waitFor(() => {
+      expect(document.querySelector('.app-sider-popup.n-dropdown-menu')).not.toBeNull()
+    })
+    const popup = document.querySelector('.app-sider-popup.n-dropdown-menu')
+    expect(popup?.closest('.app-sider')).toBeNull()
+    const active = popup?.querySelectorAll(
+      '.n-dropdown-option .n-dropdown-option-body.n-dropdown-option-body--active',
+    )
+    expect([...(active ?? [])].map((o) => o.textContent?.trim())).toEqual(['密碼規則'])
+  })
+
+  it('the tree lines of the open group hang on the structure App.vue styles', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/users')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    // The group's row, open: its trunk starts under the icon.
+    const row = el.querySelector<HTMLElement>(
+      '.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)',
+    )
+    expect(row?.textContent).toContain('使用者')
+    // --nav-branch-x (42px) is the center of the group's icon: its indent plus half the icon.
+    const icon = row?.querySelector<HTMLElement>('.n-menu-item-content__icon')
+    expect(parseFloat(row?.style.paddingLeft ?? '') + parseFloat(icon?.style.width ?? '') / 2).toBe(
+      42,
+    )
+    // Sub-items are siblings, so :last-child is the last one; labels start after the branch.
+    const items = [...el.querySelectorAll('.app-sider .n-submenu-children .n-menu-item')]
+    expect(items.map((i) => i.textContent?.trim())).toEqual(['本機帳號', '外部帳號來源', '密碼規則'])
+    expect(items.map((i) => i.matches(':last-child'))).toEqual([false, false, true])
+    for (const item of items) {
+      const content = item.querySelector<HTMLElement>('.n-menu-item-content')
+      expect(parseFloat(content?.style.paddingLeft ?? '')).toBeGreaterThan(42 + 14)
+    }
   })
 
   it('names the customer on its detail page', async () => {

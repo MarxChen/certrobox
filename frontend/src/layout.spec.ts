@@ -26,6 +26,38 @@ function declarations(source: string, selector: string): string[] {
     .filter(Boolean)
 }
 
+describe('side menu', () => {
+  const CHILD = '.app-sider .n-submenu-children .n-menu-item'
+
+  it('draws the tree lines with pseudo-elements, "├" and "└" for the last sub-item', () => {
+    const trunk = declarations(appSource, `${CHILD}::before`)
+    expect(trunk).toEqual(['top: calc(-1 * var(--nav-item-gap))', 'bottom: 0', 'width: 1px'])
+    // The last trunk ends at the bottom edge of the 1px branch (top: 50%).
+    expect(declarations(appSource, `${CHILD}:last-child::before`)).toEqual([
+      'bottom: calc(50% - 1px)',
+    ])
+    expect(declarations(appSource, `${CHILD}::after`)).toEqual([
+      'top: 50%',
+      'width: 14px',
+      'height: 1px',
+    ])
+    // No line characters in the labels.
+    expect(appSource.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/[├└│─]/)
+  })
+
+  it('collapsed: the current icon is accent on nav-selected-bg', () => {
+    const css = appSource.replace(/\s+/g, ' ')
+    const collapsed = '.app-sider .n-menu.n-menu--collapsed'
+    expect(css).toContain(
+      `${collapsed} .n-menu-item-content--selected .n-menu-item-content__icon, ` +
+        `${collapsed} .n-menu-item-content--child-active .n-menu-item-content__icon { color: var(--accent); }`,
+    )
+    expect(css).toContain(
+      `${collapsed} .n-menu-item-content.n-menu-item-content--child-active::before { background-color: var(--nav-selected-bg); }`,
+    )
+  })
+})
+
 describe('page frame', () => {
   it('the app shell is at least the window height', () => {
     const shell = declarations(appSource, '.app-shell')
