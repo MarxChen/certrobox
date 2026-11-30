@@ -118,6 +118,17 @@ body {
   opacity: 1;
 }
 
+/*
+ * Every button is a solid primary button or an outlined ActionButton (crx-action-button);
+ * real links are links (docs/decisions.md「全站按鈕樣式」). The only exception is the three
+ * top-bar icon buttons (crx-toolbar-button): no outline, so they show a bg-300 fill on hover
+ * (naive.ts colorQuaternaryHover), the focus ring on keyboard focus, and a tooltip.
+ */
+.n-button.crx-toolbar-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* ---------- page structure ---------- */
 .crx-page-title {
   margin: 0 0 var(--space-4);

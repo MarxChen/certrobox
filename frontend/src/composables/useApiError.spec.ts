@@ -45,4 +45,14 @@ describe('useApiError', () => {
     const error = new ApiError(422, 'password_policy_violation', ['too_short', 'common_password'])
     expect(describer()(error)).toBe('密碼不符合密碼規則：長度不足、屬於常見的弱密碼')
   })
+
+  it('lists the domains of a domain error as they are', () => {
+    const describe = describer()
+    expect(describe(new ApiError(422, 'idp_domain_public', ['gmail.com', 'outlook.com']))).toBe(
+      '公用信箱網域不可設為外部帳號來源的網域：gmail.com、outlook.com',
+    )
+    expect(describe(new ApiError(422, 'public_domain_in_use', ['acme.test']))).toBe(
+      '網域已是外部帳號來源的網域，不可列為公用信箱網域：acme.test',
+    )
+  })
 })

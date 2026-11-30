@@ -19,7 +19,6 @@ import {
   NTabs,
   NTag,
   NText,
-  useDialog,
   useMessage,
   type SelectOption,
 } from 'naive-ui'
@@ -42,6 +41,7 @@ import {
   siteAllowed as roleSiteAllowed,
   siteMissing as roleSiteMissing,
 } from '@/auth/roleScopes'
+import ActionButton from '@/components/ActionButton.vue'
 import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -53,6 +53,7 @@ import TrustedIpEditor from '@/components/TrustedIpEditor.vue'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
 import { tableButton } from '@/components/tableButton'
 import { useApiError } from '@/composables/useApiError'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
 import type { TrustedIpSource } from '@/composables/useTrustedIpEditor'
 import { useAuthStore } from '@/stores/auth'
@@ -63,7 +64,7 @@ const props = defineProps<{ id: string }>()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const dialog = useDialog()
+const confirm = useConfirmDialog()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
@@ -158,7 +159,7 @@ function toggleActive(): void {
     void setActive(true)
     return
   }
-  dialog.warning({
+  confirm({
     title: t('users.disable'),
     content: t('users.disableConfirm', { name: user.value.username }),
     positiveText: t('users.disable'),
@@ -169,7 +170,8 @@ function toggleActive(): void {
 
 function deleteUser(): void {
   if (!user.value) return
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('users.deleteTitle'),
     content: t('users.deleteConfirm', { name: user.value.username }),
     positiveText: t('common.delete'),
@@ -316,7 +318,7 @@ async function copyGenerated(): Promise<void> {
 
 function resetTotp(): void {
   if (!user.value) return
-  dialog.warning({
+  confirm({
     title: t('users.resetTotp'),
     content: t('users.resetTotpConfirm', { name: user.value.username }),
     positiveText: t('users.resetTotp'),
@@ -377,7 +379,8 @@ async function addRole(): Promise<void> {
 }
 
 function removeRole(a: RoleAssignment): void {
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('assignments.remove'),
     content: t('assignments.removeConfirm', { role: `${labels.role(a.role)} · ${scopeLabel(a)}` }),
     positiveText: t('assignments.remove'),
@@ -453,7 +456,8 @@ async function loadIdentities(): Promise<void> {
 }
 
 function removeIdentity(row: UserIdentity): void {
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('users.unbind'),
     content: t('users.unbindConfirm', { name: row.idp_name }),
     positiveText: t('users.unbind'),
@@ -589,34 +593,28 @@ onMounted(load)
     >
       <template #header-extra>
         <n-space align="center">
-          <n-button
+          <template v-if="canSeeAudit">
+            <router-link
+              class="crx-link"
+              :to="{ name: 'audit', query: { actor_user_id: user.id } }"
+            >
+              {{ t('users.auditAsActor') }}
+            </router-link>
+            <router-link
+              class="crx-link"
+              :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }"
+            >
+              {{ t('users.auditAsObject') }}
+            </router-link>
+          </template>
+          <action-button
             v-if="canManage"
             size="small"
             :aria-label="t('users.copyUserLabel', { name: user.username })"
             @click="showCopy = true"
           >
             {{ t('users.copyUser') }}
-          </n-button>
-          <template v-if="canSeeAudit">
-            <router-link :to="{ name: 'audit', query: { actor_user_id: user.id } }">
-              <n-button
-                text
-                size="small"
-              >
-                {{ t('users.auditAsActor') }}
-              </n-button>
-            </router-link>
-            <router-link
-              :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }"
-            >
-              <n-button
-                text
-                size="small"
-              >
-                {{ t('users.auditAsObject') }}
-              </n-button>
-            </router-link>
-          </template>
+          </action-button>
         </n-space>
       </template>
       <n-space
@@ -637,16 +635,14 @@ onMounted(load)
                 : undefined
             "
           />
-          <n-button
+          <action-button
             v-if="canManage"
             size="tiny"
-            type="warning"
-            ghost
             :aria-label="t('users.unlockLabel', { name: user.username })"
             @click="unlock"
           >
             {{ t('users.unlock') }}
-          </n-button>
+          </action-button>
         </template>
         <status-badge
           v-if="user.must_change_password"
@@ -748,32 +744,27 @@ onMounted(load)
                 {{ t('users.externalNoPassword') }}
               </n-text>
               <n-space>
-                <n-button
+                <action-button
                   v-if="!isExternal"
                   @click="openPassword"
                 >
                   {{ t('users.resetPassword') }}
-                </n-button>
-                <n-button
+                </action-button>
+                <action-button
                   v-if="user.totp_enabled"
                   @click="resetTotp"
                 >
                   {{ t('users.resetTotp') }}
-                </n-button>
-                <n-button
-                  :type="user.is_active ? 'warning' : 'success'"
-                  ghost
-                  @click="toggleActive"
-                >
+                </action-button>
+                <action-button @click="toggleActive">
                   {{ user.is_active ? t('users.disable') : t('users.enable') }}
-                </n-button>
-                <n-button
-                  type="error"
-                  ghost
+                </action-button>
+                <action-button
+                  danger
                   @click="deleteUser"
                 >
                   {{ t('common.delete') }}
-                </n-button>
+                </action-button>
               </n-space>
             </template>
             <router-link
@@ -1022,9 +1013,9 @@ onMounted(load)
         :input-props="{ 'aria-label': t('users.generatedPassword'), autocomplete: 'off' }"
       />
       <n-space justify="end">
-        <n-button @click="copyGenerated">
+        <action-button @click="copyGenerated">
           {{ t('users.copy') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           @click="showPassword = false"
@@ -1092,9 +1083,9 @@ onMounted(load)
         </n-checkbox>
       </n-form-item>
       <n-space justify="end">
-        <n-button @click="showPassword = false">
+        <action-button @click="showPassword = false">
           {{ t('common.cancel') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           attr-type="submit"

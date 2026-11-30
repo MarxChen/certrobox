@@ -98,6 +98,35 @@ async def test_login_with_pkce(
         assert binding.subject == "sub-123"
 
 
+async def test_pre_created_gmail_account_binds_then_signs_in_by_subject(
+    make_client: ClientFactory, factory: Factory, provider: OidcMock, acme: Tenant, op: OidcTestIdp
+) -> None:
+    """A customer's Google source; the user's address is on gmail.com, a public mail domain no
+    source may own, so an administrator created the account beforehand."""
+    idp = await oidc_idp(factory, op, acme, name="Acme Google", auto_create=True)
+    amy = await factory.user("amy", tenant=acme, sso_only=True, email="amy@gmail.com")
+    provider.id_token_kw = {"sub": "google-amy", "email": "amy@gmail.com"}
+    client = make_client()
+    done = await oidc_login(client, idp, provider)
+    assert done.status_code == 200, done.text
+    assert (await client.get("/api/me")).json()["username"] == "amy"
+    async with factory.sessionmaker() as db:
+        binding = await db.scalar(select(UserIdentity).where(UserIdentity.user_id == amy.id))
+        assert binding is not None
+        assert binding.subject == "google-amy"
+    # Later: found by the subject.
+    again = await oidc_login(make_client(), idp, provider)
+    assert again.status_code == 200, again.text
+    assert len(await factory.audit("user_identity.create")) == 1
+
+    # Someone else on gmail.com is not created, even with auto-creation on.
+    provider.id_token_kw = {"sub": "google-eve", "email": "eve@gmail.com"}
+    refused = await oidc_login(make_client(), idp, provider)
+    assert refused.status_code == 401
+    assert await _reasons(factory) == ["sso_email_domain_not_allowed"]
+    assert len(await factory.audit("user.create")) == 0
+
+
 @pytest.mark.parametrize(
     ("id_token_kw", "reason"),
     [

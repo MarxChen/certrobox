@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /** A read-only value to hand to another system (redirect URI, entity ID...) with a copy button. */
-import { NButton, NInput, NInputGroup, useMessage } from 'naive-ui'
+import { NInput, NInputGroup, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
+
+import ActionButton from './ActionButton.vue'
 
 const props = defineProps<{ value: string; label: string }>()
 
@@ -26,13 +28,13 @@ async function copy(): Promise<void> {
       class="crx-mono"
       :input-props="{ 'aria-label': label, spellcheck: false }"
     />
-    <n-button
+    <action-button
       :aria-label="t('users.copy') + ' ' + label"
       data-testid="copy-button"
       @click="copy"
     >
       {{ t('users.copy') }}
-    </n-button>
+    </action-button>
   </n-input-group>
 </template>
 

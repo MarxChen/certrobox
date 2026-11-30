@@ -36,6 +36,7 @@ import type { AccountType } from '@/api/auth'
 import { usersApi, type RoleAssignmentInput, type User, type UserCreated } from '@/api/users'
 import type { Role } from '@/auth/permissions'
 import { roleChoicesFor, siteAllowed, siteMissing } from '@/auth/roleScopes'
+import ActionButton from '@/components/ActionButton.vue'
 import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
@@ -339,12 +340,12 @@ async function copyGenerated(): Promise<void> {
         :input-props="{ 'aria-label': t('users.generatedPassword'), autocomplete: 'off' }"
       />
       <n-space justify="end">
-        <n-button @click="copyGenerated">
+        <action-button @click="copyGenerated">
           {{ t('users.copy') }}
-        </n-button>
-        <n-button @click="openUser(created)">
+        </action-button>
+        <action-button @click="openUser(created)">
           {{ t('users.openCreated') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           @click="show = false"
@@ -518,12 +519,12 @@ async function copyGenerated(): Promise<void> {
               :clearable="newRole !== 'site_admin'"
               class="select"
             />
-            <n-button
+            <action-button
               :disabled="newRole === null || newSiteMissing"
               @click="addRole"
             >
               {{ t('users.addRole') }}
-            </n-button>
+            </action-button>
           </n-space>
           <n-text
             v-if="newSiteMissing"
@@ -560,9 +561,9 @@ async function copyGenerated(): Promise<void> {
       </n-form-item>
 
       <n-space justify="end">
-        <n-button @click="show = false">
+        <action-button @click="show = false">
           {{ t('common.cancel') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           attr-type="submit"

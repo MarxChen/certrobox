@@ -1,11 +1,14 @@
 """External account source management: permissions, write-only secrets, domains, audit."""
 
 import logging
+import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.exc import IntegrityError
 
-from app.models import Role, Tenant
+from app.models import Role, SystemSetting, Tenant, TenantIdpDomain
+from app.services.system_settings import DEFAULT_PUBLIC_EMAIL_DOMAINS
 from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
 from tests.sso_fixtures import SamlTestIdp
@@ -176,6 +179,93 @@ async def test_domains_are_platform_only_and_unique(
     )
     assert renamed.status_code == 200
     assert renamed.json()["domains"] == ["acme.test"]
+
+
+async def test_one_domain_one_source_across_levels_and_in_the_database(
+    root: AsyncClient, factory: Factory, acme: Tenant
+) -> None:
+    """A customer's source and a system-level source cannot share a domain either; the primary
+    key on tenant_idp_domain enforces it even past the API."""
+    customer = await _create(root, "oidc", acme, name="Acme")
+    system = await _create(root, "saml", None, name="Staff")
+    ok = await root.patch(f"/api/identity-providers/{system['id']}", json={"domains": ["ops.test"]})
+    assert ok.status_code == 200
+    taken = await root.patch(
+        f"/api/identity-providers/{customer['id']}", json={"domains": ["@Ops.test."]}
+    )
+    assert taken.status_code == 409
+    assert taken.json()["detail"] == {"code": "idp_domain_taken", "domains": ["ops.test"]}
+    [failed] = [r for r in await factory.audit("idp.update") if r.result == "failure"]
+    assert failed.details["domains_taken"] == ["ops.test"]
+
+    async with factory.sessionmaker() as db:
+        db.add(TenantIdpDomain(domain="OPS.test", idp_id=uuid.UUID(customer["id"])))
+        with pytest.raises(IntegrityError):
+            await db.commit()
+
+
+async def test_public_mail_domains_cannot_be_a_sources_domain(
+    root: AsyncClient, factory: Factory, acme: Tenant
+) -> None:
+    idp = await _create(root, "oidc", acme, name="Acme Google")
+    url = f"/api/identity-providers/{idp['id']}"
+    for domains in (["gmail.com"], ["acme.test", "Outlook.com"], ["@yahoo.com.tw"]):
+        refused = await root.patch(url, json={"domains": domains})
+        assert refused.status_code == 422, domains
+        assert refused.json()["detail"]["code"] == "idp_domain_public"
+    assert (await root.patch(url, json={"domains": ["acme.test"]})).status_code == 200
+
+    # The list is a system setting: the defaults include the common providers...
+    settings = (await root.get("/api/settings")).json()
+    assert {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com"} <= set(
+        settings["public_email_domains"]
+    )
+    assert {"yahoo.com", "icloud.com"} <= set(settings["public_email_domains"])
+    # ...and can be changed: normalized, de-duplicated and sorted, with the change audited.
+    changed = await root.patch(
+        "/api/settings",
+        json={"public_email_domains": ["Mail.Example.test", "gmail.com", "@mail.example.test"]},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["public_email_domains"] == ["gmail.com", "mail.example.test"]
+    [record] = [r for r in await factory.audit("settings.update") if r.result == "success"]
+    assert record.details["changes"]["public_email_domains"]["new"] == [
+        "gmail.com",
+        "mail.example.test",
+    ]
+    # Unchanged lists are not recorded as a change.
+    await root.patch(
+        "/api/settings", json={"public_email_domains": ["mail.example.test", "gmail.com"]}
+    )
+    successes = [r for r in await factory.audit("settings.update") if r.result == "success"]
+    assert successes[-1].details["changes"] == {}
+    # outlook.com is no longer listed, so a source may own it now; mail.example.test may not.
+    assert (await root.patch(url, json={"domains": ["outlook.com"]})).status_code == 200
+    refused = await root.patch(url, json={"domains": ["mail.example.test"]})
+    assert refused.json()["detail"] == {
+        "code": "idp_domain_public",
+        "domains": ["mail.example.test"],
+    }
+
+    # A domain a source already owns cannot be listed as public.
+    in_use = await root.patch(
+        "/api/settings", json={"public_email_domains": ["gmail.com", "OUTLOOK.com"]}
+    )
+    assert in_use.status_code == 422
+    assert in_use.json()["detail"] == {"code": "public_domain_in_use", "domains": ["outlook.com"]}
+    assert (
+        await root.patch("/api/settings", json={"public_email_domains": ["not a domain"]})
+    ).status_code == 422
+
+
+async def test_a_malformed_stored_public_domain_list_falls_back_to_the_defaults(
+    root: AsyncClient, factory: Factory
+) -> None:
+    async with factory.sessionmaker() as db:
+        db.add(SystemSetting(key="public_email_domains", value={"not": "a list"}))
+        await db.commit()
+    body = (await root.get("/api/settings")).json()
+    assert body["public_email_domains"] == list(DEFAULT_PUBLIC_EMAIL_DOMAINS)
 
 
 async def test_tenant_admin_scope(

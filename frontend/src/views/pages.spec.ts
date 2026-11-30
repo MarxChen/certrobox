@@ -22,7 +22,7 @@ import App from '@/App.vue'
 import { i18n } from '@/i18n'
 import { router as appRouter } from '@/router'
 import { hasCycle, trailOf } from '@/router/breadcrumbs'
-import { MENU, MENU_NAMES } from '@/router/menu'
+import { MENU, MENU_GROUPS, MENU_NAMES } from '@/router/menu'
 import { useAuthStore } from '@/stores/auth'
 import { usePreferencesStore } from '@/stores/preferences'
 
@@ -202,7 +202,7 @@ function me(overrides: Partial<Me> = {}): Me {
     permissions: ALL_PERMISSIONS,
     restriction: null,
     client_ip: '198.51.100.1',
-    preferences: { theme: 'system', table_density: 'compact', tables: {} },
+    preferences: { theme: 'system', table_density: 'compact', sidebar_collapsed: false, tables: {} },
     password_expires_at: null,
     password_expiry_reminder: false,
     totp_required: false,
@@ -254,6 +254,7 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
         require_admin_totp: false,
         require_admin_trusted_ip: false,
         audit_log_read_access: true,
+        public_email_domains: ['gmail.com', 'outlook.com'],
       },
     ],
   ]
@@ -322,6 +323,30 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
+/**
+ * The full-site button rule (docs/decisions.md「全站按鈕樣式」): every rendered button is a
+ * solid primary button, an outlined ActionButton, or one of the whitelisted top-bar buttons.
+ */
+function expectButtonsFollowRule(el: Element, where: string): void {
+  const OUTLINE_LESS = ['ghost', 'secondary', 'tertiary', 'quaternary', 'text', 'dashed']
+  // Buttons Naive UI draws inside its own controls (InputNumber's +/-, picker panels) are not
+  // written by us; the static scan covers every button we write.
+  const NAIVE_INTERNAL = '.n-input-number, .n-date-panel, .n-time-picker-panel'
+  for (const button of el.querySelectorAll('button.n-button')) {
+    if (button.closest(NAIVE_INTERNAL)) continue
+    const classes = button.classList
+    const label = `${where}: "${button.textContent?.trim() ?? ''}" ${button.className}`
+    if (classes.contains('crx-toolbar-button')) continue
+    if (classes.contains('crx-action-button')) {
+      expect(classes.contains('n-button--ghost'), label).toBe(true)
+      expect(classes.contains('n-button--text'), label).toBe(false)
+      continue
+    }
+    expect(classes.contains('n-button--primary-type'), label).toBe(true)
+    for (const kind of OUTLINE_LESS) expect(classes.contains(`n-button--${kind}`), label).toBe(false)
+  }
+}
+
 /** A concrete URL for a route record, with every `:param` filled in. */
 function concretePath(path: string): string {
   return path.replace(/:[A-Za-z]+/g, 'x1')
@@ -372,6 +397,7 @@ describe('every routed page mounts', () => {
       expect(errors).toEqual([])
       expect(unknownCalls).toEqual([])
       expect(el.textContent?.trim().length ?? 0).toBeGreaterThan(0)
+      expectButtonsFollowRule(el, path)
       // Every table has column settings (its preferences key is rendered on the table).
       for (const table of el.querySelectorAll('.n-data-table')) {
         expect(table.getAttribute('data-table-key'), path).toMatch(/^[a-z][a-z0-9_]*$/)
@@ -420,6 +446,86 @@ describe('every table has column settings', () => {
       .filter(([, text]) => text.includes('defaultExport'))
       .map(([file]) => file)
     expect(withExport).toEqual(['/src/views/admin/AuditLogView.vue'])
+  })
+})
+
+describe('buttons', () => {
+  // Static: also covers buttons behind tabs, dialogs and v-if that a plain mount does not render.
+  const vueSources = import.meta.glob<string>('/src/**/*.vue', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+  const tsSources = import.meta.glob<string>(['/src/**/*.ts', '!/src/**/*.spec.ts'], {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+
+  /**
+   * The only outline-less buttons: icon buttons on the glass top bar, whose shape alone says
+   * what they are. Each shows bg-300 on hover, the focus ring and a tooltip. No exception may
+   * be added outside the top bar.
+   */
+  const BUTTON_EXCEPTIONS: { file: string; count: number; reason: string }[] = [
+    { file: '/src/components/SiderToggle.vue', count: 1, reason: '頂欄最左側的側欄收合（漢堡）圖示' },
+    {
+      file: '/src/components/ThemeSwitcher.vue',
+      count: 1,
+      reason: '頂欄的主題切換圖示（登入頁右上角也用同一個元件）',
+    },
+    { file: '/src/components/AppUserMenu.vue', count: 1, reason: '頂欄的使用者選單' },
+  ]
+
+  /** Opening `<n-button …>` tags; attribute values may contain ">" (arrow functions). */
+  function buttonTags(text: string): string[] {
+    return [...text.matchAll(/<n-button\b(?:[^>"]|"[^"]*")*>/g)].map((m) => m[0])
+  }
+
+  it('every <n-button> is a solid primary button, or ActionButton itself', () => {
+    const OUTLINE_LESS = /\s(?:ghost|secondary|tertiary|quaternary|text|dashed)\b(?!-)/
+    let total = 0
+    for (const [file, text] of Object.entries(vueSources)) {
+      const exception = BUTTON_EXCEPTIONS.find((e) => e.file === file)
+      for (const tag of buttonTags(text)) {
+        total += 1
+        if (file === '/src/components/ActionButton.vue') continue
+        if (exception) {
+          expect(tag, file).toMatch(/class="crx-toolbar-button\b/)
+          continue
+        }
+        expect(tag, `${file}: ${tag}`).toMatch(/\stype="primary"/)
+        expect(tag, `${file}: ${tag}`).not.toMatch(OUTLINE_LESS)
+        expect(tag, `${file}: ${tag}`).not.toMatch(/:type=/)
+      }
+    }
+    expect(total).toBeGreaterThan(20)
+  })
+
+  it('exceptions are exactly the listed top-bar buttons, each with a reason', () => {
+    for (const exception of BUTTON_EXCEPTIONS) {
+      expect(exception.reason.length, exception.file).toBeGreaterThan(0)
+      const text = vueSources[exception.file]
+      expect(text, exception.file).toBeTypeOf('string')
+      expect(buttonTags(text ?? '').length, exception.file).toBe(exception.count)
+      // The button explains itself: a tooltip around it.
+      expect(text, exception.file).toMatch(/<toolbar-tooltip\b/)
+    }
+    // crx-toolbar-button appears nowhere else.
+    const users = Object.entries(vueSources)
+      .filter(([, text]) => /class="crx-toolbar-button\b/.test(text))
+      .map(([file]) => file)
+      .sort()
+    expect(users).toEqual(BUTTON_EXCEPTIONS.map((e) => e.file).sort())
+  })
+
+  it('no button is built in TypeScript, and confirmations go through useConfirmDialog', () => {
+    for (const [file, text] of Object.entries({ ...vueSources, ...tsSources })) {
+      expect(text, file).not.toMatch(/\bh\(\s*NButton\b/)
+      if (file === '/src/composables/useConfirmDialog.ts') continue
+      expect(text, file).not.toMatch(/\bdialog\.(?:warning|error|info|success|create)\(/)
+      expect(text, file).not.toMatch(/\buseDialog\(/)
+    }
   })
 })
 
@@ -473,7 +579,22 @@ describe('breadcrumb meta', () => {
 
   it('every menu item is a route', () => {
     const names = new Set(pageRoutes.map((r) => String(r.name)))
-    for (const item of MENU) expect(names.has(item.name), item.name).toBe(true)
+    for (const name of MENU_NAMES) expect(names.has(name), name).toBe(true)
+    // Groups are not routes, and every group title is translated.
+    for (const group of MENU_GROUPS) {
+      expect(names.has(group.key), group.key).toBe(false)
+      expect(i18n.global.te(group.title), group.key).toBe(true)
+    }
+  })
+
+  it('the 使用者 group holds local accounts, external sources and password rules, in order', () => {
+    const group = MENU_GROUPS.find((g) => g.key === 'users-group')
+    expect(group?.children.map((c) => c.name)).toEqual([
+      'users',
+      'user-sources',
+      'password-policies',
+    ])
+    expect(MENU.some((entry) => 'name' in entry && entry.name === 'password-policies')).toBe(false)
   })
 
   it('every page below the top level names a parent that leads back to the menu', () => {
@@ -501,12 +622,41 @@ describe('breadcrumb', () => {
     const currentMe = me()
     mockApi(currentMe)
     const router = newRouter()
-    await router.push('/admin/users')
+    await router.push('/admin/tenants')
     await router.isReady()
     const el = mount(() => h(App), router, currentMe)
     await settle()
     expect(errors).toEqual([])
     expect(el.querySelector('nav.crumbs')).toBeNull()
+  })
+
+  it.each([
+    ['/admin/users', ['使用者', '本機帳號']],
+    ['/admin/users/sources', ['使用者', '外部帳號來源']],
+    ['/admin/password-policies', ['使用者', '密碼規則']],
+  ])('%s: pages in the 使用者 group start with it, as plain text', async (path, texts) => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const nav = el.querySelector('nav.crumbs')
+    expect(nav && crumbTexts(nav)).toEqual(texts)
+    // The group is not a page: no link, and not the current level.
+    expect(nav?.querySelectorAll('a')).toHaveLength(0)
+    const first = nav?.querySelector('li .crumbs__block')
+    expect(first?.classList.contains('crumbs__block--link')).toBe(false)
+    expect(first?.classList.contains('crumbs__block--current')).toBe(false)
+    // The group is open, and the page's sub-item is the selected one.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent?.trim()).toBe(
+      texts[1],
+    )
+    expect(el.querySelector('.n-menu-item-content--child-active')?.textContent).toContain('使用者')
+    // No tabs above the page any more.
+    expect(el.querySelector('.n-tabs')).toBeNull()
   })
 
   it('links back to the list as it was left; the current page is not a link', async () => {
@@ -524,7 +674,7 @@ describe('breadcrumb', () => {
     const nav = el.querySelector('nav.crumbs')
     expect(nav).not.toBeNull()
     if (!nav) return
-    expect(crumbTexts(nav)).toEqual(['使用者', 'Bob (bob)'])
+    expect(crumbTexts(nav)).toEqual(['使用者', '本機帳號', 'Bob (bob)'])
     const links = [...nav.querySelectorAll('a')]
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/admin/users?q=bob&page=2'])
     const current = nav.querySelector('[aria-current="page"]')
@@ -532,14 +682,16 @@ describe('breadcrumb', () => {
     expect(current?.closest('a')).toBeNull()
     // Arrow blocks: no text separators; one block per level, the current one in accent.
     expect(nav.textContent).not.toContain('›')
-    expect(nav.querySelectorAll('ol > li > .crumbs__block')).toHaveLength(2)
+    expect(nav.querySelectorAll('ol > li > .crumbs__block')).toHaveLength(3)
     expect(current?.classList.contains('crumbs__block--current')).toBe(true)
     expect(links[0]?.classList.contains('crumbs__block--link')).toBe(true)
     // Long names truncate with a tooltip (n-ellipsis).
     expect(current?.querySelector('.n-ellipsis')).not.toBeNull()
 
-    // The side menu keeps the parent's item selected.
-    expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
+    // The side menu keeps the parent's sub-item selected, inside the open group.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent?.trim()).toBe(
+      '本機帳號',
+    )
   })
 
   it('external account sources sit under 使用者, and come back with their filter', async () => {
@@ -550,26 +702,25 @@ describe('breadcrumb', () => {
     await router.isReady()
     const el = mount(() => h(App), router, currentMe)
     await settle()
-    // Two tabs on the users page; this one is selected.
-    const tabs = el.querySelector('[data-testid="users-tabs"]')
-    expect(tabs?.textContent).toContain('本機帳號')
-    expect(tabs?.querySelector('.n-tabs-tab--active')?.textContent).toContain('外部帳號來源')
     await router.push('/admin/users/sources/idp1')
     await settle()
     expect(errors).toEqual([])
     const nav = el.querySelector('nav.crumbs')
     expect(nav && crumbTexts(nav)).toEqual(['使用者', '外部帳號來源', 'Acme Google'])
     const hrefs = [...(nav?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
-    expect(hrefs).toEqual(['/admin/users', '/admin/users/sources?level=t1'])
-    // Both tabs keep 使用者 selected in the side menu.
-    expect(el.querySelector('.n-menu-item-content--selected')?.textContent).toContain('使用者')
+    expect(hrefs).toEqual(['/admin/users/sources?level=t1'])
+    // The 使用者 group is open with 外部帳號來源 selected.
+    expect(el.querySelector('.n-menu-item-content--selected')?.textContent?.trim()).toBe(
+      '外部帳號來源',
+    )
+    expect(el.querySelector('.n-submenu-children')?.textContent).toContain('本機帳號')
     // What to give the IdP, and the secret only as set / not set.
     const values = [...el.querySelectorAll<HTMLInputElement>('input[readonly]')].map((i) => i.value)
     expect(values).toContain('https://localhost:8443/api/auth/sso/oidc/idp1/callback')
     expect(el.querySelector('[data-testid="secret-status"]')?.textContent).toContain('已設定')
   })
 
-  it('hides the sources tab from roles without idp.manage', async () => {
+  it('hides the sources sub-item from roles without idp.manage', async () => {
     const perms: Permission[] = ['tenant.read', 'user.read', 'user.manage']
     const currentMe = me({
       tenant_id: 't1',
@@ -583,7 +734,69 @@ describe('breadcrumb', () => {
     const el = mount(() => h(App), router, currentMe)
     await settle()
     expect(errors).toEqual([])
-    expect(el.querySelector('[data-testid="users-tabs"]')).toBeNull()
+    const items = [...el.querySelectorAll('.n-submenu-children .n-menu-item')].map((i) =>
+      i.textContent?.trim(),
+    )
+    expect(items).toEqual(['本機帳號'])
+  })
+
+  it('collapsed to icons, the group carries the selection of its open page', async () => {
+    const currentMe = me({
+      preferences: { theme: 'system', table_density: 'compact', sidebar_collapsed: true, tables: {} },
+    })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/password-policies')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(el.querySelector('.n-menu--collapsed')).not.toBeNull()
+    // Sub-items live in the hover popup; the group shows as the active entry.
+    expect(el.querySelector('.n-submenu-children')).toBeNull()
+    const group = el.querySelector('.n-menu--collapsed .n-menu-item-content--child-active')
+    expect(group).not.toBeNull()
+
+    // The popup: outside the side menu (no tree lines there), with the open page marked. The
+    // structure is what App.vue's .app-sider-popup rule selects.
+    group?.closest('.n-submenu')?.dispatchEvent(new MouseEvent('mouseenter'))
+    await vi.waitFor(() => {
+      expect(document.querySelector('.app-sider-popup.n-dropdown-menu')).not.toBeNull()
+    })
+    const popup = document.querySelector('.app-sider-popup.n-dropdown-menu')
+    expect(popup?.closest('.app-sider')).toBeNull()
+    const active = popup?.querySelectorAll(
+      '.n-dropdown-option .n-dropdown-option-body.n-dropdown-option-body--active',
+    )
+    expect([...(active ?? [])].map((o) => o.textContent?.trim())).toEqual(['密碼規則'])
+  })
+
+  it('the tree lines of the open group hang on the structure App.vue styles', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/users')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    // The group's row, open: its trunk starts under the icon.
+    const row = el.querySelector<HTMLElement>(
+      '.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)',
+    )
+    expect(row?.textContent).toContain('使用者')
+    // --nav-branch-x (42px) is the center of the group's icon: its indent plus half the icon.
+    const icon = row?.querySelector<HTMLElement>('.n-menu-item-content__icon')
+    expect(parseFloat(row?.style.paddingLeft ?? '') + parseFloat(icon?.style.width ?? '') / 2).toBe(
+      42,
+    )
+    // Sub-items are siblings, so :last-child is the last one; labels start after the branch.
+    const items = [...el.querySelectorAll('.app-sider .n-submenu-children .n-menu-item')]
+    expect(items.map((i) => i.textContent?.trim())).toEqual(['本機帳號', '外部帳號來源', '密碼規則'])
+    expect(items.map((i) => i.matches(':last-child'))).toEqual([false, false, true])
+    for (const item of items) {
+      const content = item.querySelector<HTMLElement>('.n-menu-item-content')
+      expect(parseFloat(content?.style.paddingLeft ?? '')).toBeGreaterThan(42 + 14)
+    }
   })
 
   it('names the customer on its detail page', async () => {
@@ -679,12 +892,52 @@ describe('users page', () => {
   })
 })
 
+describe('system settings page', () => {
+  it('edits the public mail domains one per line, sending only a real change', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/settings')
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const area = el.querySelector<HTMLTextAreaElement>('[data-testid="public-email-domains"] textarea')
+    expect(area?.value).toBe('gmail.com\noutlook.com')
+    const save = [...el.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === '儲存',
+    )
+    // Same list, other order and case: nothing to save.
+    if (area) {
+      area.value = 'Outlook.com\n\n@gmail.com'
+      area.dispatchEvent(new Event('input'))
+    }
+    await settle()
+    expect(save?.disabled).toBe(true)
+    if (area) {
+      area.value = 'gmail.com\noutlook.com\nicloud.com'
+      area.dispatchEvent(new Event('input'))
+    }
+    await settle()
+    expect(save?.disabled).toBe(false)
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    save?.click()
+    await settle()
+    const patch = calls.find(([url, init]) => url === '/api/settings' && init?.method === 'PATCH')
+    expect(JSON.parse(patch?.[1]?.body as string)).toEqual({
+      public_email_domains: ['gmail.com', 'icloud.com', 'outlook.com'],
+    })
+  })
+})
+
 describe('logo', () => {
   it.each([
     ['dark', 'certrobox-mark-dark.svg'],
     ['light', 'certrobox-mark-light.svg'],
   ] as const)('the %s theme loads %s, and follows a theme switch', async (theme, file) => {
-    const currentMe = me({ preferences: { theme, table_density: 'compact', tables: {} } })
+    const currentMe = me({
+      preferences: { theme, table_density: 'compact', sidebar_collapsed: false, tables: {} },
+    })
     mockApi(currentMe)
     const router = newRouter()
     await router.push('/')
@@ -721,5 +974,76 @@ describe('app shell', () => {
     expect(el.textContent).toContain('5 天後')
     expect(el.textContent).toContain('predefined-pwd-rule')
     expect(el.textContent).toContain('依據 NIST SP 800-63B')
+    // The top bar follows the button rule too (its icon buttons are the whitelisted ones).
+    expectButtonsFollowRule(el, 'app shell')
+    expect(el.querySelectorAll('.app-header button.crx-toolbar-button')).toHaveLength(3)
+  })
+
+  it.each([
+    ['signed in', '/admin/users', null, true],
+    ['TOTP enrolment (restricted)', '/account/totp', 'totp_enrollment_required', false],
+    ['forbidden', '/forbidden', null, true],
+    ['login', '/login', null, false],
+  ] as const)('%s: rendered inside the full-height shell', async (_, path, restriction, nav) => {
+    const currentMe = path === '/login' ? null : me({ restriction })
+    mockApi(currentMe ?? me())
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe ?? me())
+    if (currentMe === null) useAuthStore().me = null
+    await settle()
+    expect(errors).toEqual([])
+    const shell = el.querySelector('.app-shell')
+    expect(shell).not.toBeNull()
+    expect(shell?.querySelector('main.app-main')?.textContent?.trim().length).toBeGreaterThan(0)
+    expect(el.querySelector('.app-sider') !== null).toBe(nav)
+    expect(el.querySelector('[data-testid="sider-toggle"]') !== null).toBe(nav)
+    // No Naive UI layout (its own scroll containers) and no trigger on the divider.
+    expect(el.querySelector('.n-layout')).toBeNull()
+    expect(el.querySelector('.n-layout-toggle-button')).toBeNull()
+  })
+
+  it('the side menu toggle sits left of the logo and saves the choice', async () => {
+    const currentMe = me()
+    mockApi(currentMe, [['PATCH', /^\/api\/me\/preferences$/, currentMe.preferences]])
+    const router = newRouter()
+    await router.push('/')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    const header = el.querySelector('.app-header')
+    expect(header?.children[0]?.querySelector('[data-testid="sider-toggle"]')).not.toBeNull()
+    expect(header?.children[1]?.classList.contains('app-brand')).toBe(true)
+
+    const toggle = el.querySelector<HTMLButtonElement>('[data-testid="sider-toggle"]')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle?.getAttribute('aria-controls')).toBe('app-sider')
+    expect(el.querySelector('#app-sider')?.classList.contains('app-sider--collapsed')).toBe(false)
+    toggle?.click()
+    await settle()
+    expect(el.querySelector('#app-sider')?.classList.contains('app-sider--collapsed')).toBe(true)
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    // The mock above is called as fetch(path: string, init).
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    const patch = calls.find(
+      ([url, init]) => url.endsWith('/api/me/preferences') && init?.method === 'PATCH',
+    )
+    expect(JSON.parse(patch?.[1]?.body as string)).toEqual({ sidebar_collapsed: true })
+    expect(errors).toEqual([])
+  })
+
+  it('an account that collapsed the side menu gets it collapsed on load', async () => {
+    const currentMe = me({
+      preferences: { theme: 'system', table_density: 'compact', sidebar_collapsed: true, tables: {} },
+    })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(el.querySelector('#app-sider')?.classList.contains('app-sider--collapsed')).toBe(true)
+    expect(el.querySelector('.n-menu--collapsed')).not.toBeNull()
   })
 })

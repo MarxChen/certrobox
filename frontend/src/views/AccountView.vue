@@ -21,6 +21,7 @@ import { useRouter } from 'vue-router'
 
 import { authApi, type TableDensity, type ThemePreference } from '@/api/auth'
 import type { EffectivePasswordPolicy } from '@/api/passwordPolicies'
+import ActionButton from '@/components/ActionButton.vue'
 import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useLabels } from '@/composables/useLabels'
@@ -250,13 +251,13 @@ const trustedSource: TrustedIpSource = {
             :status="me.totp_enabled ? 'valid' : 'unknown'"
             :label="me.totp_enabled ? t('account.totpEnabled') : t('account.totpDisabled')"
           />
-          <n-button
+          <action-button
             v-if="!me.totp_enabled"
             size="small"
             @click="router.push({ name: 'totp-setup' })"
           >
             {{ t('account.enableTotp') }}
-          </n-button>
+          </action-button>
         </n-space>
         <n-text
           v-if="me.totp_enabled && me.totp_required"
@@ -286,12 +287,12 @@ const trustedSource: TrustedIpSource = {
               />
             </n-form-item>
             <n-form-item>
-              <n-button
+              <action-button
                 attr-type="submit"
                 :disabled="disableCode.length !== 6"
               >
                 {{ t('account.disableTotp') }}
-              </n-button>
+              </action-button>
             </n-form-item>
           </n-form>
         </template>

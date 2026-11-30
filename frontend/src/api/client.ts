@@ -25,12 +25,15 @@ export class ApiError extends Error {
   }
 }
 
-/** `violations` (password rules) or `fields` (policy floor) from a structured error detail. */
+/**
+ * `violations` (password rules), `fields` (policy floor) or `domains` (domains taken, public or
+ * in use) from a structured error detail.
+ */
 function errorItems(body: unknown): string[] {
   if (!body || typeof body !== 'object' || !('detail' in body)) return []
   const detail = body.detail
   if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return []
-  for (const key of ['violations', 'fields'] as const) {
+  for (const key of ['violations', 'fields', 'domains'] as const) {
     const value = (detail as Record<string, unknown>)[key]
     if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string')
   }

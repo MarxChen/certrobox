@@ -9,6 +9,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import SystemSetting
 
+# Mail domains shared by unrelated people: none may be an external account source's allowed
+# domain (any user of the domain would be led to, or auto-created by, that one customer's
+# source). Their users sign in with an account an administrator created beforehand.
+DEFAULT_PUBLIC_EMAIL_DOMAINS: tuple[str, ...] = (
+    "126.com",
+    "163.com",
+    "aol.com",
+    "gmail.com",
+    "gmx.com",
+    "googlemail.com",
+    "hotmail.com",
+    "icloud.com",
+    "live.com",
+    "mac.com",
+    "mail.com",
+    "me.com",
+    "msa.hinet.net",
+    "msn.com",
+    "outlook.com",
+    "proton.me",
+    "protonmail.com",
+    "qq.com",
+    "yahoo.com",
+    "yahoo.com.tw",
+    "yandex.com",
+    "ymail.com",
+)
+MAX_PUBLIC_EMAIL_DOMAINS = 200
+
 
 @dataclass(frozen=True)
 class SystemSettings:
@@ -19,17 +48,30 @@ class SystemSettings:
     require_admin_trusted_ip: bool = False
     # Record audit.read when someone queries the audit log (exports are always recorded).
     audit_log_read_access: bool = True
+    # Normalized (lower-case, IDNA), sorted; see DEFAULT_PUBLIC_EMAIL_DOMAINS.
+    public_email_domains: tuple[str, ...] = DEFAULT_PUBLIC_EMAIL_DOMAINS
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        """JSON-ready values (lists for list settings), as stored and as the API returns."""
+        return {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(self).items()}
 
 
 _KEYS = {f.name for f in fields(SystemSettings)}
+_LIST_KEYS = {"public_email_domains"}
 
 
 async def load_settings(db: AsyncSession) -> SystemSettings:
     rows = (await db.execute(select(SystemSetting.key, SystemSetting.value))).all()
-    values = {key: value for key, value in rows if key in _KEYS}
+    values: dict[str, Any] = {}
+    for key, value in rows:
+        if key not in _KEYS:
+            continue
+        if key in _LIST_KEYS:
+            # A malformed stored list falls back to the default.
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                continue
+            value = tuple(value)
+        values[key] = value
     return SystemSettings(**values)
 
 

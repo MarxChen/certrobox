@@ -20,9 +20,21 @@ export interface AuthOptions {
 
 export type IdpType = 'saml' | 'oidc'
 
+/** An external source offered on the login page. */
+export interface IdpChoice {
+  idp_id: string
+  idp_name: string
+  idp_type: IdpType
+}
+
+/**
+ * What the identifier leads to: the password field, one source, or a choice among the
+ * sources of the account's own customer (never another customer's).
+ */
 export type Discovered =
-  | { next: 'password'; idp_id: null; idp_name: null; idp_type: null }
-  | { next: 'sso'; idp_id: string; idp_name: string; idp_type: IdpType }
+  | { next: 'password'; idp_id: null; idp_name: null; idp_type: null; idps: null }
+  | ({ next: 'sso'; idps: null } & IdpChoice)
+  | { next: 'sso_choice'; idp_id: null; idp_name: null; idp_type: null; idps: IdpChoice[] }
 
 export type AccountType = 'local' | 'external'
 
@@ -92,6 +104,8 @@ export interface TableLayout {
 export interface UserPreferences {
   theme: ThemePreference
   table_density: TableDensity
+  /** The side menu shows icons only. */
+  sidebar_collapsed: boolean
   tables: Record<string, TableLayout>
 }
 
@@ -99,6 +113,7 @@ export interface UserPreferences {
 export interface UserPreferencesUpdate {
   theme?: ThemePreference
   table_density?: TableDensity
+  sidebar_collapsed?: boolean
   tables?: Record<string, TableLayout | null>
 }
 

@@ -16,7 +16,6 @@ import {
   NSelect,
   NSpace,
   NTag,
-  useDialog,
   useMessage,
   type SelectOption,
 } from 'naive-ui'
@@ -31,6 +30,7 @@ import {
   type IdentityProvider,
 } from '@/api/identityProviders'
 import { tenantsApi, type Tenant } from '@/api/tenants'
+import ActionButton from '@/components/ActionButton.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -39,8 +39,8 @@ import {
 } from '@/components/table-columns/useTableColumns'
 import { tableLink } from '@/components/TableLink'
 import { tableButton } from '@/components/tableButton'
-import UsersTabs from '@/components/UsersTabs.vue'
 import { useApiError } from '@/composables/useApiError'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
 import { useListQuery } from '@/composables/useListQuery'
 import { useAuthStore } from '@/stores/auth'
@@ -49,7 +49,7 @@ const SYSTEM = '__system__'
 
 const { t } = useI18n()
 const router = useRouter()
-const dialog = useDialog()
+const confirm = useConfirmDialog()
 const message = useMessage()
 const auth = useAuthStore()
 const describe = useApiError()
@@ -245,7 +245,7 @@ function toggle(row: IdentityProvider): void {
     void setEnabled(row, true)
     return
   }
-  dialog.warning({
+  confirm({
     title: t('idp.disable'),
     content: t('idp.disableConfirm', { name: row.name }),
     positiveText: t('idp.disable'),
@@ -255,7 +255,8 @@ function toggle(row: IdentityProvider): void {
 }
 
 function remove(row: IdentityProvider): void {
-  dialog.warning({
+  confirm({
+    danger: true,
     title: t('idp.deleteTitle'),
     content: t('idp.deleteConfirm', { name: row.name }),
     positiveText: t('common.delete'),
@@ -325,7 +326,6 @@ onMounted(async () => {
 </script>
 
 <template>
-  <users-tabs current="user-sources" />
   <n-card :title="t('idp.title')">
     <template #header-extra>
       <n-button
@@ -413,9 +413,9 @@ onMounted(async () => {
         />
       </n-form-item>
       <n-space justify="end">
-        <n-button @click="showCreate = false">
+        <action-button @click="showCreate = false">
           {{ t('common.cancel') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           attr-type="submit"

@@ -3,10 +3,6 @@ import {
   NAlert,
   NConfigProvider,
   NDialogProvider,
-  NLayout,
-  NLayoutContent,
-  NLayoutHeader,
-  NLayoutSider,
   NMenu,
   NMessageProvider,
   darkTheme,
@@ -14,20 +10,24 @@ import {
   dateZhTW,
   enUS,
   zhTW,
+  type DropdownProps,
   type MenuOption,
 } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import AppBreadcrumb from './components/AppBreadcrumb.vue'
 import AppUserMenu from './components/AppUserMenu.vue'
 import BrandMark from './components/BrandMark.vue'
 import { renderIcon } from './components/icons'
+import { NARROW_SCREEN_QUERY } from './components/layout'
+import SiderToggle from './components/SiderToggle.vue'
 import ThemeSwitcher from './components/ThemeSwitcher.vue'
 import { useLabels } from './composables/useLabels'
 import { trailOf } from './router/breadcrumbs'
-import { MENU, MENU_NAMES } from './router/menu'
+import type { Permission } from './auth/permissions'
+import { MENU, MENU_NAMES, groupOf, isGroup } from './router/menu'
 import { useAuthStore } from './stores/auth'
 import { useBreadcrumbStore } from './stores/breadcrumbs'
 import { usePreferencesStore } from './stores/preferences'
@@ -52,9 +52,16 @@ const bare = computed(() => route.name === 'login' || route.name === 'login-sso'
 // --- navigation ------------------------------------------------------------------------
 
 const showNav = computed(() => auth.me !== null && auth.restriction === null)
-// On narrow screens the menu starts collapsed (icons only) and collapses again after navigating.
-const narrow = window.matchMedia('(max-width: 768px)')
-const collapsed = ref(narrow.matches)
+// Wide screens: the account's choice (preferences.sidebar_collapsed, saved by SiderToggle).
+// Narrow screens: the menu starts collapsed (icons only) and collapses again after navigating.
+const narrow = window.matchMedia(NARROW_SCREEN_QUERY)
+const collapsed = ref(narrow.matches || prefs.sidebarCollapsed)
+watch(
+  () => prefs.sidebarCollapsed,
+  (value) => {
+    if (!narrow.matches) collapsed.value = value
+  },
+)
 watch(
   () => route.name,
   () => {
@@ -67,12 +74,27 @@ function routeTitle(name: string): string {
   return title ? t(title) : name
 }
 
+function allowed(entry: { permission?: Permission }): boolean {
+  return !entry.permission || auth.canAny(entry.permission)
+}
+
+function pageOption(name: string): MenuOption {
+  return {
+    key: name,
+    label: () => h(RouterLink, { to: { name } }, () => routeTitle(name)),
+  }
+}
+
+/** Groups expand into their sub-items; a group with no visible sub-item is left out. */
 const menuOptions = computed<MenuOption[]>(() =>
-  MENU.filter((item) => !item.permission || auth.canAny(item.permission)).map((item) => ({
-    key: item.name,
-    label: () => h(RouterLink, { to: { name: item.name } }, () => routeTitle(item.name)),
-    icon: renderIcon(item.icon),
-  })),
+  MENU.flatMap((entry): MenuOption[] => {
+    if (!isGroup(entry)) {
+      return allowed(entry) ? [{ ...pageOption(entry.name), icon: renderIcon(entry.icon) }] : []
+    }
+    const children = entry.children.filter(allowed).map((child) => pageOption(child.name))
+    if (!children.length) return []
+    return [{ key: entry.key, label: t(entry.title), icon: renderIcon(entry.icon), children }]
+  }),
 )
 
 /** The pages from the top level down to this one (meta.parent). */
@@ -80,14 +102,17 @@ const trail = computed(() => trailOf(router.getRoutes(), String(route.name ?? ''
 
 // --- breadcrumb state and scroll position ----------------------------------------------
 
-const content = ref<InstanceType<typeof NLayoutContent> | null>(null)
-/** Scroll offset of the content area, as last reported by its scroll event. */
+// The page (window) scrolls; the top bar and the side menu are sticky.
+/** Scroll offset of the page, as last reported by its scroll event. */
 let scrollTop = 0
 let cancelRestore: (() => void) | null = null
 
-function onContentScroll(event: Event): void {
-  scrollTop = (event.target as HTMLElement).scrollTop
+function onScroll(): void {
+  scrollTop = window.scrollY
 }
+
+onMounted(() => window.addEventListener('scroll', onScroll, { passive: true }))
+onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 
 /**
  * Scroll to `top` once the page is tall enough: lists render after their data arrives, so
@@ -105,7 +130,7 @@ function restoreScroll(top: number): void {
     cancelRestore = null
   }
   const step = () => {
-    content.value?.scrollTo({ top })
+    window.scrollTo({ top })
     if (Math.abs(scrollTop - top) <= 1 || performance.now() > deadline) stop()
     else frame = requestAnimationFrame(step)
   }
@@ -135,7 +160,7 @@ watch(
     const saved = crumbs.scrollOf(route.fullPath)
     void nextTick(() => {
       if (saved !== undefined) restoreScroll(saved)
-      else content.value?.scrollTo({ top: 0 })
+      else window.scrollTo({ top: 0 })
     })
   },
 )
@@ -156,6 +181,22 @@ const activeKey = computed(() => {
   const names = trail.value.map((r) => String(r.name))
   return names.reverse().find((name) => MENU_NAMES.has(name)) ?? null
 })
+
+/** Collapsed to icons, a group's sub-items show in this hover popup (styled below). */
+const siderPopupProps: DropdownProps & { class: string } = { class: 'app-sider-popup' }
+
+// Open groups: the user opens and closes them freely; reaching a page inside a group opens it.
+const expandedKeys = ref<string[]>([])
+watch(
+  activeKey,
+  (key) => {
+    const group = key ? groupOf(key) : undefined
+    if (group && !expandedKeys.value.includes(group.key)) {
+      expandedKeys.value = [...expandedKeys.value, group.key]
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -167,12 +208,21 @@ const activeKey = computed(() => {
   >
     <n-message-provider>
       <n-dialog-provider>
-        <n-layout class="app-shell">
-          <n-layout-header
+        <!-- The shell is at least as tall as the window, so the background reaches the bottom
+             on short pages; the page itself scrolls, under a sticky top bar and side menu. -->
+        <div
+          class="app-shell"
+          :class="{ 'app-shell--bare': bare }"
+        >
+          <header
             v-if="!bare"
-            bordered
             class="app-header"
           >
+            <sider-toggle
+              v-if="showNav"
+              v-model:collapsed="collapsed"
+              controls="app-sider"
+            />
             <router-link
               to="/"
               class="app-brand"
@@ -184,40 +234,30 @@ const activeKey = computed(() => {
               <theme-switcher />
               <app-user-menu v-if="auth.me" />
             </div>
-          </n-layout-header>
-          <n-layout
-            has-sider
-            class="app-body"
-            :class="{ 'app-body--bare': bare }"
-          >
-            <n-layout-sider
+          </header>
+          <div class="app-body">
+            <aside
               v-if="showNav && !bare"
-              bordered
+              id="app-sider"
               class="app-sider"
-              collapse-mode="width"
-              :collapsed-width="64"
-              :width="220"
-              :collapsed="collapsed"
-              show-trigger="arrow-circle"
-              :native-scrollbar="false"
-              @collapse="collapsed = true"
-              @expand="collapsed = false"
+              :class="{ 'app-sider--collapsed': collapsed }"
             >
               <n-menu
                 :aria-label="t('nav.menu')"
                 :value="activeKey"
                 :options="menuOptions"
+                :expanded-keys="expandedKeys"
+                :dropdown-props="siderPopupProps"
                 :collapsed="collapsed"
                 :collapsed-width="64"
                 :collapsed-icon-size="20"
                 :icon-size="18"
+                @update:expanded-keys="(keys: string[]) => (expandedKeys = keys)"
               />
-            </n-layout-sider>
-            <n-layout-content
-              ref="content"
+            </aside>
+            <main
               class="app-main"
-              :content-class="bare ? undefined : 'app-content'"
-              :on-scroll="onContentScroll"
+              :class="{ 'app-content': !bare }"
             >
               <n-alert
                 v-if="expiryReminder"
@@ -236,17 +276,27 @@ const activeKey = computed(() => {
               <!-- Keyed by path only: query (list filters) and hash (SSO ticket) changes keep
                    the page mounted. -->
               <router-view :key="route.path" />
-            </n-layout-content>
-          </n-layout>
-        </n-layout>
+            </main>
+          </div>
+        </div>
       </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
 </template>
 
 <style>
+/*
+ * Page frame (layout.spec.ts checks these rules): the shell is at least the window's height,
+ * so its background reaches the bottom of short pages (login, TOTP, errors included). The
+ * window scrolls; the top bar sticks to the top and the side menu below it, at full height,
+ * so neither moves with the content.
+ */
 .app-shell {
-  height: 100%;
+  --crx-header-height: 56px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
   background:
     radial-gradient(
       900px circle at 0 0,
@@ -265,12 +315,50 @@ const activeKey = computed(() => {
 }
 
 .app-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-4);
-  height: 56px;
+  height: var(--crx-header-height);
   box-sizing: border-box;
   padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+}
+
+.app-sider {
+  position: sticky;
+  top: var(--crx-header-height);
+  flex: none;
+  box-sizing: border-box;
+  width: 220px;
+  height: calc(100vh - var(--crx-header-height));
+  height: calc(100dvh - var(--crx-header-height));
+  overflow: hidden auto;
+  border-right: 1px solid var(--glass-border);
+  transition: width 0.2s ease;
+}
+
+.app-sider--collapsed {
+  width: 64px;
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Without the top bar (login), the page fills the window by itself (.login-page). */
+.app-shell--bare .app-main {
+  align-self: stretch;
 }
 
 .app-brand {
@@ -292,18 +380,6 @@ const activeKey = computed(() => {
   margin-left: auto;
 }
 
-.app-body {
-  height: calc(100% - 56px);
-}
-
-.app-body--bare {
-  height: 100%;
-}
-
-.app-main {
-  background: transparent;
-}
-
 .app-content {
   padding: var(--space-5);
 }
@@ -313,19 +389,98 @@ const activeKey = computed(() => {
 }
 
 /*
- * Selected menu item: bg-200 with a 2px accent bracket on each side, "[ ]". Both lines are
+ * Selected menu item: nav-selected-bg (naive.ts, like the accent text and icon of the current
+ * path) with a 2px accent bracket on each side, "[ ]". Both lines are
  * inset shadows of the same rounded ::before box, so the right one mirrors the left exactly
  * (thickness, corner radius, height). The box is inset by the same 8px on both sides,
  * expanded or collapsed (the collapsed menu only changes the content padding), and set here
  * so the two sides stay symmetric whatever Naive UI does.
  */
 .app-sider .n-menu .n-menu-item-content--selected::before,
-.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected::before {
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected::before,
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active::before {
   left: 8px;
   right: 8px;
   box-shadow:
     inset 2px 0 0 var(--accent),
     inset -2px 0 0 var(--accent);
+}
+
+/*
+ * Collapsed to icons, a group's sub-items only show in its hover popup, so the group itself
+ * carries the selection ("[ ]" on nav-selected-bg) while one of its pages is open. The doubled
+ * class outranks Naive UI's hover fill, also while the popup is open.
+ */
+.app-sider
+  .n-menu.n-menu--collapsed
+  .n-menu-item-content.n-menu-item-content--child-active::before {
+  background-color: var(--nav-selected-bg);
+}
+
+/* Naive UI gives every collapsed icon one color; the current one is accent. */
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected .n-menu-item-content__icon,
+.app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active .n-menu-item-content__icon {
+  color: var(--accent);
+}
+
+/* That popup marks the open page the same way (fill and text color from naive.ts). */
+.app-sider-popup.n-dropdown-menu
+  .n-dropdown-option
+  .n-dropdown-option-body.n-dropdown-option-body--active::before {
+  left: 8px;
+  right: 8px;
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    inset -2px 0 0 var(--accent);
+}
+
+/*
+ * Tree lines before the sub-items: "├", and "└" for the last one. The trunk runs down from
+ * under the group's icon, along the icon's center: the root indent (32px) plus half the icon
+ * box (20px). Each item's trunk also spans the 6px margin above it, so the pieces join. The
+ * lines sit above the selected fill and never take clicks. Only in the expanded menu: the
+ * collapsed menu's popup is outside .app-sider.
+ */
+.app-sider {
+  --nav-branch-x: 42px;
+  --nav-item-gap: 6px;
+}
+
+.app-sider .n-submenu-children .n-menu-item::before,
+.app-sider .n-submenu-children .n-menu-item::after,
+.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)::after {
+  content: '';
+  position: absolute;
+  left: var(--nav-branch-x);
+  z-index: 1;
+  background: var(--ink-faint);
+  pointer-events: none;
+}
+
+/* Trunk, from the group's icon to the bottom of its row (only while it is open). */
+.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)::after {
+  top: calc(50% + 12px);
+  bottom: 0;
+  width: 1px;
+}
+
+/* Trunk beside a sub-item: its whole height... */
+.app-sider .n-submenu-children .n-menu-item::before {
+  top: calc(-1 * var(--nav-item-gap));
+  bottom: 0;
+  width: 1px;
+}
+
+/* ...or, at the last one, down to the branch. */
+.app-sider .n-submenu-children .n-menu-item:last-child::before {
+  bottom: calc(50% - 1px);
+}
+
+/* Branch towards the sub-item's label. */
+.app-sider .n-submenu-children .n-menu-item::after {
+  top: 50%;
+  width: 14px;
+  height: 1px;
 }
 
 .app-sider .n-menu-item-content a {

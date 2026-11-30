@@ -33,6 +33,7 @@ import {
   type AuditResult,
   type AuditScopes,
 } from '@/api/audit'
+import ActionButton from '@/components/ActionButton.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -334,12 +335,12 @@ onMounted(async () => {
 <template>
   <n-card :title="t('audit.title')">
     <template #header-extra>
-      <n-button
+      <action-button
         :loading="exporting"
         @click="exportCsv"
       >
         {{ t('audit.export') }}
-      </n-button>
+      </action-button>
     </template>
 
     <n-form
@@ -446,9 +447,9 @@ onMounted(async () => {
       >
         {{ t('common.apply') }}
       </n-button>
-      <n-button @click="clearFilters">
+      <action-button @click="clearFilters">
         {{ t('common.reset') }}
-      </n-button>
+      </action-button>
       <n-tag
         v-if="form.actor_user_id"
         closable
@@ -500,13 +501,13 @@ onMounted(async () => {
       justify="center"
       class="more"
     >
-      <n-button
+      <action-button
         v-if="nextBeforeId !== null"
         :loading="loading"
         @click="loadMore"
       >
         {{ t('audit.loadMore') }}
-      </n-button>
+      </action-button>
       <n-text
         v-else-if="items.length"
         depth="3"
@@ -556,15 +557,14 @@ onMounted(async () => {
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.actor')">
           {{ selected.actor_user_id ? selected.actor_label : t('audit.system') }}
-          <n-button
+          <action-button
             v-if="selected.actor_user_id"
-            text
-            size="small"
-            type="primary"
+            size="tiny"
+            class="actor-filter"
             @click="onlyActor(selected)"
           >
             {{ t('audit.filterByActor') }}
-          </n-button>
+          </action-button>
         </n-descriptions-item>
         <n-descriptions-item :label="t('audit.sourceIp')">
           <span class="crx-mono">{{ selected.source_ip ?? t('common.none') }}</span>
@@ -588,6 +588,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.actor-filter {
+  margin-left: var(--space-2);
+}
+
 .filters {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));

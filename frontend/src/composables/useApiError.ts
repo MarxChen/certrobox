@@ -3,6 +3,8 @@ import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api/client'
 
 const MAX_DETAIL = 200
+/** Errors whose items are values to show as they are (domains), not codes to translate. */
+const LITERAL_ITEMS = new Set(['idp_domain_taken', 'idp_domain_public', 'public_domain_in_use'])
 
 /**
  * Translate an error into a user-facing message.
@@ -38,7 +40,9 @@ export function useApiError(): (error: unknown) => string {
     // List what is wrong: broken password rules, or the policy rules that are too loose.
     const prefix =
       error.code === 'password_policy_violation' ? 'passwordRules.violations' : 'policies.fields'
-    const items = error.items.map((item) => lookup(`${prefix}.${item}`, item))
+    const items = LITERAL_ITEMS.has(error.code)
+      ? error.items
+      : error.items.map((item) => lookup(`${prefix}.${item}`, item))
     return i18n.t('errors.withItems', {
       message: text,
       items: items.join(i18n.t('common.listSeparator')),

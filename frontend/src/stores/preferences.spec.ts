@@ -27,7 +27,10 @@ function fakeColorScheme(dark: boolean): (matches: boolean) => void {
   }
 }
 
-function me(preferences: UserPreferences): Me {
+type PrefsInput = Omit<UserPreferences, 'sidebar_collapsed'> & { sidebar_collapsed?: boolean }
+
+function me(input: PrefsInput): Me {
+  const preferences: UserPreferences = { sidebar_collapsed: false, ...input }
   return {
     id: 'u1',
     username: 'alice',
@@ -174,13 +177,40 @@ describe('preferences store', () => {
     expect(prefs.tableDensity).toBe('comfortable')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
 
-    const save = vi
-      .spyOn(authApi, 'updatePreferences')
-      .mockResolvedValue({ theme: 'dark', table_density: 'compact', tables: {} })
+    const saved: UserPreferences = {
+      theme: 'dark',
+      table_density: 'compact',
+      sidebar_collapsed: false,
+      tables: {},
+    }
+    const save = vi.spyOn(authApi, 'updatePreferences').mockResolvedValue(saved)
     await prefs.setTableDensity('compact')
     expect(save).toHaveBeenCalledWith({ table_density: 'compact' })
-    expect(auth.me.preferences).toEqual({ theme: 'dark', table_density: 'compact', tables: {} })
+    expect(auth.me.preferences).toEqual(saved)
     expect(prefs.tableDensity).toBe('compact')
+  })
+
+  it('saves the side menu state to the account only, applying it at once', async () => {
+    fakeColorScheme(false)
+    const prefs = usePreferencesStore()
+    const auth = useAuthStore()
+    auth.me = me({ theme: 'system', table_density: 'compact', tables: {} })
+    expect(prefs.sidebarCollapsed).toBe(false)
+    const save = vi.spyOn(authApi, 'updatePreferences').mockResolvedValue({
+      theme: 'system',
+      table_density: 'compact',
+      sidebar_collapsed: true,
+      tables: {},
+    })
+    const pending = prefs.setSidebarCollapsed(true)
+    expect(prefs.sidebarCollapsed).toBe(true)
+    await pending
+    expect(save).toHaveBeenCalledWith({ sidebar_collapsed: true })
+    // Only theme and density are mirrored locally (for the login page).
+    const keys = Array.from({ length: window.localStorage.length }, (_, i) =>
+      window.localStorage.key(i),
+    )
+    expect(keys.sort()).toEqual([DENSITY_STORAGE_KEY, THEME_STORAGE_KEY].sort())
   })
 
   it('applies table layouts at once and saves bursts of changes together', async () => {
@@ -195,6 +225,7 @@ describe('preferences store', () => {
       const save = vi.spyOn(authApi, 'updatePreferences').mockResolvedValue({
         theme: 'system',
         table_density: 'compact',
+        sidebar_collapsed: false,
         tables: { audit_log: second },
       })
 

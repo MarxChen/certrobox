@@ -10,6 +10,7 @@ import { useApiError } from './useApiError'
 export function usePreferenceActions(): {
   setTheme: (value: ThemePreference) => void
   setTableDensity: (value: TableDensity) => void
+  setSidebarCollapsed: (value: boolean) => void
 } {
   const prefs = usePreferencesStore()
   const message = useMessage()
@@ -26,6 +27,9 @@ export function usePreferenceActions(): {
     },
     setTableDensity: (value) => {
       prefs.setTableDensity(value).catch(report)
+    },
+    setSidebarCollapsed: (value) => {
+      prefs.setSidebarCollapsed(value).catch(report)
     },
   }
 }

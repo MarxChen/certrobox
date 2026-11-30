@@ -67,6 +67,19 @@ describe('design tokens', () => {
       ).toBeGreaterThanOrEqual(4.5)
     })
 
+    it.each(['dark', 'light'] as const)('side menu: the current path is readable (%s)', (theme) => {
+      // Text and icons (accent) of the selected item and of the group holding it.
+      for (const bg of ['nav-selected-bg', 'bg-100', 'bg-200']) {
+        expect(contrast(color('accent', theme), color(bg, theme)), bg).toBeGreaterThanOrEqual(4.5)
+      }
+      // The "[ ]" mark.
+      expect(
+        contrast(color('accent', theme), color('nav-selected-bg', theme)),
+      ).toBeGreaterThanOrEqual(3)
+      // The fill is a color of its own, not the hover fill.
+      expect(color('nav-selected-bg', theme)).not.toBe(color('bg-200', theme))
+    })
+
     it('secondary text, table headers and mono data are 1px smaller than the text they sit with', () => {
       expect(px('caption', 'fontSize')).toBe(px('body', 'fontSize') - 1)
       expect(px('label', 'fontSize')).toBe(px('table', 'fontSize') - 1)

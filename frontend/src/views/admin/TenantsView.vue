@@ -17,6 +17,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { sitesApi, tenantsApi, type Tenant, type TenantInput } from '@/api/tenants'
+import ActionButton from '@/components/ActionButton.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
@@ -235,9 +236,9 @@ onMounted(load)
         />
       </n-form-item>
       <n-space justify="end">
-        <n-button @click="showCreate = false">
+        <action-button @click="showCreate = false">
           {{ t('common.cancel') }}
-        </n-button>
+        </action-button>
         <n-button
           type="primary"
           attr-type="submit"

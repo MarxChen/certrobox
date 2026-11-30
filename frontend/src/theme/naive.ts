@@ -107,6 +107,10 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       colorDisabledPrimary: c['primary-disabled'],
       textColorDisabledPrimary: c['on-primary-disabled'],
       borderDisabledPrimary: `1px solid ${c['primary-disabled']}`,
+      // Quaternary is only allowed for the three top-bar icon buttons (crx-toolbar-button):
+      // a bg-300 fill on hover / press shows they can be pressed.
+      colorQuaternaryHover: c['bg-300'],
+      colorQuaternaryPressed: c['bg-300'],
     },
     Dialog: { borderRadius: s['radius-lg'] },
     Drawer: { color: c['bg-100'] },
@@ -130,21 +134,41 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       thPaddingSmall: `0 ${s['space-2']}`,
       tdPaddingSmall: `4px ${s['space-2']}`,
     },
+    // Side menu: the current path (the selected item, and the group holding it) is accent in
+    // every state; only the selected item has a fill. Hover on other items stays bg-200.
     Menu: {
       itemTextColor: c['ink-muted'],
       itemIconColor: c['ink-muted'],
       itemTextColorHover: c.ink,
       itemIconColorHover: c.ink,
       itemColorHover: c['bg-200'],
-      itemColorActive: c['bg-200'],
-      itemColorActiveHover: c['bg-200'],
-      itemColorActiveCollapsed: c['bg-200'],
-      itemTextColorActive: c.ink,
-      itemTextColorActiveHover: c.ink,
+      itemColorActive: c['nav-selected-bg'],
+      itemColorActiveHover: c['nav-selected-bg'],
+      itemColorActiveCollapsed: c['nav-selected-bg'],
+      itemTextColorActive: c.accent,
+      itemTextColorActiveHover: c.accent,
+      itemTextColorChildActive: c.accent,
+      itemTextColorChildActiveHover: c.accent,
       itemIconColorActive: c.accent,
       itemIconColorActiveHover: c.accent,
+      itemIconColorChildActive: c.accent,
+      itemIconColorChildActiveHover: c.accent,
+      // Every collapsed icon; the current one is accent through App.vue.
       itemIconColorCollapsed: c['ink-muted'],
+      arrowColorActive: c.accent,
+      arrowColorActiveHover: c.accent,
+      arrowColorChildActive: c.accent,
+      arrowColorChildActiveHover: c.accent,
       itemHeight: '36px',
+      peers: {
+        // The hover popup of a group while the menu is collapsed.
+        Dropdown: {
+          optionColorHover: c['bg-200'],
+          optionColorActive: c['nav-selected-bg'],
+          optionTextColorActive: c.accent,
+          optionTextColorChildActive: c.accent,
+        },
+      },
     },
     Tabs: {
       tabTextColorActiveLine: c.accent,

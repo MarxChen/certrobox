@@ -18,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import { usersApi, type UserListItem } from '@/api/users'
+import ActionButton from '@/components/ActionButton.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -27,7 +28,6 @@ import {
 import { tableLink } from '@/components/TableLink'
 import { tableButton } from '@/components/tableButton'
 import UserCreateDialog from '@/components/UserCreateDialog.vue'
-import UsersTabs from '@/components/UsersTabs.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useListQuery } from '@/composables/useListQuery'
@@ -264,8 +264,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <users-tabs current="users" />
-  <n-card :title="t('users.title')">
+  <n-card :title="t('users.localAccounts')">
     <template #header-extra>
       <n-button
         v-if="canCreate"
@@ -315,9 +314,9 @@ onMounted(async () => {
           >
             {{ t('common.search') }}
           </n-button>
-          <n-button @click="clearFilters">
+          <action-button @click="clearFilters">
             {{ t('common.reset') }}
-          </n-button>
+          </action-button>
         </n-space>
       </n-form-item>
     </n-form>

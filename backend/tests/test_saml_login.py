@@ -165,18 +165,37 @@ async def test_expired_response(
     assert sso_error_of(result) == "login_failed"
 
 
-async def test_email_domain_must_belong_to_the_source(
+async def test_pre_created_accounts_sign_in_whatever_their_domain(
     make_client: ClientFactory,
     factory: Factory,
     test_idp: SamlTestIdp,
     idp: TenantIdp,
     acme: Tenant,
 ) -> None:
-    await factory.user("bob", tenant=acme, sso_only=True, email="bob@other.test")
-    done = await saml_login(make_client(), idp, test_idp, name_id="bob@other.test")
+    """An administrator created the account (here on a public mail domain): the source's
+    domains only gate auto-creation, so the first login binds it, later ones use the binding."""
+    bob = await factory.user("bob", tenant=acme, sso_only=True, email="bob@gmail.com")
+    done = await saml_login(make_client(), idp, test_idp, name_id="bob@gmail.com")
+    assert done.status_code == 200, done.text
+    assert await _reasons(factory) == []
+    async with factory.sessionmaker() as db:
+        binding = await db.scalar(select(UserIdentity).where(UserIdentity.user_id == bob.id))
+        assert binding is not None
+    again = await saml_login(make_client(), idp, test_idp, name_id="bob@gmail.com")
+    assert again.status_code == 200
+    assert len(await factory.audit("user_identity.create")) == 1
+
+
+async def test_auto_create_needs_a_domain_of_the_source(
+    make_client: ClientFactory, factory: Factory, test_idp: SamlTestIdp, acme: Tenant
+) -> None:
+    idp = await saml_idp(factory, test_idp, acme, auto_create=True)
+    done = await saml_login(make_client(), idp, test_idp, name_id="stranger@gmail.com")
     assert done.status_code == 401
     assert done.json() == {"detail": "login_failed"}
     assert await _reasons(factory) == ["sso_email_domain_not_allowed"]
+    async with factory.sessionmaker() as db:
+        assert await db.scalar(select(User).where(User.username == "stranger@gmail.com")) is None
 
 
 async def test_other_tenants_accounts_are_never_bound(

@@ -108,7 +108,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
   )
 
   /** Signed in: save to the account and remember locally. Signed out: a preview only. */
-  async function save(changes: Partial<Omit<UserPreferences, 'tables'>>): Promise<void> {
+  async function save(
+    changes: Partial<Pick<UserPreferences, 'theme' | 'table_density'>>,
+  ): Promise<void> {
     const me = auth.me
     if (!me) return
     if (changes.theme) writeStored(THEME_STORAGE_KEY, changes.theme)
@@ -124,6 +126,19 @@ export const usePreferencesStore = defineStore('preferences', () => {
   async function setTableDensity(value: TableDensity): Promise<void> {
     tableDensity.value = value
     await save({ table_density: value })
+  }
+
+  // --- side menu ------------------------------------------------------------------------
+
+  /** The account's choice for wide screens (narrow screens always start collapsed). */
+  const sidebarCollapsed = computed(() => auth.me?.preferences.sidebar_collapsed ?? false)
+
+  /** Applies at once and is saved to the account; kept only there, not in localStorage. */
+  async function setSidebarCollapsed(value: boolean): Promise<void> {
+    const me = auth.me
+    if (!me) return
+    me.preferences = { ...me.preferences, sidebar_collapsed: value }
+    await authApi.updatePreferences({ sidebar_collapsed: value })
   }
 
   // --- table layouts (column order, visibility, widths) --------------------------------
@@ -175,6 +190,8 @@ export const usePreferencesStore = defineStore('preferences', () => {
     resolvedTheme,
     setTheme,
     setTableDensity,
+    sidebarCollapsed,
+    setSidebarCollapsed,
     tableLayout,
     setTableLayout,
   }

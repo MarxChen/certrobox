@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Refresh } from '@vicons/tabler'
-import { NButton, NIcon } from 'naive-ui'
+import { NIcon } from 'naive-ui'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import ActionButton from '@/components/ActionButton.vue'
 import KpiTile from '@/components/KpiTile.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { KpiTone, StatusLevel } from '@/components/status'
@@ -36,9 +37,8 @@ onMounted(() => {
       <h1 class="crx-page-title">
         {{ t('health.title') }}
       </h1>
-      <n-button
+      <action-button
         size="small"
-        secondary
         :loading="state === 'checking'"
         @click="health.check()"
       >
@@ -46,7 +46,7 @@ onMounted(() => {
           <n-icon :component="Refresh" />
         </template>
         {{ t('health.retry') }}
-      </n-button>
+      </action-button>
     </div>
     <div class="kpi-row">
       <kpi-tile

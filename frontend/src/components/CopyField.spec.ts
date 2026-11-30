@@ -1,4 +1,5 @@
 import { NMessageProvider } from 'naive-ui'
+import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 
@@ -10,6 +11,7 @@ function render(value: string, label: string): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   createApp({ render: () => h(NMessageProvider, null, () => h(CopyField, { value, label })) })
+    .use(createPinia())
     .use(i18n)
     .mount(el)
   return el
@@ -28,6 +30,10 @@ describe('CopyField', () => {
     expect(input?.readOnly).toBe(true)
     expect(input?.getAttribute('aria-label')).toBe('Redirect URI')
     expect(input?.classList.contains('crx-mono') || !!el.querySelector('.crx-mono')).toBe(true)
+    // The copy button is the shared outlined ActionButton.
+    const button = el.querySelector('[data-testid="copy-button"]')
+    expect(button?.classList.contains('crx-action-button')).toBe(true)
+    expect(button?.classList.contains('n-button--ghost')).toBe(true)
   })
 
   it('copies the value to the clipboard', async () => {

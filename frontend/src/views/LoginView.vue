@@ -16,7 +16,8 @@ import {
   NForm,
   NFormItem,
   NInput,
-  NSpace,
+  NRadio,
+  NRadioGroup,
   NSpin,
   NText,
   type InputInst,
@@ -25,7 +26,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
-import { authApi, ssoStartUrl, type Discovered, type LoginResponse } from '@/api/auth'
+import { authApi, ssoStartUrl, type Discovered, type IdpChoice, type LoginResponse } from '@/api/auth'
+import ActionButton from '@/components/ActionButton.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useApiError } from '@/composables/useApiError'
@@ -48,7 +50,9 @@ const identifier = ref('')
 const password = ref('')
 const code = ref('')
 const challengeToken = ref<string | null>(null)
-const source = ref<Extract<Discovered, { next: 'sso' }> | null>(null)
+/** The sources offered for this account (one, or the customer's several to choose from). */
+const sources = ref<IdpChoice[]>([])
+const chosenId = ref<string | null>(null)
 const ssoRedirect = ref<string | null>(null)
 const error = ref<string | null>(null)
 const busy = ref(false)
@@ -153,6 +157,13 @@ onMounted(async () => {
   await startOver()
 })
 
+function sourcesOf(found: Discovered): IdpChoice[] {
+  if (found.next === 'sso') {
+    return [{ idp_id: found.idp_id, idp_name: found.idp_name, idp_type: found.idp_type }]
+  }
+  return found.next === 'sso_choice' ? found.idps : []
+}
+
 async function submitIdentifier(): Promise<void> {
   const value = identifier.value.trim()
   if (!value) return
@@ -160,8 +171,10 @@ async function submitIdentifier(): Promise<void> {
   error.value = null
   try {
     const found = await authApi.discover(value)
-    if (found.next === 'sso') {
-      source.value = found
+    const offered = sourcesOf(found)
+    if (offered.length) {
+      sources.value = offered
+      chosenId.value = offered[0]?.idp_id ?? null
       step.value = 'sso'
     } else {
       step.value = 'password'
@@ -174,9 +187,9 @@ async function submitIdentifier(): Promise<void> {
 }
 
 function goToSource(): void {
-  if (!source.value) return
+  if (!chosenId.value) return
   const hint = identifier.value.includes('@') ? identifier.value.trim() : null
-  window.location.assign(ssoStartUrl(source.value.idp_id, hint, redirectTarget()))
+  window.location.assign(ssoStartUrl(chosenId.value, hint, redirectTarget()))
 }
 
 function usePassword(): void {
@@ -219,7 +232,8 @@ async function submitCode(): Promise<void> {
 
 function changeAccount(): void {
   challengeToken.value = null
-  source.value = null
+  sources.value = []
+  chosenId.value = null
   password.value = ''
   code.value = ''
   error.value = null
@@ -328,35 +342,53 @@ function changeAccount(): void {
         <p class="login-account crx-mono">
           {{ identifier }}
         </p>
-        <n-text>{{ t('login.ssoWith', { name: source?.idp_name ?? '' }) }}</n-text>
-        <n-space
-          vertical
-          class="login-actions"
-        >
+        <n-text v-if="sources.length === 1">
+          {{ t('login.ssoWith', { name: sources[0]?.idp_name ?? '' }) }}
+        </n-text>
+        <!-- Several sources of the account's own customer: pick one. -->
+        <template v-else>
+          <n-text>{{ t('login.ssoChoose') }}</n-text>
+          <n-radio-group
+            v-model:value="chosenId"
+            name="sso-source"
+            class="login-sources"
+            data-testid="sso-sources"
+          >
+            <n-radio
+              v-for="choice in sources"
+              :key="choice.idp_id"
+              :value="choice.idp_id"
+              :label="choice.idp_name"
+            />
+          </n-radio-group>
+        </template>
+        <div class="login-actions">
           <n-button
             type="primary"
             block
             data-testid="sso-continue"
+            :disabled="!chosenId"
             @click="goToSource"
           >
             {{ t('login.ssoContinue') }}
           </n-button>
-          <n-button
-            text
-            block
-            data-testid="use-password"
-            @click="usePassword"
-          >
-            {{ t('login.usePassword') }}
-          </n-button>
-          <n-button
-            text
-            block
-            @click="changeAccount"
-          >
-            {{ t('login.changeAccount') }}
-          </n-button>
-        </n-space>
+          <div class="login-secondary">
+            <action-button
+              block
+              data-testid="use-password"
+              @click="usePassword"
+            >
+              {{ t('login.usePassword') }}
+            </action-button>
+            <action-button
+              block
+              data-testid="change-account"
+              @click="changeAccount"
+            >
+              {{ t('login.changeAccount') }}
+            </action-button>
+          </div>
+        </div>
       </div>
 
       <n-form
@@ -376,7 +408,7 @@ function changeAccount(): void {
             autocomplete="current-password"
           />
         </n-form-item>
-        <n-space vertical>
+        <div class="login-stack">
           <n-button
             type="primary"
             attr-type="submit"
@@ -386,14 +418,14 @@ function changeAccount(): void {
           >
             {{ t('login.submit') }}
           </n-button>
-          <n-button
-            text
+          <action-button
             block
+            data-testid="change-account"
             @click="changeAccount"
           >
             {{ t('login.changeAccount') }}
-          </n-button>
-        </n-space>
+          </action-button>
+        </div>
       </n-form>
 
       <n-form
@@ -419,7 +451,7 @@ function changeAccount(): void {
             :input-props="{ inputmode: 'numeric', pattern: '[0-9]*' }"
           />
         </n-form-item>
-        <n-space vertical>
+        <div class="login-stack">
           <n-button
             type="primary"
             attr-type="submit"
@@ -429,14 +461,13 @@ function changeAccount(): void {
           >
             {{ t('login.verify') }}
           </n-button>
-          <n-button
-            text
+          <action-button
             block
             @click="changeAccount"
           >
             {{ t('login.back') }}
-          </n-button>
-        </n-space>
+          </action-button>
+        </div>
       </n-form>
     </n-card>
   </div>
@@ -450,7 +481,9 @@ function changeAccount(): void {
   align-items: center;
   gap: var(--space-6);
   box-sizing: border-box;
-  min-height: 100%;
+  /* No top bar here: the page itself fills the window (layout.spec.ts). */
+  min-height: 100vh;
+  min-height: 100dvh;
   padding: 8vh var(--space-4) var(--space-6);
 }
 
@@ -484,6 +517,34 @@ function changeAccount(): void {
 
 .login-actions {
   margin-top: var(--space-4);
+}
+
+.login-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+/* A primary button with its outlined secondary button(s) below, space-3 apart. */
+.login-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* SSO step: the two secondary buttons side by side under the primary one. */
+.login-secondary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+@media (max-width: 640px) {
+  .login-secondary {
+    grid-template-columns: 1fr;
+  }
 }
 
 .code-item {
