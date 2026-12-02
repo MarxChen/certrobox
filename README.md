@@ -244,3 +244,4 @@ uvx pre-commit run --all-files
 - 每個里程碑開 `feat/<里程碑>` 分支，經 PR 合併，不直接推 main。
 - Commit 與 PR 標題採 Conventional Commits，說明用繁體中文。
 - 不 commit `.env`、`deploy/secrets/`、`lab/inventory.yaml`、任何金鑰、憑證私鑰或密碼。
+- 文件索引見 [docs/README.md](docs/README.md)。Claude Code 的共用權限、規則與 Skills 在 `.claude/`（個人設定 `.claude/settings.local.json` 不進版控）。

@@ -806,6 +806,8 @@
 
 依據：2026-12-02 檢查 main、本機與遠端分支，以及全部 PR（#1～#15）。
 
+> 本表為 2026-12-02 的基準快照，之後不再更新；後續進度見 [status.md](status.md)。
+
 | 項目 | 程式碼是否存在 | 已合併 PR | 發版狀態 | Milestone 驗收 | 規格／排程狀態 |
 | --- | --- | --- | --- | --- | --- |
 | M0 | 是 | #1（2026-11-24） | 已發版 v0.1.0 | 已完成（文件明載：指引 Step 4-7） | 已定義 |
@@ -823,4 +825,34 @@
 | M6 其餘設備 | main 與各分支、PR 皆未發現 | 無 | — | 未確認 | 部分定義：FortiClient EMS 未決（Q-06） |
 | M7 營運功能 | M7 本身未發現；範圍內部分項目已由其他 Milestone 實作（稽核 Log 查詢於 M1b、scheduler 骨架於 M0） | 無 | — | 未確認 | 已定義；與設計 v5 P5 的範圍差異待確認（Q-29） |
 | M8 設備模式 | main 與各分支、PR 皆未發現 | 無 | — | 未確認 | 選擇性項目，尚未排程（指引標 P6，Q-07） |
+
+## Claude Code 設定（Phase 2C，2026-12-02）
+
+範圍：依治理決策 D1～D8 整理 Claude Code 的共用設定、規則、Skills 與文件索引。不修改業務程式碼、測試與 design.md。對應外部整理文件的 Q-09、Q-41。
+
+### 設定與分工
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| CLAUDE.md | 只放每次都需要的核心內容與指向：權威順序（D4）、正式規格與現況的區分（D8）、常用指令（與 CI 一致）、架構規則、按鈕（D5）、工作方式。不存在的路徑標 Planned。D2（Connector 不必實作 `postcheck()`）與 D5（按鈕依 DS v1.3）的 CLAUDE.md 部分在此同步 | D2、D5 原本註記「CLAUDE.md 另案修改」 |
+| 規則 | `.claude/rules/`：`security.md`、`git-workflow.md` 沒有 paths，每次載入；`backend.md`（`backend/**`）、`frontend.md`（`frontend/**`、`docs/ui/**`）、`connectors.md`（connectors、agent、probe 等 Planned 路徑）只在讀寫對應檔案時載入。內容不重複，CLAUDE.md 只留一行指向 | 減少每次載入的內容，同一條規則只維護一處 |
+| Skills | `/start-milestone`、`/verify-milestone`、`/finish-milestone`，都設 `disable-model-invocation: true`，只能由使用者呼叫；不設 `allowed-tools`，不額外放寬權限。`/finish-milestone` 只整理，commit、push、開 PR 要等使用者明確同意 | 使用者確認 |
+| 共用與個人設定 | 共用的 `.claude/settings.json` 只放全員適用的安全底線，以及寫成完整指令的驗證命令：`uv run pytest -m "not lab"`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy app`、`npm run lint`、`npm run test`、`npm run typecheck`、`npm run build`。不用萬用字元，所以 `--fix` 之類的自動修正與實驗室測試都不在 allow 範圍內。這些是驗證命令，不是完全唯讀：pytest 會產生快取並以 Docker 啟動測試資料庫，`npm run build` 會產生 `dist/`。git status / diff / log / show 由 Claude Code 內建的唯讀指令判斷處理，不另設 allow。git add、commit、push、`gh pr create`、docker compose 等便利性的 allow 留在個人的 `settings.local.json`（不進版控，已加入 `.gitignore`） | 使用者確認 |
+| 實驗室測試 | `backend/pyproject.toml` 的 pytest 設定沒有排除 `lab` marker（`addopts = "-ra"`），所以一般驗證命令一律用 `uv run pytest -m "not lab"`。`@pytest.mark.lab` 的測試只在使用者明確要求時手動執行，`/verify-milestone` 不執行 | 實驗室測試會連到實際設備 |
+| git push | 共用設定只禁止危險推送：推到 main、force（含 `--force-with-lease`、`+refspec`）、刪除遠端分支；不加 push 的 ask。Claude Code 的規則優先順序為 deny > ask > allow，共用設定的 ask 會蓋過個人設定的 allow | 使用者確認：保留個人設定對 `feat/*` 的自動允許 |
+| 機密 | Read 與 Edit 都禁止：`.env`、`deploy/.env`、`deploy/secrets/**`、`lab/inventory.yaml`、`lab/idp/.env`、`**/.env`、`**/*.key`、`**/*.p12`、`**/*.pfx`。另以 Bash 規則擋明確點名這些路徑的指令。也禁止 `git add -f`、`git commit --no-verify`（跳過 gitleaks）、`gh pr merge`、`gh repo delete`、`gh secret` | 共用設定的 deny 也會蓋過個人設定對 `head` / `tail` 的自動允許（只限明確點名機密路徑的指令） |
+| 搜尋 | 共用設定把 Bash 的 `grep`、`rg`、`git grep` 設為 ask：每次搜尋都要使用者確認，且不設搜尋指令的 allow。依 deny > ask > allow 的優先順序，這條 ask 會蓋過個人設定的 `grep` allow。搜尋要指定明確目錄（`backend/`、`frontend/`、`docs/`），不從 repo 根目錄遞迴、不用 `--hidden` / `--no-ignore`、不搜尋 `lab/`、`deploy/secrets/`、`.env`（`.claude/rules/security.md`） | 專案負責人確認：VS Code Remote 環境沒有 Claude Code 內建的 Grep 工具，全面禁止 Bash `grep` 會讓 Claude 無法搜尋程式碼，所以原本的 `grep` deny 改為 ask |
+| 進度紀錄 | 新增 `docs/status.md`，作為唯一持續更新的 Repository 進度表；D8 的表格改標為 2026-12-02 基準快照 | 使用者確認：D8 是決策紀錄，不應隨每個 Milestone 改動；同時避免兩份表並存 |
+
+### 已知限制
+
+- Bash 的 permission pattern 只比對指令字串，不是完整的安全邊界：擋不住變數、萬用字元（如 `cat deploy/*`）與其他讀檔方式。主要防線仍是檔案工具的 Read / Edit deny，以及未允許的指令一律詢問。建議各自在個人設定中收窄 `head`、`tail` 這類讀檔指令的自動允許。
+- 本環境沒有內建的 Grep 工具。搜尋的 ask 是人工確認，不是作業系統層級的隔離：使用者確認後，`grep -r` 一樣讀得到 `.env` 等檔案，所以確認時要檢查搜尋範圍。
+- Linux Sandbox（讓 Bash 指令也受檔案讀取限制）列為後續評估項目，本次不啟用。
+- 驗證命令的 allow 是完整字串比對：寫法稍有不同（例如 `-m 'not lab'` 用單引號）時不會自動允許，會改為詢問。
+- 推送 main 的 deny 只看指令字串；在 main 分支上執行不帶參數的 `git push` 擋不住。GitHub Free 的私有 repo 分支保護不生效，仍要靠不在 main 上工作的習慣。
+
+### 尚未同步
+
+- `pages.spec.ts` 的按鈕檢查、README 的按鈕說明與現有畫面仍照「介面修正（2026-11-29）」的全站外框規則（D5「另案修改」）。CLAUDE.md 與 `.claude/rules/frontend.md` 已註明過渡狀態。
 
