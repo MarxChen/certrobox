@@ -40,7 +40,8 @@
 
 | 項目 | 分支 | 狀態 | 內容 |
 | --- | --- | --- | --- |
-| 治理與 Claude Code 設定（Phase 2B、2C） | `feat/claude-code-governance` | 未合併 | 治理決策 D1～D8 寫入 decisions.md；CLAUDE.md 依 D2、D4、D5 改寫；`.claude/` 共用權限、規則與 Skills；文件索引與本文件；Git 角色依 M2-Q16 同步（2026-12-03：`git-workflow.md`、milestone Skills、push／PR 的 ask） |
+| 治理與 Claude Code 設定（Phase 2B、2C） | `feat/claude-code-governance` | 已合併 PR #16（2026-12-03） | 治理決策 D1～D8 寫入 decisions.md；CLAUDE.md 依 D2、D4、D5 改寫；`.claude/` 共用權限、規則與 Skills；文件索引與本文件；Git 角色依 M2-Q16 同步（2026-12-03：`git-workflow.md`、milestone Skills、push／PR 的 ask） |
+| M1 修正：驗證錯誤回應（RSK-01，不是 Milestone） | `feat/m1-validation-error-redaction` | 未合併 | 422 回應不再帶回原始輸入（含明文密碼），見 decisions.md「M1 修正：驗證錯誤回應」 |
 
 ## 更新規則
 

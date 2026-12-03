@@ -5,12 +5,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import __version__
+from app.api.errors import validation_error_handler
 from app.api.routes import (
     audit,
     auth,
@@ -93,6 +95,9 @@ def create_app(
     async def integrity_error(_: Request, __: IntegrityError) -> JSONResponse:
         # A concurrent duplicate slipped past the explicit checks. Never echo the DB message.
         return JSONResponse({"detail": "conflict"}, status_code=409)
+
+    # 422 without the submitted values (the default would echo passwords and secrets back).
+    app.exception_handler(RequestValidationError)(validation_error_handler)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:
