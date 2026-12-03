@@ -16,7 +16,7 @@
 
 ## Milestone
 
-最後更新：2026-12-02（與 D8 相同，尚無後續變動）
+最後更新：2026-12-03（Milestone 各列與 D8 相同，尚無後續變動；本次只更新「非 Milestone 工作」）
 
 | 項目 | 程式碼是否存在 | 已合併 PR | 發版狀態 | Milestone 驗收 | 規格／排程狀態 |
 | --- | --- | --- | --- | --- | --- |
@@ -40,7 +40,7 @@
 
 | 項目 | 分支 | 狀態 | 內容 |
 | --- | --- | --- | --- |
-| 治理與 Claude Code 設定（Phase 2B、2C） | `feat/claude-code-governance` | 未合併 | 治理決策 D1～D8 寫入 decisions.md；CLAUDE.md 依 D2、D4、D5 改寫；`.claude/` 共用權限、規則與 Skills；文件索引與本文件 |
+| 治理與 Claude Code 設定（Phase 2B、2C） | `feat/claude-code-governance` | 未合併 | 治理決策 D1～D8 寫入 decisions.md；CLAUDE.md 依 D2、D4、D5 改寫；`.claude/` 共用權限、規則與 Skills；文件索引與本文件；Git 角色依 M2-Q16 同步（2026-12-03：`git-workflow.md`、milestone Skills、push／PR 的 ask） |
 
 ## 更新規則
 

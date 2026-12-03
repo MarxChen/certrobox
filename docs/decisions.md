@@ -856,3 +856,28 @@
 
 - `pages.spec.ts` 的按鈕檢查、README 的按鈕說明與現有畫面仍照「介面修正（2026-11-29）」的全站外框規則（D5「另案修改」）。CLAUDE.md 與 `.claude/rules/frontend.md` 已註明過渡狀態。
 
+> 2026-12-03：本章「Skills」列的「`/finish-milestone` 只整理」與「git push」列的「不加 push 的 ask」，已由下一章「Git 角色（M2-Q16）」取代；其餘各列不變。
+
+## Git 角色（M2-Q16，2026-12-03）
+
+範圍：Claude Code 在 repo 中可以執行哪些 Git 寫入、由誰在什麼時點同意。專案負責人於 2026-12-03 決定（M2 開發前評估的 M2-Q16 選項 3；push／PR 的 ask 為同日另一項決定）。
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| WP／Milestone 的 Git 寫入 | 開分支、`git add`（明確路徑）、commit、push `feat/*`、`gh pr create` 可由 Claude Code 執行，但每一步都要先在對話中取得專案負責人明確同意，只做該次同意的範圍 | 專案負責人決定（選項 3）：減少手動步驟，同時保留每一步的確認點 |
+| 確認時點 | 分支名稱與 PR 範圍：WP 授權（AUTH-WP-n）或 `/start-milestone` 計畫核准時；commit：收尾時確認分組（每組明確檔案清單）與訊息；push 與開 PR：commit 後**另外**確認 | 一次同意不涵蓋後面的步驟。push 與開 PR 會把內容送到 GitHub，收不回來，所以單獨確認 |
+| 合併 | 一律由專案負責人在 GitHub 操作 | 沿用；`gh pr merge` 在共用設定中 deny |
+| 非 WP 的 repo 修改 | 規範同步、文件同步、M1 修正等：Claude 只準備修改內容、patch 與指令，Git 寫入由專案負責人執行，直到專案負責人另外指示 | 選項 3 的範圍是 WP；非 WP 是否適用尚未確認，先依較嚴格的做法 |
+| 禁止 | `git add .`／`-A`／`--all`／`-f`、推 main、強制推送、刪除遠端分支、rebase 已推送的分支、`--no-verify` | 沿用 `.claude/rules/security.md`、`git-workflow.md` 與 Phase 2C 的 deny |
+| push／PR 的 ask | 共用 `.claude/settings.json` 把 `git push`、`gh pr create` 設為 ask；`git commit` 不設 | 專案負責人決定（2026-12-03）：依 deny > ask > allow，會蓋過個人設定對 `feat/*` 的自動允許，成為對話同意之外的第二道防線。commit 只在本機、可以撤回，所以不設 |
+
+### 已知限制
+
+- ask 與 deny 只比對指令字串，`git -C <dir> push` 這類寫法比對不到；主要控制仍是對話中的同意。
+- 個人 `settings.local.json` 中與本決定衝突的自動允許，由各自調整。
+
+### 待確認
+
+- 非 WP 的 repo 修改是否也適用選項 3。
+- 外部整理文件 04 §4.2、§5.2 與開發指引 v2 的 Git 流程何時同步改寫；在那之前以本章為準。
+
