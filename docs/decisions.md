@@ -1,6 +1,15 @@
 # 實作決策紀錄
 
-記錄實作過程中，設計文件（[design.md](design.md)）沒有寫明、需要選定做法的事項。若與 design.md 衝突，以 design.md 為準並先討論。
+記錄實作過程中，設計文件沒有寫明、需要選定做法的事項。
+
+權威順序（見文末「治理決策（2026-12-02）」D4）：
+
+1. 原始設計 v5 是系統設計基準。
+2. 專案負責人正式核准的後續決策，在其適用範圍內優先於原始設計的舊文字。
+3. 尚未核准或互相矛盾的事項，暫停相關實作並提出確認。
+4. Repository 現況不自動等於正式規格。
+
+[design.md](design.md) 是原始設計的匯出副本（目前為 v4），repo 內不直接修改，正式核准後經匯出程序更新。本文件標 ★ 的項目屬設計面的變更或補充，分類與同步狀態見 D4 的「★ 項目分類」。
 
 ## M0 專案骨架（2026-11-24）
 
@@ -17,6 +26,8 @@
 | /health | 只做 liveness，不檢查資料庫與佇列 | 容器健康檢查與測試都不依賴外部服務；readiness 檢查之後再加 |
 
 ## M1a 帳號與權限（2026-11-25）
+
+> M1a 是正式 Milestone M1 的 Repository 實作細分（PR #5），不是獨立的 Milestone（治理決策 D1）。
 
 範圍：tenant → site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、audit_log。外部身分登入（SAML / OIDC）只預留結構，於 M1c 實作。
 
@@ -335,9 +346,13 @@
 
 ## 介面通用改善（2026-11-27）
 
+> 歸屬 Milestone M1f（PR #13，治理決策 D1）。
+
 範圍：路徑導覽、全站表格的欄位設定、側欄選取標示、Logo 改用 SVG。只改前端與文件。
 
 ### 路徑導覽（breadcrumb）
+
+> 「樣式：箭頭色塊」對應待確認事項 Q-23，仍待確認；目前畫面維持不變，但不視為規格決定（治理決策 D6）。
 
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
@@ -361,6 +376,8 @@
 
 ### 側欄選取標示
 
+> 對應待確認事項 Q-20，仍待確認；目前畫面維持不變，但不視為規格決定（治理決策 D6）。
+
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | ★ 選取項目 | 取代 M1e「版面」的「左側 2px `accent`」：改為左右對稱的「[ ]」。兩側都是同一個圓角 `::before` 方框的 inset 陰影（`inset 2px 0 0` 與 `inset -2px 0 0`），所以右側與左側線寬、圓角、上下長度完全鏡像；方框左右各內縮 8px 並明確寫在 CSS，展開（220px）與收合（64px）時都對稱。~~`docs/ui/README.md`「版面」的說明未修改（設計規範副本）~~（2026-11-30 起底色改為 `nav-selected-bg` 並更新該段說明，見「介面修正」的「側欄目前路徑與分支線」） | 使用者需求 |
@@ -383,7 +400,14 @@
 - MFA 與信任 IP 規則、系統管理員保留本機登入、稽核；
 - 識別優先的登入頁與外部帳號來源的設定畫面。
 
-> 標 ★ 的項目屬於設計面的變更或補充，需同步回設計文件（design.md 為匯出副本，repo 內不直接修改）。
+> 標 ★ 的項目屬於設計面的變更或補充，應依本文件「治理決策（2026-12-02）」D4 的分類決定後續處理：
+>
+> - 系統設計類：經正式核准後同步至原始設計 v5。
+> - Design System 類：同步至正式 Design System。
+> - 純實作類：保留於實作決策或對應技術文件。
+> - 尚待確認的項目：維持待確認，不自行同步或推定。
+>
+> Repository 的 `docs/design.md` 是原始設計的匯出副本，不直接手動修改。
 
 ### 本機帳號與外部帳號
 
@@ -420,6 +444,8 @@
 | 停用 / 刪除來源 | 停用或刪除來源時，撤銷經它登入的所有 session（`idp_disabled` / `idp_deleted`）；解除綁定時撤銷該帳號所有 session | 與停用帳號的處理一致 |
 
 ### SAML
+
+> 下表「xmlsec 系統套件」與原始設計 v5「需要 xmlsec 系統套件，裝在 api 映像內」不同；是否為正式核准的規格變更待確認，不回寫 v5（治理決策 D4，Q-38）。
 
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
@@ -527,9 +553,20 @@
 - 登入頁 SSO 步驟的按鈕；
 - 多 IdP 的導向規則與公用信箱網域。
 
-> 標 ★ 的項目屬於設計面的變更或補充，需同步回設計文件（design.md 為匯出副本，repo 內不直接修改）。
+> 標 ★ 的項目屬於設計面的變更或補充，應依本文件「治理決策（2026-12-02）」D4 的分類決定後續處理：
+>
+> - 系統設計類：經正式核准後同步至原始設計 v5。
+> - Design System 類：同步至正式 Design System。
+> - 純實作類：保留於實作決策或對應技術文件。
+> - 尚待確認的項目：維持待確認，不自行同步或推定。
+>
+> Repository 的 `docs/design.md` 是原始設計的匯出副本，不直接手動修改。
+>
+> 本章是 P1 跨功能 UI Polish（PR #15），不是新的 Milestone（治理決策 D1）。
 
 ### 全站按鈕樣式
+
+> 本節「除主要按鈕與文字連結外一律外框」的原則已由治理決策 D5 取代：Design System v1.3 是正式 UI 規範，次要、文字、危險按鈕依 DS 定義的情境使用，ActionButton 也依 DS 情境使用；表格內按鈕規則不變。目前的程式、`pages.spec.ts` 的檢查、CLAUDE.md 與 README 仍照本節運作，待另案修改。本節保留作歷史紀錄。
 
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
@@ -570,6 +607,8 @@
 
 ### 路徑導覽的字級、底色與外框（2026-11-30）
 
+> 對應待確認事項 Q-23，仍待確認；目前畫面維持不變，但不視為規格決定（治理決策 D6）。
+
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | ★ 尺寸 | 取代「介面通用改善」的「樣式：箭頭色塊」中的尺寸：字級 `body`（15px），高 28px，箭頭寬 9px（原 24px 高配 8px，等比例為 9.33），左右內距各等比例放大（左 14px、右 9px，另加箭頭寬） | 使用者回饋 |
@@ -587,6 +626,8 @@
 
 ### 多 IdP 導向規則
 
+> 下表「登入時的網域檢查」與原始設計 v5「email 網域必須屬於該客戶登記的網域」不同；是否為正式核准的規格變更待確認，不回寫 v5（治理決策 D4，Q-39）。
+
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | ★ 判斷順序 | `POST /api/auth/discover`：<br>① 帳號存在（帳號名稱，或 Email 在全系統唯一時）：本機帳號 → 密碼。外部帳號 → 最近使用的綁定來源（啟用中）；沒有綁定時 → 本客戶內擁有帳號 Email 網域的來源；再沒有時 → 所屬客戶的啟用中來源（平台帳號為系統層級來源）：一個就直接導向（`sso`），多個就回 `sso_choice` 並以 `idps` 列出（依名稱排序，最多 20 個），沒有則為密碼。<br>② 帳號不存在：識別值的 Email 網域屬於啟用中的來源 → 該來源。<br>③ 其他 → 密碼 | 使用者需求：不同客戶各有 OIDC / SAML 時依網域導向；已存在但未綁定的外部帳號依所屬客戶的來源決定 |
@@ -598,10 +639,245 @@
 
 ### 公用信箱網域
 
+> 原始設計 v5 沒有公用信箱網域的規則；本節與「登入時的網域檢查」一起，是否為正式核准的規格變更待確認，不回寫 v5（治理決策 D4，Q-39）。
+
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | ★ 設定 | 系統設定 `public_email_domains`（清單，最多 200 個；儲存時以 IDNA 正規化、去重、排序）。預設：126.com、163.com、aol.com、gmail.com、gmx.com、googlemail.com、hotmail.com、icloud.com、live.com、mac.com、mail.com、me.com、msa.hinet.net、msn.com、outlook.com、proton.me、protonmail.com、qq.com、yahoo.com、yahoo.com.tw、yandex.com、ymail.com。存值格式不對時退回預設。系統設定頁以多行輸入框編輯（一行一個），依內容比較是否有變更 | 使用者需求「清單可在系統設定調整」 |
 | ★ 交叉檢查 | 來源的允許網域不可包含公用信箱網域：422 `{"code": "idp_domain_public", "domains": [...]}`，失敗稽核的 `details.domains_public` 記錄網域。已是某個來源允許網域的網域不可加入清單：422 `{"code": "public_domain_in_use", "domains": [...]}`。前端錯誤訊息直接列出網域 | 公用網域的任何使用者都會被導到、或自動建立在同一個客戶 |
 | 使用方式 | 這類使用者須由管理員預先建立外部帳號（填 Email），首次經該客戶的來源登入時以 Email 綁定，之後依 subject 登入 | 使用者需求 |
 | 稽核 | 沿用 `settings.update`，`details.changes.public_email_domains` 記錄前後清單；內容相同（順序、大小寫不同）不算變更 | — |
+
+## 治理決策（2026-12-02）
+
+專案負責人核准的治理決策 D1～D8，處理 Milestone 歸屬、設計文件權威、按鈕規範、發版與進度紀錄。外部規劃文件（`04_ROADMAP_AND_DECISIONS.md`）以 R-1～R-8 記錄同一組決策；文中的 Q 編號是該文件的待確認事項編號。
+
+本次只更新文件，不修改程式、CLAUDE.md、Claude Code 設定與 design.md。
+
+### D1 Milestone 與 PR 歸屬
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 正式規劃 | 以 P1～P5、M0～M8 為準；Repository 實作進度與正式 Milestone 驗收狀態分開記錄（見 D8） | 避免把實作分段或修正 PR 當成新的 Milestone |
+| M1a | 是 M1 的 Repository 實作細分，不升格為獨立 Milestone | — |
+| PR #15 | 記錄為 P1 跨功能 UI Polish，不建立新 Milestone | 內容是 M1c 後手動驗證的介面回饋，跨多個既有功能 |
+
+| PR | 歸屬 |
+| --- | --- |
+| #1 | M0 |
+| #2 | 發版 v0.1.0 |
+| #3 | CI（release-please 起始版本） |
+| #4、#8、#10 | 文件 |
+| #5 | M1（M1a 實作） |
+| #6 | M1b |
+| #7 | 發版 0.2.0（未合併，見 D7） |
+| #9、#11 | M1e |
+| #12 | M1d |
+| #13 | M1f |
+| #14 | M1c |
+| #15 | P1 跨功能 UI Polish |
+
+### D2 Connector 與 Postcheck
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| Postcheck 的位置 | Postcheck 是 crx-agent 工作流程的步驟；不要求每個 Connector 都實作 `postcheck()` | 推送後的確認以 TLS 實測為主，不屬於設備溝通 |
+| 分工 | crx-agent 協調推送、Precheck、Postcheck；Connector 負責與設備溝通，以及必要的設備狀態讀回；TLS Probe（`app/probe`）負責實際的 TLS 檢測 | 確認邏輯集中，各 Connector 只處理設備差異 |
+| 仍待確認 | Precheck 的具體介面、設備狀態讀回的方法（Q-01 只部分決定，不標為已解決） | — |
+| 尚未同步 | CLAUDE.md 列出的 Connector 七個方法（含 `postcheck`）尚未依本決策修改，另案處理 | 本次不修改 CLAUDE.md |
+
+### D3 crx-agent 程式位置
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| M4 初期 | 放在 `backend/app/agent` | 模式 A 內建於 worker，先與後端同一個專案 |
+| 相依限制 | 不直接依賴 API 路由與資料庫；與 Connector（`app/connectors`）、TLS Probe（`app/probe`）維持模組邊界 | 中控台與 crx-agent 只透過工作協定溝通，日後才能獨立部署 |
+| 獨立 package | M5（模式 B 客戶端 crx-agent）時再評估是否抽成獨立 package | — |
+
+### D4 設計文件權威來源
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 權威順序 | ① 原始設計 v5 是系統設計基準；② 專案負責人正式核准的後續決策，在其適用範圍內優先於原始設計的舊文字；③ 尚未核准或互相矛盾的事項，暫停相關實作並提出確認；④ Repository 現況不自動等於正式規格 | 實作過程中的決定不能自動成為規格 |
+| design.md | repo 的 `docs/design.md` 是原始設計的匯出副本（目前為 v4），不直接手動修改；正式核准後才經匯出程序更新 | 單一來源 |
+| ★ 項目 | 本文件的 ★ 項目分成「系統設計」「Design System」「純實作」三類；無法判斷的標「待確認」。系統設計類經正式核准後才回寫原始設計 | 不同類別的變更，回寫的文件不同 |
+| 不自行回寫 | xmlsec wheel（Q-38）與 Email 網域檢查、公用信箱網域（Q-39）兩項實作差異，尚未確認是否為正式核准的規格變更，不回寫原始 v5 | — |
+
+#### ★ 項目分類
+
+「v5 同步狀態」只用下列四個值，2026-12-02 已逐列對照原始設計 v5 本文：
+
+- **已同步至 v5**：v5 本文有對應規則，附 v5 行號。
+- **僅 v4 有記載**：只出現在 repo 的 v4 匯出副本。
+- **v5 未記載（已核對）**：核對過 v5 本文，找不到對應規則。
+- **v5 未核實**：尚未核對。
+
+「已同步至 v5」只表示 v5 有對應的規則；實作細節（端點、資料結構、鍵名）v5 通常沒有寫，屬於純實作。
+
+| 章節 | 議題 | 分類 | v5 同步狀態 |
+| --- | --- | --- | --- |
+| M1b | 稽核存取紀錄 | 系統設計 | 已同步至 v5（L424–433、L703；`filter_hash`、advisory lock、紀錄歸屬為純實作） |
+| M1b | 系統設定 `audit_log_read_access` | 系統設計 | 已同步至 v5（L431、L703） |
+| M1b | CSV 匯出 | 系統設計 | 已同步至 v5（L434；端點、CRLF、快照一致性、名稱欄位為純實作） |
+| M1e | 個人偏好（API、不寫稽核的例外） | 系統設計 | v5 未記載（已核對；L300 只寫主題可切換，L434 只寫欄位設定存在個人偏好） |
+| M1d | 用語「密碼規則」 | 系統設計 | 已同步至 v5（L438–440） |
+| M1d | 用語「兩階段認證」 | 系統設計 | 已同步至 v5（L451、L458） |
+| M1d | tenant 政策下限 | 系統設計 | 已同步至 v5（L455） |
+| M1d | 下限在執行時也成立 | 系統設計 | 已同步至 v5（L455） |
+| M1d | 登入時檢查現有密碼 | 系統設計 | 已同步至 v5（L457） |
+| M1d | 規則項目 `check_username` | 系統設計 | 已同步至 v5（L449） |
+| M1d | 規則項目 `require_totp` | 系統設計 | 已同步至 v5（L451） |
+| M1d | 先改密碼 | 系統設計 | 已同步至 v5（L458） |
+| M1d | 複製規則 | 系統設計 | 已同步至 v5（L460） |
+| M1d | 表格內的操作按鈕 | Design System | v5 未記載（已核對） |
+| M1d | 每列一行 | Design System | v5 未記載（已核對；L300 只寫列高 32px） |
+| M1d | 複製使用者 | 系統設計 | 已同步至 v5（L460） |
+| M1d | 解鎖 | 系統設計 | 已同步至 v5（L460） |
+| M1d | 登入頁主題（localStorage） | 純實作 | v5 未記載（已核對） |
+| M1d | 表格欄位偏好存放 | 系統設計 | 已同步至 v5（L434 只寫設定存在個人偏好；資料結構為純實作） |
+| M1d | CSV 欄位可選 | 系統設計 | 已同步至 v5（L434） |
+| 介面通用改善（M1f） | 路徑導覽層級定義 | Design System | v5 未記載（已核對；L672 只列「路徑導覽」為 P1 範圍） |
+| 介面通用改善（M1f） | 路徑導覽樣式：箭頭色塊 | Design System（Q-23 待確認） | v5 未記載（已核對） |
+| 介面通用改善（M1f） | 回上一層保留狀態 | Design System | v5 未記載（已核對） |
+| 介面通用改善（M1f） | 全站表格欄位設定的套用範圍 | Design System | v5 未記載（已核對；L672 只列「表格欄位設定」為 P1 範圍） |
+| 介面通用改善（M1f） | 固定欄 | Design System | v5 未記載（已核對） |
+| 介面通用改善（M1f） | 側欄選取項目「[ ]」 | Design System（Q-20 待確認） | v5 未記載（已核對） |
+| 介面通用改善（M1f） | Logo 改用 SVG | Design System | v5 未記載（已核對） |
+| M1c | 帳號類型 | 系統設計 | v5 未記載（已核對） |
+| M1c | 本機與外部帳號不混用 | 系統設計 | v5 未記載（已核對） |
+| M1c | `system_admin` 只能是本機帳號 | 系統設計 | v5 未記載（已核對；L415 只規定系統管理員保留本機登入） |
+| M1c | MFA | 系統設計 | 已同步至 v5（L413、L440） |
+| M1c | 單一資料表 `tenant_idp` | 系統設計 | v5 未記載（已核對；L142 有 `tenant_idp`、L709 有來源類型欄位，`config`、`secrets_enc` 的結構沒有寫） |
+| M1c | 一次性票交接 | 系統設計 | v5 未記載（已核對） |
+| M1c | xmlsec 系統套件 | 待確認（Q-38） | v5 未記載（已核對），且與 L418 不同 |
+| M1c | Worker 代連 | 系統設計 | 已同步至 v5（L602、L709） |
+| M1c | 專用佇列 | 系統設計 | v5 未記載（已核對） |
+| M1c | 不送網址（allowlist） | 系統設計 | 已同步至 v5（L602、L709 只寫原則；產生方式為純實作） |
+| M1c | 快取 | 系統設計 | v5 未記載（已核對） |
+| M1c | 識別優先登入頁 | 系統設計 | 已同步至 v5（L709 只寫原則） |
+| M1c | 判斷順序 | 系統設計 | v5 未記載（已核對） |
+| M1c | 限流 | 系統設計 | v5 未記載（已核對） |
+| M1c | 網域權限 | 系統設計 | v5 未記載（已核對） |
+| M1c | 畫面位置 | Design System | v5 未記載（已核對） |
+| 介面修正（P1 UI Polish） | 全站按鈕樣式（規則、例外白名單） | Design System（已由 D5 取代） | v5 未記載（已核對） |
+| 介面修正（P1 UI Polish） | 外框高度、整頁捲動、收合按鈕 | Design System | v5 未記載（已核對） |
+| 介面修正（P1 UI Polish） | 使用者子選單、群組路徑導覽 | Design System | v5 未記載（已核對） |
+| 介面修正（P1 UI Polish） | 側欄目前路徑、選取底色 `nav-selected-bg` | Design System（Q-20 相關） | v5 未記載（已核對） |
+| 介面修正（P1 UI Polish） | 路徑導覽尺寸、底色、外框 `crumb-border` | Design System（Q-23 待確認） | v5 未記載（已核對） |
+| 介面修正（P1 UI Polish） | 多 IdP 判斷順序、不洩漏 | 系統設計 | v5 未記載（已核對） |
+| 介面修正（P1 UI Polish） | 登入時的網域檢查 | 待確認（Q-39） | v5 未記載（已核對），且與 L407 不同 |
+| 介面修正（P1 UI Polish） | 公用信箱網域（設定、交叉檢查；含 M1b「系統設定」表的 `public_email_domains` 列） | 待確認（Q-39） | v5 未記載（已核對） |
+
+### D5 按鈕規範
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 正式規範 | Design System v1.3（`docs/ui/components/Button.md`）是正式 UI 規範：主要、次要、文字、危險四種按鈕依 DS 定義的情境使用 | — |
+| ActionButton | 依 DS 情境使用，不強制所有按鈕都有外框 | — |
+| 表格內按鈕 | 維持原本一致的規範（`tableButton()`，tiny 外框；一般操作 accent、危險操作 status-critical） | DS 的表格內按鈕規則與既有實作相同 |
+| 取代 | 「介面修正（2026-11-29）」的「全站按鈕樣式」一律外框的原則由本決策取代 | — |
+| 尚未同步 | CLAUDE.md 的按鈕規則、`pages.spec.ts` 的按鈕檢查、README 的按鈕說明與現有畫面，都仍照舊規則運作，另案修改 | 本次只更新文件 |
+
+### D6 路徑導覽與側欄
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 待確認 | Q-20（側欄選取標示）、Q-23（路徑導覽樣式）繼續待確認 | — |
+| 不修改 | 不修改 Design System，也不修改目前的 UI 樣式；目前的「[ ]」與 Powerline 箭頭色塊不視為規格決定 | 等待專案負責人決定 |
+
+### D7 Release 0.2.0（PR #7）
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| 合併 | PR #7 暫不合併，保留 0.2.0 版本號 | — |
+| Release Notes | M1a（PR #5）必須補進 Release Notes；優先使用 Release Please 的正式機制，不手動修改 CHANGELOG.md | CHANGELOG.md 由 release-please 產生 |
+| `BEGIN_COMMIT_OVERRIDE` | 先查明 PR #5 的合併方式：只有 Squash Merge 才考慮在 PR #5 說明加入此區塊；一般 Merge 不得使用。目前依據：merge commit `4612fd3` 只有一個 parent、PR 的 3 個 commit 合成 1 個、repo 只允許 squash merge，判斷為 Squash Merge。實際採用哪種做法仍待確認（Q-40） | — |
+| CI | 進入合併審查前，PR CI 必須實際執行並通過 | — |
+| 目前狀態（2026-12-02） | PR #7 為 OPEN，沒有任何 CI check；Release Notes 列出 #6、#9、#11～#15，缺 #5。沒有 check 的原因推測是 release-please 以 `GITHUB_TOKEN` 開的 PR 不會觸發其他 workflow，尚未確認；M1a 沒有列入的原因已無法從 workflow log 查到 | — |
+| 本次範圍 | 只記錄處理原則：不修改 GitHub PR、不觸發 Release Please、不合併任何 PR | — |
+
+### D8 Repository 實作進度
+
+三種狀態分開記錄，彼此不互相推導：
+
+- **程式碼已存在**：repo 中有對應的程式。
+- **已合併 main**：經 PR 合併到 main。
+- **Milestone 已驗收**：只依文件明載，或專案負責人依完成判準確認。PR 合併、CI 通過、發版都不會自動改變這一欄。
+
+依據：2026-12-02 檢查 main、本機與遠端分支，以及全部 PR（#1～#15）。
+
+> 本表為 2026-12-02 的基準快照，之後不再更新；後續進度見 [status.md](status.md)。
+
+| 項目 | 程式碼是否存在 | 已合併 PR | 發版狀態 | Milestone 驗收 | 規格／排程狀態 |
+| --- | --- | --- | --- | --- | --- |
+| M0 | 是 | #1（2026-11-24） | 已發版 v0.1.0 | 已完成（文件明載：指引 Step 4-7） | 已定義 |
+| M1（M1a） | 是 | #5（2026-11-25） | 未發版（0.2.0 PR #7 未合併，且其 notes 缺 M1a） | 未確認 | 已定義 |
+| M1b | 是 | #6 | 未發版（列在 PR #7） | 未確認 | 已定義 |
+| M1e | 是 | #9、#11 | 未發版（列在 PR #7） | 未確認 | 已定義（以 DS v1.3 為準） |
+| M1d | 是 | #12 | 未發版（列在 PR #7） | 已完成（文件明載：設計 v5 決策表） | 已定義 |
+| M1f | 是 | #13 | 未發版（列在 PR #7） | 未確認 | 已定義（路徑導覽樣式 Q-23） |
+| M1c | 是 | #14 | 未發版（列在 PR #7） | 未確認 | 已定義 |
+| P1 UI Polish（不是 Milestone） | 是 | #15 | 未發版（列在 PR #7） | 不適用 | — |
+| M2 憑證庫 | main 與各分支、PR 皆未發現（沒有憑證相關資料表與模組） | 無 | — | 未確認 | 已定義 |
+| M3 檢測 | main 與各分支、PR 皆未發現（沒有 `app/probe`） | 無 | — | 未確認 | 已定義；執行位置待確認（Q-31） |
+| M4 推送框架 | main 與各分支、PR 皆未發現（沒有 `app/connectors`、`app/agent`） | 無 | — | 未確認 | 已定義；Connector 介面部分決定（Q-01、D2）；程式位置見 D3 |
+| M5 業務服務 | 未確認（main 沒有相關模組，但證據不足以判定實作進度） | 無 | — | 未確認 | 已定義；API 路徑待實機驗證 |
+| M6 其餘設備 | main 與各分支、PR 皆未發現 | 無 | — | 未確認 | 部分定義：FortiClient EMS 未決（Q-06） |
+| M7 營運功能 | M7 本身未發現；範圍內部分項目已由其他 Milestone 實作（稽核 Log 查詢於 M1b、scheduler 骨架於 M0） | 無 | — | 未確認 | 已定義；與設計 v5 P5 的範圍差異待確認（Q-29） |
+| M8 設備模式 | main 與各分支、PR 皆未發現 | 無 | — | 未確認 | 選擇性項目，尚未排程（指引標 P6，Q-07） |
+
+## Claude Code 設定（Phase 2C，2026-12-02）
+
+範圍：依治理決策 D1～D8 整理 Claude Code 的共用設定、規則、Skills 與文件索引。不修改業務程式碼、測試與 design.md。對應外部整理文件的 Q-09、Q-41。
+
+### 設定與分工
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| CLAUDE.md | 只放每次都需要的核心內容與指向：權威順序（D4）、正式規格與現況的區分（D8）、常用指令（與 CI 一致）、架構規則、按鈕（D5）、工作方式。不存在的路徑標 Planned。D2（Connector 不必實作 `postcheck()`）與 D5（按鈕依 DS v1.3）的 CLAUDE.md 部分在此同步 | D2、D5 原本註記「CLAUDE.md 另案修改」 |
+| 規則 | `.claude/rules/`：`security.md`、`git-workflow.md` 沒有 paths，每次載入；`backend.md`（`backend/**`）、`frontend.md`（`frontend/**`、`docs/ui/**`）、`connectors.md`（connectors、agent、probe 等 Planned 路徑）只在讀寫對應檔案時載入。內容不重複，CLAUDE.md 只留一行指向 | 減少每次載入的內容，同一條規則只維護一處 |
+| Skills | `/start-milestone`、`/verify-milestone`、`/finish-milestone`，都設 `disable-model-invocation: true`，只能由使用者呼叫；不設 `allowed-tools`，不額外放寬權限。`/finish-milestone` 只整理，commit、push、開 PR 要等使用者明確同意 | 使用者確認 |
+| 共用與個人設定 | 共用的 `.claude/settings.json` 只放全員適用的安全底線，以及寫成完整指令的驗證命令：`uv run pytest -m "not lab"`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy app`、`npm run lint`、`npm run test`、`npm run typecheck`、`npm run build`。不用萬用字元，所以 `--fix` 之類的自動修正與實驗室測試都不在 allow 範圍內。這些是驗證命令，不是完全唯讀：pytest 會產生快取並以 Docker 啟動測試資料庫，`npm run build` 會產生 `dist/`。git status / diff / log / show 由 Claude Code 內建的唯讀指令判斷處理，不另設 allow。git add、commit、push、`gh pr create`、docker compose 等便利性的 allow 留在個人的 `settings.local.json`（不進版控，已加入 `.gitignore`） | 使用者確認 |
+| 實驗室測試 | `backend/pyproject.toml` 的 pytest 設定沒有排除 `lab` marker（`addopts = "-ra"`），所以一般驗證命令一律用 `uv run pytest -m "not lab"`。`@pytest.mark.lab` 的測試只在使用者明確要求時手動執行，`/verify-milestone` 不執行 | 實驗室測試會連到實際設備 |
+| git push | 共用設定只禁止危險推送：推到 main、force（含 `--force-with-lease`、`+refspec`）、刪除遠端分支；不加 push 的 ask。Claude Code 的規則優先順序為 deny > ask > allow，共用設定的 ask 會蓋過個人設定的 allow | 使用者確認：保留個人設定對 `feat/*` 的自動允許 |
+| 機密 | Read 與 Edit 都禁止：`.env`、`deploy/.env`、`deploy/secrets/**`、`lab/inventory.yaml`、`lab/idp/.env`、`**/.env`、`**/*.key`、`**/*.p12`、`**/*.pfx`。另以 Bash 規則擋明確點名這些路徑的指令。也禁止 `git add -f`、`git commit --no-verify`（跳過 gitleaks）、`gh pr merge`、`gh repo delete`、`gh secret` | 共用設定的 deny 也會蓋過個人設定對 `head` / `tail` 的自動允許（只限明確點名機密路徑的指令） |
+| 搜尋 | 共用設定把 Bash 的 `grep`、`rg`、`git grep` 設為 ask：每次搜尋都要使用者確認，且不設搜尋指令的 allow。依 deny > ask > allow 的優先順序，這條 ask 會蓋過個人設定的 `grep` allow。搜尋要指定明確目錄（`backend/`、`frontend/`、`docs/`），不從 repo 根目錄遞迴、不用 `--hidden` / `--no-ignore`、不搜尋 `lab/`、`deploy/secrets/`、`.env`（`.claude/rules/security.md`） | 專案負責人確認：VS Code Remote 環境沒有 Claude Code 內建的 Grep 工具，全面禁止 Bash `grep` 會讓 Claude 無法搜尋程式碼，所以原本的 `grep` deny 改為 ask |
+| 進度紀錄 | 新增 `docs/status.md`，作為唯一持續更新的 Repository 進度表；D8 的表格改標為 2026-12-02 基準快照 | 使用者確認：D8 是決策紀錄，不應隨每個 Milestone 改動；同時避免兩份表並存 |
+
+### 已知限制
+
+- Bash 的 permission pattern 只比對指令字串，不是完整的安全邊界：擋不住變數、萬用字元（如 `cat deploy/*`）與其他讀檔方式。主要防線仍是檔案工具的 Read / Edit deny，以及未允許的指令一律詢問。建議各自在個人設定中收窄 `head`、`tail` 這類讀檔指令的自動允許。
+- 本環境沒有內建的 Grep 工具。搜尋的 ask 是人工確認，不是作業系統層級的隔離：使用者確認後，`grep -r` 一樣讀得到 `.env` 等檔案，所以確認時要檢查搜尋範圍。
+- Linux Sandbox（讓 Bash 指令也受檔案讀取限制）列為後續評估項目，本次不啟用。
+- 驗證命令的 allow 是完整字串比對：寫法稍有不同（例如 `-m 'not lab'` 用單引號）時不會自動允許，會改為詢問。
+- 推送 main 的 deny 只看指令字串；在 main 分支上執行不帶參數的 `git push` 擋不住。GitHub Free 的私有 repo 分支保護不生效，仍要靠不在 main 上工作的習慣。
+
+### 尚未同步
+
+- `pages.spec.ts` 的按鈕檢查、README 的按鈕說明與現有畫面仍照「介面修正（2026-11-29）」的全站外框規則（D5「另案修改」）。CLAUDE.md 與 `.claude/rules/frontend.md` 已註明過渡狀態。
+
+> 2026-12-03：本章「Skills」列的「`/finish-milestone` 只整理」與「git push」列的「不加 push 的 ask」，已由下一章「Git 角色（M2-Q16）」取代；其餘各列不變。
+
+## Git 角色（M2-Q16，2026-12-03）
+
+範圍：Claude Code 在 repo 中可以執行哪些 Git 寫入、由誰在什麼時點同意。專案負責人於 2026-12-03 決定（M2 開發前評估的 M2-Q16 選項 3；push／PR 的 ask 為同日另一項決定）。
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| WP／Milestone 的 Git 寫入 | 開分支、`git add`（明確路徑）、commit、push `feat/*`、`gh pr create` 可由 Claude Code 執行，但每一步都要先在對話中取得專案負責人明確同意，只做該次同意的範圍 | 專案負責人決定（選項 3）：減少手動步驟，同時保留每一步的確認點 |
+| 確認時點 | 分支名稱與 PR 範圍：WP 授權（AUTH-WP-n）或 `/start-milestone` 計畫核准時；commit：收尾時確認分組（每組明確檔案清單）與訊息；push 與開 PR：commit 後**另外**確認 | 一次同意不涵蓋後面的步驟。push 與開 PR 會把內容送到 GitHub，收不回來，所以單獨確認 |
+| 合併 | 一律由專案負責人在 GitHub 操作 | 沿用；`gh pr merge` 在共用設定中 deny |
+| 非 WP 的 repo 修改 | 規範同步、文件同步、M1 修正等：Claude 只準備修改內容、patch 與指令，Git 寫入由專案負責人執行，直到專案負責人另外指示 | 選項 3 的範圍是 WP；非 WP 是否適用尚未確認，先依較嚴格的做法 |
+| 禁止 | `git add .`／`-A`／`--all`／`-f`、推 main、強制推送、刪除遠端分支、rebase 已推送的分支、`--no-verify` | 沿用 `.claude/rules/security.md`、`git-workflow.md` 與 Phase 2C 的 deny |
+| push／PR 的 ask | 共用 `.claude/settings.json` 把 `git push`、`gh pr create` 設為 ask；`git commit` 不設 | 專案負責人決定（2026-12-03）：依 deny > ask > allow，會蓋過個人設定對 `feat/*` 的自動允許，成為對話同意之外的第二道防線。commit 只在本機、可以撤回，所以不設 |
+
+### 已知限制
+
+- ask 與 deny 只比對指令字串，`git -C <dir> push` 這類寫法比對不到；主要控制仍是對話中的同意。
+- 個人 `settings.local.json` 中與本決定衝突的自動允許，由各自調整。
+
+### 待確認
+
+- 非 WP 的 repo 修改是否也適用選項 3。
+- 外部整理文件 04 §4.2、§5.2 與開發指引 v2 的 Git 流程何時同步改寫；在那之前以本章為準。
 

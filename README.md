@@ -2,15 +2,17 @@
 
 憑證派送與檢測平台：集中保管憑證，推送到設備、連線確認，失敗自動換回；另附線上站台與憑證檔檢測工具。
 
-> 目前進度：**M1c 外部身分登入**。已完成的里程碑：
+> 已合併到 main 的實作：
 >
-> - M1a：客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log。
+> - M1a（M1 的實作細分）：客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log。
 > - M1b：管理畫面、稽核 Log 查詢與 CSV 匯出。
 > - M1e：介面風格。
 > - M1d：密碼規則。
+> - M1f：介面通用（路徑導覽、表格欄位設定、側欄選取標示、SVG Logo）。
 > - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
+> - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
 >
-> 憑證、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
+> 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/decisions.md](docs/decisions.md)「治理決策（2026-12-02）」D8。憑證、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
 
@@ -242,3 +244,4 @@ uvx pre-commit run --all-files
 - 每個里程碑開 `feat/<里程碑>` 分支，經 PR 合併，不直接推 main。
 - Commit 與 PR 標題採 Conventional Commits，說明用繁體中文。
 - 不 commit `.env`、`deploy/secrets/`、`lab/inventory.yaml`、任何金鑰、憑證私鑰或密碼。
+- 文件索引見 [docs/README.md](docs/README.md)。Claude Code 的共用權限、規則與 Skills 在 `.claude/`（個人設定 `.claude/settings.local.json` 不進版控）。

@@ -1,0 +1,35 @@
+---
+paths:
+  - "frontend/**"
+  - "docs/ui/**"
+---
+
+# 前端規則
+
+讀寫 `frontend/` 或 `docs/ui/` 時載入。
+
+## 文字與規範來源
+- UI 文字只放 `src/i18n/locales/`（`zh-TW.ts` 為預設，另有 `en.ts`），不得把文字寫死在元件裡。
+- `docs/ui/` 是 Design System v1.3 的匯出副本，不直接修改。它更新後執行 `npm run tokens`，並 commit 產生的 `src/styles/tokens.css`、`src/theme/tokens.ts`、`src/styles/components.css`。
+- `docs/ui/` 只是 DS v1.3 的一部分；完整素材不在 repo。不要自行補寫 DS 沒有的規格；DS 內部不一致的地方（Q-15～Q-19、Q-22）先問。
+
+## 按鈕（治理決策 D5）
+- DS v1.3（`docs/ui/components/Button.md`）的四種按鈕依情境使用：
+  - 主要：`type="primary"`，一個畫面最多一顆。
+  - 次要：用於「重新檢測」「匯出」。
+  - 文字：用於表格內「查看」「詳細」。
+  - 危險：用於刪除、撤銷、停用，必須搭配確認對話框。
+- `ActionButton` 依 DS 情境使用，不再強制所有按鈕都有外框。
+- 表格內按鈕：`tableButton()`（`src/components/tableButton.ts`），tiny 外框；一般操作 accent、危險操作 status-critical。
+- 確認對話框一律用 `src/composables/useConfirmDialog.ts`，不直接呼叫 `useDialog()`。
+- **過渡期**：`src/views/pages.spec.ts` 的按鈕檢查仍是 2026-11-29 的「除主要按鈕外一律外框」規則，外框例外的白名單 `BUTTON_EXCEPTIONS` 只有頂欄三個圖示按鈕。在另案修改之前，新增 secondary / text / quaternary 按鈕會讓測試失敗；需要時先提出，不要自行修改測試或白名單。
+
+## 共用做法
+- 畫面上的權限判斷用 `src/auth/permissions.ts`，不複製角色權限表；畫面隱藏只是方便，權限一律由後端檢查。
+- 圖示只用 `@vicons/tabler`。字型由 `@fontsource` 打包，不連外部 CDN（正式環境離線）。
+- 每個表格都要有 `tableKey`（共用欄位設定）；非頂層路由要有路徑導覽用的 `meta.parent` / `meta.title`。
+- 側欄選取標示（Q-20）與路徑導覽樣式（Q-23）尚未決定，不修改這兩處的樣式（D6）。
+
+## 測試
+- Vitest + happy-dom。不引入 `@vue/test-utils`（其相依套件有已知弱點），流程邏輯抽成 composable 測試。
+- 不用無頭瀏覽器；畫面由專案負責人手動驗證，PR 說明要附手動檢查清單。
