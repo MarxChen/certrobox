@@ -252,6 +252,15 @@ async def test_system_admin_manages_tenants_and_settings(
         "require_admin_trusted_ip": False,
         "audit_log_read_access": True,
         "public_email_domains": list(DEFAULT_PUBLIC_EMAIL_DOMAINS),
+        "cert_import_max_bytes": 1_048_576,
+        "cert_import_max_files": 10,
+        "cert_import_max_certs": 16,
+        "cert_rsa_max_bits": 8192,
+        "cert_pbkdf2_max_iterations": 1_000_000,
+        "cert_scrypt_max_n_log2": 20,
+        "cert_scrypt_max_r": 8,
+        "cert_scrypt_max_p": 1,
+        "cert_password_max_length": 1024,
     }
     (row,) = await factory.audit("settings.update")
     assert row.details == {"changes": {"require_admin_totp": {"old": False, "new": True}}}
