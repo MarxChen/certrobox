@@ -2,7 +2,15 @@
 
 from app.models.audit import AuditLog
 from app.models.auth import LoginChallenge, UserSession
-from app.models.enums import AccountType, AuditResult, ProviderType, Role, SiteKind
+from app.models.certificate import Certificate, CertificateSite, CertVersion
+from app.models.enums import (
+    AccountType,
+    AuditResult,
+    CertSource,
+    ProviderType,
+    Role,
+    SiteKind,
+)
 from app.models.idp import (
     IdpMetadataCache,
     RateLimitCounter,
@@ -21,6 +29,10 @@ __all__ = [
     "AccountType",
     "AuditLog",
     "AuditResult",
+    "CertSource",
+    "CertVersion",
+    "Certificate",
+    "CertificateSite",
     "IdpMetadataCache",
     "LoginChallenge",
     "PasswordHistory",

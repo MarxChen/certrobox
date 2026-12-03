@@ -40,3 +40,11 @@ class AccountType(StrEnum):
 class AuditResult(StrEnum):
     SUCCESS = "success"
     FAILURE = "failure"
+
+
+class CertSource(StrEnum):
+    """Where a certificate version came from (design v5 data model, ``cert_version``)."""
+
+    UPLOAD = "upload"
+    SELF_SIGNED = "self_signed"
+    CSR = "csr"

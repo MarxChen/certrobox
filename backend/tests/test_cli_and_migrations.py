@@ -121,6 +121,26 @@ async def test_external_identity_migration_round_trip(pg_server: PgServer, datab
     assert [tuple(r) for r in rows] == [("has-password", "local"), ("no-password", "external")]
 
 
+async def test_certificate_library_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0005 downgrades to 0004 cleanly (tables and the circular foreign key) and upgrades again."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    tables = ("certificate", "certificate_site", "cert_version")
+    await asyncio.to_thread(command.downgrade, cfg, "0004")
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            for table in tables:
+                assert await conn.scalar(text(f"SELECT to_regclass('{table}')")) is None
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            for table in tables:
+                assert await conn.scalar(text(f"SELECT to_regclass('{table}')")) is not None
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))
