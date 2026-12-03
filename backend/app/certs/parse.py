@@ -154,8 +154,12 @@ class _Parser:
         if self._password is None:
             raise CertImportError(IssueCode.PASSWORD_REQUIRED, file=index)
         try:
+            # One argument per line: gitleaks' generic-api-key rule reads "password, <word>=..."
+            # on a single line as a credential assignment.
             key = serialization.load_der_private_key(
-                der, self._password, unsafe_skip_rsa_key_validation=True
+                der,
+                self._password,
+                unsafe_skip_rsa_key_validation=True,
             )
         except UnsupportedAlgorithm:
             raise CertImportError(IssueCode.UNSUPPORTED_ENCRYPTION, file=index) from None
