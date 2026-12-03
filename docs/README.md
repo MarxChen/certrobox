@@ -16,7 +16,7 @@
 | 文件 | 內容 | 修改方式 |
 | --- | --- | --- |
 | [design.md](design.md) | 原始設計的匯出副本，目前為 v4；v5 尚未匯出 | 不直接修改。專案負責人更新原始設計後重新匯出 |
-| [decisions.md](decisions.md) | 各 Milestone 的實作決策、治理決策 D1～D8、Claude Code 設定、Git 角色 | 新的實作決策由 Claude Code 補入；★ 項目依 D4 分類 |
+| [decisions.md](decisions.md) | 各 Milestone 的實作決策（含 M2 憑證庫資料表）、治理決策 D1～D8、Claude Code 設定、Git 角色 | 新的實作決策由 Claude Code 補入；★ 項目依 D4 分類 |
 | [status.md](status.md) | Repository 實作進度（唯一持續更新的進度表） | 依該文件的「更新規則」 |
 | [ui/](ui/) | Design System v1.3 的匯出副本（README、tokens.json、components.css、元件說明、品牌素材） | 不直接修改。更新後在前端執行 `npm run tokens` |
 | `connectors/<設備>.md` | 各設備的版本、API、所需權限（**Planned**，M4 起） | 對應的 Connector 有變時更新 |

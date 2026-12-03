@@ -893,3 +893,73 @@
 | `loc` | 保留。少數情況下欄位名稱由用戶端提供（偏好設定的鍵名、`extra="forbid"` 擋下的未知欄位名），回傳的是鍵名，不是值 | 欄位位置是用戶端修正請求所需的資訊 |
 | 稽核 | 驗證失敗（422）維持不寫 audit_log（現況），本次不改 | 是否稽核屬稽核規則，需另外決定 |
 | 測試 | `tests/test_validation_errors.py`：sanitizer 單元測試；登入、TOTP 登入、JSON 格式錯誤（不需資料庫）；改密碼、重設密碼、建立使用者、IdP `client_secret`（需資料庫）。全部只用假值 | — |
+
+## M2 憑證庫：資料表與私鑰加密（WP-1，2026-12-03）
+
+範圍：M2 的第一個工作包（WP-1）。專案負責人於 2026-12-03 授權 M2 實作（AUTH-M2，16:23），並於同日 16:53 核准 WP-1 計畫與欄位提案（AUTH-WP-1；依 M2-Q17：欄位由 Claude Code 提出、專案負責人在 migration 前逐表核准、寫入本文件）。時間為台北時間。
+
+### 前置決策
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M2-Q04 信封加密 | 沿用 vault v1 格式（見「Vault、資料庫與測試」）。憑證私鑰的 purpose 綁 tenant 與版本：`cert_version.key:<tenant_id>:<version_id>`。全平台一把主金鑰，不做每 tenant KEK；M1 既有密文（TOTP、IdP 機密）不遷移；主金鑰輪替工具另排 | 16:45 |
+| M2-Q08 跨 Site | 一張憑證可以屬於多個 Site（關聯表 `certificate_site`） | 16:46 |
+| M2-Q08 C-1 | 憑證可以不屬於任何 Site，表示整個客戶共用。Site 使用者對這類憑證與共用憑證的權限，併入 M2-Q02（WP-3 前） | 16:47 |
+| M2-Q11 目前版本與去重 | 目前版本一律由使用者手動指定（第一個版本自動成為目前版本；切換 API 與稽核在 WP-3、畫面在 WP-7）；指紋去重的範圍是同一張憑證的所有版本 | 16:47 |
+| M2-Q17 程序 | 欄位核准與 AUTH-WP-1 同時；之後的 WP 新增或修改這些表的欄位，走同一套程序（提案 → 逐表核准 → 寫入本文件），不得在實作中順便加 | 16:23 |
+| `csr_request` | 移到 WP-6：它的關聯欄位與狀態值屬 M2-Q12（WP-6 前），尚未決定 | 16:53 |
+
+### 與原始設計的差異
+
+設計 v5 §資料模型的 `certificate` 只有一個 site。依 M2-Q08 改為 `certificate_site` 關聯表（0～多個 Site），並在 `certificate`、`cert_version` 直接記 `tenant_id`。設計文件 §資料模型與外部整理文件 01 §4.1 待下次改版時更新；在那之前以本章為準（D4 ②）。
+
+### 資料表（migration `0005`，`app/models/certificate.py`）
+
+**`certificate`**（邏輯上的一張憑證）
+
+| 欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| `id` | uuid | uuidv7；另有 `UNIQUE (id, tenant_id)` 供複合外鍵 |
+| `tenant_id` | uuid | FK `tenant`，ON DELETE RESTRICT（客戶底下有憑證時不能直接刪客戶） |
+| `name` | varchar(200) | `UNIQUE (tenant_id, name)` |
+| `tags` | jsonb | 字串陣列，預設 `[]` |
+| `expiry_notify_days` | integer，可空 | `> 0`；空值＝沿用客戶或 Site 的門檻（門檻本身見 Q-27） |
+| `current_version_id` | uuid，可空 | 複合 FK `(current_version_id, id)` → `cert_version (id, certificate_id)`，DEFERRABLE INITIALLY DEFERRED：目前版本一定屬於這張憑證；可空只為了同一交易內先建憑證再建版本 |
+| `created_at`、`updated_at` | timestamptz | — |
+
+**`certificate_site`**（憑證與 Site 的關聯）
+
+| 欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| `certificate_id`、`site_id` | uuid | 主鍵 |
+| `tenant_id` | uuid | 複合 FK `(certificate_id, tenant_id)` → `certificate` 與 `(site_id, tenant_id)` → `site`，都是 ON DELETE CASCADE：資料庫保證憑證和 Site 屬於同一客戶；刪除 Site 只解除關聯 |
+| `created_at` | timestamptz | — |
+
+**`cert_version`**（每個版本，只增不改，由程式保證）
+
+| 欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| `id` | uuid | uuidv7；另有 `UNIQUE (id, certificate_id)` |
+| `tenant_id`、`certificate_id` | uuid | 複合 FK → `certificate (id, tenant_id)`，ON DELETE RESTRICT |
+| `version_no` | integer | `>= 1`；`UNIQUE (certificate_id, version_no)` |
+| `leaf_der` | bytea | 葉憑證 DER；PEM 在下載時產生 |
+| `chain_der` | bytea[] | 中繼憑證，葉憑證往上排序（排序方式依 M2-Q06a） |
+| `private_key_enc` | bytea，可空 | `app/vault/cert_keys.py` 的 blob；可空是因為 M2-Q10 尚未決定 |
+| `fingerprint_sha256` | char(64) | 小寫十六進位；`UNIQUE (certificate_id, fingerprint_sha256)`（M2-Q11） |
+| `subject_dn`、`issuer_dn` | text | `issuer_dn` 有索引 |
+| `serial_number` | varchar(64) | 小寫十六進位，無分隔符號 |
+| `not_before`、`not_after` | timestamptz | `not_after` 有索引 |
+| `san` | jsonb | `[{"type": "dns" \| "ip" \| …, "value": …}]` |
+| `source` | varchar(32) | `upload`、`self_signed`、`csr` |
+| `key_reused` | boolean | 預設 false |
+| `created_at` | timestamptz | — |
+
+不另存金鑰類型、長度、簽章演算法、中繼憑證指紋（都可由 DER 算出）；匯入者與來源格式記在稽核。日後需要時依 M2-Q17 程序另提。
+
+### 私鑰加密介面（`app/vault/cert_keys.py`）
+
+| 函式 | 用途 |
+| --- | --- |
+| `seal_cert_key` | 加密私鑰（PKCS#8 DER） |
+| `rewrap_cert_key` | 把上一版或 CSR 的私鑰重新加密成另一個版本自己的密文（`key_reused`、CSR 配對）；明文只在 vault 模組內 |
+| `open_cert_key` | 取出明文，必須聲明 `KeyUse`（只有 `download`、`push`）。`tests/test_cert_keys.py` 檢查呼叫的模組；新增呼叫端（WP-4 下載、M4 推送）要改該測試的清單，供人工審閱 |

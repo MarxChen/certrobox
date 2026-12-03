@@ -16,7 +16,7 @@
 
 ## Milestone
 
-最後更新：2026-12-03（Milestone 各列與 D8 相同，尚無後續變動；本次只更新「非 Milestone 工作」）
+最後更新：2026-12-03（M2 列：WP-1 開發中；「非 Milestone 工作」：M1 修正已合併）
 
 | 項目 | 程式碼是否存在 | 已合併 PR | 發版狀態 | Milestone 驗收 | 規格／排程狀態 |
 | --- | --- | --- | --- | --- | --- |
@@ -28,7 +28,7 @@
 | M1f | 是 | #13 | 未發版（列在 PR #7） | 未確認 | 已定義（路徑導覽樣式 Q-23） |
 | M1c | 是 | #14 | 未發版（列在 PR #7） | 未確認 | 已定義 |
 | P1 UI Polish（不是 Milestone） | 是 | #15 | 未發版（列在 PR #7） | 不適用 | — |
-| M2 憑證庫 | main 與各分支、PR 皆未發現（沒有憑證相關資料表與模組） | 無 | — | 未確認 | 已定義 |
+| M2 憑證庫 | 部分：WP-1（資料表與私鑰加密介面）在 `feat/m2-wp1-cert-schema`，未合併；WP-2～WP-7 未開始 | 無 | — | 未確認 | 已定義；資料表依 decisions.md「M2 憑證庫：資料表與私鑰加密」（與設計 v5 的差異：憑證可屬於多個 Site） |
 | M3 檢測 | main 與各分支、PR 皆未發現（沒有 `app/probe`） | 無 | — | 未確認 | 已定義；執行位置待確認（Q-31） |
 | M4 推送框架 | main 與各分支、PR 皆未發現（沒有 `app/connectors`、`app/agent`） | 無 | — | 未確認 | 已定義；Connector 介面部分決定（Q-01、D2）；程式位置見 D3 |
 | M5 業務服務 | 未確認（main 沒有相關模組，但證據不足以判定實作進度） | 無 | — | 未確認 | 已定義；API 路徑待實機驗證 |
@@ -41,7 +41,7 @@
 | 項目 | 分支 | 狀態 | 內容 |
 | --- | --- | --- | --- |
 | 治理與 Claude Code 設定（Phase 2B、2C） | `feat/claude-code-governance` | 已合併 PR #16（2026-12-03） | 治理決策 D1～D8 寫入 decisions.md；CLAUDE.md 依 D2、D4、D5 改寫；`.claude/` 共用權限、規則與 Skills；文件索引與本文件；Git 角色依 M2-Q16 同步（2026-12-03：`git-workflow.md`、milestone Skills、push／PR 的 ask） |
-| M1 修正：驗證錯誤回應（RSK-01，不是 Milestone） | `feat/m1-validation-error-redaction` | 未合併 | 422 回應不再帶回原始輸入（含明文密碼），見 decisions.md「M1 修正：驗證錯誤回應」 |
+| M1 修正：驗證錯誤回應（RSK-01，不是 Milestone） | `feat/m1-validation-error-redaction` | 已合併 PR #17（2026-12-03） | 422 回應不再帶回原始輸入（含明文密碼），見 decisions.md「M1 修正：驗證錯誤回應」 |
 
 ## 更新規則
 
