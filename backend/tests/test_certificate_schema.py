@@ -32,6 +32,8 @@ def _version(cert: Certificate, no: int = 1, **values: Any) -> CertVersion:
         "version_no": no,
         "leaf_der": b"leaf-%d" % no,
         "chain_der": [b"intermediate"],
+        # Stand-in for an app.vault.cert_keys blob; the schema only stores bytes.
+        "private_key_enc": b"sealed-key",
         "fingerprint_sha256": _fingerprint(f"{cert.id}-{no}"),
         "subject_dn": "CN=www.example.com",
         "issuer_dn": "CN=Example CA",
@@ -79,9 +81,19 @@ async def test_certificate_with_first_version_and_sites(factory: Factory, db: As
     assert stored is not None
     assert stored.chain_der == [b"intermediate"]
     assert stored.key_reused is False
-    assert stored.private_key_enc is None
+    assert stored.private_key_enc == b"sealed-key"
     links = (await db.scalars(select(CertificateSite.site_id))).all()
     assert set(links) == {site_a.id, site_b.id}
+
+
+async def test_version_without_private_key_is_refused(factory: Factory, db: AsyncSession) -> None:
+    """Every version has a private key (M2-Q10 (a); an update reuses the previous one)."""
+    tenant = await factory.tenant("acme")
+    cert = await _cert(db, tenant)
+    await db.commit()
+    db.add(_version(cert, private_key_enc=None))
+    with pytest.raises(IntegrityError):
+        await db.commit()
 
 
 async def test_certificate_without_site_is_allowed(factory: Factory, db: AsyncSession) -> None:

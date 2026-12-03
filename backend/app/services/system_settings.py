@@ -50,6 +50,17 @@ class SystemSettings:
     audit_log_read_access: bool = True
     # Normalized (lower-case, IDNA), sorted; see DEFAULT_PUBLIC_EMAIL_DOMAINS.
     public_email_domains: tuple[str, ...] = DEFAULT_PUBLIC_EMAIL_DOMAINS
+    # Certificate import and parsing limits (M2-Q23); allowed ranges are in SettingsUpdate and
+    # only allow tightening beyond what keeps the protection (docs/decisions.md, M2 WP-2).
+    cert_import_max_bytes: int = 1_048_576
+    cert_import_max_files: int = 10
+    cert_import_max_certs: int = 16
+    cert_rsa_max_bits: int = 8192
+    cert_pbkdf2_max_iterations: int = 1_000_000
+    cert_scrypt_max_n_log2: int = 20
+    cert_scrypt_max_r: int = 8
+    cert_scrypt_max_p: int = 1
+    cert_password_max_length: int = 1024
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready values (lists for list settings), as stored and as the API returns."""

@@ -590,6 +590,15 @@ class SettingsOut(BaseModel):
     require_admin_trusted_ip: bool
     audit_log_read_access: bool
     public_email_domains: list[str]
+    cert_import_max_bytes: int
+    cert_import_max_files: int
+    cert_import_max_certs: int
+    cert_rsa_max_bits: int
+    cert_pbkdf2_max_iterations: int
+    cert_scrypt_max_n_log2: int
+    cert_scrypt_max_r: int
+    cert_scrypt_max_p: int
+    cert_password_max_length: int
 
 
 class SettingsUpdate(BaseModel):
@@ -601,6 +610,18 @@ class SettingsUpdate(BaseModel):
     public_email_domains: list[Domain] | None = Field(
         default=None, max_length=MAX_PUBLIC_EMAIL_DOMAINS
     )
+    # Certificate import limits (M2-Q23). The upper bounds keep the protection: above 1 MB an
+    # upload (private key included) is spooled to a temporary file on disk; the KDF bounds keep
+    # a single import from tying up the server.
+    cert_import_max_bytes: int | None = Field(default=None, ge=65_536, le=1_048_576)
+    cert_import_max_files: int | None = Field(default=None, ge=1, le=50)
+    cert_import_max_certs: int | None = Field(default=None, ge=2, le=64)
+    cert_rsa_max_bits: int | None = Field(default=None, ge=4096, le=16_384)
+    cert_pbkdf2_max_iterations: int | None = Field(default=None, ge=10_000, le=10_000_000)
+    cert_scrypt_max_n_log2: int | None = Field(default=None, ge=14, le=20)
+    cert_scrypt_max_r: int | None = Field(default=None, ge=1, le=16)
+    cert_scrypt_max_p: int | None = Field(default=None, ge=1, le=4)
+    cert_password_max_length: int | None = Field(default=None, ge=64, le=4096)
 
 
 # --- external account sources ----------------------------------------------------------

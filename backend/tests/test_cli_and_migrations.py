@@ -141,6 +141,31 @@ async def test_certificate_library_migration_round_trip(pg_server: PgServer, dat
         await engine.dispose()
 
 
+async def test_private_key_required_migration_round_trip(
+    pg_server: PgServer, database: str
+) -> None:
+    """0006 makes cert_version.private_key_enc NOT NULL; downgrading makes it nullable again."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    query = text(
+        "SELECT is_nullable FROM information_schema.columns"
+        " WHERE table_name = 'cert_version' AND column_name = 'private_key_enc'"
+    )
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == "NO"
+        await asyncio.to_thread(command.downgrade, cfg, "0005")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == "YES"
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == "NO"
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

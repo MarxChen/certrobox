@@ -1,0 +1,7 @@
+# Confirmed false positives only: one exact finding fingerprint per line, each with a reason.
+# Approved by the project owner per entry (never a whole file or rule).
+
+# 2026-12-04, PR #19: generic-api-key matched the keyword argument
+# "unsafe_skip_rsa_key_validation=True" after "self._password," (not a secret).
+# The code was reformatted in a later commit; this entry covers the already pushed commit.
+eca614c516e9778639738cad8d86a9d86de523eb:backend/app/certs/parse.py:generic-api-key:158
