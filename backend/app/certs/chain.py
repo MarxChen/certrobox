@@ -1,0 +1,209 @@
+"""Offline chain building with per-link signature verification (M2-Q06a B, M2-Q06d).
+
+Uses only the certificates provided with the import (AIA completion is WP-5). From the leaf up,
+each step looks for a not yet used certificate whose Subject DN equals the child's Issuer DN
+(and whose SKI equals the child's AKI when both are present); a candidate is linked only if the
+child's signature verifies with its key. This establishes ordering and per-link signatures, not
+trust: there is no trust store, revocation or policy evaluation (M2-Q06b, M3).
+
+Rules (docs/decisions.md, M2 WP-2):
+- A name match whose signature fails is not linked (SIGNATURE_MISMATCH warning).
+- A signature that cannot be verified at all (SHA-1 / MD5, unsupported key) is linked only when
+  it is the sole candidate, and recorded in ``unverified``: such an import is always rejected.
+- A self-signed root's own signature is not evaluated (M2-Q09 section 4).
+- Several verified candidates (cross certificates) are all reported; one is chosen for now:
+  the one that can be extended further, then the latest notAfter. The final default chain rule
+  is M2-Q06c (WP-5).
+- Building stops at a self-signed certificate (the root). The root is not part of the stored
+  chain (fullchain convention).
+- A chain that does not reach a root gets a MISSING_INTERMEDIATE warning (M2-Q09 #5).
+- Provided certificates not used by the chain are reported and not stored.
+- The chain never holds more certificates than the import limit, so it cannot loop.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+
+from app.certs.errors import Finding, IssueCode, Severity
+from app.certs.parse import fingerprint
+
+
+@dataclass(frozen=True)
+class Chain:
+    leaf: x509.Certificate
+    # Issuer of the leaf first; excludes the leaf and the root.
+    intermediates: tuple[x509.Certificate, ...]
+    # The self-signed certificate the chain ends at, when provided; not stored.
+    root: x509.Certificate | None
+    # Ends at a self-signed certificate (the root, or a self-signed leaf).
+    complete: bool
+    findings: tuple[Finding, ...]
+    # Fingerprints of certificates linked to their issuer without a verified signature (the
+    # algorithm cannot be verified). The import must be rejected; assess() makes sure it is.
+    unverified: tuple[str, ...] = ()
+
+    @property
+    def chain_der(self) -> list[bytes]:
+        """What cert_version.chain_der stores: the intermediates, leaf's issuer first."""
+        return [c.public_bytes(serialization.Encoding.DER) for c in self.intermediates]
+
+
+class _Links:
+    """Issuer checks between provided certificates, each signature verified at most once."""
+
+    def __init__(self) -> None:
+        self._results: dict[tuple[str, str], bool | None] = {}
+
+    @staticmethod
+    def names_match(child: x509.Certificate, parent: x509.Certificate) -> bool:
+        if child.issuer != parent.subject:
+            return False
+        aki = _authority_key_id(child)
+        ski = _subject_key_id(parent)
+        return aki is None or ski is None or aki == ski
+
+    def signature(self, child: x509.Certificate, parent: x509.Certificate) -> bool | None:
+        """True verified, False wrong signature, None cannot be verified.
+
+        cryptography does not verify SHA-1 / MD5 signatures or keys it does not support; such a
+        child is rejected by the policy check anyway (M2-Q09 #9, #11).
+        """
+        key = (fingerprint(child), fingerprint(parent))
+        if key not in self._results:
+            result: bool | None
+            try:
+                child.verify_directly_issued_by(parent)
+            except InvalidSignature:
+                result = False
+            except (ValueError, TypeError, UnsupportedAlgorithm):
+                result = None
+            else:
+                result = True
+            self._results[key] = result
+        return self._results[key]
+
+    def issued(self, child: x509.Certificate, parent: x509.Certificate) -> bool:
+        return self.names_match(child, parent) and self.signature(child, parent) is True
+
+    def self_signed(self, cert: x509.Certificate) -> bool:
+        # A root's own signature is not evaluated (M2-Q09 section 4: roots are trusted through
+        # a trust store), so an old SHA-1 self-signed root still counts as one.
+        return self.names_match(cert, cert) and self.signature(cert, cert) is not False
+
+
+def build_chain(
+    leaf: x509.Certificate, certificates: Sequence[x509.Certificate], *, max_certs: int
+) -> Chain:
+    links = _Links()
+    pool = {fingerprint(c): c for c in certificates}
+    used = {fingerprint(leaf)}
+    intermediates: list[x509.Certificate] = []
+    root: x509.Certificate | None = None
+    mismatched: dict[str, x509.Certificate] = {}
+    cross: dict[str, x509.Certificate] = {}
+    findings: list[Finding] = []
+
+    unverified: list[str] = []
+
+    complete = links.self_signed(leaf)
+    current = leaf
+    while not complete and 1 + len(intermediates) < max_certs:
+        named = [c for fp, c in pool.items() if fp not in used and links.names_match(current, c)]
+        verified = [c for c in named if links.signature(current, c) is True]
+        for c in named:
+            if links.signature(current, c) is False:
+                mismatched[fingerprint(c)] = c
+        if not verified:
+            unverifiable = [c for c in named if links.signature(current, c) is None]
+            if len(unverifiable) != 1:
+                break
+            # Linked so the result shows the real problem (the child's signature algorithm,
+            # rejected by the policy check) rather than a missing issuer.
+            unverified.append(fingerprint(current))
+            verified = unverifiable
+        if len(verified) > 1:
+            cross.update((fingerprint(c), c) for c in verified)
+        chosen = max(
+            verified,
+            key=lambda c: (
+                _extendable(c, pool, used, links),
+                c.not_valid_after_utc,
+                fingerprint(c),
+            ),
+        )
+        used.add(fingerprint(chosen))
+        if links.self_signed(chosen):
+            root = chosen
+            complete = True
+        else:
+            intermediates.append(chosen)
+            current = chosen
+
+    if not complete:
+        findings.append(
+            Finding(
+                IssueCode.MISSING_INTERMEDIATE,
+                Severity.WARNING,
+                fingerprint(current),
+                {"issuer": current.issuer.rfc4514_string()},
+            )
+        )
+    if root is not None:
+        findings.append(Finding(IssueCode.ROOT_NOT_STORED, Severity.INFO, fingerprint(root)))
+    for fp, cert in cross.items():
+        findings.append(
+            Finding(
+                IssueCode.CROSS_CERTIFICATE,
+                Severity.WARNING,
+                fp,
+                {"subject": cert.subject.rfc4514_string(), "selected": fp in used},
+            )
+        )
+    for fp, cert in pool.items():
+        if fp in used or fp in cross:
+            continue
+        code = IssueCode.SIGNATURE_MISMATCH if fp in mismatched else IssueCode.UNRELATED_CERTIFICATE
+        findings.append(
+            Finding(code, Severity.WARNING, fp, {"subject": cert.subject.rfc4514_string()})
+        )
+    return Chain(
+        leaf=leaf,
+        intermediates=tuple(intermediates),
+        root=root,
+        complete=complete,
+        findings=tuple(findings),
+        unverified=tuple(unverified),
+    )
+
+
+def _extendable(
+    cert: x509.Certificate,
+    pool: dict[str, x509.Certificate],
+    used: set[str],
+    links: _Links,
+) -> bool:
+    """Self-signed, or another unused provided certificate issued it."""
+    if links.self_signed(cert):
+        return True
+    own = fingerprint(cert)
+    return any(links.issued(cert, c) for fp, c in pool.items() if fp not in used and fp != own)
+
+
+def _authority_key_id(cert: x509.Certificate) -> bytes | None:
+    try:
+        ext = cert.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
+    except x509.ExtensionNotFound:
+        return None
+    return ext.value.key_identifier
+
+
+def _subject_key_id(cert: x509.Certificate) -> bytes | None:
+    try:
+        ext = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+    except x509.ExtensionNotFound:
+        return None
+    return ext.value.digest
