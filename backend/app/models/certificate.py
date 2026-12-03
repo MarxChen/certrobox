@@ -143,8 +143,10 @@ class CertVersion(Base):
     chain_der: Mapped[list[bytes]] = mapped_column(
         ARRAY(LargeBinary), server_default=text("'{}'::bytea[]"), default=list
     )
-    # app.vault.cert_keys blob (purpose bound to tenant and version); NULL = no private key.
-    private_key_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # app.vault.cert_keys blob (purpose bound to tenant and version). Required (M2-Q10 (a)):
+    # a new certificate must come with its private key; an update without one reuses the
+    # previous version's key (key_reused).
+    private_key_enc: Mapped[bytes] = mapped_column(LargeBinary)
     # Lowercase hex.
     fingerprint_sha256: Mapped[str] = mapped_column(CHAR(64))
     subject_dn: Mapped[str] = mapped_column(Text)
