@@ -13,7 +13,11 @@
     "ask": [
       "Bash(grep *)",
       "Bash(rg *)",
-      "Bash(git grep *)"
+      "Bash(git grep *)",
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(gh pr create)",
+      "Bash(gh pr create *)"
     ],
     "deny": [
       "Read(./.env)",
@@ -65,6 +69,13 @@
       "Bash(git add --force*)",
       "Bash(git add * -f*)",
       "Bash(git add * --force*)",
+      "Bash(git add .)",
+      "Bash(git add . *)",
+      "Bash(git add * .)",
+      "Bash(git add -A*)",
+      "Bash(git add * -A*)",
+      "Bash(git add --all*)",
+      "Bash(git add * --all*)",
       "Bash(git commit *--no-verify*)",
       "Bash(git commit -n*)",
       "Bash(git commit * -n *)",
