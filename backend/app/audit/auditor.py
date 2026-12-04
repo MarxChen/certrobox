@@ -2,7 +2,9 @@
 
 ``Auditor.action`` wraps one auditable action: on success it appends the record in the same
 transaction as the change and commits; on any exception it rolls back, writes a failure record
-in an independent transaction and re-raises. Either way exactly one record is written.
+in an independent transaction and re-raises. Either way exactly one record is written, except
+for objects that belong to several Sites (``ActionRecord.site_ids``): those get one record per
+Site (Q-33, decided 2026-12-04), all sharing the request's trace id.
 """
 
 import uuid
@@ -33,6 +35,21 @@ class ActionRecord:
     object_id: object = None
     reason: str | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    # Set for objects linked to any number of Sites (certificates): one record per Site, or a
+    # single record without a Site when the list is empty. Overrides ``site_id``.
+    site_ids: list[uuid.UUID] | None = None
+
+    def site_slots(self) -> list[uuid.UUID | None]:
+        """The ``site_id`` of each record to write."""
+        if self.site_ids is None:
+            return [self.site_id]
+        slots: list[uuid.UUID | None] = [*sorted(set(self.site_ids), key=str)]
+        return slots or [None]
+
+    def record_details(self) -> dict[str, Any]:
+        if self.site_ids is None:
+            return self.details
+        return {**self.details, "site_ids": [str(s) for s in sorted(set(self.site_ids), key=str)]}
 
 
 @dataclass(frozen=True)
@@ -129,26 +146,32 @@ class Auditor:
             await db.flush()
         except BaseException as exc:
             await db.rollback()
-            await self.record_independent(
+            reason = rec.reason or failure_reason(exc)
+            async with self.ctx.sessionmaker() as audit_db:
+                for site_id in rec.site_slots():
+                    await self.record(
+                        audit_db,
+                        action,
+                        AuditResult.FAILURE,
+                        tenant_id=rec.tenant_id,
+                        site_id=site_id,
+                        object_type=rec.object_type,
+                        object_id=rec.object_id,
+                        reason=reason,
+                        details=rec.record_details(),
+                    )
+                await audit_db.commit()
+            raise
+        for site_id in rec.site_slots():
+            await self.record(
+                db,
                 action,
-                AuditResult.FAILURE,
+                AuditResult.SUCCESS,
                 tenant_id=rec.tenant_id,
-                site_id=rec.site_id,
+                site_id=site_id,
                 object_type=rec.object_type,
                 object_id=rec.object_id,
-                reason=rec.reason or failure_reason(exc),
-                details=rec.details,
+                reason=rec.reason,
+                details=rec.record_details(),
             )
-            raise
-        await self.record(
-            db,
-            action,
-            AuditResult.SUCCESS,
-            tenant_id=rec.tenant_id,
-            site_id=rec.site_id,
-            object_type=rec.object_type,
-            object_id=rec.object_id,
-            reason=rec.reason,
-            details=rec.details,
-        )
         await db.commit()
