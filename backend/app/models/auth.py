@@ -33,6 +33,9 @@ class UserSession(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     totp_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Password re-verification (local accounts without TOTP); accepted only for private key
+    # download (M2-Q03 C), never in place of totp_verified_at.
+    password_reauth_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_reason: Mapped[str | None] = mapped_column(String(64))
 

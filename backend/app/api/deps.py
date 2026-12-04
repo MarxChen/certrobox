@@ -140,6 +140,32 @@ def require_recent_totp() -> Callable[[Principal, RequestContext], Coroutine[Any
     return dependency
 
 
+def key_download_reauth_method(principal: Principal, max_age_minutes: int) -> str | None:
+    """How ``principal`` re-verified for a private key download, or None if not recently.
+
+    A recent TOTP re-verification always counts. A recent password re-verification counts only
+    for a local account that has no TOTP (M2-Q03 C); it never satisfies ``require_recent_totp``.
+    The caller checks inside its audited block, so a refusal is written to the audit log.
+    """
+    session = principal.session
+    if session is None:
+        return None
+    now = utcnow()
+    max_age = timedelta(minutes=max_age_minutes)
+    if session.totp_verified_at is not None and now - session.totp_verified_at <= max_age:
+        return "totp"
+    user = principal.user
+    password_at = session.password_reauth_at
+    if (
+        not user.totp_enabled
+        and user.account_type is AccountType.LOCAL
+        and password_at is not None
+        and now - password_at <= max_age
+    ):
+        return "password"
+    return None
+
+
 def not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "not_found")
 

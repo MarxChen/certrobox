@@ -1110,7 +1110,9 @@
 | nginx | `location /api/certificates`（前綴）：`client_max_body_size 2m`、`client_body_buffer_size 2m`，請求整個留在記憶體 |
 | api | 收 JSON（不用 multipart，Starlette 不會寫暫存檔）；`/api/certificates` 的 POST 在讀取 body 前先依 `Content-Length` 拒絕超過 2 MB 的請求（413） |
 | core dump | Compose 的 api 加 `ulimits: core: 0`；解析子程序也設為 0 |
-| 實測（2026-12-04，雲端工作環境） | 以 repo 的 nginx 設定（nginx 1.30.8）對測試 upstream 送約 1.3 MB 的 JSON：`/api/certificates` 與 `/api/certificates/{id}/versions` 在 HTTP/2、HTTP/1.1 都**沒有**產生 `client_body_temp` 檔案；對照組 `/api/users` 兩種協定都寫了暫存檔；超過 2 MB 回 413。crx-dev 上的完整環境實測與模式 A 的 Gate 確認仍待專案負責人進行 |
+| 實測（2026-12-04，雲端工作環境） | 以 repo 的 nginx 設定（nginx 1.30.8）對測試 upstream 送約 1.3 MB 的 JSON：`/api/certificates` 與 `/api/certificates/{id}/versions` 在 HTTP/2、HTTP/1.1 都**沒有**產生 `client_body_temp` 檔案；對照組 `/api/users` 兩種協定都寫了暫存檔；超過 2 MB 回 413 |
+| 實測（2026-12-04 17:03，crx-dev，PR #20 合併後） | 匯入 201（警告 `missing_intermediate`）；約 1.2 MB 的匯入請求 422 `unparseable`；`/api/certificates` 的 nginx 暫存檔紀錄 0 → 0，對照組 `/api/users` 1 → 2；`client_temp` 沒有檔案；api 的 core dump 上限 0 |
+| **M2-Q13b Gate（模式 A）** | **通過**：專案負責人依上列實測確認（2026-12-04 17:12）。模式 A 的正式部署可打開 `CRX_CERT_KEY_UPLOAD_ENABLED`；模式 B／C 仍未啟用；含私鑰下載另依 M2-Q13c（見「M2 WP-4」） |
 
 ### 稽核（Q-33 B）
 
@@ -1128,3 +1130,81 @@
 - 解析時資料庫交易保持開啟（權限檢查在解析前），單次最長約為 CPU 上限的兩倍；同時解析數受 `CRX_CERT_PARSE_WORKERS` 限制。
 - 子程序的記憶體上限是位址空間（`RLIMIT_AS`），比實際使用量寬鬆；設太低會讓正常匯入失敗。
 - 同一張憑證同時匯入兩個新版本時，以資料列鎖排隊；仍衝突時回 409。
+
+## M2 WP-4：下載（2026-12-04）
+
+範圍：M2 的第四個工作包。專案負責人於 2026-12-04 17:23 核准 WP-4 計畫（AUTH-WP-4，「全部核准」，含 `user_session.password_reauth_at` 欄位、沒有 TOTP 的外部帳號先綁 TOTP、密碼重新驗證失敗達門檻時鎖定並撤銷 session、任何版本都能下載、分支名稱）。時間為台北時間。
+
+### 前置決策
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M2-Q03 重新驗證 | **C**（不是 Claude 的建議 A）：有 TOTP 的帳號以 TOTP 重新驗證；**沒有 TOTP 的本機帳號改以登入密碼重新驗證**；沒有 TOTP 的外部（SSO）帳號沒有本機密碼，要先綁定 TOTP。比設計 v5 A4「重新驗證 TOTP」寬鬆，是專案負責人核准的偏離，只適用於下載私鑰 | 17:18 |
+| G-05 重新驗證與 session | 重新驗證綁在 session 上：另一個 session 要自己驗證，登出或撤銷即失效 | 隨 M2-Q03 |
+| M2-Q20 R1 重試 | 沿用 M1「敏感動作重新驗證」：同一個 session 5 分鐘內（`reauth_max_age_minutes`）可重試或換格式，每次下載都要填理由、各寫一筆稽核。各情境見下方「稽核」 | 17:18 |
+| M2-Q20 公開格式 | cert、chain、fullchain、DER 也寫一筆成功稽核（設計 v5 A4「一般紀錄」；不要求理由與重新驗證） | 17:18 |
+| M2-Q21 格式 | PFX 密碼由使用者下載時輸入，12～128 字，不檢查字元種類，不儲存、不寫稽核；預設 AES-256（PBES2／PBKDF2-HMAC-SHA256／AES-256-CBC，MAC SHA-256），可選 3DES（pbeWithSHA1And3-KeyTripleDES-CBC，MAC SHA-1）；PFX 含葉、私鑰與中繼（不含根）；私鑰 PEM 只提供 PKCS#8（PKCS#1／SEC1 待 M4～M6 有設備需要再加）；合併檔順序葉 → 中繼 → 私鑰 | 17:19 |
+| M2-Q13c 範圍 | Gate 涵蓋 key、合併檔、PFX、PFX 下載密碼四項，各自評估，不沿用上傳的評估 | 17:19 |
+| M2-Q13c 模式 A | A1：支援。WP-4 合併並在 crx-dev 實測後，專案負責人再確認一次才算通過；之前一律**未啟用** | 17:19 |
+| M2-Q13c 模式 B／C | B1：M2 期間維持未啟用（理由同上傳） | 17:19 |
+
+### API（`app/api/routes/certificates.py`、`app/api/routes/auth.py`）
+
+| 方法與路徑 | 權限與範圍 | 說明 |
+| --- | --- | --- |
+| `GET /api/certificates/download-options` | `cert.read` | 含私鑰下載是否啟用、PFX 密碼長度、演算法、理由上限、重新驗證時效（給 WP-7） |
+| `GET /api/certificates/{id}/versions/{version_id}/download?format=` | `cert.read`；讀取範圍 | `cert`、`chain`、`fullchain`（預設）、`der`；沒有中繼時 `chain` 回 409 `no_intermediates` |
+| `POST /api/certificates/{id}/versions/{version_id}/key-download` | `cert.key_download`；憑證的**每一個** Site 都在範圍內，共用憑證只限整個客戶範圍（M2-Q02 A） | body：`format`（`key`、`bundle`、`pfx`）、`reason`、`pfx_password`、`pfx_algorithm`（`aes256`、`3des`） |
+| `POST /api/auth/reauth` | 登入即可 | body 為 `code` 或 `password` 二擇一（見下方） |
+
+- 任何版本都能下載（回滾時可取舊版）。版本不屬於這張憑證時回 404。
+- 回應：`Content-Disposition: attachment`（檔名為「憑證名稱-v版本號」加副檔名，非 ASCII 字元另以 RFC 5987 `filename*` 提供）、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`。
+- 含私鑰下載的檢查順序：權限與範圍（看不到 404、看得到不能下載 403）→ 部署開關（403 `private_key_download_disabled`）→ 重新驗證（403 `{code: "reauth_required"}`）→ 理由（422 `reason_required`、`reason_too_long`，去頭尾空白後 1～500 字）→ PFX 密碼（422 `pfx_password_required`、`pfx_password_length`）→ 解密並產生檔案 → 寫稽核並 commit → 回傳。理由與密碼在路由內檢查（不交給 schema），這些失敗才會寫進稽核。
+
+### 重新驗證（M2-Q03 C）
+
+| 項目 | 做法 |
+| --- | --- |
+| 有 TOTP 的帳號 | 只能用 `code`；送 `password` 回 400 `{code: "totp_required"}`（不能用較弱的方式） |
+| 沒有 TOTP 的本機帳號 | 只能用 `password`；成功時寫 `user_session.password_reauth_at`（migration `0007`），**不**寫 `totp_verified_at`，所以 `require_recent_totp()`（日後檢視設備帳密等）不會被密碼放行 |
+| 沒有 TOTP 的外部帳號 | 403 `{code: "totp_not_enabled"}`，畫面引導到個人設定綁 TOTP |
+| 判斷 | `key_download_reauth_method()`（`app/api/deps.py`）：`totp_verified_at` 在時效內 → `totp`；或帳號為本機、沒有 TOTP，且 `password_reauth_at` 在時效內 → `password`。帳號之後啟用 TOTP，密碼驗證就不再算數。在下載路由的稽核區塊內呼叫，拒絕也會寫稽核 |
+| 密碼錯誤 | 400 `invalid_password`，計入帳號鎖定（沿用登入的 `count_failure` 與密碼規則門檻）；達到門檻時帳號鎖定，**並撤銷這個 session**。帳號鎖定中回 403 `{code: "account_locked"}` |
+| 登入時的 TOTP | 以 TOTP 登入時 `totp_verified_at` 為登入時間（M1 既有行為），所以登入後 5 分鐘內不必再驗 |
+| 稽核 | `auth.reauth` 的 `details.method`（`totp`／`password`）；密碼錯誤另記 `session_revoked` |
+
+### 檔案（`app/certs/export.py`、`app/services/cert_download.py`）
+
+- `export.py` 是純函式，不碰資料庫與 vault。私鑰明文只存在於 `cert_download.build_key_file()` 從 `open_cert_key(..., KeyUse.DOWNLOAD)` 取出到產生檔案之間；不進例外、repr、log。Python 無法保證清除記憶體（r2.5 2.3.6），不宣稱已清除。
+- `open_cert_key` 的呼叫端只有 `services/cert_download.py`，列在 `tests/test_cert_keys.py` 的 `ALLOWED_OPEN_CALLERS`。
+- PBKDF2 次數：AES-256 為 50,000；3DES 為 2,048（OpenSSL 舊預設，讓舊設備讀得到）。cryptography 50.0.2 產生的兩種 PFX，OpenSSL 3.0.13 不加 `-legacy` 都讀得出來（雲端實測）。
+
+### 稽核（M2-Q20 R1、Q-33 B）
+
+| 情境 | 處理 |
+| --- | --- |
+| 動作 | 公開格式 `certificate.download`；含私鑰格式 `certificate.key_download` |
+| 正常 | 先產生檔案，再寫稽核並 commit，最後回傳。稽核的意思是「已放行」，不代表使用者已收到 |
+| 稽核寫入失敗 | fail-closed：commit 失敗時例外直接往外丟，不回傳檔案 |
+| 傳輸中斷 | 接受，不另記 |
+| TOTP 碼重放 | M1 的 `totp_last_step` 防重放 |
+| 驗證消耗與稽核 | R1 下下載不消耗驗證，沒有同交易問題 |
+| 失敗嘗試 | `Auditor.action()` 另開交易寫失敗紀錄（權限、範圍、開關、重新驗證、理由、密碼、解密失敗），原因只寫代碼 |
+| 併發 | 稽核寫入以 `pg_advisory_xact_lock` 序列化；檔案在取鎖前產生 |
+| 每個 Site 一筆 | 沿用 WP-3 的 `site_ids` |
+| `details` | `format`、`version_no`、`fingerprint`、`site_ids`；含私鑰格式另有 `reauth_method`、`justification`（理由）、`pfx_algorithm`。不含私鑰、PFX 密碼、檔案內容；鍵名避開 `key`、`password`（依鍵名遮蔽） |
+
+### 傳輸路徑（M2-Q13c）
+
+| 項目 | 做法 |
+| --- | --- |
+| 部署開關 | `CRX_CERT_KEY_DOWNLOAD_ENABLED`，程式、Compose、`.env.example` 預設 `false`，和上傳開關分開。只控制 key、合併檔、PFX（含 PFX 下載密碼）；公開格式不受影響 |
+| nginx | `location /api/certificates` 加 `proxy_max_temp_file_size 0`（回應不寫 `proxy_temp`；緩衝滿時等待用戶端）與 `proxy_buffers 16 16k`、`proxy_buffer_size 16k` |
+| 實測（2026-12-04，雲端工作環境） | 以 repo 的 nginx 設定（nginx 1.30.8）對測試 upstream 取 20 MB 回應並限速：`/api/certificates/.../download` 與 `.../key-download` **沒有**寫暫存檔紀錄；對照組 `/api/users` 記錄 `an upstream response is buffered to a temporary file`。crx-dev 實測與模式 A 的 Gate 確認待專案負責人進行 |
+| 含私鑰格式只用 POST | 理由與 PFX 密碼在 JSON body，不進網址與存取紀錄 |
+
+### 已知限制
+
+- 含私鑰下載的權限判斷用 `can_change(..., cert.key_download, ...)`，與修改憑證同一套 Site 規則。
+- 理由寫進稽核 `details.justification`，使用者若在理由中填入機密，稽核會照存；畫面（WP-7）要提醒。
+- `download-options` 只看 `cert.read`；能不能下載私鑰要實際呼叫才知道（依每張憑證的 Site 而定）。

@@ -9,32 +9,57 @@ Site of the certificate (Q-33 B). Private key upload depends on the deployment s
 ``CRX_CERT_KEY_UPLOAD_ENABLED`` (M2-Q13).
 """
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from cryptography import x509
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cert_schemas import (
+    REASON_MAX,
     CertificateCreate,
     CertificateOut,
     CertificatePage,
     CertificateUpdate,
     CurrentVersionSet,
+    DownloadOptions,
     FindingOut,
     ImportOptions,
     ImportResult,
+    KeyDownloadRequest,
     VersionCreate,
     VersionOut,
 )
-from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
+from app.api.deps import (
+    DB,
+    Ctx,
+    CurrentPrincipal,
+    conflict,
+    forbidden,
+    key_download_reauth_method,
+    not_found,
+    unprocessable,
+)
 from app.audit.auditor import ActionRecord, Auditor
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.errors import Finding, IssueCode, Severity
+from app.certs.export import (
+    PFX_PASSWORD_MAX,
+    PFX_PASSWORD_MIN,
+    ExportError,
+    ExportFile,
+    KeyFormat,
+    PfxAlgorithm,
+    PublicFormat,
+    check_pfx_password,
+    public_file,
+)
 from app.certs.isolation import (
     CertParser,
     ImportOutcome,
@@ -49,6 +74,7 @@ from app.certs.scope import can_change, read_filter
 from app.core.context import RequestContext
 from app.models import Certificate, CertVersion, Tenant
 from app.services import certificates as svc
+from app.services.cert_download import build_key_file
 from app.services.system_settings import load_settings
 from app.vault import Vault
 
@@ -57,6 +83,7 @@ P = Permission
 
 REJECTED = "certificate_rejected"
 KEY_UPLOAD_DISABLED = "private_key_upload_disabled"
+KEY_DOWNLOAD_DISABLED = "private_key_download_disabled"
 
 
 def get_cert_parser(request: Request) -> CertParser:
@@ -256,6 +283,20 @@ async def import_options(principal: CurrentPrincipal, db: DB, ctx: Ctx) -> Impor
     )
 
 
+@router.get("/download-options", response_model=DownloadOptions)
+async def download_options(principal: CurrentPrincipal, ctx: Ctx) -> DownloadOptions:
+    if not principal.tenant_ids_for(P.CERT_READ) and not principal.is_platform_for(P.CERT_READ):
+        raise forbidden()
+    return DownloadOptions(
+        private_key_download_enabled=ctx.settings.cert_key_download_enabled,
+        pfx_password_min_length=PFX_PASSWORD_MIN,
+        pfx_password_max_length=PFX_PASSWORD_MAX,
+        pfx_algorithms=[a.value for a in PfxAlgorithm],
+        reason_max_length=REASON_MAX,
+        reauth_max_age_minutes=ctx.settings.reauth_max_age_minutes,
+    )
+
+
 @router.get("/{certificate_id}", response_model=CertificateOut)
 async def get_certificate(
     certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB
@@ -275,6 +316,135 @@ async def list_versions(
         .order_by(CertVersion.version_no.desc())
     )
     return [_version_out(v, cert.current_version_id) for v in versions]
+
+
+# --- download (M2 WP-4) ------------------------------------------------------------------
+# Decisions (docs/decisions.md, "M2 WP-4"): public formats need cert.read and are audited once
+# (design v5 A4); key, bundle and PFX need cert.key_download on every Site of the certificate
+# (M2-Q02 A), the deployment switch (M2-Q13c), a recent re-verification (M2-Q03 C, M2-Q20 R1)
+# and a reason. The audit row is committed before the file is returned; if it cannot be
+# written, no file leaves (M2-Q20). Responses are never cached.
+
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _download_name(name: str, version_no: int, suffix: str) -> str:
+    return f"{name}-v{version_no}{suffix}"
+
+
+def _file_response(file: ExportFile, filename: str) -> Response:
+    ascii_name = _UNSAFE_NAME.sub("_", filename).strip("._") or "certificate"
+    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+    return Response(
+        content=file.data,
+        media_type=file.media_type,
+        headers={
+            "Content-Disposition": disposition,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+async def _version_of(db: AsyncSession, cert: Certificate, version_id: uuid.UUID) -> CertVersion:
+    version = await db.scalar(
+        select(CertVersion).where(
+            CertVersion.id == version_id, CertVersion.certificate_id == cert.id
+        )
+    )
+    if version is None:
+        raise not_found()
+    return version
+
+
+@router.get("/{certificate_id}/versions/{version_id}/download")
+async def download_public(
+    certificate_id: uuid.UUID,
+    version_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    fmt: Annotated[PublicFormat, Query(alias="format")] = PublicFormat.FULLCHAIN,
+) -> Response:
+    async with Auditor(ctx, principal).action(
+        db, "certificate.download", object_type="certificate", object_id=certificate_id
+    ) as rec:
+        rec.details = {"format": fmt.value}
+        cert = await _load(db, principal, certificate_id)
+        rec.tenant_id = cert.tenant_id
+        rec.site_ids = await svc.site_ids_of(db, cert.id)
+        version = await _version_of(db, cert, version_id)
+        rec.details.update(version_no=version.version_no, fingerprint=version.fingerprint_sha256)
+        try:
+            file = public_file(fmt, version.leaf_der, list(version.chain_der))
+        except ExportError as exc:
+            raise conflict(exc.code) from None
+        filename = _download_name(cert.name, version.version_no, file.suffix)
+    return _file_response(file, filename)
+
+
+@router.post("/{certificate_id}/versions/{version_id}/key-download")
+async def download_key(
+    certificate_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: KeyDownloadRequest,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+) -> Response:
+    async with Auditor(ctx, principal).action(
+        db, "certificate.key_download", object_type="certificate", object_id=certificate_id
+    ) as rec:
+        rec.details = {"format": body.format.value}
+        cert = await _load(db, principal, certificate_id)
+        rec.tenant_id = cert.tenant_id
+        site_ids = await svc.site_ids_of(db, cert.id)
+        rec.site_ids = site_ids
+        if not can_change(principal, P.CERT_KEY_DOWNLOAD, cert.tenant_id, site_ids):
+            raise forbidden()
+        version = await _version_of(db, cert, version_id)
+        rec.details.update(version_no=version.version_no, fingerprint=version.fingerprint_sha256)
+        if not ctx.settings.cert_key_download_enabled:
+            raise forbidden(KEY_DOWNLOAD_DISABLED)
+        method = key_download_reauth_method(principal, ctx.settings.reauth_max_age_minutes)
+        if method is None:
+            # Same answer as require_recent_totp(), so the UI handles both alike.
+            raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": "reauth_required"})
+        rec.details["reauth_method"] = method
+        reason = body.reason.strip()
+        if not reason:
+            raise unprocessable("reason_required")
+        if len(reason) > REASON_MAX:
+            raise unprocessable("reason_too_long")
+        rec.details["justification"] = reason
+        password: str | None = None
+        if body.format is KeyFormat.PFX:
+            rec.details["pfx_algorithm"] = body.pfx_algorithm.value
+            if body.pfx_password is None:
+                raise unprocessable("pfx_password_required")
+            password = body.pfx_password.get_secret_value()
+            try:
+                check_pfx_password(password)
+            except ExportError as exc:
+                raise unprocessable(exc.code) from None
+        vault = _vault(ctx)
+        try:
+            file = build_key_file(
+                vault,
+                cert,
+                version,
+                body.format,
+                pfx_password=password,
+                pfx_algorithm=body.pfx_algorithm,
+            )
+        except ExportError as exc:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, exc.code) from None
+        finally:
+            password = None
+        filename = _download_name(cert.name, version.version_no, file.suffix)
+    # Reached only after the success row is committed (Auditor.action), so every released file
+    # has its audit record; a failed commit raises before anything is sent.
+    return _file_response(file, filename)
 
 
 # --- import ----------------------------------------------------------------------------

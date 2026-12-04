@@ -97,6 +97,9 @@ services:
       # Certificate import (M2 WP-3). Private key upload is off unless deploy/.env turns it
       # on (M2-Q13); parsing runs in limited child processes inside this container.
       CRX_CERT_KEY_UPLOAD_ENABLED: ${CRX_CERT_KEY_UPLOAD_ENABLED:-false}
+      # Private key download (key, bundle, PFX; M2 WP-4) is off unless deploy/.env turns it
+      # on (M2-Q13c). Public formats are always available.
+      CRX_CERT_KEY_DOWNLOAD_ENABLED: ${CRX_CERT_KEY_DOWNLOAD_ENABLED:-false}
       CRX_CERT_PARSE_WORKERS: ${CRX_CERT_PARSE_WORKERS:-2}
       CRX_CERT_PARSE_CPU_SECONDS: ${CRX_CERT_PARSE_CPU_SECONDS:-30}
       CRX_CERT_PARSE_MEMORY_MB: ${CRX_CERT_PARSE_MEMORY_MB:-1536}

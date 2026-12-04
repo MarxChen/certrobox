@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     # Counts as "enabled" only on a production deployment open to real users, which needs the
     # M2-Q13 gate first (mode A after the WP-3 checks; modes B / C stay off during M2).
     cert_key_upload_enabled: bool = False
+    # Private key download: key, bundle and PFX, including the PFX download password (M2 WP-4).
+    # Separate from upload; enabling it on a production deployment needs the M2-Q13c gate
+    # (mode A after the WP-4 checks; modes B / C stay off during M2).
+    cert_key_download_enabled: bool = False
     # Certificate parsing runs in a separate process per import, with these limits (M2 WP-3).
     cert_parse_workers: int = Field(default=2, ge=1, le=16)
     cert_parse_cpu_seconds: int = Field(default=30, ge=1, le=300)
