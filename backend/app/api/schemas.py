@@ -10,6 +10,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    SecretStr,
     StrictBool,
     StringConstraints,
     ValidationError,
@@ -89,6 +90,19 @@ class TotpLoginRequest(BaseModel):
 
 class TotpCodeRequest(BaseModel):
     code: str = TotpCode
+
+
+class ReauthRequest(BaseModel):
+    """Exactly one of ``code`` (TOTP) or ``password`` (local accounts without TOTP, M2-Q03 C)."""
+
+    code: str | None = Field(default=None, min_length=6, max_length=6, pattern=r"^\d{6}$")
+    password: SecretStr | None = Field(default=None, min_length=1, max_length=MAX_PASSWORD_LENGTH)
+
+    @model_validator(mode="after")
+    def _one_method(self) -> "ReauthRequest":
+        if (self.code is None) == (self.password is None):
+            raise ValueError("exactly one of code or password is required")
+        return self
 
 
 class TotpSetupResponse(BaseModel):

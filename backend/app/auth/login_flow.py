@@ -100,7 +100,7 @@ async def _fail(
     return LoginFailedError(reason)
 
 
-async def _count_failure(db: AsyncSession, auditor: Auditor, user: User, provider: str) -> None:
+async def count_failure(db: AsyncSession, auditor: Auditor, user: User, provider: str) -> None:
     """Lockout threshold and duration come from the account's effective password policy."""
     rules = await lockout_rules(db, user)
     user.failed_login_count += 1
@@ -243,7 +243,7 @@ async def complete_primary_auth(
 
     if not outcome.credential_ok:
         if outcome.count_failure:
-            await _count_failure(db, auditor, user, prov)
+            await count_failure(db, auditor, user, prov)
         reason = outcome.failure_detail or "invalid_credentials"
         raise await _fail(db, auditor, reason, user=user, label=label, provider=prov, extra=extra)
 
@@ -319,7 +319,7 @@ async def complete_totp_challenge(
             db, auditor, "challenge_ip_mismatch", user=user, label=label, provider=prov
         )
     if not verify_user_code(ctx.vault, user, code):
-        await _count_failure(db, auditor, user, prov)
+        await count_failure(db, auditor, user, prov)
         raise await _fail(db, auditor, "invalid_totp", user=user, label=label, provider=prov)
 
     violations = tuple(challenge.password_violations or ())
