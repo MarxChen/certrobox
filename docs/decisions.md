@@ -1274,3 +1274,105 @@
 - 同客戶的中繼可能來自操作者看不到的 Site（公開資料，已核准，AUTH-WP-5 第 11 節第 2 項）。
 - 同客戶的中繼每次補齊都整批讀出（去重後），客戶的中繼很多時較慢；M2 不另設上限。
 - `https` 的 AIA 網址用 httpx 預設的 CA 清單（certifi）驗證伺服器憑證，企業內部 CA 簽的 https 伺服器會失敗（`egress_unreachable`）；AIA 通常是 `http`。
+
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #22，2026-12-05 01:05（main 045d79f） |
+| 實測（2026-12-05 01:13，crx-dev，`crx-dev-wp5-check.sh`） | 19 項中 18 項通過。唯一未通過的是腳本的預期寫錯：指向 loopback 的憑證，中繼由同客戶已存的中繼補上（`tenant`），是 S1 規則的正確行為；腳本已修正。AIA 請求的來源是 worker 的位址，確認 api 不連外 |
+| 環境注意 | crx-dev 的 UFW 預設擋容器連到主機的埠，測試用的 AIA 伺服器開在主機上時，要暫時允許 worker 網段連到該埠，測完刪除這條規則 |
+
+## M2 WP-6：自簽與 CSR（2026-12-05）
+
+範圍：M2 的第六個工作包。專案負責人於 2026-12-05 01:43 核准 WP-6 計畫（AUTH-WP-6，「全部核准」，含 `csr_request` 欄位與約束、自簽與 CSR 不受私鑰上傳開關限制、既有憑證的新自簽版本端點、分支名稱）。時間為台北時間。
+
+### 前置決策
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M2-Q07 平台內部 CA | **B**：不做（沿用） | 2026-12-03 13:17 |
+| M2-Q12a CSR 的歸屬與狀態 | **R1**：CSR 一律屬於一張憑證。新憑證在建 CSR 時建立（暫時沒有版本），換發掛在既有憑證上；簽回的憑證以「匯入新版本」上傳到同一張憑證並自動配對 | 01:16 |
+| M2-Q12b 自簽限制 | **S1**：有效期預設 365 天、上限 825 天、下限 1 天；EKU 一律 `serverAuth`，可加 `clientAuth`；Key Usage 依金鑰類型固定；不開放 CA；金鑰類型 RSA 2048／3072／4096、ECDSA P-256／P-384；SAN 至少一個 | 01:21 |
+| 權限（M2-Q02） | 自簽、產生 CSR、上傳簽回、取消 CSR 都是 `cert.write`，範圍規則同匯入；列出與下載 CSR 是 `cert.read` | 沿用 |
+
+### 資料表 `csr_request`（migration `0008`，D-5）
+
+| 欄位 | 說明 |
+| --- | --- |
+| `id` | `uuidv7()` |
+| `tenant_id`、`certificate_id` | 複合外鍵 → `certificate(id, tenant_id)`，客戶一定一致；刪憑證時一起刪 |
+| `algorithm` | VARCHAR＋CHECK：`rsa2048`、`rsa3072`、`rsa4096`、`ec_p256`、`ec_p384`。不叫 `key_type`：稽核依鍵名遮蔽含 `key` 的鍵（M1d） |
+| `subject_dn`、`san` | RFC 4514；JSONB 陣列，格式同 `cert_version.san` |
+| `csr_der` | CSR 本身 |
+| `public_key_sha256` | SubjectPublicKeyInfo 的 SHA-256（小寫十六進位），配對用，不必解密私鑰 |
+| `private_key_enc` | vault 密文；只有 `pending` 時有值 |
+| `status` | VARCHAR＋CHECK：`pending`、`completed`、`cancelled`。沒有自動過期 |
+| `version_id` | 配對建立的版本；複合外鍵 → `cert_version(id, certificate_id)`，一定是同一張憑證的版本 |
+| `created_by` | 外鍵 → `app_user`，`ON DELETE SET NULL` |
+| `created_at`、`closed_at` | `closed_at` 為完成或取消的時間 |
+
+約束：`pending` ⇔ 有私鑰密文、`completed` ⇔ 有 `version_id`、`pending` ⇔ 沒有 `closed_at`（CHECK）；每張憑證最多一張 `pending`（部分唯一索引 `uq_csr_request_pending`）；索引 `(tenant_id, public_key_sha256)`。
+
+### 產生（`app/certs/issue.py`）
+
+- 純函式，不碰資料庫與 vault。輸入檢查（`check`）在 api 程序先做；產生私鑰與簽章在 WP-3 的解析子程序執行（同一個程序池、同時處理上限與 CPU／記憶體上限），不送 worker，私鑰不經過 Valkey。子程序回傳 PKCS#8 DER，api 立即交給 vault。
+- 自簽：Subject＝Issuer；`notBefore` 為現在減 5 分鐘（容忍設備時鐘誤差），`notAfter` 為 `notBefore` 加有效天數（整段不超過 825 天）；BasicConstraints `CA:FALSE`（critical）；Key Usage（critical）RSA 為 `digitalSignature`＋`keyEncipherment`、ECDSA 為 `digitalSignature`；EKU；SAN；SKI 與 AKI；隨機序號（`x509.random_serial_number()`，159 位元）；簽章 SHA-256，P-384 用 SHA-384。
+- 產生的自簽憑證照匯入的 WP-2 檢查跑一次，結果（例如有效期短於到期提醒天數時的 `expiring_soon`）和匯入一致；有拒絕項時不儲存。
+- CSR：Subject＋SAN 擴充，簽章規則同上；不帶有效期、EKU、Key Usage（由 CA 決定）。
+- Subject：CN、O、OU、L、ST、C，依 RFC 5280 長度上限（CN／O／OU 64、L／ST 128）；C 必須是兩個大寫英文字母；不接受控制字元；前後空白去掉。全部空白時以第一個長度 ≤ 64 的 SAN 當 CN（避免空的 Subject／Issuer），沒有就拒絕。順序 C、ST、L、O、OU、CN。
+- SAN：只接受 `dns`、`ip`，1～100 個，去重。DNS 轉小寫、去掉結尾的點；只接受 ASCII（國際化網域請填 `xn--` 形式）；每段 1～63 字元、英數與連字號、不以連字號開頭或結尾；總長 ≤ 253；萬用字元只能是最左邊整段 `*.`，且後面至少兩段。IP 以標準寫法儲存。
+- 錯誤碼（422）：`invalid_subject`、`invalid_san`、`validity_out_of_range`、`invalid_usage`（EKU 缺 `serverAuth` 或重複）。
+
+### vault（核心程式）
+
+- 新增 `CsrKeyRef(tenant_id, csr_id)`，purpose `csr_request.key:{tenant}:{csr}`；`seal_cert_key` 接受兩種 ref。
+- `rewrap_cert_key` 的目標只能是版本（`CertKeyRef`）：金鑰只會從 CSR 移進版本，不會反向或移到另一張 CSR。
+- `open_cert_key` 只接受 `CertKeyRef`：CSR 的私鑰沒有任何取出途徑，只能在配對時重新加密成版本的密文。`ALLOWED_OPEN_CALLERS` 不變。
+
+### API
+
+| 方法與路徑 | 說明 |
+| --- | --- |
+| `POST /api/certificates/self-signed` | 新憑證＋第一個自簽版本（來源 `self_signed`，自動成為目前版本）。body：`tenant_id`、`name`、`tags`、`site_ids`、`expiry_notify_days`、`algorithm`（預設 `rsa2048`）、`subject`、`san`、`validity_days`（預設 365）、`eku`（預設 `["server_auth"]`）。回應同匯入 |
+| `POST /api/certificates/{id}/versions/self-signed` | 既有憑證的新自簽版本；不自動成為目前版本（M2-Q11），憑證還沒有目前版本時例外 |
+| `POST /api/certificates/csr` | 新憑證（沒有版本）＋待簽 CSR；回應 `certificate`、`csr`、`pem` |
+| `POST /api/certificates/{id}/csrs` | 既有憑證換發；已有待簽 CSR 時 409 `csr_pending` |
+| `GET /api/certificates/{id}/csrs` | 這張憑證的 CSR，新的在前（不含私鑰與 CSR 內容） |
+| `GET /api/certificates/{id}/csrs/{csr_id}/download` | CSR PEM（`application/pkcs10`、`no-store`、attachment）；任何狀態都可下載 |
+| `POST /api/certificates/{id}/csrs/{csr_id}/cancel` | 取消待簽 CSR 並清除私鑰密文；不是 `pending` 時 409 `csr_not_pending` |
+
+- 權限與範圍：建立新憑證的檢查同匯入（`tenant_id`、`unknown_site`、名稱重複 409、Site 管理員不能建立共用憑證）；既有憑證的動作同修改憑證（看不到 404、看得到不能改 403），並鎖住憑證列，配對、取消與建立 CSR 因此不會互相競爭。
+- 程序池滿：503 `import_busy`；子程序失敗或超過資源上限：500 `issue_failed`。
+- 私鑰上傳開關：自簽與 CSR 的私鑰由平台產生、不經網路上傳，不受 `CRX_CERT_KEY_UPLOAD_ENABLED` 限制；之後的含私鑰下載仍受 `CRX_CERT_KEY_DOWNLOAD_ENABLED` 管。
+- 沒有版本的憑證：清單與明細照常顯示（`current_version` 為 null）；`expires_before` 篩選不會列出。
+
+### 配對（`POST /api/certificates/{id}/versions`）
+
+上傳內容沒有私鑰時，依序：
+
+1. 這張憑證待簽的 CSR，公鑰（SPKI 的 SHA-256）相同 → 用 CSR 的私鑰（vault 重新加密成版本的密文），版本來源 `csr`、`key_reused` 為 false；CSR 變 `completed`，記下 `version_id` 與 `closed_at`，清除私鑰密文。
+2. 沿用舊版本私鑰（WP-3）。
+3. 都沒有 → 422 `private_key_missing`（既有）。
+
+只在同一張憑證內配對，不跨憑證、不跨客戶；已取消或已完成的 CSR 不再配對。憑證還沒有目前版本時（用 CSR 建立的新憑證），這個版本自動成為目前版本，不論來源。簽回的憑證照一般匯入的 WP-2 檢查；可以只上傳葉，之後用 WP-5 補齊鏈。附私鑰的上傳照舊，受私鑰上傳開關管制，也不會配對 CSR。
+
+### 稽核（Q-33 B，每個 Site 一筆）
+
+| 動作 | `details` |
+| --- | --- |
+| `certificate.create`（自簽） | `name`、`source`＝`self_signed`、`algorithm`、`san_count`、`validity_days`、`eku`、`findings`、`made_current`、`subject`、`version_no`、`fingerprint`、`reused_from_version` |
+| `certificate.create`（CSR） | `name`、`source`＝`csr`、`algorithm`、`san_count`、`csr_id`、`subject` |
+| `certificate.version_create`（自簽） | `source`、`algorithm`、`san_count`、`validity_days`、`eku`、`findings`、`made_current`、`subject`、`version_no`、`fingerprint`、`reused_from_version` |
+| `certificate.version_create`（上傳） | 既有欄位＋`made_current`；配對時另有 `source`＝`csr`、`csr_id` |
+| `certificate.csr_create` | `algorithm`、`san_count`、`csr_id`、`subject` |
+| `certificate.csr_download` | `csr_id`、`status` |
+| `certificate.csr_cancel` | `csr_id` |
+
+不記私鑰與 CSR 內容；鍵名避開 `key`、`password`、`code`、`token`。失敗也寫，原因只寫代碼。
+
+### 已知限制
+
+- 待簽 CSR 不會自動過期，也沒有排程清理；取消要由使用者操作。
+- 只支援 ASCII 網域名稱（IDN 請先轉成 `xn--` 形式）。
+- 自簽憑證的有效期從現在減 5 分鐘起算，所以剩餘天數比設定的少 5 分鐘。

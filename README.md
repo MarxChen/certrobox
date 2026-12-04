@@ -205,6 +205,15 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **對外連線**：只有 worker（一般佇列 job `aia_fetch`）連線，api 不連外。只接受 `http`／`https`（`ldap://` 略過），允許私有網段，擋 loopback、link-local／雲端 metadata 與平台自己的 Docker 網段；最多 5 個網址、3 次轉址、每個回應 256 KB、整個工作 30 秒。不走 proxy。
 - **結果**：回應列出補齊前後的鏈（每張的來源 `stored`／`tenant`／`aia`）、是否接到根、每個 AIA 網址的結果代碼；每次（含沒變、失敗）寫稽核 `certificate.chain_complete`。
 
+### 自簽與 CSR（M2 WP-6）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-6」章節；畫面在 WP-7。
+
+- **自簽**：`POST /api/certificates/self-signed`（新憑證）或 `POST /api/certificates/{id}/versions/self-signed`（新版本）。金鑰類型 `rsa2048`／`rsa3072`／`rsa4096`／`ec_p256`／`ec_p384`；有效期 1～825 天（預設 365）；EKU 一律 `server_auth`，可加 `client_auth`；一律不是 CA；SAN（`dns`／`ip`）至少一個。
+- **CSR**：`POST /api/certificates/csr` 建立一張還沒有版本的新憑證和它的 CSR；既有憑證換發用 `POST /api/certificates/{id}/csrs`（一張憑證同時只能有一張待簽 CSR）。回應含 CSR 的 PEM；之後可用 `GET .../csrs/{csr_id}/download` 再下載，或 `POST .../csrs/{csr_id}/cancel` 取消。
+- **簽回**：把 CA 簽好的憑證用「匯入新版本」（`POST /api/certificates/{id}/versions`）上傳到同一張憑證，不必附私鑰；公鑰相同就自動配對，版本來源為 `csr`。新憑證的第一個版本自動成為目前版本。
+- **私鑰**：在 api 的隔離子程序產生，直接交給 vault 加密，不經過 worker 佇列；不受私鑰上傳開關限制。
+
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
 資料庫遷移：`uv run alembic revision --autogenerate -m "..."` 建立，`uv run alembic upgrade head` 套用。Compose 啟動時由一次性的 `migrate` 容器自動套用。
