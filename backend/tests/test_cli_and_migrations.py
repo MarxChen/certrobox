@@ -166,6 +166,26 @@ async def test_private_key_required_migration_round_trip(
         await engine.dispose()
 
 
+async def test_csr_request_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0008 adds csr_request (M2 WP-6); downgrading to 0007 drops it again."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    query = text("SELECT to_regclass('public.csr_request') IS NOT NULL")
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) is True
+        await asyncio.to_thread(command.downgrade, cfg, "0007")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) is False
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) is True
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

@@ -2,11 +2,12 @@
 
 from app.models.audit import AuditLog
 from app.models.auth import LoginChallenge, UserSession
-from app.models.certificate import Certificate, CertificateSite, CertVersion
+from app.models.certificate import Certificate, CertificateSite, CertVersion, CsrRequest
 from app.models.enums import (
     AccountType,
     AuditResult,
     CertSource,
+    CsrStatus,
     ProviderType,
     Role,
     SiteKind,
@@ -33,6 +34,8 @@ __all__ = [
     "CertVersion",
     "Certificate",
     "CertificateSite",
+    "CsrRequest",
+    "CsrStatus",
     "IdpMetadataCache",
     "LoginChallenge",
     "PasswordHistory",
