@@ -174,8 +174,18 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 | `CRX_DOCKER_NETWORK` | 空（Compose 必填） | 平台的 Docker 網段；worker 代連一律不連到這個範圍 |
 | `CRX_WORKER_MAX_JOBS` / `CRX_AUTH_WORKER_MAX_JOBS` | 10 / 10 | worker 一般佇列與登入佇列（`crx:auth`）的併發數 |
 | `CRX_DISCOVER_RATE_PER_MINUTE` | 30 | 登入頁帳號查詢每個來源 IP 每分鐘的上限 |
+| `CRX_CERT_KEY_UPLOAD_ENABLED` | `false` | 憑證匯入時可否上傳私鑰（PEM 私鑰、PFX／P12）。關閉時不能匯入新憑證，新版本只能沿用既有私鑰。只在開發與實驗室打開；正式部署要先通過 M2-Q13 評估（見下方「憑證匯入」） |
+| `CRX_CERT_PARSE_WORKERS` / `CRX_CERT_PARSE_CPU_SECONDS` / `CRX_CERT_PARSE_MEMORY_MB` | 2 / 30 / 1536 | 憑證解析的同時處理數、每次的 CPU 秒數與記憶體上限（每次匯入在 api 容器內的獨立子程序解析） |
 
 登入鎖定的次數與時間改由密碼規則設定（M1d），不再有對應的環境變數。
+
+### 憑證匯入（M2 WP-3）
+
+`/api/certificates`：匯入新憑證、匯入新版本、切換目前版本、編輯名稱／標籤／Site、清單與明細。規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-3」章節；管理畫面在 WP-7。
+
+- **上傳格式**：JSON，檔案內容以 base64 放在 `files[].data`（不用 multipart，避免 api 把上傳內容寫進暫存檔）。一次上傳的所有檔案組成一張憑證。
+- **私鑰上傳開關**：預設關閉。在開發環境測試匯入時，於 `deploy/.env` 設 `CRX_CERT_KEY_UPLOAD_ENABLED=true` 後重建 api。正式部署：模式 A 要等實測通過並由專案負責人確認；模式 B／C 在 M2 期間維持未啟用。
+- **nginx**：`/api/certificates` 底下的請求整個留在記憶體（`client_body_buffer_size` 等於上限 2 MB），不產生 `client_body_temp` 暫存檔；api 容器關閉 core dump。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
