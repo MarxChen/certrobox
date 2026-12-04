@@ -6,7 +6,8 @@ whole upload is one certificate (M2-Q10 (b)); a new certificate needs its privat
 version may reuse a previous version's key (M2-Q10 (a)); the user picks the current version
 (M2-Q11). Scope rules are in ``app.certs.scope`` (M2-Q02 A). Each action is audited once per
 Site of the certificate (Q-33 B). Private key upload depends on the deployment switch
-``CRX_CERT_KEY_UPLOAD_ENABLED`` (M2-Q13).
+``CRX_CERT_KEY_UPLOAD_ENABLED`` (M2-Q13). Downloads follow "M2 WP-4"; chain completion
+("M2 WP-5") asks the worker for AIA downloads and never connects out itself.
 """
 
 import re
@@ -22,10 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cert_schemas import (
     REASON_MAX,
+    AiaAttemptOut,
     CertificateCreate,
     CertificateOut,
     CertificatePage,
     CertificateUpdate,
+    ChainCertOut,
+    ChainCompletionResult,
     CurrentVersionSet,
     DownloadOptions,
     FindingOut,
@@ -72,8 +76,11 @@ from app.certs.limits import ImportLimits
 from app.certs.parse import fingerprint
 from app.certs.scope import can_change, read_filter
 from app.core.context import RequestContext
+from app.egress.aia import AiaResult
+from app.egress.errors import AIA_WAIT_TIMEOUT, EgressError
 from app.models import Certificate, CertVersion, Tenant
 from app.services import certificates as svc
+from app.services import chain_completion
 from app.services.cert_download import build_key_file
 from app.services.system_settings import load_settings
 from app.vault import Vault
@@ -445,6 +452,131 @@ async def download_key(
     # Reached only after the success row is committed (Auditor.action), so every released file
     # has its audit record; a failed commit raises before anything is sent.
     return _file_response(file, filename)
+
+
+# --- chain completion (M2 WP-5) -----------------------------------------------------------
+
+
+def _chain_cert_out(cert: x509.Certificate, source: chain_completion.Source) -> ChainCertOut:
+    return ChainCertOut(
+        subject_dn=cert.subject.rfc4514_string(),
+        fingerprint_sha256=fingerprint(cert),
+        not_after=cert.not_valid_after_utc,
+        source=source.value,
+    )
+
+
+@router.post(
+    "/{certificate_id}/versions/{version_id}/complete-chain",
+    response_model=ChainCompletionResult,
+)
+async def complete_chain(
+    certificate_id: uuid.UUID,
+    version_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+) -> ChainCompletionResult:
+    """Complete the stored chain: offline from the tenant's intermediates, then from AIA
+    through the worker. Rewrites only the version's chain (decisions.md "M2 WP-5")."""
+    async with Auditor(ctx, principal).action(
+        db, "certificate.chain_complete", object_type="certificate", object_id=certificate_id
+    ) as rec:
+        cert = await _load(db, principal, certificate_id)
+        rec.tenant_id = cert.tenant_id
+        site_ids = await svc.site_ids_of(db, cert.id)
+        rec.site_ids = site_ids
+        if not can_change(principal, P.CERT_WRITE, cert.tenant_id, site_ids):
+            raise forbidden()
+        version = await _version_of(db, cert, version_id)
+        rec.details = {"version_no": version.version_no}
+        max_certs = ImportLimits.from_settings(await load_settings(db)).max_certs
+        expiring = await svc.expiry_threshold(db, cert.tenant_id, cert.expiry_notify_days)
+        before_der = list(version.chain_der)
+        leaf = x509.load_der_x509_certificate(version.leaf_der)
+        stored = chain_completion.load(before_der)
+        tenant = chain_completion.load(
+            await chain_completion.tenant_intermediates(db, cert.tenant_id)
+        )
+        # Nothing is locked or open while the worker downloads.
+        await db.commit()
+
+        aia_result = AiaResult((), ())
+        result = chain_completion.complete(
+            leaf,
+            stored,
+            tenant,
+            (),
+            max_certs=max_certs,
+            now=datetime.now(UTC),
+            expiring_within_days=expiring,
+        )
+        if not result.chain.complete:
+            try:
+                aia_result = AiaResult.from_payload(await ctx.egress.fetch_aia(version.id))
+            except EgressError as exc:
+                code = status.HTTP_504_GATEWAY_TIMEOUT
+                if exc.code != AIA_WAIT_TIMEOUT:
+                    code = status.HTTP_503_SERVICE_UNAVAILABLE
+                raise HTTPException(code, exc.code) from None
+            result = chain_completion.complete(
+                leaf,
+                stored,
+                tenant,
+                aia_result.certificates,
+                max_certs=max_certs,
+                now=datetime.now(UTC),
+                expiring_within_days=expiring,
+            )
+        after_der = result.chain.chain_der
+        rec.details.update(
+            before=[fingerprint(c) for c in stored],
+            after=[fingerprint(c) for c in result.chain.intermediates],
+            root_reached=result.root_reached,
+            sources=result.counts(),
+            # Not "code": audit details mask every key containing "code" (TOTP, M1d).
+            aia_hosts=[{"host": a.host, "result": a.code} for a in aia_result.attempts],
+            findings=[f.code.value for f in (*result.findings, *result.rejections)],
+            excluded=[f.code.value for f in result.excluded],
+        )
+
+        # Check again under lock: the certificate's Sites and the chain may have changed.
+        cert = await _load(db, principal, certificate_id, lock=True)
+        site_ids = await svc.site_ids_of(db, cert.id)
+        rec.site_ids = site_ids
+        if not can_change(principal, P.CERT_WRITE, cert.tenant_id, site_ids):
+            raise forbidden()
+        locked = await db.scalar(
+            select(CertVersion)
+            .where(CertVersion.id == version_id, CertVersion.certificate_id == cert.id)
+            .with_for_update()
+            # The object read before the wait is still in the session: read the row again.
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
+            raise not_found()
+        if list(locked.chain_der) != before_der:
+            raise conflict("chain_changed")
+        if result.rejections:
+            raise _rejected(result.rejections)
+        changed = after_der != before_der
+        rec.details["changed"] = changed
+        if changed:
+            locked.chain_der = after_der
+            await db.flush()
+        current_id = cert.current_version_id
+    root = result.chain.root
+    return ChainCompletionResult(
+        changed=changed,
+        root_reached=result.root_reached,
+        before=[_chain_cert_out(c, chain_completion.Source.STORED) for c in stored],
+        after=[_chain_cert_out(c, result.source_of(c)) for c in result.chain.intermediates],
+        root=None if root is None else _chain_cert_out(root, result.source_of(root)),
+        aia=[AiaAttemptOut(url=a.url, host=a.host, code=a.code) for a in aia_result.attempts],
+        findings=[_finding_out(f) for f in result.findings],
+        excluded=[_finding_out(f) for f in result.excluded],
+        version=_version_out(locked, current_id),
+    )
 
 
 # --- import ----------------------------------------------------------------------------
