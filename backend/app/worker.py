@@ -2,7 +2,8 @@
 
 Two arq workers run in this one process, each with its own queue and concurrency:
 
-- the general queue (pushes, probes, scans, notifications), ``CRX_WORKER_MAX_JOBS``;
+- the general queue (pushes, probes, scans, notifications, AIA downloads for chain completion),
+  ``CRX_WORKER_MAX_JOBS``;
 - ``crx:auth``, outbound requests for logins (``app.egress``), ``CRX_AUTH_WORKER_MAX_JOBS``.
 
 A busy push queue can therefore never delay a login. Run with: ``python -m app.worker``
@@ -15,12 +16,13 @@ import signal
 from typing import Any
 
 from arq.connections import RedisSettings
-from arq.worker import Worker
+from arq.worker import Worker, func
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
-from app.egress.client import AUTH_QUEUE, JOB_NAME
-from app.egress.jobs import EgressDeps, run_request
+from app.egress import aia
+from app.egress.client import AIA_JOB_NAME, AIA_WAIT_SECONDS, AUTH_QUEUE, JOB_NAME
+from app.egress.jobs import EgressDeps, run_aia_fetch, run_request
 from app.vault import Vault
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,10 @@ logger = logging.getLogger(__name__)
 AUTH_JOB_TIMEOUT_SECONDS = 30
 # Login jobs carry authorization codes and return ID tokens: keep results only briefly.
 AUTH_KEEP_RESULT_SECONDS = 30
+# Chain completion (M2 WP-5): the job limits itself to aia.JOB_SECONDS; arq stops it a little
+# later at most. The API waits AIA_WAIT_SECONDS, so the result is not needed for long after.
+AIA_JOB_TIMEOUT_SECONDS = aia.JOB_SECONDS + 5
+AIA_KEEP_RESULT_SECONDS = AIA_WAIT_SECONDS + 25
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -46,6 +52,12 @@ async def egress_request(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[s
     return await run_request(deps, payload)
 
 
+async def aia_fetch(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``AIA_JOB_NAME`` on the general queue: chain completion (M2 WP-5)."""
+    deps: EgressDeps = ctx["egress_deps"]
+    return await run_aia_fetch(deps, payload)
+
+
 class _HideLoginJobs(logging.Filter):
     """arq logs each job's arguments; login jobs carry authorization codes."""
 
@@ -56,10 +68,20 @@ class _HideLoginJobs(logging.Filter):
 def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]:
     redis = redis_settings(settings)
     general = Worker(
-        functions=[ping],
+        functions=[
+            ping,
+            func(
+                aia_fetch,
+                name=AIA_JOB_NAME,
+                timeout=AIA_JOB_TIMEOUT_SECONDS,
+                keep_result=AIA_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+        ],
         redis_settings=redis,
         max_jobs=settings.worker_max_jobs,
         handle_signals=False,
+        ctx={"egress_deps": deps},
     )
     auth = Worker(
         functions=[egress_request],

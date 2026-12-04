@@ -57,7 +57,8 @@ def cache_ttl(headers: httpx.Headers) -> int:
     return max(MIN_TTL, min(MAX_TTL, int(match.group(1))))
 
 
-def _pinned_url(url: str, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
+def pinned_url(url: str, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
+    """``url`` with its host replaced by the checked address (shared with ``app.egress.aia``)."""
     parts = urlsplit(url)
     host = f"[{ip}]" if ip.version == 6 else str(ip)
     netloc = f"{host}:{parts.port}" if parts.port else host
@@ -90,7 +91,7 @@ async def request(
             httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client,
             client.stream(
                 method,
-                _pinned_url(url, ip),
+                pinned_url(url, ip),
                 headers={"Host": host_header, "Accept": "application/json"},
                 data=data,
                 auth=auth,
