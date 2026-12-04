@@ -186,12 +186,76 @@ def test_cross_certificates_are_labelled_and_the_extendable_one_is_chosen() -> N
 def test_cross_certificate_tie_goes_to_the_latest_expiry() -> None:
     h, other_root, cross, _ = _cross_signed()
     chain = _build(h.leaf, h.inter, cross, h.root, other_root)
-    # Both reach a root; the cross certificate expires later.
+    # Both reach a root with the same length and the same earliest expiry (the roots); the
+    # leaf's issuer decides: the cross certificate expires later.
     assert chain.intermediates == (cross,)
     assert chain.root == other_root
     assert (IssueCode.UNRELATED_CERTIFICATE, Severity.WARNING, fingerprint(h.root)) in _findings(
         chain
     )
+
+
+def test_c1_prefers_a_path_to_a_root_over_a_longer_or_later_one() -> None:
+    """M2-Q06c C1: reaching a root beats everything, then the shorter path wins."""
+    h, other_root, cross, other_root_key = _cross_signed()
+    # A second level above the other root: other root -> cross-signed by a third root.
+    third_key = cf.ec_key()
+    third_root = cf.make_cert(
+        "Third Root CA", third_key.public_key(), issuer_key=third_key, ca=True, san=None
+    )
+    other_by_third = cf.make_cert(
+        "Other Root CA",
+        other_root_key.public_key(),  # type: ignore[attr-defined]
+        issuer=third_root,
+        issuer_key=third_key,
+        ca=True,
+        san=None,
+        not_after=NOW + timedelta(days=5000),
+    )
+    # Without the first root, the original intermediate cannot reach a root: cross wins.
+    chain = _build(h.leaf, h.inter, cross, other_root)
+    assert chain.intermediates == (cross,)
+    assert chain.complete
+    # Both paths reach a root; leaf -> inter -> root is shorter than
+    # leaf -> cross -> other_by_third -> third_root.
+    chain = _build(h.leaf, h.inter, h.root, cross, other_by_third, third_root)
+    assert chain.intermediates == (h.inter,)
+    assert chain.root == h.root
+
+
+def test_choice_does_not_depend_on_input_order() -> None:
+    h, other_root, cross, _ = _cross_signed()
+    certs = [h.inter, cross, h.root, other_root]
+    first = _build(h.leaf, *certs)
+    second = _build(h.leaf, *reversed(certs))
+    assert first.intermediates == second.intermediates
+    assert first.root == second.root
+
+
+def test_earliest_expiry_decides_between_equal_paths() -> None:
+    """Same length, both reach a root: the path whose weakest link lasts longer wins."""
+    h = cf.hierarchy()
+    short_root_key = cf.ec_key()
+    short_root = cf.make_cert(
+        "Short Root CA",
+        short_root_key.public_key(),
+        issuer_key=short_root_key,
+        ca=True,
+        san=None,
+        not_after=NOW + timedelta(days=30),
+    )
+    via_short = cf.make_cert(
+        "Test Issuing CA",
+        h.inter_key.public_key(),
+        issuer=short_root,
+        issuer_key=short_root_key,
+        ca=True,
+        san=None,
+        not_after=NOW + timedelta(days=3650),
+    )
+    chain = _build(h.leaf, h.inter, via_short, h.root, short_root)
+    assert chain.intermediates == (h.inter,)
+    assert chain.root == h.root
 
 
 def test_unrelated_certificate_is_reported() -> None:

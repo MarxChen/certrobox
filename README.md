@@ -194,8 +194,16 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **公開格式**：`GET /api/certificates/{id}/versions/{version_id}/download?format=cert|chain|fullchain|der`，有 `cert.read` 即可，每次寫一筆稽核。
 - **含私鑰格式**：`POST .../key-download`，body 為 `format`（`key`、`bundle`、`pfx`）、`reason`（必填）、PFX 另需 `pfx_password`（12～128 字）與 `pfx_algorithm`（`aes256` 預設、`3des` 舊設備相容）。需要 `cert.key_download`、憑證的每個 Site 都在範圍內，以及 5 分鐘內的重新驗證：`POST /api/auth/reauth` 送 `{"code": "123456"}`；沒有 TOTP 的本機帳號送 `{"password": "..."}`。
-- **開關**：預設關閉。在開發環境測試時，於 `deploy/.env` 設 `CRX_CERT_KEY_DOWNLOAD_ENABLED=true` 後重建 api。正式部署：模式 A 要等 crx-dev 實測通過並由專案負責人確認；模式 B／C 在 M2 期間維持未啟用。
+- **開關**：預設關閉。在開發環境測試時，於 `deploy/.env` 設 `CRX_CERT_KEY_DOWNLOAD_ENABLED=true` 後重建 api。正式部署：模式 A 已通過 Gate（2026-12-04 crx-dev 實測後專案負責人確認），可打開；模式 B／C 在 M2 期間維持未啟用。
 - **nginx**：下載回應只放在記憶體緩衝（`proxy_max_temp_file_size 0`），不寫 `proxy_temp` 暫存檔；回應標示 `Cache-Control: no-store`。
+
+### 鏈補齊（M2 WP-5）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-5」章節；畫面的「補齊鏈」按鈕在 WP-7。
+
+- **呼叫**：`POST /api/certificates/{id}/versions/{version_id}/complete-chain`（`cert.write`，憑證的每個 Site 都在範圍內）。先用同客戶已存的中繼離線補，還沒接到根才請 worker 依憑證的 AIA（caIssuers）往上抓，api 最多等 35 秒。只改寫該版本存的中繼；葉、私鑰、指紋、版本號不變。
+- **對外連線**：只有 worker（一般佇列 job `aia_fetch`）連線，api 不連外。只接受 `http`／`https`（`ldap://` 略過），允許私有網段，擋 loopback、link-local／雲端 metadata 與平台自己的 Docker 網段；最多 5 個網址、3 次轉址、每個回應 256 KB、整個工作 30 秒。不走 proxy。
+- **結果**：回應列出補齊前後的鏈（每張的來源 `stored`／`tenant`／`aia`）、是否接到根、每個 AIA 網址的結果代碼；每次（含沒變、失敗）寫稽核 `certificate.chain_complete`。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
@@ -237,7 +245,7 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 | docker0 | —（由 Docker daemon 設定） | 10.77.77.0/27 | 不使用 |
 | crx_ingress | `CRX_INGRESS_SUBNET` | 10.77.77.32/27 | nginx（固定 `CRX_NGINX_IP`，預設 10.77.77.62）、api |
 | crx_internal（internal，無法對外） | `CRX_INTERNAL_SUBNET` | 10.77.77.64/27 | api、worker、scheduler、migrate、postgres、valkey |
-| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker（推送、檢測、OIDC 代連；api 不對外連線） |
+| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker（推送、檢測、OIDC 代連、AIA 下載；api 不對外連線） |
 | 保留 | — | 10.77.77.128/25 | 日後擴充 |
 
 所有容器都不掛 `docker.sock`；日後的 Docker 操作只經主機上的 crx-docker。

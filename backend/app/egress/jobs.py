@@ -5,6 +5,10 @@ stored configuration and cached discovery document, so the API can never make th
 connect to an arbitrary address. Secrets (the OIDC client secret) are read from the vault here
 and never travel over the queue; only the ID Token goes back (access / refresh tokens are
 dropped).
+
+Chain completion (M2 WP-5) works the same way on the general queue: the API sends a certificate
+version id, the worker reads that version's stored chain and follows AIA from its top
+(``app.egress.aia``).
 """
 
 import datetime as dt
@@ -13,16 +17,17 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, Field
+from cryptography import x509
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.egress import http
+from app.egress import aia, http
 from app.egress.errors import EGRESS_IDP_ERROR, EGRESS_NOT_ALLOWED, EgressError
 from app.egress.guard import Resolver, system_resolver
 from app.egress.targets import allowed_targets, cached_document, discovery_url
-from app.models import IdpMetadataCache, ProviderType, TenantIdp
+from app.models import CertVersion, IdpMetadataCache, ProviderType, TenantIdp
 from app.sso.config import OidcSecrets, oidc_config
 from app.sso.oidc import OidcError, check_discovery
 from app.sso.secrets import SecretsUnavailableError, open_secrets
@@ -176,6 +181,31 @@ HANDLERS: dict[tuple[ProviderType, str], Handler] = {
     (ProviderType.OIDC, PURPOSE_JWKS): _jwks,
     (ProviderType.OIDC, PURPOSE_TOKEN): _token,
 }
+
+
+class AiaFetchRequest(BaseModel):
+    """Chain completion (M2 WP-5): the API sends a version id, never a URL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version_id: uuid.UUID
+
+
+async def run_aia_fetch(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, Any]:
+    """Follow AIA upwards from the top of a version's stored chain. Reads, never writes, the
+    database, and holds no session while connecting out. Raises EgressError(code)."""
+    try:
+        req = AiaFetchRequest.model_validate(payload)
+    except ValueError:
+        raise EgressError(EGRESS_NOT_ALLOWED) from None
+    async with deps.sessionmaker() as db:
+        version = await db.get(CertVersion, req.version_id)
+        if version is None:
+            raise EgressError(EGRESS_NOT_ALLOWED)
+        top = version.chain_der[-1] if version.chain_der else version.leaf_der
+    start = x509.load_der_x509_certificate(top)
+    result = await aia.fetch_issuers(start, settings=deps.settings, resolver=deps.resolver)
+    return result.to_payload()
 
 
 async def run_request(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, Any]:

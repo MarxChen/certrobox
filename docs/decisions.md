@@ -1028,7 +1028,7 @@
 
 1. 從葉憑證開始，每一層在尚未使用的已提供憑證中找候選：Subject DN 等於子憑證的 Issuer DN；兩邊都有 AKI／SKI 時也必須相等。
 2. 候選必須通過 `verify_directly_issued_by` 才接上。名稱符合但簽章不符的，列為「簽章不符」警告，不接進鏈。
-3. 兩張以上候選都通過（交互憑證）：全部標示，暫時選「之後還能再往上接」的那張，平手時選到期日最晚的。正式規則屬 M2-Q06c（WP-5）。
+3. 兩張以上候選都通過（交互憑證）：全部標示，暫時選「之後還能再往上接」的那張，平手時選到期日最晚的。正式規則屬 M2-Q06c（WP-5）。（2026-12-04：WP-5 改用 C1 規則，見「M2 WP-5：鏈補齊」。）
 4. 接到自簽憑證（根）就停止；根不放進 `chain_der`，結果中列為資訊。
 5. 沒用到的憑證列為「不屬於此鏈」警告，不儲存。
 6. 鏈的長度不超過憑證張數上限。
@@ -1049,7 +1049,7 @@
 
 - PKCS#12 **加密區塊內**的私鑰：它自己的 KDF 參數與 RSA 長度要解開外層之後才看得到，無法事先檢查（外層加密的參數有檢查）。cryptography 解析 PKCS#12 時也會直接驗證私鑰，長度超過上限的 RSA 私鑰會先花時間驗證才被拒絕。OpenSSL 的預設做法（以及測試用的 cryptography 匯出檔）把私鑰放在未加密區塊，參數看得到；Windows、Java 的匯出檔尚未實測；刻意構造的檔案仍可能讓單次匯入耗用較多 CPU。WP-3 計畫要提出對策（例如在 worker 的獨立程序中解析並設 CPU 時間上限）。（2026-12-04：WP-3 改在 api 容器內的獨立子程序解析，見下一章「解析隔離」。）
 - Windows 匯出的 PFX 是否有 BER 編碼，尚未用實際檔案驗證。
-- 「沒接到根」一律警告「中繼缺漏」：只上傳葉與中繼（不含根，這是常見做法）時也會出現。離線無法判斷最上層的簽發者是根還是另一張中繼；建議 WP-5（AIA）時再區分。
+- 「沒接到根」一律警告「中繼缺漏」：只上傳葉與中繼（不含根，這是常見做法）時也會出現。離線無法判斷最上層的簽發者是根還是另一張中繼；建議 WP-5（AIA）時再區分。（2026-12-04：匯入時仍照此警告；WP-5 的補齊結果以 `root_reached` 區分。）
 
 ## M2 WP-3：匯入 API 與版本（2026-12-04）
 
@@ -1200,7 +1200,9 @@
 | --- | --- |
 | 部署開關 | `CRX_CERT_KEY_DOWNLOAD_ENABLED`，程式、Compose、`.env.example` 預設 `false`，和上傳開關分開。只控制 key、合併檔、PFX（含 PFX 下載密碼）；公開格式不受影響 |
 | nginx | `location /api/certificates` 加 `proxy_max_temp_file_size 0`（回應不寫 `proxy_temp`；緩衝滿時等待用戶端）與 `proxy_buffers 16 16k`、`proxy_buffer_size 16k` |
-| 實測（2026-12-04，雲端工作環境） | 以 repo 的 nginx 設定（nginx 1.30.8）對測試 upstream 取 20 MB 回應並限速：`/api/certificates/.../download` 與 `.../key-download` **沒有**寫暫存檔紀錄；對照組 `/api/users` 記錄 `an upstream response is buffered to a temporary file`。crx-dev 實測與模式 A 的 Gate 確認待專案負責人進行 |
+| 實測（2026-12-04，雲端工作環境） | 以 repo 的 nginx 設定（nginx 1.30.8）對測試 upstream 取 20 MB 回應並限速：`/api/certificates/.../download` 與 `.../key-download` **沒有**寫暫存檔紀錄；對照組 `/api/users` 記錄 `an upstream response is buffered to a temporary file` |
+| 實測（2026-12-04 20:48，crx-dev，PR #21 合併後，`crx-dev-wp4-check.sh`） | 34 項全部通過：四種公開格式 200 且內容正確、`no-store`＋`attachment`；key（PKCS#8）、合併檔、PFX AES-256（MAC SHA-256）與 3DES（MAC SHA-1）OpenSSL 讀得出來、私鑰成對、含中繼不含根；PFX 密碼太短與理由空白回 422；`/api/certificates` 的 nginx 暫存檔紀錄 0 → 0、`proxy_temp` 沒有檔案；稽核成功 4 筆、失敗 2 筆，details 不含 PFX 密碼 |
+| **M2-Q13c Gate（模式 A）** | **通過**：專案負責人依上列實測確認（2026-12-04 20:48）。模式 A 的正式部署可打開 `CRX_CERT_KEY_DOWNLOAD_ENABLED`（key、合併檔、PFX、PFX 下載密碼）；模式 B／C 仍未啟用 |
 | 含私鑰格式只用 POST | 理由與 PFX 密碼在 JSON body，不進網址與存取紀錄 |
 
 ### 已知限制
@@ -1208,3 +1210,67 @@
 - 含私鑰下載的權限判斷用 `can_change(..., cert.key_download, ...)`，與修改憑證同一套 Site 規則。
 - 理由寫進稽核 `details.justification`，使用者若在理由中填入機密，稽核會照存；畫面（WP-7）要提醒。
 - `download-options` 只看 `cert.read`；能不能下載私鑰要實際呼叫才知道（依每張憑證的 Site 而定）。
+
+## M2 WP-5：鏈補齊（2026-12-04）
+
+範圍：M2 的第五個工作包。專案負責人於 2026-12-04 22:23 核准 WP-5 計畫（AUTH-WP-5，「全部核准」，含同客戶已存的中繼可當候選、匯入也改用 C1 規則、限制值寫成常數、分支名稱）。時間為台北時間。
+
+### 前置決策
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M2-Q05 由誰抓、何時抓 | **W＋T1**：AIA 只由 worker 經 `app/egress` 抓；使用者對某個版本按一次「補齊鏈」才抓（不在匯入時自動抓） | 20:59 |
+| M2-Q22 網路政策 | **P2：私有網段預設允許**。沿用 IdP 的位址防護（擋 loopback、link-local／雲端 metadata、多播、保留位址、平台自己的 Docker 網段），RFC 1918／ULA 允許，因為企業內部 CA 常放在私有網段。**SSRF 風險比只允許公網高**：AIA 網址來自憑證內容，有心人可以做一張指向內部主機的憑證；緩解是只用 GET、不帶認證、不回傳回應內容、只回結果代碼，且每次補齊都寫稽核 | 20:56 |
+| M2-Q06b 信任來源 | **S1**：M2 只確認順序與每一層簽章，不做信任評估；各平台信任庫在 M3 | 21:25 |
+| M2-Q06c 交互憑證 | **C1**：先選能接到自簽根的路徑，再選最短的，再選「最早到期的那張」最晚到期的；匯入（WP-3）一起改用 | 21:25 |
+| 補齊後的鏈 | **V1**：改寫該版本的 `chain_der`；葉、私鑰、指紋、版本號都不變，也不另存新版本 | 20:57 |
+
+### 鏈建構規則（`app/certs/chain.py`，M2-Q06c C1）
+
+- 列出所有可行路徑（深度受憑證張數上限限制，最多 256 條），依序比較：接到自簽根 → 張數較少 → 路徑上最早到期的那張較晚到期 → 葉憑證的簽發者較晚到期 → 指紋（結果與輸入順序無關）。
+- 其餘規則與 WP-2 相同：簽章不符不接、無法驗證的簽章只在唯一候選時接並拒絕、根不存進 `chain_der`、沒接到根時警告 `missing_intermediate`、接到根時列資訊 `root_not_stored`。
+- 「葉憑證的簽發者較晚到期」是實作時補的第四順位【判讀】：兩條路徑最早到期的都是根（同一天）時，仍選較新的交互憑證，WP-2 既有測試的結果因此不變。
+- 匯入改用這套規則後，既有測試的結果都沒有改變。
+
+### API（`app/api/routes/certificates.py`、`app/services/chain_completion.py`）
+
+`POST /api/certificates/{id}/versions/{version_id}/complete-chain`：`cert.write`，憑證的每一個 Site 都在範圍內，共用憑證只限整個客戶範圍（同修改憑證）。沒有 body。
+
+1. 權限與範圍（看不到 404、看得到不能改 403），讀出葉、目前的 `chain_der` 與同客戶的中繼，然後 commit 結束這段讀取交易：等待 worker 時不持有交易或資料列鎖。
+2. 候選：`stored`（該版本目前的中繼）、`tenant`（同客戶任何版本存過的中繼，不跨客戶；只取名稱接得上葉的那些，沒選上的不列警告）、`aia`（worker 抓到的）。`tenant`、`aia` 候選先通過 WP-2 的憑證檢查（有效期、金鑰類型與長度、簽章演算法），沒通過的不用，列在回應的 `excluded`。
+3. 先離線建鏈；沒接到自簽根時送 `aia_fetch {version_id}` 到一般佇列，最多等 35 秒，再加上抓到的憑證重建一次。根不會存進 `chain_der`，所以實際上幾乎每次都會請 worker 抓。
+4. 重新以 `FOR UPDATE` 讀出憑證與版本，再檢查一次權限與範圍（等待期間 Site 可能改了）。`chain_der` 和步驟 1 讀到的不同時回 409 `chain_changed`。
+5. 新鏈整條再照匯入的規則檢查；有拒絕項時回 422 `certificate_rejected`，不改寫。和原本不同才改寫 `chain_der`。
+6. 回應：`changed`、`root_reached`、`before`／`after`（每張的主體、指紋、到期日、來源 `stored`／`tenant`／`aia`）、`root`、`aia`（每個網址的 `url`、`host`、`code`）、`findings`（新鏈的警告與資訊）、`excluded`、`version`。
+
+錯誤：worker 無法使用 503 `egress_unavailable`、等待逾時 504 `egress_timeout`、409 `chain_changed`、422 `certificate_rejected`。
+
+### AIA 抓取（`app/egress/aia.py`，M2-Q22 P2）
+
+| 項目 | 做法 |
+| --- | --- |
+| 誰抓 | worker 的一般佇列（不是登入用的 `crx:auth`），job `aia_fetch`，不重試。佇列只帶版本 id；worker 讀出該版本的葉與中繼（只讀，不寫資料庫，連線前就關閉 session），從**已存的鏈最上面那張**的 caIssuers 開始往上抓 |
+| 位址 | 沿用 `app/egress/guard` 的 `is_blocked`；IPv4-mapped 與 NAT64（`64:ff9b::/96`）另外取出內嵌的 IPv4 再檢查。名稱解析出的每個位址都要通過，連線到檢查過的位址，`Host` 與 SNI 用原名 |
+| 協定 | `http`、`https`；其他（含 `ldap://`）略過並記 `aia_unsupported_scheme`，不計入網址上限 |
+| 轉址 | 最多 3 次，每一跳重新檢查協定與位址；第 4 次記 `aia_too_many_redirects` |
+| 上限（常數） | 每個回應 256 KB；每個請求 `CRX_EGRESS_TIMEOUT_SECONDS`；整個工作 30 秒（`JOB_SECONDS`，arq 在 35 秒強制停止）；最多抓 5 個網址、往上 5 層；遇到自簽憑證停止；所有回應合計最多保留 16 張憑證 |
+| 內容 | 不看 `Content-Type`，依內容判斷 DER、PEM、PKCS#7 |
+| Proxy | 不使用（`trust_env=False`） |
+| 結果代碼 | `ok`、`aia_unsupported_scheme`、`egress_not_allowed`、`egress_unreachable`、`egress_timeout`、`aia_http_error`、`aia_too_large`、`aia_unparseable`、`aia_too_many_redirects`。不記回應內容 |
+
+### 稽核（Q-33 B）
+
+| 項目 | 做法 |
+| --- | --- |
+| 動作 | `certificate.chain_complete`；成功（含沒變）與失敗都寫，每個 Site 一筆 |
+| `details` | `version_no`、`changed`、`before`／`after`（中繼指紋清單）、`root_reached`、`sources`（`tenant`、`aia` 各用了幾張，含根）、`aia_hosts`（`host` 與 `result`）、`findings`（新鏈的代碼）、`excluded`（沒通過檢查的代碼）、`site_ids` |
+| 鍵名 | 每個網址的結果記為 `result`，不用 `code`：稽核依鍵名遮蔽，含 `code` 的鍵會變成 `***`（M1d）。不記完整網址 |
+| 失敗 | 權限、範圍、`egress_unavailable`、`egress_timeout`、`chain_changed`、`certificate_rejected`，原因只寫代碼 |
+
+### 已知限制
+
+- worker 從已存的鏈開始抓：若離線補齊用到了同客戶的中繼，worker 仍從已存的最上面那張開始，可能重抓一次同一張（多用一個網址額度）。
+- Python 把 `::/8` 視為保留位址，`64:ff9b::/96` 因此整段被擋，包含內嵌公網 IPv4 的 NAT64 位址；只有 NAT64 的網路環境抓不到 AIA。
+- 同客戶的中繼可能來自操作者看不到的 Site（公開資料，已核准，AUTH-WP-5 第 11 節第 2 項）。
+- 同客戶的中繼每次補齊都整批讀出（去重後），客戶的中繼很多時較慢；M2 不另設上限。
+- `https` 的 AIA 網址用 httpx 預設的 CA 清單（certifi）驗證伺服器憑證，企業內部 CA 簽的 https 伺服器會失敗（`egress_unreachable`）；AIA 通常是 `http`。

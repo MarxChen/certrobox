@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.types import (
     PrivateKeyTypes,
 )
 from cryptography.hazmat.primitives.serialization import pkcs7, pkcs12
+from cryptography.x509.oid import AuthorityInformationAccessOID
 
 NOW = datetime(2026, 12, 4, tzinfo=UTC)
 PASSWORD = "correct horse 電池 staple"
@@ -50,6 +51,7 @@ def make_cert(
     key_ids: bool = True,
     basic_constraints: bool = True,
     serial: int | None = None,
+    aia: tuple[str, ...] = (),
 ) -> x509.Certificate:
     builder = (
         x509.CertificateBuilder()
@@ -73,6 +75,19 @@ def make_cert(
         signer_public = issuer_key.public_key()
         builder = builder.add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(signer_public),
+            False,
+        )
+    if aia:
+        # caIssuers URLs (chain completion, M2 WP-5).
+        builder = builder.add_extension(
+            x509.AuthorityInformationAccess(
+                [
+                    x509.AccessDescription(
+                        AuthorityInformationAccessOID.CA_ISSUERS, x509.UniformResourceIdentifier(u)
+                    )
+                    for u in aia
+                ]
+            ),
             False,
         )
     algorithm = None if isinstance(issuer_key, ed25519.Ed25519PrivateKey) else hashes.SHA256()

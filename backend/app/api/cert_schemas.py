@@ -171,6 +171,39 @@ class KeyDownloadRequest(BaseModel):
     pfx_algorithm: PfxAlgorithm = PfxAlgorithm.AES256
 
 
+class ChainCertOut(BaseModel):
+    subject_dn: str
+    fingerprint_sha256: str
+    not_after: datetime
+    # stored (already in the version), tenant (another version of the tenant), aia (downloaded).
+    source: str
+
+
+class AiaAttemptOut(BaseModel):
+    url: str
+    host: str | None
+    # ok, aia_unsupported_scheme, egress_not_allowed, egress_unreachable, egress_timeout,
+    # aia_http_error, aia_too_large, aia_unparseable, aia_too_many_redirects.
+    code: str
+
+
+class ChainCompletionResult(BaseModel):
+    """M2 WP-5. Only the version's stored chain may change (leaf, key and number never do)."""
+
+    changed: bool
+    root_reached: bool
+    # Intermediates, leaf's issuer first; the root is never stored.
+    before: list[ChainCertOut]
+    after: list[ChainCertOut]
+    root: ChainCertOut | None
+    aia: list[AiaAttemptOut]
+    # Warnings and information about the new chain.
+    findings: list[FindingOut]
+    # Tenant / AIA candidates that failed the certificate checks and were not used.
+    excluded: list[FindingOut]
+    version: VersionOut
+
+
 class DownloadOptions(BaseModel):
     # Private key download (M2-Q13c). Off: key, bundle and PFX answer 403; public formats work.
     private_key_download_enabled: bool

@@ -8,6 +8,11 @@ EGRESS_IDP_ERROR = "sso_idp_error"
 EGRESS_NOT_ALLOWED = "egress_not_allowed"
 EGRESS_UNAVAILABLE = "sso_idp_unreachable"
 
+# Chain completion (M2 WP-5, general queue): no worker took the job, or it did not answer in
+# time. Per-URL results use the codes in ``app.egress.aia``.
+AIA_UNAVAILABLE = "egress_unavailable"
+AIA_WAIT_TIMEOUT = "egress_timeout"
+
 # Codes the login page shows explicitly (everything else is the generic "login failed").
 VISIBLE_CODES = frozenset({EGRESS_TIMEOUT, EGRESS_UNREACHABLE, EGRESS_IDP_ERROR})
 
