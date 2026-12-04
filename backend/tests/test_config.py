@@ -30,3 +30,22 @@ def test_password_never_rendered(settings: Settings) -> None:
     assert PASSWORD not in str(settings)
     assert PASSWORD not in str(settings.database_url)
     assert PASSWORD not in repr(settings.database_url)
+
+
+def test_certificate_import_defaults(settings: Settings) -> None:
+    # Private key upload stays off unless the deployment turns it on (M2-Q13).
+    assert settings.cert_key_upload_enabled is False
+    assert settings.cert_parse_workers == 2
+    assert settings.cert_parse_cpu_seconds == 30
+    assert settings.cert_parse_memory_mb == 1536
+
+
+def test_certificate_import_switch_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CRX_CERT_KEY_UPLOAD_ENABLED", "true")
+    monkeypatch.setenv("CRX_CERT_PARSE_WORKERS", "0")
+    with pytest.raises(ValueError, match="cert_parse_workers"):
+        Settings()
+    monkeypatch.setenv("CRX_CERT_PARSE_WORKERS", "4")
+    configured = Settings()
+    assert configured.cert_key_upload_enabled is True
+    assert configured.cert_parse_workers == 4

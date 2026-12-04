@@ -12,10 +12,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import __version__
+from app.api.cert_schemas import IMPORT_BODY_MAX
 from app.api.errors import validation_error_handler
 from app.api.routes import (
     audit,
     auth,
+    certificates,
     identity_providers,
     me,
     password_policies,
@@ -26,12 +28,25 @@ from app.api.routes import (
 )
 from app.auth.client_ip import resolve_client_ip
 from app.auth.cookies import CookiePolicy
+from app.certs.isolation import CertParser
 from app.core.config import Settings, get_settings
 from app.core.context import AppResources
 from app.egress.client import ArqEgressClient, EgressClient
 from app.vault import Vault
 
 TRACE_HEADER = "X-Trace-Id"
+
+
+def _too_large_import(request: Request) -> bool:
+    """A certificate upload larger than any allowed import, refused before the body is read.
+
+    Uploads are JSON (no multipart spooling to disk); nginx caps the same paths (M2-Q13).
+    Requests without a length (chunked) are read and limited by the schema instead.
+    """
+    if request.method != "POST" or not request.url.path.startswith("/api/certificates"):
+        return False
+    length = request.headers.get("content-length")
+    return length is not None and (not length.isdigit() or int(length) > IMPORT_BODY_MAX)
 
 
 class HealthResponse(BaseModel):
@@ -58,6 +73,7 @@ def create_app(
         cookies=CookiePolicy.from_settings(cfg),
         vault=vault,
         egress=egress_client,
+        cert_parser=CertParser.from_settings(cfg),
     )
 
     @asynccontextmanager
@@ -85,6 +101,11 @@ def create_app(
         request.state.trace_id = trace_id
         peer = request.client.host if request.client else None
         request.state.client_ip = resolve_client_ip(peer, request.headers, cfg.trusted_proxies)
+        response: Response
+        if _too_large_import(request):
+            response = JSONResponse({"detail": "request_too_large"}, status_code=413)
+            response.headers[TRACE_HEADER] = trace_id
+            return response
         response = await call_next(request)
         response.headers[TRACE_HEADER] = trace_id
         if request.url.path.startswith("/api/"):
@@ -114,6 +135,7 @@ def create_app(
         identity_providers,
         audit,
         settings,
+        certificates,
     ):
         app.include_router(module.router)
 

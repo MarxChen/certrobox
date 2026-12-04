@@ -28,6 +28,8 @@ class IssueCode(StrEnum):
     RSA_KEY_TOO_LARGE = "rsa_key_too_large"
     KDF_ITERATIONS_TOO_HIGH = "kdf_iterations_too_high"
     SCRYPT_PARAMETERS_TOO_HIGH = "scrypt_parameters_too_high"
+    # The parsing process ran out of CPU time or memory (M2 WP-3, app.certs.isolation).
+    PARSE_RESOURCE_LIMIT = "parse_resource_limit"
     # --- parsing (M2-Q09 #1, M2-Q10) ---
     EMPTY_IMPORT = "empty_import"
     UNPARSEABLE = "unparseable"

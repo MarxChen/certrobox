@@ -12,6 +12,7 @@ from app.core.config import Settings
 from app.vault import Vault
 
 if TYPE_CHECKING:
+    from app.certs.isolation import CertParser
     from app.egress.client import EgressClient
 
 
@@ -25,6 +26,8 @@ class AppResources:
     vault: Vault | None
     # Outbound requests through the worker's login queue (app.egress).
     egress: "EgressClient"
+    # Certificate parsing in resource-limited child processes (M2 WP-3).
+    cert_parser: "CertParser"
 
 
 @dataclass(frozen=True)

@@ -71,6 +71,15 @@ class Settings(BaseSettings):
     # Upper bound on rows in one audit log CSV export; larger exports must narrow the filters.
     audit_export_max_rows: int = Field(default=100_000, ge=1)
 
+    # Private key upload (M2-Q13, decided 2026-12-04): off unless the deployment turns it on.
+    # Counts as "enabled" only on a production deployment open to real users, which needs the
+    # M2-Q13 gate first (mode A after the WP-3 checks; modes B / C stay off during M2).
+    cert_key_upload_enabled: bool = False
+    # Certificate parsing runs in a separate process per import, with these limits (M2 WP-3).
+    cert_parse_workers: int = Field(default=2, ge=1, le=16)
+    cert_parse_cpu_seconds: int = Field(default=30, ge=1, le=300)
+    cert_parse_memory_mb: int = Field(default=1536, ge=256, le=8192)
+
     @field_validator("trusted_proxies", mode="before")
     @classmethod
     def _parse_networks(cls, value: object) -> object:

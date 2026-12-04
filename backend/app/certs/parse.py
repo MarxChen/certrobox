@@ -55,6 +55,23 @@ class ParsedImport:
     certificates: tuple[x509.Certificate, ...]
     private_key: PrivateKeyTypes | None = field(repr=False)
     findings: tuple[Finding, ...] = ()
+    # Source formats seen (SourceFormat values, sorted), recorded in the import audit.
+    formats: tuple[str, ...] = ()
+
+
+class SourceFormat:
+    """Format names for the audit details; never file names or content.
+
+    Key formats are "key" / "encrypted_key", so a repr never shows the word "private_key"
+    (tests check that ParsedImport's repr hides its private_key field).
+    """
+
+    PEM = "pem"
+    DER = "der"
+    P7B = "p7b"
+    PKCS12 = "pkcs12"
+    PRIVATE_KEY = "key"
+    ENCRYPTED_PRIVATE_KEY = "encrypted_key"
 
 
 def parse_import(
@@ -85,6 +102,7 @@ class _Parser:
         self._password = password
         self._certs: list[x509.Certificate] = []
         self._keys: list[PrivateKeyTypes] = []
+        self._formats: set[str] = set()
 
     # --- formats ------------------------------------------------------------------------
 
@@ -97,8 +115,10 @@ class _Parser:
             try:
                 if label in _CERTIFICATE_LABELS:
                     self._add_certs([x509.load_pem_x509_certificate(whole)], index)
+                    self._formats.add(SourceFormat.PEM)
                 elif label in _PKCS7_LABELS:
                     self._add_certs(pkcs7.load_pem_pkcs7_certificates(whole), index)
+                    self._formats.add(SourceFormat.P7B)
                 elif label == _ENCRYPTED_KEY_LABEL:
                     self._encrypted_pkcs8(_pem_body(body, index), index)
                 elif label in _KEY_LABELS:
@@ -111,9 +131,10 @@ class _Parser:
                 raise CertImportError(IssueCode.UNPARSEABLE, file=index) from None
 
     def der(self, data: bytes, index: int) -> None:
-        certs = _try_der_certificates(data)
+        certs, der_format = _try_der_certificates(data)
         if certs is not None:
             self._add_certs(certs, index)
+            self._formats.add(der_format)
             return
         if kdf.looks_like_pkcs12(data):
             self._pkcs12(data, index)
@@ -127,6 +148,7 @@ class _Parser:
             except (ValueError, TypeError, UnsupportedAlgorithm):
                 raise CertImportError(IssueCode.UNPARSEABLE, file=index) from None
             self._add_key(key, index, validated=False)
+            self._formats.add(SourceFormat.PRIVATE_KEY)
 
     def _pkcs12(self, data: bytes, index: int) -> None:
         # KDF parameters first: decrypting runs the KDF at whatever cost the file declares.
@@ -145,6 +167,7 @@ class _Parser:
         if loaded.cert is not None:
             certs.insert(0, loaded.cert.certificate)
         self._add_certs(certs, index)
+        self._formats.add(SourceFormat.PKCS12)
         if loaded.key is not None:
             # Loaded (and validated) by PKCS#12 parsing; only the size limit remains to check.
             self._add_key(loaded.key, index, validated=True)
@@ -166,6 +189,7 @@ class _Parser:
         except (ValueError, TypeError):
             raise CertImportError(IssueCode.WRONG_PASSWORD, file=index) from None
         self._add_key(key, index, validated=False)
+        self._formats.add(SourceFormat.ENCRYPTED_PRIVATE_KEY)
 
     def _pem_key(self, whole: bytes, *, encrypted: bool, index: int) -> None:
         # Legacy encrypted PEM derives its key with one MD5 round: no KDF cost to limit.
@@ -182,6 +206,9 @@ class _Parser:
                 raise CertImportError(IssueCode.WRONG_PASSWORD, file=index) from None
             raise
         self._add_key(key, index, validated=False)
+        self._formats.add(
+            SourceFormat.ENCRYPTED_PRIVATE_KEY if encrypted else SourceFormat.PRIVATE_KEY
+        )
 
     # --- collected material -------------------------------------------------------------
 
@@ -245,19 +272,20 @@ class _Parser:
             certificates=tuple(unique.values()),
             private_key=next(iter(keys.values()), None),
             findings=tuple(findings),
+            formats=tuple(sorted(self._formats)),
         )
 
 
-def _try_der_certificates(data: bytes) -> list[x509.Certificate] | None:
-    """A DER certificate or a DER P7B; None when the data is neither."""
+def _try_der_certificates(data: bytes) -> tuple[list[x509.Certificate] | None, str]:
+    """A DER certificate or a DER P7B, with its format; None when the data is neither."""
     try:
-        return [x509.load_der_x509_certificate(data)]
+        return [x509.load_der_x509_certificate(data)], SourceFormat.DER
     except ValueError:
         pass
     try:
-        return pkcs7.load_der_pkcs7_certificates(data)
+        return pkcs7.load_der_pkcs7_certificates(data), SourceFormat.P7B
     except (ValueError, UnsupportedAlgorithm):
-        return None
+        return None, SourceFormat.DER
 
 
 def _pem_body(body: bytes, index: int) -> bytes:

@@ -1047,6 +1047,84 @@
 
 ### 已知限制
 
-- PKCS#12 **加密區塊內**的私鑰：它自己的 KDF 參數與 RSA 長度要解開外層之後才看得到，無法事先檢查（外層加密的參數有檢查）。cryptography 解析 PKCS#12 時也會直接驗證私鑰，長度超過上限的 RSA 私鑰會先花時間驗證才被拒絕。OpenSSL 的預設做法（以及測試用的 cryptography 匯出檔）把私鑰放在未加密區塊，參數看得到；Windows、Java 的匯出檔尚未實測；刻意構造的檔案仍可能讓單次匯入耗用較多 CPU。WP-3 計畫要提出對策（例如在 worker 的獨立程序中解析並設 CPU 時間上限）。
+- PKCS#12 **加密區塊內**的私鑰：它自己的 KDF 參數與 RSA 長度要解開外層之後才看得到，無法事先檢查（外層加密的參數有檢查）。cryptography 解析 PKCS#12 時也會直接驗證私鑰，長度超過上限的 RSA 私鑰會先花時間驗證才被拒絕。OpenSSL 的預設做法（以及測試用的 cryptography 匯出檔）把私鑰放在未加密區塊，參數看得到；Windows、Java 的匯出檔尚未實測；刻意構造的檔案仍可能讓單次匯入耗用較多 CPU。WP-3 計畫要提出對策（例如在 worker 的獨立程序中解析並設 CPU 時間上限）。（2026-12-04：WP-3 改在 api 容器內的獨立子程序解析，見下一章「解析隔離」。）
 - Windows 匯出的 PFX 是否有 BER 編碼，尚未用實際檔案驗證。
 - 「沒接到根」一律警告「中繼缺漏」：只上傳葉與中繼（不含根，這是常見做法）時也會出現。離線無法判斷最上層的簽發者是根還是另一張中繼；建議 WP-5（AIA）時再區分。
+
+## M2 WP-3：匯入 API 與版本（2026-12-04）
+
+範圍：M2 的第三個工作包。專案負責人於 2026-12-04 08:52 核准 WP-3 計畫（AUTH-WP-3，「全部核准」，含 API、解析隔離、部署開關與 nginx 做法、稽核寫法、權限矩陣與 G-04、分支與 commit 拆分）。時間為台北時間。
+
+### 前置決策
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M2-Q25 匯入與鏈建構 | 離線鏈建構（WP-2 `assess()`）是匯入的必要步驟，跑完且沒有拒絕項才存；鏈沒接到根以「中繼缺漏」警告存入。AIA 補齊（WP-5）不是匯入的條件。WP-3 驗收：存入的 `chain_der` 等於離線鏈建構的結果，警告列在回應與稽核。補齊後改寫既有版本或另存新版本，由 WP-5 決定 | 08:40 |
+| M2-Q02 權限 | 矩陣等於 `rbac.py` 現有對照：`cert.read` 除稽核員外都有；`cert.write`、`cert.key_download` 只有系統、客戶、Site 管理員；操作員有 `cert.read`、`push.execute`。不新增權限碼 | 08:44（矩陣隨 AUTH-WP-3 08:52 確認） |
+| M2-Q08 C-1 Site 規則 | A：Site 範圍的角色讀得到「至少一個 Site 在自己範圍內」的憑證與客戶共用憑證（0 個 Site）；修改、匯入新版本、含私鑰下載只限「每一個 Site 都在自己範圍內」的憑證；共用憑證只有整個客戶範圍的角色能改，Site 管理員也不能建立；修改 Site 關聯時前後都要在範圍內 | 08:44 |
+| G-04 API token | M2 期間沒有 API token，憑證 API 只接受登入 session（含 CSRF）。日後加入 API token 時，必須重新檢查它能否呼叫含私鑰下載（避免繞過 TOTP 重新驗證） | 隨 AUTH-WP-3 08:52 |
+| Q-33 稽核 | `audit_log` 沿用現有欄位（已有客戶、Site、結果、追蹤編號），不改資料表；設計 v5 §資料模型的 `audit_log` 列待改版時對齊。**跨 Site 憑證每個 Site 各寫一筆**（不採建議的「Site 留空」）。作業 Log 不在 M2（M4 決定） | 08:47 |
+| M2-Q13「啟用」 | E1：在正式部署對實際使用者開放才算啟用；開發環境、CI、實驗室只用測試資料，不算。加部署開關，預設關閉 | 08:48 |
+| M2-Q13b 模式 A | A1：支援私鑰上傳。nginx／api 暫存檔與 core dump 的處置完成並實測後，由專案負責人再確認一次，模式 A 才算通過 Gate | 08:48 |
+| M2-Q13a 模式 B／C | B1：M2 期間維持未啟用（Cloudflare 代理會在邊緣解開 TLS；要啟用須先做架構決定，最遲 M4 部署前評估） | 08:48 |
+
+### API（`app/api/routes/certificates.py`）
+
+| 方法與路徑 | 權限 | 說明 |
+| --- | --- | --- |
+| `GET /api/certificates` | `cert.read` | 清單（篩選 `tenant_id`、`site_id`、`q`、`tag`、`expires_before`；`limit`／`offset`；回 `items`、`total`） |
+| `GET /api/certificates/{id}`、`/{id}/versions` | `cert.read` | 明細與版本；不含私鑰 |
+| `GET /api/certificates/import-options` | `cert.write` | 私鑰上傳是否啟用與匯入上限（給 WP-7） |
+| `POST /api/certificates` | `cert.write` | 新憑證；第一個版本自動成為目前版本 |
+| `POST /api/certificates/{id}/versions` | `cert.write` | 新版本；不會自動成為目前版本（M2-Q11） |
+| `PUT /api/certificates/{id}/current-version` | `cert.write` | 切換目前版本 |
+| `PATCH /api/certificates/{id}` | `cert.write` | 名稱、標籤、到期通知天數、Site 關聯 |
+
+- 上傳是 JSON，檔案內容以 base64 放在 `files[].data`，不收檔名；密碼是 `SecretStr`，只用來解密。
+- 拒絕回 422 `{code: "certificate_rejected", findings}`，`findings` 只有 WP-2 的固定代碼、嚴重度、指紋與數值。其他錯誤代碼：`tenant_required`、`unknown_site`、`certificate_name_taken`、`duplicate_version`、`private_key_upload_disabled`（403）、`import_busy`（503）、`request_too_large`（413）。
+- 系統管理員匯入必須指定客戶；其他角色只在一個客戶有 `cert.write` 時可省略。
+- 範圍外回 404；看得到但不能改回 403（`app/certs/scope.py`）。
+
+### 版本與私鑰
+
+| 項目 | 規則 |
+| --- | --- |
+| 沿用私鑰 | 新版本沒附私鑰時，在同一張憑證的版本中由新到舊找「葉憑證公鑰與新葉憑證相同」的版本，以 `rewrap_cert_key` 重新加密成新版本自己的密文（比對公鑰不需解開私鑰）。找不到時拒絕（`private_key_missing`）。`key_reused` 為 true |
+| 去重 | 指紋與同一張憑證的既有版本相同時拒絕（409 `duplicate_version`）。同一張憑證可以在同一客戶下建成不同名稱的兩張憑證（M2-Q11 的去重範圍只在同一張憑證內） |
+| 版本 id | 先向資料庫取 `uuidv7()`，私鑰以該版本的 purpose 加密後再寫入 |
+| 未檢查 | 新版本不檢查主體或 SAN 是否與舊版本一致（換發時可能改變） |
+| 到期門檻 | 憑證的 `expiry_notify_days`，沒有時用客戶的 `expiry_threshold_days`（Site 層級待 Q-27） |
+
+### 解析隔離（`app/certs/isolation.py`）
+
+- 每次匯入在 api 容器內開一個子程序（`multiprocessing` 的 `forkserver`）執行 WP-2 的 `parse_import` 與 `assess`。子程序設 CPU 時間（`RLIMIT_CPU`）、記憶體（`RLIMIT_AS`）上限並關閉 core dump；另有牆鐘逾時（CPU 秒數 ×2＋10 秒）。超過上限回拒絕 `parse_resource_limit`。
+- 不交給 worker：工作內容要經過 Valkey，私鑰與密碼會出現在佇列裡。
+- 子程序經程序間管道交回葉憑證、鏈、警告與未加密的 PKCS#8 DER（只在匯入被接受時），api 立即交給 vault 加密。子程序的未預期錯誤只記錄例外類型，不記訊息。
+- 同時解析數到上限時回 503 `import_busy`。部署設定見 README（`CRX_CERT_PARSE_*`）。
+
+### 傳輸路徑（M2-Q13）
+
+| 項目 | 做法 |
+| --- | --- |
+| 部署開關 | `CRX_CERT_KEY_UPLOAD_ENABLED`，程式、Compose、`.env.example` 預設都是 `false`。關閉時新憑證匯入回 403 `private_key_upload_disabled`；新版本的上傳內容含私鑰時同樣拒絕，只沿用私鑰的新版本可以匯入。都寫稽核 |
+| nginx | `location /api/certificates`（前綴）：`client_max_body_size 2m`、`client_body_buffer_size 2m`，請求整個留在記憶體 |
+| api | 收 JSON（不用 multipart，Starlette 不會寫暫存檔）；`/api/certificates` 的 POST 在讀取 body 前先依 `Content-Length` 拒絕超過 2 MB 的請求（413） |
+| core dump | Compose 的 api 加 `ulimits: core: 0`；解析子程序也設為 0 |
+| 實測（2026-12-04，雲端工作環境） | 以 repo 的 nginx 設定（nginx 1.30.8）對測試 upstream 送約 1.3 MB 的 JSON：`/api/certificates` 與 `/api/certificates/{id}/versions` 在 HTTP/2、HTTP/1.1 都**沒有**產生 `client_body_temp` 檔案；對照組 `/api/users` 兩種協定都寫了暫存檔；超過 2 MB 回 413。crx-dev 上的完整環境實測與模式 A 的 Gate 確認仍待專案負責人進行 |
+
+### 稽核（Q-33 B）
+
+| 項目 | 做法 |
+| --- | --- |
+| 動作 | `certificate.create`、`certificate.version_create`、`certificate.current_version_set`、`certificate.update` |
+| 每個 Site 一筆 | `Auditor.action()` 的 `ActionRecord.site_ids`：N 個 Site 寫 N 筆，各填一個 `site_id`；0 個 Site 寫一筆、`site_id` 留空。同一動作的多筆共用 `trace_id`，`details.site_ids` 列出全部。成功與失敗都一樣 |
+| 失敗時的 Site | 新憑證：請求的 Site 經確認屬於該客戶後才採用，之前的失敗只寫一筆；其他動作：憑證既有的 Site |
+| 修改 Site 關聯 | 修改前後 Site 的聯集各寫一筆 |
+| `details` | `name`、`formats`（來源格式：`pem`、`der`、`p7b`、`pkcs12`、`key`（私鑰檔）、`encrypted_key`（加密私鑰檔））、`findings`（警告與拒絕代碼）、`version_no`、`fingerprint`、`reused_from_version`、`site_ids`；修改記 `changes`，切換記 `from_version`／`to_version`。不記檔名、檔案內容、密碼、私鑰 |
+| 鍵名 | 是否沿用私鑰記為 `reused_from_version`（版本號），不用 `key_reused`：稽核依鍵名遮蔽，含 `key` 的鍵會變成 `***`（M1d） |
+
+### 已知限制
+
+- 解析時資料庫交易保持開啟（權限檢查在解析前），單次最長約為 CPU 上限的兩倍；同時解析數受 `CRX_CERT_PARSE_WORKERS` 限制。
+- 子程序的記憶體上限是位址空間（`RLIMIT_AS`），比實際使用量寬鬆；設太低會讓正常匯入失敗。
+- 同一張憑證同時匯入兩個新版本時，以資料列鎖排隊；仍衝突時回 409。
