@@ -15,6 +15,7 @@ from pydantic import (
     StringConstraints,
 )
 
+from app.certs.export import KeyFormat, PfxAlgorithm
 from app.models.certificate import NAME_MAX
 
 # Base64 of the largest allowed import (cert_import_max_bytes ≤ 1 MiB), with some room for
@@ -151,3 +152,30 @@ class ImportOptions(BaseModel):
     max_files: int
     max_certs: int
     password_max_length: int
+
+
+# --- download (M2 WP-4) ------------------------------------------------------------------
+
+# Justification for a private key download (M2-Q20): required, 1-500 characters after trimming.
+# Checked in the route, inside the audited block, so an empty or long reason is audited too.
+REASON_MAX = 500
+
+
+class KeyDownloadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: KeyFormat
+    reason: str = Field(default="", max_length=4 * REASON_MAX)
+    # Length is checked in the route (M2-Q21: 12-128) for the same reason as ``reason``.
+    pfx_password: SecretStr | None = Field(default=None, max_length=1024)
+    pfx_algorithm: PfxAlgorithm = PfxAlgorithm.AES256
+
+
+class DownloadOptions(BaseModel):
+    # Private key download (M2-Q13c). Off: key, bundle and PFX answer 403; public formats work.
+    private_key_download_enabled: bool
+    pfx_password_min_length: int
+    pfx_password_max_length: int
+    pfx_algorithms: list[str]
+    reason_max_length: int
+    reauth_max_age_minutes: int

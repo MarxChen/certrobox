@@ -49,3 +49,11 @@ def test_certificate_import_switch_from_env(monkeypatch: pytest.MonkeyPatch) -> 
     configured = Settings()
     assert configured.cert_key_upload_enabled is True
     assert configured.cert_parse_workers == 4
+
+
+def test_private_key_download_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Off unless the deployment turns it on, independently of upload (M2-Q13c).
+    monkeypatch.setenv("CRX_CERT_KEY_UPLOAD_ENABLED", "true")
+    assert Settings().cert_key_download_enabled is False
+    monkeypatch.setenv("CRX_CERT_KEY_DOWNLOAD_ENABLED", "true")
+    assert Settings().cert_key_download_enabled is True

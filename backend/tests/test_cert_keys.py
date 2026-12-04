@@ -15,7 +15,8 @@ APP_DIR = Path(__file__).resolve().parents[1] / "app"
 
 # Modules allowed to take a plaintext private key out of the vault. Adding one (download in
 # WP-4, push in M4) is a reviewed change: see app/vault/cert_keys.py.
-ALLOWED_OPEN_CALLERS: frozenset[str] = frozenset()
+# Reviewed exits for plaintext keys. WP-4: private key download (KeyUse.DOWNLOAD).
+ALLOWED_OPEN_CALLERS: frozenset[str] = frozenset({"services/cert_download.py"})
 
 
 def _ref(tenant: uuid.UUID | None = None) -> CertKeyRef:
