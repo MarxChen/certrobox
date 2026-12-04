@@ -70,8 +70,10 @@ def version_from(
     version_no: int,
     private_key_enc: bytes,
     key_reused: bool,
+    source: CertSource = CertSource.UPLOAD,
 ) -> CertVersion:
-    """A version row for an accepted import (``outcome.accepted``)."""
+    """A version row for an accepted import (``outcome.accepted``), or for a self-signed
+    certificate assessed the same way (WP-6)."""
     if outcome.leaf_der is None:
         raise ValueError("not an accepted import")
     leaf = x509.load_der_x509_certificate(outcome.leaf_der)
@@ -90,7 +92,7 @@ def version_from(
         not_before=leaf.not_valid_before_utc,
         not_after=leaf.not_valid_after_utc,
         san=san_entries(leaf),
-        source=CertSource.UPLOAD,
+        source=source,
         key_reused=key_reused,
     )
 
