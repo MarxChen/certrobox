@@ -1,19 +1,22 @@
 """Offline chain building with per-link signature verification (M2-Q06a B, M2-Q06d).
 
-Uses only the certificates provided with the import (AIA completion is WP-5). From the leaf up,
-each step looks for a not yet used certificate whose Subject DN equals the child's Issuer DN
-(and whose SKI equals the child's AKI when both are present); a candidate is linked only if the
+Uses only the certificates it is given: the import's (WP-3), or the stored chain plus the
+tenant's stored intermediates and AIA downloads (WP-5 chain completion). From the leaf up, a
+step looks for a not yet used certificate whose Subject DN equals the child's Issuer DN (and
+whose SKI equals the child's AKI when both are present); a candidate is linked only if the
 child's signature verifies with its key. This establishes ordering and per-link signatures, not
 trust: there is no trust store, revocation or policy evaluation (M2-Q06b, M3).
 
-Rules (docs/decisions.md, M2 WP-2):
+Rules (docs/decisions.md, M2 WP-2 and WP-5):
 - A name match whose signature fails is not linked (SIGNATURE_MISMATCH warning).
 - A signature that cannot be verified at all (SHA-1 / MD5, unsupported key) is linked only when
   it is the sole candidate, and recorded in ``unverified``: such an import is always rejected.
 - A self-signed root's own signature is not evaluated (M2-Q09 section 4).
-- Several verified candidates (cross certificates) are all reported; one is chosen for now:
-  the one that can be extended further, then the latest notAfter. The final default chain rule
-  is M2-Q06c (WP-5).
+- Every possible path is listed and one is chosen (M2-Q06c C1): a path that reaches a
+  self-signed root first, then the shortest, then the one whose earliest-expiring certificate
+  expires latest, then the latest-expiring issuer of the leaf, then by fingerprints (so the
+  result never depends on input order). Several verified candidates at a step of the chosen
+  path (cross certificates) are all reported.
 - Building stops at a self-signed certificate (the root). The root is not part of the stored
   chain (fullchain convention).
 - A chain that does not reach a root gets a MISSING_INTERMEDIATE warning (M2-Q09 #5).
@@ -86,13 +89,78 @@ class _Links:
             self._results[key] = result
         return self._results[key]
 
-    def issued(self, child: x509.Certificate, parent: x509.Certificate) -> bool:
-        return self.names_match(child, parent) and self.signature(child, parent) is True
-
     def self_signed(self, cert: x509.Certificate) -> bool:
         # A root's own signature is not evaluated (M2-Q09 section 4: roots are trusted through
         # a trust store), so an old SHA-1 self-signed root still counts as one.
         return self.names_match(cert, cert) and self.signature(cert, cert) is not False
+
+
+@dataclass(frozen=True)
+class _Path:
+    intermediates: tuple[x509.Certificate, ...]
+    root: x509.Certificate | None
+    unverified: tuple[str, ...]
+
+    @property
+    def certificates(self) -> tuple[x509.Certificate, ...]:
+        return self.intermediates + ((self.root,) if self.root is not None else ())
+
+    def rank(self, leaf: x509.Certificate) -> tuple[object, ...]:
+        """Larger is better (M2-Q06c C1, then fixed tie-breakers)."""
+        certs = self.certificates
+        earliest = min((c.not_valid_after_utc for c in certs), default=leaf.not_valid_after_utc)
+        issuer = certs[0].not_valid_after_utc if certs else leaf.not_valid_after_utc
+        # Last resort, so the choice never depends on the input order.
+        prints = tuple(fingerprint(c) for c in certs)
+        return (self.root is not None, -len(certs), earliest, issuer, prints)
+
+
+# Enough for any real hierarchy; bounds the work on a crafted set of mutually signed CAs.
+MAX_PATHS = 256
+
+
+def _paths(
+    leaf: x509.Certificate,
+    pool: dict[str, x509.Certificate],
+    links: _Links,
+    max_certs: int,
+) -> list[_Path]:
+    """Every path from the leaf up through ``pool`` (depth-first, at most MAX_PATHS)."""
+    found: list[_Path] = []
+
+    def walk(
+        current: x509.Certificate,
+        chain: tuple[x509.Certificate, ...],
+        used: frozenset[str],
+        unverified: tuple[str, ...],
+    ) -> None:
+        if len(found) >= MAX_PATHS:
+            return
+        if 1 + len(chain) >= max_certs:
+            found.append(_Path(chain, None, unverified))
+            return
+        named = [c for fp, c in pool.items() if fp not in used and links.names_match(current, c)]
+        verified = [c for c in named if links.signature(current, c) is True]
+        marks = unverified
+        if not verified:
+            unverifiable = [c for c in named if links.signature(current, c) is None]
+            if len(unverifiable) != 1:
+                found.append(_Path(chain, None, unverified))
+                return
+            # Linked so the result shows the real problem (the child's signature algorithm,
+            # rejected by the policy check) rather than a missing issuer.
+            verified = unverifiable
+            marks = (*unverified, fingerprint(current))
+        for parent in sorted(verified, key=fingerprint):
+            if links.self_signed(parent):
+                found.append(_Path(chain, parent, marks))
+            else:
+                walk(parent, (*chain, parent), used | {fingerprint(parent)}, marks)
+
+    if links.self_signed(leaf):
+        return [_Path((), None, ())]
+    walk(leaf, (), frozenset({fingerprint(leaf)}), ())
+    return found
 
 
 def build_chain(
@@ -100,48 +168,28 @@ def build_chain(
 ) -> Chain:
     links = _Links()
     pool = {fingerprint(c): c for c in certificates}
-    used = {fingerprint(leaf)}
-    intermediates: list[x509.Certificate] = []
-    root: x509.Certificate | None = None
-    mismatched: dict[str, x509.Certificate] = {}
-    cross: dict[str, x509.Certificate] = {}
     findings: list[Finding] = []
 
-    unverified: list[str] = []
-
     complete = links.self_signed(leaf)
-    current = leaf
-    while not complete and 1 + len(intermediates) < max_certs:
-        named = [c for fp, c in pool.items() if fp not in used and links.names_match(current, c)]
-        verified = [c for c in named if links.signature(current, c) is True]
-        for c in named:
-            if links.signature(current, c) is False:
-                mismatched[fingerprint(c)] = c
-        if not verified:
-            unverifiable = [c for c in named if links.signature(current, c) is None]
-            if len(unverifiable) != 1:
-                break
-            # Linked so the result shows the real problem (the child's signature algorithm,
-            # rejected by the policy check) rather than a missing issuer.
-            unverified.append(fingerprint(current))
-            verified = unverifiable
+    best = max(_paths(leaf, pool, links, max_certs), key=lambda p: p.rank(leaf))
+    intermediates, root = list(best.intermediates), best.root
+    complete = complete or root is not None
+    unverified = list(best.unverified)
+    used = {fingerprint(leaf)} | {fingerprint(c) for c in best.certificates}
+
+    # Report along the chosen path: other verified candidates (cross certificates) and name
+    # matches whose signature failed.
+    mismatched: dict[str, x509.Certificate] = {}
+    cross: dict[str, x509.Certificate] = {}
+    for child in [leaf, *intermediates]:
+        named = [c for fp, c in pool.items() if links.names_match(child, c) and c is not child]
+        verified = [c for c in named if links.signature(child, c) is True]
         if len(verified) > 1:
             cross.update((fingerprint(c), c) for c in verified)
-        chosen = max(
-            verified,
-            key=lambda c: (
-                _extendable(c, pool, used, links),
-                c.not_valid_after_utc,
-                fingerprint(c),
-            ),
-        )
-        used.add(fingerprint(chosen))
-        if links.self_signed(chosen):
-            root = chosen
-            complete = True
-        else:
-            intermediates.append(chosen)
-            current = chosen
+        for c in named:
+            if links.signature(child, c) is False:
+                mismatched[fingerprint(c)] = c
+    current = intermediates[-1] if intermediates else leaf
 
     if not complete:
         findings.append(
@@ -178,19 +226,6 @@ def build_chain(
         findings=tuple(findings),
         unverified=tuple(unverified),
     )
-
-
-def _extendable(
-    cert: x509.Certificate,
-    pool: dict[str, x509.Certificate],
-    used: set[str],
-    links: _Links,
-) -> bool:
-    """Self-signed, or another unused provided certificate issued it."""
-    if links.self_signed(cert):
-        return True
-    own = fingerprint(cert)
-    return any(links.issued(cert, c) for fp, c in pool.items() if fp not in used and fp != own)
 
 
 def _authority_key_id(cert: x509.Certificate) -> bytes | None:
