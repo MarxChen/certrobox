@@ -1,5 +1,6 @@
 """Session revocation when an account's access changes; cookie attributes from one policy."""
 
+import dataclasses
 from collections.abc import Awaitable, Callable
 
 import pytest
@@ -165,12 +166,8 @@ async def test_all_auth_cookies_follow_the_policy(
 ) -> None:
     settings = app.state.resources.settings.model_copy(update={"session_cookie_samesite": samesite})
     policy = CookiePolicy.from_settings(settings)
-    app.state.resources = type(app.state.resources)(
-        settings=settings,
-        sessionmaker=app.state.resources.sessionmaker,
-        cookies=policy,
-        vault=app.state.resources.vault,
-        egress=app.state.resources.egress,
+    app.state.resources = dataclasses.replace(
+        app.state.resources, settings=settings, cookies=policy
     )
     await factory.user("alice")
     client = make_client()

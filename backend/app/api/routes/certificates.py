@@ -1,0 +1,516 @@
+"""Certificate library API (M2 WP-3): import, versions, current version, metadata, reads.
+
+Decisions (docs/decisions.md, "M2 WP-3"): an import is stored only after the WP-2 assessment
+(parsing, policy checks, offline chain building) finished without a rejection (M2-Q25); the
+whole upload is one certificate (M2-Q10 (b)); a new certificate needs its private key, a new
+version may reuse a previous version's key (M2-Q10 (a)); the user picks the current version
+(M2-Q11). Scope rules are in ``app.certs.scope`` (M2-Q02 A). Each action is audited once per
+Site of the certificate (Q-33 B). Private key upload depends on the deployment switch
+``CRX_CERT_KEY_UPLOAD_ENABLED`` (M2-Q13).
+"""
+
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from cryptography import x509
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import Select, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.cert_schemas import (
+    CertificateCreate,
+    CertificateOut,
+    CertificatePage,
+    CertificateUpdate,
+    CurrentVersionSet,
+    FindingOut,
+    ImportOptions,
+    ImportResult,
+    VersionCreate,
+    VersionOut,
+)
+from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
+from app.audit.auditor import ActionRecord, Auditor
+from app.auth.principal import Principal
+from app.auth.rbac import Permission
+from app.certs.errors import Finding, IssueCode, Severity
+from app.certs.isolation import (
+    CertParser,
+    ImportOutcome,
+    ImportRequest,
+    ParseFailed,
+    ParserBusy,
+    ParseResourceLimit,
+)
+from app.certs.limits import ImportLimits
+from app.certs.parse import fingerprint
+from app.certs.scope import can_change, read_filter
+from app.core.context import RequestContext
+from app.models import Certificate, CertVersion, Tenant
+from app.services import certificates as svc
+from app.services.system_settings import load_settings
+from app.vault import Vault
+
+router = APIRouter(prefix="/api/certificates", tags=["certificates"])
+P = Permission
+
+REJECTED = "certificate_rejected"
+KEY_UPLOAD_DISABLED = "private_key_upload_disabled"
+
+
+def get_cert_parser(request: Request) -> CertParser:
+    parser: CertParser = request.app.state.resources.cert_parser
+    return parser
+
+
+Parser = Annotated[CertParser, Depends(get_cert_parser)]
+
+
+def _vault(ctx: RequestContext) -> Vault:
+    if ctx.vault is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "vault_unavailable")
+    return ctx.vault
+
+
+def _finding_out(f: Finding) -> FindingOut:
+    return FindingOut(
+        code=f.code.value, severity=f.severity.value, fingerprint=f.fingerprint, detail=f.detail
+    )
+
+
+def _rejected(findings: tuple[Finding, ...] | list[Finding]) -> HTTPException:
+    """422 listing the findings: fixed codes, severities, fingerprints and numbers only."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        {"code": REJECTED, "findings": [_finding_out(f).model_dump() for f in findings]},
+    )
+
+
+def _version_out(version: CertVersion, current_id: uuid.UUID | None) -> VersionOut:
+    return VersionOut(
+        id=version.id,
+        version_no=version.version_no,
+        is_current=version.id == current_id,
+        fingerprint_sha256=version.fingerprint_sha256,
+        subject_dn=version.subject_dn,
+        issuer_dn=version.issuer_dn,
+        serial_number=version.serial_number,
+        not_before=version.not_before,
+        not_after=version.not_after,
+        san=version.san,
+        chain_length=len(version.chain_der),
+        source=str(version.source),
+        key_reused=version.key_reused,
+        created_at=version.created_at,
+    )
+
+
+def _certificate_out(
+    cert: Certificate, site_ids: list[uuid.UUID], current: CertVersion | None
+) -> CertificateOut:
+    return CertificateOut(
+        id=cert.id,
+        tenant_id=cert.tenant_id,
+        name=cert.name,
+        tags=list(cert.tags),
+        site_ids=site_ids,
+        expiry_notify_days=cert.expiry_notify_days,
+        current_version=None if current is None else _version_out(current, cert.current_version_id),
+        created_at=cert.created_at,
+        updated_at=cert.updated_at,
+    )
+
+
+async def _load(
+    db: AsyncSession, principal: Principal, certificate_id: uuid.UUID, *, lock: bool = False
+) -> Certificate:
+    """404 unless the caller may read the certificate."""
+    query = select(Certificate).where(Certificate.id == certificate_id, read_filter(principal))
+    if lock:
+        # Serialises version numbers and Site changes of one certificate.
+        query = query.with_for_update()
+    cert = await db.scalar(query)
+    if cert is None:
+        raise not_found()
+    return cert
+
+
+async def _current(db: AsyncSession, cert: Certificate) -> CertVersion | None:
+    if cert.current_version_id is None:
+        return None
+    return await db.get(CertVersion, cert.current_version_id)
+
+
+async def _resolve_tenant(
+    db: AsyncSession, principal: Principal, requested: uuid.UUID | None
+) -> uuid.UUID:
+    if requested is None:
+        if principal.is_platform_for(P.CERT_WRITE):
+            raise unprocessable("tenant_required")
+        tenants = principal.tenant_ids_for(P.CERT_WRITE)
+        if len(tenants) != 1:
+            raise unprocessable("tenant_required") if tenants else forbidden()
+        return next(iter(tenants))
+    if not principal.can_tenant(P.CERT_READ, requested) or await db.get(Tenant, requested) is None:
+        raise not_found()
+    return requested
+
+
+async def _assess(
+    db: AsyncSession,
+    parser: CertParser,
+    body: CertificateCreate | VersionCreate,
+    rec: ActionRecord,
+    *,
+    tenant_id: uuid.UUID,
+    own_threshold: int | None,
+    require_private_key: bool,
+) -> ImportOutcome:
+    """Run the WP-2 assessment in the parsing child process; record formats and findings."""
+    limits = ImportLimits.from_settings(await load_settings(db))
+    request = ImportRequest(
+        files=body.file_bytes(),
+        password=body.password_text(),
+        now=datetime.now(UTC),
+        expiring_within_days=await svc.expiry_threshold(db, tenant_id, own_threshold),
+        require_private_key=require_private_key,
+        limits=limits,
+    )
+    try:
+        outcome = await parser.evaluate(request)
+    except ParserBusy:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "import_busy") from None
+    except ParseResourceLimit:
+        raise _rejected([Finding(IssueCode.PARSE_RESOURCE_LIMIT, Severity.REJECT)]) from None
+    except ParseFailed:
+        raise _rejected([Finding(IssueCode.UNPARSEABLE, Severity.REJECT)]) from None
+    rec.details["formats"] = list(outcome.formats)
+    rec.details["findings"] = [f.code.value for f in outcome.findings]
+    return outcome
+
+
+def _audit_version(rec: ActionRecord, version: CertVersion, reused_from: int | None) -> None:
+    # Not "key_reused": audit details mask every key containing the word "key" (M1d).
+    rec.details.update(
+        version_no=version.version_no,
+        fingerprint=version.fingerprint_sha256,
+        reused_from_version=reused_from,
+    )
+
+
+# --- reads -----------------------------------------------------------------------------
+
+
+@router.get("", response_model=CertificatePage)
+async def list_certificates(
+    principal: CurrentPrincipal,
+    db: DB,
+    tenant_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    tag: Annotated[str | None, Query(max_length=64)] = None,
+    expires_before: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> CertificatePage:
+    query: Select[Certificate, CertVersion] = (
+        select(Certificate, CertVersion)
+        .outerjoin(CertVersion, CertVersion.id == Certificate.current_version_id)
+        .where(read_filter(principal))
+    )
+    if tenant_id is not None:
+        query = query.where(Certificate.tenant_id == tenant_id)
+    if site_id is not None:
+        query = query.where(Certificate.id.in_(svc.certificates_of_site(site_id)))
+    if q:
+        query = query.where(Certificate.name.icontains(q, autoescape=True))
+    if tag:
+        query = query.where(Certificate.tags.contains([tag]))
+    if expires_before is not None:
+        query = query.where(CertVersion.not_after < expires_before)
+    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = (
+        await db.execute(
+            query.order_by(Certificate.name, Certificate.id).limit(limit).offset(offset)
+        )
+    ).all()
+    sites = await svc.site_ids_by_certificate(db, [cert.id for cert, _ in rows])
+    return CertificatePage(
+        items=[_certificate_out(cert, sites[cert.id], current) for cert, current in rows],
+        total=total,
+    )
+
+
+@router.get("/import-options", response_model=ImportOptions)
+async def import_options(principal: CurrentPrincipal, db: DB, ctx: Ctx) -> ImportOptions:
+    if not principal.tenant_ids_for(P.CERT_WRITE) and not principal.is_platform_for(P.CERT_WRITE):
+        raise forbidden()
+    limits = ImportLimits.from_settings(await load_settings(db))
+    return ImportOptions(
+        private_key_upload_enabled=ctx.settings.cert_key_upload_enabled,
+        max_bytes=limits.max_bytes,
+        max_files=limits.max_files,
+        max_certs=limits.max_certs,
+        password_max_length=limits.password_max_length,
+    )
+
+
+@router.get("/{certificate_id}", response_model=CertificateOut)
+async def get_certificate(
+    certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> CertificateOut:
+    cert = await _load(db, principal, certificate_id)
+    return _certificate_out(cert, await svc.site_ids_of(db, cert.id), await _current(db, cert))
+
+
+@router.get("/{certificate_id}/versions", response_model=list[VersionOut])
+async def list_versions(
+    certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> list[VersionOut]:
+    cert = await _load(db, principal, certificate_id)
+    versions = await db.scalars(
+        select(CertVersion)
+        .where(CertVersion.certificate_id == cert.id)
+        .order_by(CertVersion.version_no.desc())
+    )
+    return [_version_out(v, cert.current_version_id) for v in versions]
+
+
+# --- import ----------------------------------------------------------------------------
+
+
+@router.post("", response_model=ImportResult, status_code=status.HTTP_201_CREATED)
+async def create_certificate(
+    body: CertificateCreate, principal: CurrentPrincipal, db: DB, ctx: Ctx, parser: Parser
+) -> ImportResult:
+    async with Auditor(ctx, principal).action(
+        db, "certificate.create", object_type="certificate"
+    ) as rec:
+        rec.details = {"name": body.name}
+        tenant_id = await _resolve_tenant(db, principal, body.tenant_id)
+        rec.tenant_id = tenant_id
+        if not await svc.tenant_has_sites(db, tenant_id, body.site_ids):
+            raise unprocessable("unknown_site")
+        site_ids = sorted(set(body.site_ids), key=str)
+        rec.site_ids = site_ids
+        if not can_change(principal, P.CERT_WRITE, tenant_id, site_ids):
+            raise forbidden()
+        # A new certificate always comes with its private key (M2-Q10 (a)).
+        if not ctx.settings.cert_key_upload_enabled:
+            raise forbidden(KEY_UPLOAD_DISABLED)
+        if await svc.name_taken(db, tenant_id, body.name):
+            raise conflict("certificate_name_taken")
+        vault = _vault(ctx)
+        outcome = await _assess(
+            db,
+            parser,
+            body,
+            rec,
+            tenant_id=tenant_id,
+            own_threshold=body.expiry_notify_days,
+            require_private_key=True,
+        )
+        # require_private_key=True: an accepted import always carries the key.
+        if not outcome.accepted or outcome.private_key_der is None:
+            raise _rejected(outcome.findings)
+
+        cert = Certificate(
+            tenant_id=tenant_id,
+            name=body.name,
+            tags=list(dict.fromkeys(body.tags)),
+            expiry_notify_days=body.expiry_notify_days,
+        )
+        db.add(cert)
+        await db.flush()
+        rec.object_id = cert.id
+        await svc.replace_sites(db, cert, site_ids)
+        version_id = await svc.new_id(db)
+        version = svc.version_from(
+            outcome,
+            version_id=version_id,
+            certificate=cert,
+            version_no=1,
+            private_key_enc=svc.seal_key(vault, tenant_id, version_id, outcome.private_key_der),
+            key_reused=False,
+        )
+        db.add(version)
+        await db.flush()
+        # The first version becomes current automatically (M2-Q11).
+        cert.current_version_id = version.id
+        await db.flush()
+        await db.refresh(cert)
+        _audit_version(rec, version, None)
+    return ImportResult(
+        certificate=_certificate_out(cert, site_ids, version),
+        version=_version_out(version, cert.current_version_id),
+        findings=[_finding_out(f) for f in outcome.findings],
+    )
+
+
+@router.post(
+    "/{certificate_id}/versions", response_model=ImportResult, status_code=status.HTTP_201_CREATED
+)
+async def create_version(
+    certificate_id: uuid.UUID,
+    body: VersionCreate,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    parser: Parser,
+) -> ImportResult:
+    async with Auditor(ctx, principal).action(
+        db, "certificate.version_create", object_type="certificate", object_id=certificate_id
+    ) as rec:
+        cert = await _load(db, principal, certificate_id, lock=True)
+        rec.tenant_id = cert.tenant_id
+        site_ids = await svc.site_ids_of(db, cert.id)
+        rec.site_ids = site_ids
+        if not can_change(principal, P.CERT_WRITE, cert.tenant_id, site_ids):
+            raise forbidden()
+        vault = _vault(ctx)
+        outcome = await _assess(
+            db,
+            parser,
+            body,
+            rec,
+            tenant_id=cert.tenant_id,
+            own_threshold=cert.expiry_notify_days,
+            require_private_key=False,
+        )
+        if outcome.has_private_key and not ctx.settings.cert_key_upload_enabled:
+            raise forbidden(KEY_UPLOAD_DISABLED)
+        if not outcome.accepted or outcome.leaf_der is None:
+            raise _rejected(outcome.findings)
+        leaf = x509.load_der_x509_certificate(outcome.leaf_der)
+        if await svc.fingerprint_exists(db, cert.id, fingerprint(leaf)):
+            raise conflict("duplicate_version")
+
+        version_id = await svc.new_id(db)
+        reused_from: CertVersion | None = None
+        if outcome.private_key_der is not None:
+            key_enc = svc.seal_key(vault, cert.tenant_id, version_id, outcome.private_key_der)
+        else:
+            reused_from = await svc.reusable_key_version(db, cert.id, outcome.leaf_der)
+            if reused_from is None:
+                missing = Finding(IssueCode.PRIVATE_KEY_MISSING, Severity.REJECT, fingerprint(leaf))
+                rec.details["findings"].append(missing.code.value)
+                raise _rejected([*outcome.findings, missing])
+            key_enc = svc.rewrap_key(vault, reused_from, version_id)
+        version = svc.version_from(
+            outcome,
+            version_id=version_id,
+            certificate=cert,
+            version_no=await svc.next_version_no(db, cert.id),
+            private_key_enc=key_enc,
+            key_reused=reused_from is not None,
+        )
+        db.add(version)
+        await db.flush()
+        await db.refresh(version)
+        _audit_version(rec, version, None if reused_from is None else reused_from.version_no)
+    # A new version does not become current by itself (M2-Q11).
+    return ImportResult(
+        certificate=_certificate_out(cert, site_ids, await _current(db, cert)),
+        version=_version_out(version, cert.current_version_id),
+        findings=[_finding_out(f) for f in outcome.findings],
+    )
+
+
+# --- changes ---------------------------------------------------------------------------
+
+
+@router.put("/{certificate_id}/current-version", response_model=CertificateOut)
+async def set_current_version(
+    certificate_id: uuid.UUID,
+    body: CurrentVersionSet,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+) -> CertificateOut:
+    async with Auditor(ctx, principal).action(
+        db,
+        "certificate.current_version_set",
+        object_type="certificate",
+        object_id=certificate_id,
+    ) as rec:
+        cert = await _load(db, principal, certificate_id, lock=True)
+        rec.tenant_id = cert.tenant_id
+        site_ids = await svc.site_ids_of(db, cert.id)
+        rec.site_ids = site_ids
+        if not can_change(principal, P.CERT_WRITE, cert.tenant_id, site_ids):
+            raise forbidden()
+        version = await db.scalar(
+            select(CertVersion).where(
+                CertVersion.id == body.version_id, CertVersion.certificate_id == cert.id
+            )
+        )
+        if version is None:
+            raise not_found()
+        previous = await _current(db, cert)
+        rec.details = {
+            "from_version": None if previous is None else previous.version_no,
+            "to_version": version.version_no,
+        }
+        cert.current_version_id = version.id
+        await db.flush()
+        await db.refresh(cert)
+    return _certificate_out(cert, site_ids, version)
+
+
+@router.patch("/{certificate_id}", response_model=CertificateOut)
+async def update_certificate(
+    certificate_id: uuid.UUID,
+    body: CertificateUpdate,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+) -> CertificateOut:
+    async with Auditor(ctx, principal).action(
+        db, "certificate.update", object_type="certificate", object_id=certificate_id
+    ) as rec:
+        cert = await _load(db, principal, certificate_id, lock=True)
+        rec.tenant_id = cert.tenant_id
+        old_sites = await svc.site_ids_of(db, cert.id)
+        rec.site_ids = old_sites
+        if not can_change(principal, P.CERT_WRITE, cert.tenant_id, old_sites):
+            raise forbidden()
+        updates = body.model_dump(exclude_unset=True)
+        changes: dict[str, dict[str, Any]] = {}
+        new_sites = old_sites
+        if updates.get("site_ids") is not None:
+            if not await svc.tenant_has_sites(db, cert.tenant_id, updates["site_ids"]):
+                raise unprocessable("unknown_site")
+            new_sites = sorted(set(updates["site_ids"]), key=str)
+            # Both the Sites before and after the change must be the caller's (rule A).
+            rec.site_ids = sorted(set(old_sites) | set(new_sites), key=str)
+            if not can_change(principal, P.CERT_WRITE, cert.tenant_id, new_sites):
+                raise forbidden()
+            if new_sites != old_sites:
+                changes["site_ids"] = {
+                    "old": [str(s) for s in old_sites],
+                    "new": [str(s) for s in new_sites],
+                }
+                await svc.replace_sites(db, cert, new_sites)
+        if updates.get("name") is not None and updates["name"] != cert.name:
+            if await svc.name_taken(db, cert.tenant_id, updates["name"], exclude=cert.id):
+                raise conflict("certificate_name_taken")
+            changes["name"] = {"old": cert.name, "new": updates["name"]}
+            cert.name = updates["name"]
+        if updates.get("tags") is not None:
+            tags = list(dict.fromkeys(updates["tags"]))
+            if tags != list(cert.tags):
+                changes["tags"] = {"old": list(cert.tags), "new": tags}
+                cert.tags = tags
+        if "expiry_notify_days" in updates and updates["expiry_notify_days"] != (
+            cert.expiry_notify_days
+        ):
+            changes["expiry_notify_days"] = {
+                "old": cert.expiry_notify_days,
+                "new": updates["expiry_notify_days"],
+            }
+            cert.expiry_notify_days = updates["expiry_notify_days"]
+        rec.details = {"changes": changes}
+        await db.flush()
+        await db.refresh(cert)
+    return _certificate_out(cert, new_sites, await _current(db, cert))
