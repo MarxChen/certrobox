@@ -8,6 +8,9 @@ child per import; a crafted file can exhaust its own child but not the API proce
 The work never goes through the worker: its queue (Valkey) would hold the uploaded key and
 password. The child answers through a pipe with plain bytes and findings; the caller hands the
 plaintext private key (PKCS#8 DER) straight to ``app.vault`` and keeps no other copy.
+
+Key generation for self-signed certificates and CSRs (M2 WP-6, ``app.certs.issue``) runs in the
+same pool, for the same reasons.
 """
 
 import asyncio
@@ -22,10 +25,10 @@ from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 
-from app.certs.assess import assess
+from app.certs.assess import Assessment, assess
 from app.certs.errors import CertImportError, Finding, Severity
 from app.certs.limits import ImportLimits
-from app.certs.parse import parse_import, private_key_pkcs8_der
+from app.certs.parse import ParsedImport, parse_import, private_key_pkcs8_der
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +80,11 @@ def evaluate(request: ImportRequest) -> ImportOutcome:
         require_private_key=request.require_private_key,
         limits=request.limits,
     )
+    return outcome_of(parsed, assessment)
+
+
+def outcome_of(parsed: ParsedImport, assessment: Assessment) -> ImportOutcome:
+    """The pipe-safe result of an assessment; the key only when the import is accepted."""
     leaf = assessment.leaf
     outcome = ImportOutcome(
         findings=assessment.findings,
