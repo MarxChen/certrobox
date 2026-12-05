@@ -190,7 +190,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### 憑證下載（M2 WP-4）
 
-規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-4」章節；管理畫面在 WP-7。
+規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-4」章節；畫面在 WP-7c（明細頁版本表的「下載」）。
 
 - **公開格式**：`GET /api/certificates/{id}/versions/{version_id}/download?format=cert|chain|fullchain|der`，有 `cert.read` 即可，每次寫一筆稽核。
 - **含私鑰格式**：`POST .../key-download`，body 為 `format`（`key`、`bundle`、`pfx`）、`reason`（必填）、PFX 另需 `pfx_password`（12～128 字）與 `pfx_algorithm`（`aes256` 預設、`3des` 舊設備相容）。需要 `cert.key_download`、憑證的每個 Site 都在範圍內，以及 5 分鐘內的重新驗證：`POST /api/auth/reauth` 送 `{"code": "123456"}`；沒有 TOTP 的本機帳號送 `{"password": "..."}`。
@@ -199,7 +199,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### 鏈補齊（M2 WP-5）
 
-規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-5」章節；畫面的「補齊鏈」按鈕在 WP-7。
+規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-5」章節；畫面在 WP-7c（明細頁「憑證鏈」對話框的「補齊鏈」）。
 
 - **呼叫**：`POST /api/certificates/{id}/versions/{version_id}/complete-chain`（`cert.write`，憑證的每個 Site 都在範圍內）。先用同客戶已存的中繼離線補，還沒接到根才請 worker 依憑證的 AIA（caIssuers）往上抓，api 最多等 35 秒。只改寫該版本存的中繼；葉、私鑰、指紋、版本號不變。
 - **對外連線**：只有 worker（一般佇列 job `aia_fetch`）連線，api 不連外。只接受 `http`／`https`（`ldap://` 略過），允許私有網段，擋 loopback、link-local／雲端 metadata 與平台自己的 Docker 網段；最多 5 個網址、3 次轉址、每個回應 256 KB、整個工作 30 秒。不走 proxy。
@@ -216,10 +216,11 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### 憑證畫面（M2 WP-7）
 
-規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-7」章節。WP-7a 完成清單與明細，WP-7b 完成匯入、自簽、CSR 的畫面；下載與補齊鏈的畫面在 WP-7c（Planned）。
+規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-7」章節。WP-7a 完成清單與明細，WP-7b 完成匯入、自簽、CSR 的畫面，WP-7c 完成下載與補齊鏈的畫面。
 
 - **畫面**：側欄「憑證」（需要 `cert.read`）。清單依剩餘天數排序，上方狀態鈕顯示各狀態張數；明細頁可編輯名稱、標籤、Site、到期提醒天數，切換目前版本，查看每個版本存的憑證鏈與這張憑證的稽核紀錄。
 - **建立**（需要 `cert.write`）：清單頁的「匯入憑證」（上傳憑證與私鑰，可多檔；私鑰上傳開關關閉時未啟用）、「建立自簽」、「產生 CSR」。被拒絕的匯入會列出每一項原因，不建立任何資料。明細頁可「匯入新版本」（可不附私鑰：配對待簽回的 CSR 或沿用舊私鑰）、「自簽新版本」、「產生換發 CSR」，以及下載或取消 CSR。
+- **下載與補齊鏈**：版本表每一列的「下載」：完整鏈、憑證、中繼、DER 直接下載；私鑰、合併檔、PFX 需要 `cert.key_download`、部署開關、理由與重新驗證（有兩階段認證輸入驗證碼，沒有的本機帳號輸入登入密碼；5 分鐘內再下載不必重新輸入）。「憑證鏈」對話框有「補齊鏈」（需要 `cert.write`），結果列出補齊前後每張中繼的來源與 AIA 下載結果。
 - **到期狀態**（Q-27 E2）：剩餘天數 < 0 已過期；≤ 客戶的「緊急天數」（預設 7）緊急；≤ 到期提醒天數（憑證自己的，沒有就用客戶的，預設 30）即將到期；其餘有效；還沒有版本的是「待簽回」。緊急天數在「客戶與 Site」的客戶資料設定（1～365，不可大於到期提醒天數）。
 - **API**：`GET /api/certificates` 多了 `status`、`issuer`（`self_signed` 為自簽）、`intermediate`、`expires_after` 篩選與 `sort=days|name`；`GET /api/certificates/summary`（各狀態張數）、`GET /api/certificates/issuers`（簽發者與張數）、`GET /api/certificates/{id}/versions/{version_id}/chain`（版本存的鏈）。
 
