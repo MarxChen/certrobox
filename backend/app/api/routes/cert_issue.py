@@ -235,7 +235,7 @@ async def create_self_signed(
         rec.details["subject"] = version.subject_dn
         _audit_version(rec, version, None)
     return ImportResult(
-        certificate=_certificate_out(cert, site_ids, version),
+        certificate=await _certificate_out(db, cert, site_ids, version),
         version=_version_out(version, cert.current_version_id),
         findings=[_finding_out(f) for f in outcome.findings],
     )
@@ -279,7 +279,7 @@ async def create_self_signed_version(
         rec.details["subject"] = version.subject_dn
         _audit_version(rec, version, None)
     return ImportResult(
-        certificate=_certificate_out(cert, site_ids, await _current(db, cert)),
+        certificate=await _certificate_out(db, cert, site_ids, await _current(db, cert)),
         version=_version_out(version, cert.current_version_id),
         findings=[_finding_out(f) for f in outcome.findings],
     )
@@ -308,7 +308,7 @@ async def create_csr_certificate(
         await db.refresh(cert)
         rec.details.update(csr_id=str(row.id), subject=row.subject_dn)
     return CsrResult(
-        certificate=_certificate_out(cert, site_ids, None),
+        certificate=await _certificate_out(db, cert, site_ids, None),
         csr=_csr_out(row),
         pem=csr_svc.pem(row).decode("ascii"),
     )
@@ -340,7 +340,7 @@ async def create_csr(
         rec.details.update(csr_id=str(row.id), subject=row.subject_dn)
         current = await _current(db, cert)
     return CsrResult(
-        certificate=_certificate_out(cert, site_ids, current),
+        certificate=await _certificate_out(db, cert, site_ids, current),
         csr=_csr_out(row),
         pem=csr_svc.pem(row).decode("ascii"),
     )
