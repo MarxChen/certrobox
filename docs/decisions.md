@@ -1390,8 +1390,8 @@
 
 | 步驟 | 分支 | 內容 |
 | --- | --- | --- |
-| WP-7a 清單與明細 | `feat/m2-wp7a-cert-list` | 客戶的緊急天數、到期狀態、清單 API 增補、清單頁、明細頁 |
-| WP-7b 建立憑證 | `feat/m2-wp7b-cert-create` | 匯入、自簽、CSR 的畫面（Planned） |
+| WP-7a 清單與明細 | `feat/m2-wp7a-cert-list` | 客戶的緊急天數、到期狀態、清單 API 增補、清單頁、明細頁（已合併 PR #24） |
+| WP-7b 建立憑證 | `feat/m2-wp7b-cert-create` | 匯入、自簽、CSR 的畫面；明細頁的新版本與 CSR |
 | WP-7c 下載與補齊鏈 | `feat/m2-wp7c-cert-download` | 下載對話框、補齊鏈的畫面（Planned） |
 
 不做：綁定數、推送狀態與推送按鈕、影響範圍（M4）；鏈圖與鏈的檢查（M3，M2-Q14 選項 1）；刪除與引退（另排）；清單匯出（畫面樣稿有，設計 v5 A3 沒列）；Site 層級的到期門檻。
@@ -1443,12 +1443,41 @@
 - 清單：狀態鈕（附張數，點一下篩選，再點取消）、搜尋、客戶（系統管理員或多客戶時）、Site、簽發者（附張數）、標籤、到期日區間、排序；條件存在網址。伺服器端分頁。欄位：名稱、客戶、Subject CN、簽發者、到期日、剩餘天數、狀態、版本數、Site、標籤（預設隱藏）、SHA-256 指紋、操作「詳細」。
 - 明細：狀態與剩餘天數、客戶、Site、標籤、到期提醒（自己的或沿用客戶）、緊急天數、目前版本的 Subject／SAN／簽發者／有效期／序號／指紋；「編輯」（名稱、標籤、Site、到期提醒天數；`cert.write` 且符合規則 A 才顯示）。版本表：來源、有效期、沿用私鑰、中繼憑證數、指紋；「憑證鏈」開啟鏈清單，「設為目前版本」需確認。稽核紀錄（有 `audit.read` 才顯示）：最近 50 筆，連到稽核 Log 的完整查詢。
 - 前端的規則 A 判斷在 `src/auth/permissions.ts` 的 `canChangeCertificate`（與 `app/certs/scope.py` 的 `can_change` 相同），只決定畫面是否顯示按鈕。
-- 按鈕依 D5 過渡期：主要按鈕（每頁一顆）、`ActionButton`、表格內 `tableButton()`；沒有新增 secondary／text／quaternary 按鈕。
+- 按鈕依 D5 過渡期：主要按鈕、`ActionButton`、表格內 `tableButton()`；沒有新增 secondary／text／quaternary 按鈕。
 - 稽核 Log 的分類加「憑證」（`certificate.`），憑證相關動作都有中文名稱。
 - `pages.spec.ts`：模擬 API 加上憑證端點；表格清單（每個 `tableKey` 都要列出）加上 `certificates`、`cert_versions`、`certificate_audit`。按鈕規則與白名單沒有修改。
+
+### 畫面（WP-7b）
+
+前端只用既有的 API（WP-3 匯入、WP-6 自簽與 CSR），後端沒有修改。
+
+| 畫面 | 內容 |
+| --- | --- |
+| 清單頁頁首 | 有 `cert.write` 時顯示主要按鈕「匯入憑證」與 `ActionButton`「建立自簽」「產生 CSR」。私鑰上傳開關（M2-Q13）關閉時，「匯入憑證」停用並標示「未啟用」（新憑證一定要附私鑰，M2-Q10） |
+| 建立頁 `/certificates/new/import`、`/new/self-signed`、`/new/csr` | 基本資料（客戶：系統管理員或可寫多個客戶時才選；名稱；Site：只列可寫的 Site，不選＝整個客戶共用；標籤；到期提醒天數），再加各自的欄位。路由需要 `cert.write`，`meta.parent: 'certificates'` |
+| 匯入 | 選檔或拖放，可多檔（PEM、DER、PKCS#7、PFX／P12、私鑰）＋密碼。送出前先依 `GET /api/certificates/import-options` 的上限檢查檔案數、總大小、密碼長度（API 會再檢查）。被拒絕（`422 certificate_rejected`）時列出每一項原因，不建立任何資料；成功時列出警告與資訊 |
+| 自簽 | 金鑰類型（RSA 2048／3072／4096、ECDSA P-256／P-384）、SAN（一行一個；IPv4 與含冒號的值視為 IP，重複的去掉）、Subject（CN、O、OU、L、ST、C；C 轉大寫）、有效天數（1～825，預設 365）、clientAuth 勾選（serverAuth 一律包含） |
+| CSR | 同自簽但沒有有效天數與用途；建立後顯示 PEM，可複製或下載（下載經 API，寫 `certificate.csr_download` 稽核） |
+| 明細頁「版本」 | `ActionButton`「匯入新版本」「自簽新版本」（`cert.write` 且符合規則 A）。匯入新版本可不附私鑰：先配對待簽回的 CSR，否則沿用舊版本的私鑰；私鑰上傳關閉時對話框說明只能上傳不含私鑰的憑證。新版本只有在憑證還沒有版本時才自動成為目前版本（M2-Q11），結果訊息會說明 |
+| 明細頁「CSR」 | 這張憑證的 CSR 清單（建立時間、狀態、Subject、SAN、金鑰類型、簽回後的版本、結束時間）；「下載」；待簽回的可「取消 CSR」（危險樣式＋確認對話框）。沒有待簽回的 CSR 時顯示「產生換發 CSR」，名稱預設帶入目前版本 |
+
+- 檢查結果的代碼（WP-2 的 `IssueCode`）都翻成中文說明，帶入上限、檔案位置（從 1 起算）、日期、Subject 等細節；嚴重度用 StatusBadge：拒絕＝紅（`critical`，DS「憑證無效」）、警告＝黃（`soon`）、資訊＝灰（`unknown`）【判讀】。
+- 憑證畫面的錯誤訊息先查 `certs.errors`（例如 `vault_unavailable` 在這裡說「無法儲存私鑰」，共用表的文字是兩階段認證用的），沒有再用共用的 `errors`。
+- 檔案在瀏覽器讀成 base64 放進 JSON（API 既有格式），檔名不送出。密碼只在送出的那一次使用，送出後（成功或失敗）立即清空。
+- `ApiError` 多帶結構化的 `detail`（被拒絕的匯入要讀 `findings`）；其他錯誤的處理不變。
+- 清單頁有兩顆主要按鈕（「搜尋」與「匯入憑證」），與客戶、使用者清單頁的既有做法相同；DS「一個畫面最多一顆」的整理留給按鈕規範的另案（D5 過渡期）。
+- `pages.spec.ts`：模擬 API 加上 `import-options` 與 CSR 清單；表格清單加上 `certificate_csrs`。按鈕規則與白名單沒有修改。
+
+### 合併與實測
+
+| 步驟 | 合併 | crx-dev 實測 |
+| --- | --- | --- |
+| WP-7a | PR #24，2026-12-05 11:22（main 685ac32），CI 全部通過 | `crx-dev-wp7a-check.sh`：待專案負責人回報 |
 
 ### 已知限制
 
 - 簽發者分組以 DN 字串比對；同一個 CA 換過 DN 寫法會分成兩列。
 - 自簽的判斷是 Subject 與 Issuer 相同（名稱層級），不驗證簽章。
 - 清單的 `q` 搜尋序號與指紋用部分比對，資料量很大時較慢；M2 不加索引。
+- 匯入被拒絕後檔案保留在畫面上，密碼已清空，修正後要重新輸入密碼。
+- 已存在的 CSR 只能下載，不在畫面上重新顯示 PEM（避免每次查看都寫一筆下載稽核）；剛建立時的 PEM 可以直接複製。

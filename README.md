@@ -216,9 +216,10 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### 憑證畫面（M2 WP-7）
 
-規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-7」章節。WP-7a 完成清單與明細；匯入、自簽、CSR 的畫面在 WP-7b，下載與補齊鏈的畫面在 WP-7c（Planned）。
+規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-7」章節。WP-7a 完成清單與明細，WP-7b 完成匯入、自簽、CSR 的畫面；下載與補齊鏈的畫面在 WP-7c（Planned）。
 
 - **畫面**：側欄「憑證」（需要 `cert.read`）。清單依剩餘天數排序，上方狀態鈕顯示各狀態張數；明細頁可編輯名稱、標籤、Site、到期提醒天數，切換目前版本，查看每個版本存的憑證鏈與這張憑證的稽核紀錄。
+- **建立**（需要 `cert.write`）：清單頁的「匯入憑證」（上傳憑證與私鑰，可多檔；私鑰上傳開關關閉時未啟用）、「建立自簽」、「產生 CSR」。被拒絕的匯入會列出每一項原因，不建立任何資料。明細頁可「匯入新版本」（可不附私鑰：配對待簽回的 CSR 或沿用舊私鑰）、「自簽新版本」、「產生換發 CSR」，以及下載或取消 CSR。
 - **到期狀態**（Q-27 E2）：剩餘天數 < 0 已過期；≤ 客戶的「緊急天數」（預設 7）緊急；≤ 到期提醒天數（憑證自己的，沒有就用客戶的，預設 30）即將到期；其餘有效；還沒有版本的是「待簽回」。緊急天數在「客戶與 Site」的客戶資料設定（1～365，不可大於到期提醒天數）。
 - **API**：`GET /api/certificates` 多了 `status`、`issuer`（`self_signed` 為自簽）、`intermediate`、`expires_after` 篩選與 `sort=days|name`；`GET /api/certificates/summary`（各狀態張數）、`GET /api/certificates/issuers`（簽發者與張數）、`GET /api/certificates/{id}/versions/{version_id}/chain`（版本存的鏈）。
 
