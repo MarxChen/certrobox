@@ -54,6 +54,7 @@ import {
   toCertificateFilter,
   type CertListFilters,
 } from '@/composables/certificateList'
+import { CREATE_ROUTES, type CreateKind } from '@/composables/certificateCreate'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { useListQuery } from '@/composables/useListQuery'
@@ -78,6 +79,16 @@ const error = ref<string | null>(null)
 const tenantName = computed(() => new Map(tenants.value.map((x) => [x.id, x.name])))
 const siteName = computed(() => new Map(sites.value.map((x) => [x.id, x.name])))
 const manyTenants = computed(() => auth.isPlatform('cert.read') || tenants.value.length > 1)
+
+// --- create (WP-7b) ----------------------------------------------------------------------
+
+const canCreate = computed(() => auth.canAny('cert.write'))
+/** Import needs the private key upload switch (a new certificate always has its key). */
+const keyUploadEnabled = ref(true)
+
+function openCreate(kind: CreateKind): void {
+  void router.push({ name: CREATE_ROUTES[kind] })
+}
 
 // --- filters (kept in the URL query, so going back to the list restores them) ----------
 
@@ -337,9 +348,16 @@ const columnsCtl = useTableColumns<Certificate>('certificates', columnDefs, (e) 
 onMounted(async () => {
   // Names for the tenant and Site columns; a caller without tenant.read / site.read still
   // gets the list (ids are shown instead).
-  const [tenantRows, siteRows] = await Promise.allSettled([tenantsApi.list(), sitesApi.list()])
+  const [tenantRows, siteRows, options] = await Promise.allSettled([
+    tenantsApi.list(),
+    sitesApi.list(),
+    canCreate.value ? certificatesApi.importOptions() : Promise.resolve(null),
+  ])
   if (tenantRows.status === 'fulfilled') tenants.value = tenantRows.value
   if (siteRows.status === 'fulfilled') sites.value = siteRows.value
+  if (options.status === 'fulfilled' && options.value) {
+    keyUploadEnabled.value = options.value.private_key_upload_enabled
+  }
   await load()
 })
 </script>
@@ -347,9 +365,47 @@ onMounted(async () => {
 <template>
   <n-card :title="t('certs.title')">
     <template #header-extra>
-      <n-text depth="3">
-        {{ t('certs.count', { n: total }) }}
-      </n-text>
+      <n-space
+        :size="8"
+        align="center"
+      >
+        <n-text depth="3">
+          {{ t('certs.count', { n: total }) }}
+        </n-text>
+        <template v-if="canCreate">
+          <action-button @click="openCreate('csr')">
+            {{ t('certs.create.titles.csr') }}
+          </action-button>
+          <action-button @click="openCreate('self_signed')">
+            {{ t('certs.create.titles.self_signed') }}
+          </action-button>
+          <n-tooltip
+            v-if="!keyUploadEnabled"
+            key="import-off"
+          >
+            <template #trigger>
+              <!-- A disabled button gets no pointer events; the span carries the tooltip. -->
+              <span>
+                <n-button
+                  type="primary"
+                  disabled
+                >
+                  {{ t('certs.create.importOff') }}
+                </n-button>
+              </span>
+            </template>
+            {{ t('certs.create.keyUploadDisabled') }}
+          </n-tooltip>
+          <n-button
+            v-else
+            key="import"
+            type="primary"
+            @click="openCreate('import')"
+          >
+            {{ t('certs.create.titles.import') }}
+          </n-button>
+        </template>
+      </n-space>
     </template>
 
     <n-space

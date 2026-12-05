@@ -192,6 +192,26 @@ const CHAIN_ENTRY = {
   not_before: NOW,
   not_after: '2027-11-27T00:00:00+00:00',
 }
+const IMPORT_OPTIONS = {
+  private_key_upload_enabled: true,
+  max_bytes: 1048576,
+  max_files: 10,
+  max_certs: 20,
+  password_max_length: 256,
+}
+const CSR = {
+  id: 'csr1',
+  certificate_id: 'c1',
+  algorithm: 'rsa2048',
+  subject_dn: 'CN=www.example.com',
+  san: [{ type: 'dns', value: 'www.example.com' }],
+  public_key_sha256: 'b'.repeat(64),
+  status: 'pending',
+  version_id: null,
+  created_by: 'u1',
+  created_at: NOW,
+  closed_at: null,
+}
 const IDP = {
   id: 'idp1',
   tenant_id: 't1',
@@ -296,7 +316,9 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
       /^\/api\/certificates\/issuers$/,
       [{ issuer_dn: 'CN=Test CA', self_signed: false, count: 1 }],
     ],
+    ['GET', /^\/api\/certificates\/import-options$/, IMPORT_OPTIONS],
     ['GET', /^\/api\/certificates\/[^/]+$/, CERTIFICATE],
+    ['GET', /^\/api\/certificates\/[^/]+\/csrs$/, [CSR]],
     ['GET', /^\/api\/certificates\/[^/]+\/versions$/, [CERT_VERSION]],
     ['GET', /^\/api\/certificates\/[^/]+\/versions\/[^/]+\/chain$/, [CHAIN_ENTRY]],
     [
@@ -493,6 +515,7 @@ describe('every table has column settings', () => {
         'audit_log',
         'cert_versions',
         'certificate_audit',
+        'certificate_csrs',
         'certificates',
         'identity_providers',
         'password_policies',

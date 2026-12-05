@@ -1,4 +1,4 @@
-import { api, type Query } from './client'
+import { api, download, type Query } from './client'
 
 /** Expiry status computed by the API (M2 WP-7a, Q-27 E2). */
 export type ExpiryStatus = 'expired' | 'urgent' | 'soon' | 'valid' | 'no_version'
@@ -109,6 +109,111 @@ export interface CertificateUpdate {
   expiry_notify_days?: number | null
 }
 
+// --- import, self-signed and CSR (M2 WP-3 / WP-6 APIs, screens in WP-7b) ------------------
+
+/** reject: nothing was imported; warning / info: imported, listed in the result. */
+export type FindingSeverity = 'reject' | 'warning' | 'info'
+export const FINDING_SEVERITIES: readonly FindingSeverity[] = ['reject', 'warning', 'info']
+
+/** One check result of an import (fixed codes; details hold limits, positions, names). */
+export interface Finding {
+  code: string
+  severity: FindingSeverity
+  fingerprint: string | null
+  detail: Record<string, string | number | boolean>
+}
+
+export interface ImportOptions {
+  /** Deployment switch (M2-Q13): off, nothing with a private key can be uploaded. */
+  private_key_upload_enabled: boolean
+  max_bytes: number
+  max_files: number
+  max_certs: number
+  password_max_length: number
+}
+
+export interface UploadBody {
+  /** Base64 of each file's bytes; file names are not sent. */
+  files: { data: string }[]
+  /** PFX / encrypted key password, used to decrypt only. */
+  password?: string
+}
+
+export interface NewCertificate {
+  /** Required for system administrators. */
+  tenant_id?: string | null
+  name: string
+  tags: string[]
+  site_ids: string[]
+  expiry_notify_days: number | null
+}
+
+export type KeyAlgorithm = 'rsa2048' | 'rsa3072' | 'rsa4096' | 'ec_p256' | 'ec_p384'
+export const KEY_ALGORITHMS: readonly KeyAlgorithm[] = [
+  'rsa2048',
+  'rsa3072',
+  'rsa4096',
+  'ec_p256',
+  'ec_p384',
+]
+
+export type Usage = 'server_auth' | 'client_auth'
+
+export interface SubjectInput {
+  cn?: string
+  o?: string
+  ou?: string
+  l?: string
+  st?: string
+  c?: string
+}
+
+export interface SanInput {
+  type: 'dns' | 'ip'
+  value: string
+}
+
+export interface IssueSpec {
+  algorithm: KeyAlgorithm
+  subject: SubjectInput
+  san: SanInput[]
+}
+
+export interface SelfSignedSpec extends IssueSpec {
+  validity_days: number
+  eku: Usage[]
+}
+
+export interface ImportResult {
+  certificate: Certificate
+  version: CertVersion
+  findings: Finding[]
+}
+
+export type CsrStatus = 'pending' | 'completed' | 'cancelled'
+
+export interface Csr {
+  id: string
+  certificate_id: string
+  algorithm: KeyAlgorithm
+  subject_dn: string
+  san: SanEntry[]
+  public_key_sha256: string
+  status: CsrStatus
+  /** The version made from the signed certificate (completed only). */
+  version_id: string | null
+  created_by: string | null
+  created_at: string
+  closed_at: string | null
+}
+
+export interface CsrResult {
+  certificate: Certificate
+  csr: Csr
+  /** The CSR in PEM, to hand to the CA. */
+  pem: string
+}
+
 function toQuery(filter: CertificateFilter): Query {
   return { ...filter }
 }
@@ -135,4 +240,28 @@ export const certificatesApi = {
       method: 'PUT',
       body: { version_id: versionId },
     }),
+  /** Upload switch and limits; needs cert.write somewhere. */
+  importOptions: () => api<ImportOptions>('/api/certificates/import-options'),
+  /** Import a new certificate (always with its private key, M2-Q10). */
+  create: (body: NewCertificate & UploadBody) =>
+    api<ImportResult>('/api/certificates', { method: 'POST', body }),
+  /** Import a new version: the key may come along, match the pending CSR or be reused. */
+  createVersion: (id: string, body: UploadBody) =>
+    api<ImportResult>(`/api/certificates/${id}/versions`, { method: 'POST', body }),
+  createSelfSigned: (body: NewCertificate & SelfSignedSpec) =>
+    api<ImportResult>('/api/certificates/self-signed', { method: 'POST', body }),
+  createSelfSignedVersion: (id: string, body: SelfSignedSpec) =>
+    api<ImportResult>(`/api/certificates/${id}/versions/self-signed`, { method: 'POST', body }),
+  /** A new certificate without versions, and its pending CSR. */
+  createWithCsr: (body: NewCertificate & IssueSpec) =>
+    api<CsrResult>('/api/certificates/csr', { method: 'POST', body }),
+  /** A renewal CSR for an existing certificate (one pending at a time). */
+  createCsr: (id: string, body: IssueSpec) =>
+    api<CsrResult>(`/api/certificates/${id}/csrs`, { method: 'POST', body }),
+  csrs: (id: string) => api<Csr[]>(`/api/certificates/${id}/csrs`),
+  /** Save the CSR PEM (audited as a download). */
+  downloadCsr: (id: string, csrId: string) =>
+    download(`/api/certificates/${id}/csrs/${csrId}/download`, undefined, 'request.csr'),
+  cancelCsr: (id: string, csrId: string) =>
+    api<Csr>(`/api/certificates/${id}/csrs/${csrId}/cancel`, { method: 'POST' }),
 }

@@ -61,7 +61,19 @@ describe('api', () => {
     )
     await expect(api('/api/x')).rejects.toMatchObject({ items: ['min_length'] })
     vi.stubGlobal('fetch', respond(409, '{"detail":"conflict"}'))
-    await expect(api('/api/x')).rejects.toMatchObject({ items: [] })
+    await expect(api('/api/x')).rejects.toMatchObject({ items: [], detail: null })
+  })
+
+  it('keeps a structured detail for callers that read more than the code', async () => {
+    const findings = [{ code: 'expired', severity: 'reject', fingerprint: null, detail: {} }]
+    vi.stubGlobal(
+      'fetch',
+      respond(422, JSON.stringify({ detail: { code: 'certificate_rejected', findings } })),
+    )
+    await expect(api('/api/x')).rejects.toMatchObject({
+      code: 'certificate_rejected',
+      detail: { code: 'certificate_rejected', findings },
+    })
   })
 })
 
