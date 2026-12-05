@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { can, canAny, isPlatformFor, tenantIdsFor, type ScopedGrant } from './permissions'
+import {
+  can,
+  canAny,
+  canChangeCertificate,
+  isPlatformFor,
+  tenantIdsFor,
+  type ScopedGrant,
+} from './permissions'
 
 const T1 = 'tenant-1'
 const T2 = 'tenant-2'
@@ -92,5 +99,30 @@ describe('combined grants', () => {
   it('denies everything without grants', () => {
     expect(canAny([], 'tenant.read')).toBe(false)
     expect(can([], 'tenant.read', { tenantId: T1 })).toBe(false)
+  })
+})
+
+describe('canChangeCertificate (rule A)', () => {
+  const writer = (tenant: string | null, site: string | null): ScopedGrant => ({
+    role: 'operator',
+    tenant_id: tenant,
+    site_id: site,
+    permissions: ['cert.read', 'cert.write'],
+  })
+
+  it('platform and tenant-wide grants change any certificate of their tenants', () => {
+    expect(canChangeCertificate([writer(null, null)], 'cert.write', T2, [])).toBe(true)
+    expect(canChangeCertificate([writer(T1, null)], 'cert.write', T1, [])).toBe(true)
+    expect(canChangeCertificate([writer(T1, null)], 'cert.write', T1, [S1, S2])).toBe(true)
+    expect(canChangeCertificate([writer(T1, null)], 'cert.write', T2, [])).toBe(false)
+  })
+
+  it('Site grants must cover every Site; shared certificates need tenant-wide scope', () => {
+    const s1 = [writer(T1, S1)]
+    expect(canChangeCertificate(s1, 'cert.write', T1, [S1])).toBe(true)
+    expect(canChangeCertificate(s1, 'cert.write', T1, [S1, S2])).toBe(false)
+    expect(canChangeCertificate(s1, 'cert.write', T1, [])).toBe(false)
+    expect(canChangeCertificate([...s1, writer(T1, S2)], 'cert.write', T1, [S1, S2])).toBe(true)
+    expect(canChangeCertificate(s1, 'cert.key_download', T1, [S1])).toBe(false)
   })
 })

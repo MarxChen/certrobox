@@ -15,12 +15,12 @@ certificates and CSRs are created in ``app.api.routes.cert_issue``).
 import re
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from cryptography import x509
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import Select, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cert_schemas import (
@@ -32,12 +32,15 @@ from app.api.cert_schemas import (
     CertificateUpdate,
     ChainCertOut,
     ChainCompletionResult,
+    ChainEntryOut,
     CurrentVersionSet,
     DownloadOptions,
     FindingOut,
     ImportOptions,
     ImportResult,
+    IssuerCount,
     KeyDownloadRequest,
+    StatusCounts,
     VersionCreate,
     VersionOut,
 )
@@ -55,6 +58,7 @@ from app.audit.auditor import ActionRecord, Auditor
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.errors import Finding, IssueCode, Severity
+from app.certs.expiry import ExpiryStatus
 from app.certs.export import (
     PFX_PASSWORD_MAX,
     PFX_PASSWORD_MIN,
@@ -81,8 +85,8 @@ from app.core.context import RequestContext
 from app.egress.aia import AiaResult
 from app.egress.errors import AIA_WAIT_TIMEOUT, EgressError
 from app.models import Certificate, CertSource, CertVersion, CsrRequest, Tenant
+from app.services import cert_list, chain_completion
 from app.services import certificates as svc
-from app.services import chain_completion
 from app.services import csr as csr_svc
 from app.services.cert_download import build_key_file
 from app.services.system_settings import load_settings
@@ -143,8 +147,11 @@ def _version_out(version: CertVersion, current_id: uuid.UUID | None) -> VersionO
     )
 
 
-def _certificate_out(
-    cert: Certificate, site_ids: list[uuid.UUID], current: CertVersion | None
+def _certificate_item(
+    cert: Certificate,
+    site_ids: list[uuid.UUID],
+    current: CertVersion | None,
+    expiry: cert_list.Expiry,
 ) -> CertificateOut:
     return CertificateOut(
         id=cert.id,
@@ -156,7 +163,21 @@ def _certificate_out(
         current_version=None if current is None else _version_out(current, cert.current_version_id),
         created_at=cert.created_at,
         updated_at=cert.updated_at,
+        days_remaining=expiry.days_remaining,
+        expiry_status=expiry.status,
+        threshold_days=expiry.threshold_days,
+        urgent_days=expiry.urgent_days,
+        version_count=expiry.version_count,
+        pending_csr=expiry.pending_csr,
     )
+
+
+async def _certificate_out(
+    db: AsyncSession, cert: Certificate, site_ids: list[uuid.UUID], current: CertVersion | None
+) -> CertificateOut:
+    """A certificate the caller may read, with the list's expiry columns."""
+    expiry = await cert_list.expiry_of(db, cert.id)
+    return _certificate_item(cert, site_ids, current, expiry)
 
 
 async def _load(
@@ -252,44 +273,78 @@ def _audit_version(rec: ActionRecord, version: CertVersion, reused_from: int | N
 # --- reads -----------------------------------------------------------------------------
 
 
-@router.get("", response_model=CertificatePage)
-async def list_certificates(
-    principal: CurrentPrincipal,
-    db: DB,
+def _list_filter(
     tenant_id: uuid.UUID | None = None,
     site_id: uuid.UUID | None = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     tag: Annotated[str | None, Query(max_length=64)] = None,
     expires_before: datetime | None = None,
+    expires_after: datetime | None = None,
+    # Issuer DN of the current version, or "self_signed".
+    issuer: Annotated[str | None, Query(max_length=2000)] = None,
+    # SHA-256 fingerprint of an intermediate in the current version's chain.
+    intermediate: Annotated[str | None, Query(pattern=r"^[0-9A-Fa-f]{64}$")] = None,
+    statuses: Annotated[list[ExpiryStatus] | None, Query(alias="status")] = None,
+) -> cert_list.ListFilter:
+    """List filters (M2 WP-7a); shared by the list, the status counts and the issuers."""
+    return cert_list.ListFilter(
+        tenant_id=tenant_id,
+        site_id=site_id,
+        q=q,
+        tag=tag,
+        expires_before=expires_before,
+        expires_after=expires_after,
+        issuer=issuer,
+        intermediate=None if intermediate is None else intermediate.lower(),
+        statuses=frozenset(statuses or ()),
+    )
+
+
+Filters = Annotated[cert_list.ListFilter, Depends(_list_filter)]
+
+
+@router.get("", response_model=CertificatePage)
+async def list_certificates(
+    principal: CurrentPrincipal,
+    db: DB,
+    filters: Filters,
+    sort: cert_list.Sort = cert_list.Sort.DAYS,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CertificatePage:
-    query: Select[Certificate, CertVersion] = (
-        select(Certificate, CertVersion)
-        .outerjoin(CertVersion, CertVersion.id == Certificate.current_version_id)
-        .where(read_filter(principal))
+    rows, total = await cert_list.page(
+        db, principal, filters, sort=sort, limit=limit, offset=offset
     )
-    if tenant_id is not None:
-        query = query.where(Certificate.tenant_id == tenant_id)
-    if site_id is not None:
-        query = query.where(Certificate.id.in_(svc.certificates_of_site(site_id)))
-    if q:
-        query = query.where(Certificate.name.icontains(q, autoescape=True))
-    if tag:
-        query = query.where(Certificate.tags.contains([tag]))
-    if expires_before is not None:
-        query = query.where(CertVersion.not_after < expires_before)
-    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = (
-        await db.execute(
-            query.order_by(Certificate.name, Certificate.id).limit(limit).offset(offset)
-        )
-    ).all()
-    sites = await svc.site_ids_by_certificate(db, [cert.id for cert, _ in rows])
+    sites = await svc.site_ids_by_certificate(db, [cert.id for cert, _, _ in rows])
     return CertificatePage(
-        items=[_certificate_out(cert, sites[cert.id], current) for cert, current in rows],
+        items=[
+            _certificate_item(cert, sites[cert.id], current, expiry)
+            for cert, current, expiry in rows
+        ],
         total=total,
     )
+
+
+@router.get("/summary", response_model=StatusCounts)
+async def status_summary(principal: CurrentPrincipal, db: DB, filters: Filters) -> StatusCounts:
+    """Counts for the status buttons above the list; the status filter itself is ignored."""
+    counts = await cert_list.status_counts(db, principal, filters)
+    return StatusCounts(
+        expired=counts[ExpiryStatus.EXPIRED],
+        urgent=counts[ExpiryStatus.URGENT],
+        soon=counts[ExpiryStatus.SOON],
+        valid=counts[ExpiryStatus.VALID],
+        no_version=counts[ExpiryStatus.NO_VERSION],
+        total=sum(counts.values()),
+    )
+
+
+@router.get("/issuers", response_model=list[IssuerCount])
+async def issuers(principal: CurrentPrincipal, db: DB, filters: Filters) -> list[IssuerCount]:
+    """Issuers of the current versions with their counts, self-signed as one row (design v5
+    A3); the issuer filter itself is ignored."""
+    rows = await cert_list.issuer_counts(db, principal, filters)
+    return [IssuerCount(issuer_dn=dn, self_signed=dn is None, count=n) for dn, n in rows]
 
 
 @router.get("/import-options", response_model=ImportOptions)
@@ -325,7 +380,9 @@ async def get_certificate(
     certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB
 ) -> CertificateOut:
     cert = await _load(db, principal, certificate_id)
-    return _certificate_out(cert, await svc.site_ids_of(db, cert.id), await _current(db, cert))
+    return await _certificate_out(
+        db, cert, await svc.site_ids_of(db, cert.id), await _current(db, cert)
+    )
 
 
 @router.get("/{certificate_id}/versions", response_model=list[VersionOut])
@@ -339,6 +396,37 @@ async def list_versions(
         .order_by(CertVersion.version_no.desc())
     )
     return [_version_out(v, cert.current_version_id) for v in versions]
+
+
+def _chain_entry(cert: x509.Certificate, kind: Literal["leaf", "intermediate"]) -> ChainEntryOut:
+    return ChainEntryOut(
+        kind=kind,
+        subject_dn=cert.subject.rfc4514_string(),
+        issuer_dn=cert.issuer.rfc4514_string(),
+        self_signed=cert.subject == cert.issuer,
+        fingerprint_sha256=fingerprint(cert),
+        serial_number=format(cert.serial_number, "x"),
+        not_before=cert.not_valid_before_utc,
+        not_after=cert.not_valid_after_utc,
+    )
+
+
+@router.get("/{certificate_id}/versions/{version_id}/chain", response_model=list[ChainEntryOut])
+async def version_chain(
+    certificate_id: uuid.UUID, version_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> list[ChainEntryOut]:
+    """The stored leaf and intermediates of a version, leaf first (M2-Q14: a list; the chain
+    checks and graph are M3)."""
+    cert = await _load(db, principal, certificate_id)
+    version = await _version_of(db, cert, version_id)
+    leaf = x509.load_der_x509_certificate(version.leaf_der)
+    return [
+        _chain_entry(leaf, "leaf"),
+        *(
+            _chain_entry(x509.load_der_x509_certificate(der), "intermediate")
+            for der in version.chain_der
+        ),
+    ]
 
 
 # --- download (M2 WP-4) ------------------------------------------------------------------
@@ -660,7 +748,7 @@ async def create_certificate(
         await db.refresh(cert)
         _audit_version(rec, version, None)
     return ImportResult(
-        certificate=_certificate_out(cert, site_ids, version),
+        certificate=await _certificate_out(db, cert, site_ids, version),
         version=_version_out(version, cert.current_version_id),
         findings=[_finding_out(f) for f in outcome.findings],
     )
@@ -739,7 +827,7 @@ async def create_version(
         _audit_version(rec, version, None if reused_from is None else reused_from.version_no)
     # Otherwise a new version does not become current by itself (M2-Q11).
     return ImportResult(
-        certificate=_certificate_out(cert, site_ids, await _current(db, cert)),
+        certificate=await _certificate_out(db, cert, site_ids, await _current(db, cert)),
         version=_version_out(version, cert.current_version_id),
         findings=[_finding_out(f) for f in outcome.findings],
     )
@@ -783,7 +871,7 @@ async def set_current_version(
         cert.current_version_id = version.id
         await db.flush()
         await db.refresh(cert)
-    return _certificate_out(cert, site_ids, version)
+    return await _certificate_out(db, cert, site_ids, version)
 
 
 @router.patch("/{certificate_id}", response_model=CertificateOut)
@@ -841,4 +929,4 @@ async def update_certificate(
         rec.details = {"changes": changes}
         await db.flush()
         await db.refresh(cert)
-    return _certificate_out(cert, new_sites, await _current(db, cert))
+    return await _certificate_out(db, cert, new_sites, await _current(db, cert))

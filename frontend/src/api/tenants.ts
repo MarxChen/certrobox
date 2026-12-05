@@ -8,6 +8,8 @@ export interface Tenant {
   name: string
   contact: string | null
   expiry_threshold_days: number
+  /** "Urgent" within this many days; never above the threshold (Q-27 E2). */
+  expiry_urgent_days: number
   created_at: string
 }
 
@@ -15,7 +17,11 @@ export interface TenantInput {
   name: string
   contact: string | null
   expiry_threshold_days: number
+  expiry_urgent_days: number
 }
+
+/** Default urgent days of a new tenant (DS v1.3: 7), capped by its threshold like the API. */
+export const DEFAULT_URGENT_DAYS = 7
 
 export interface Site {
   id: string

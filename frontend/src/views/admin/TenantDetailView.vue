@@ -82,14 +82,19 @@ async function load(): Promise<void> {
 // --- tenant ----------------------------------------------------------------------------
 
 const showTenantForm = ref(false)
-const tenantForm = ref<TenantInput>({ name: '', contact: null, expiry_threshold_days: 30 })
+const tenantForm = ref<TenantInput>({
+  name: '',
+  contact: null,
+  expiry_threshold_days: 30,
+  expiry_urgent_days: 7,
+})
 const tenantFormError = ref<string | null>(null)
 const saving = ref(false)
 
 function editTenant(): void {
   if (!tenant.value) return
-  const { name, contact, expiry_threshold_days } = tenant.value
-  tenantForm.value = { name, contact, expiry_threshold_days }
+  const { name, contact, expiry_threshold_days, expiry_urgent_days } = tenant.value
+  tenantForm.value = { name, contact, expiry_threshold_days, expiry_urgent_days }
   tenantFormError.value = null
   showTenantForm.value = true
 }
@@ -102,6 +107,7 @@ async function saveTenant(): Promise<void> {
       name: tenantForm.value.name.trim(),
       contact: tenantForm.value.contact?.trim() || null,
       expiry_threshold_days: tenantForm.value.expiry_threshold_days,
+      expiry_urgent_days: tenantForm.value.expiry_urgent_days,
     })
     showTenantForm.value = false
     message.success(t('common.saved'))
@@ -286,6 +292,9 @@ onMounted(load)
         <n-descriptions-item :label="t('tenants.expiryDays')">
           {{ tenant.expiry_threshold_days }}
         </n-descriptions-item>
+        <n-descriptions-item :label="t('tenants.urgentDays')">
+          {{ tenant.expiry_urgent_days }}
+        </n-descriptions-item>
         <n-descriptions-item :label="t('common.createdAt')">
           {{ labels.dateTime(tenant.created_at) }}
         </n-descriptions-item>
@@ -364,6 +373,16 @@ onMounted(load)
           v-model:value="tenantForm.expiry_threshold_days"
           :min="1"
           :max="365"
+        />
+      </n-form-item>
+      <n-form-item
+        :label="t('tenants.urgentDays')"
+        :feedback="t('tenants.urgentDaysHint')"
+      >
+        <n-input-number
+          v-model:value="tenantForm.expiry_urgent_days"
+          :min="1"
+          :max="tenantForm.expiry_threshold_days || 365"
         />
       </n-form-item>
       <n-space justify="end">

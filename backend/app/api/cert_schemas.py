@@ -15,6 +15,7 @@ from pydantic import (
     StringConstraints,
 )
 
+from app.certs.expiry import ExpiryStatus
 from app.certs.export import KeyFormat, PfxAlgorithm
 from app.certs.issue import (
     SAN_MAX,
@@ -142,11 +143,51 @@ class CertificateOut(BaseModel):
     current_version: VersionOut | None
     created_at: datetime
     updated_at: datetime
+    # Expiry status (M2 WP-7a, Q-27 E2; app.certs.expiry). days_remaining is None without a
+    # current version. threshold_days: own expiry_notify_days, else the tenant's threshold.
+    days_remaining: int | None
+    expiry_status: ExpiryStatus
+    threshold_days: int
+    urgent_days: int
+    version_count: int
+    pending_csr: bool
 
 
 class CertificatePage(BaseModel):
     items: list[CertificateOut]
     total: int
+
+
+class StatusCounts(BaseModel):
+    """Certificates per expiry status under the list filters, without the status filter."""
+
+    expired: int
+    urgent: int
+    soon: int
+    valid: int
+    no_version: int
+    total: int
+
+
+class IssuerCount(BaseModel):
+    # None with self_signed: the row of every self-signed certificate.
+    issuer_dn: str | None
+    self_signed: bool
+    count: int
+
+
+class ChainEntryOut(BaseModel):
+    """A certificate of a stored version: the leaf, then the intermediates (M2-Q14: a list,
+    without the M3 chain checks; the root is never stored)."""
+
+    kind: Literal["leaf", "intermediate"]
+    subject_dn: str
+    issuer_dn: str
+    self_signed: bool
+    fingerprint_sha256: str
+    serial_number: str
+    not_before: datetime
+    not_after: datetime
 
 
 class ImportResult(BaseModel):

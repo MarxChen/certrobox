@@ -54,6 +54,7 @@ const TENANT = {
   name: 'Acme',
   contact: null,
   expiry_threshold_days: 30,
+  expiry_urgent_days: 7,
   created_at: NOW,
 }
 const SITE = {
@@ -148,6 +149,49 @@ const AUDIT = {
   site_name: null,
 }
 const TRUSTED_IPS = { entries: [], max_entries: 10, can_edit: true, client_ip: '198.51.100.1' }
+const CERT_VERSION = {
+  id: 'v1',
+  version_no: 1,
+  is_current: true,
+  fingerprint_sha256: 'a'.repeat(64),
+  subject_dn: 'CN=www.example.com',
+  issuer_dn: 'CN=Test CA',
+  serial_number: '1a2b',
+  not_before: NOW,
+  not_after: '2027-11-27T00:00:00+00:00',
+  san: [{ type: 'dns', value: 'www.example.com' }],
+  chain_length: 1,
+  source: 'upload',
+  key_reused: false,
+  created_at: NOW,
+}
+const CERTIFICATE = {
+  id: 'c1',
+  tenant_id: 't1',
+  name: 'www',
+  tags: ['web'],
+  site_ids: ['s1'],
+  expiry_notify_days: null,
+  current_version: CERT_VERSION,
+  created_at: NOW,
+  updated_at: NOW,
+  days_remaining: 365,
+  expiry_status: 'valid',
+  threshold_days: 30,
+  urgent_days: 7,
+  version_count: 1,
+  pending_csr: false,
+}
+const CHAIN_ENTRY = {
+  kind: 'leaf',
+  subject_dn: 'CN=www.example.com',
+  issuer_dn: 'CN=Test CA',
+  self_signed: false,
+  fingerprint_sha256: 'a'.repeat(64),
+  serial_number: '1a2b',
+  not_before: NOW,
+  not_after: '2027-11-27T00:00:00+00:00',
+}
 const IDP = {
   id: 'idp1',
   tenant_id: 't1',
@@ -241,6 +285,20 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
     ['GET', /^\/api\/password-policies$/, [POLICY, TENANT_POLICY]],
     ['GET', /^\/api\/password-policies\/[^/]+$/, POLICY],
     ['GET', /^\/api\/audit-logs$/, { items: [AUDIT], next_before_id: null }],
+    ['GET', /^\/api\/certificates$/, { items: [CERTIFICATE], total: 1 }],
+    [
+      'GET',
+      /^\/api\/certificates\/summary$/,
+      { expired: 0, urgent: 0, soon: 0, valid: 1, no_version: 0, total: 1 },
+    ],
+    [
+      'GET',
+      /^\/api\/certificates\/issuers$/,
+      [{ issuer_dn: 'CN=Test CA', self_signed: false, count: 1 }],
+    ],
+    ['GET', /^\/api\/certificates\/[^/]+$/, CERTIFICATE],
+    ['GET', /^\/api\/certificates\/[^/]+\/versions$/, [CERT_VERSION]],
+    ['GET', /^\/api\/certificates\/[^/]+\/versions\/[^/]+\/chain$/, [CHAIN_ENTRY]],
     [
       'GET',
       /^\/api\/audit-logs\/scopes$/,
@@ -433,6 +491,9 @@ describe('every table has column settings', () => {
     expect(keys.sort()).toEqual(
       [
         'audit_log',
+        'cert_versions',
+        'certificate_audit',
+        'certificates',
         'identity_providers',
         'password_policies',
         'tenant_sites',

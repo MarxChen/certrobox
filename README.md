@@ -214,6 +214,14 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **簽回**：把 CA 簽好的憑證用「匯入新版本」（`POST /api/certificates/{id}/versions`）上傳到同一張憑證，不必附私鑰；公鑰相同就自動配對，版本來源為 `csr`。新憑證的第一個版本自動成為目前版本。
 - **私鑰**：在 api 的隔離子程序產生，直接交給 vault 加密，不經過 worker 佇列；不受私鑰上傳開關限制。
 
+### 憑證畫面（M2 WP-7）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-7」章節。WP-7a 完成清單與明細；匯入、自簽、CSR 的畫面在 WP-7b，下載與補齊鏈的畫面在 WP-7c（Planned）。
+
+- **畫面**：側欄「憑證」（需要 `cert.read`）。清單依剩餘天數排序，上方狀態鈕顯示各狀態張數；明細頁可編輯名稱、標籤、Site、到期提醒天數，切換目前版本，查看每個版本存的憑證鏈與這張憑證的稽核紀錄。
+- **到期狀態**（Q-27 E2）：剩餘天數 < 0 已過期；≤ 客戶的「緊急天數」（預設 7）緊急；≤ 到期提醒天數（憑證自己的，沒有就用客戶的，預設 30）即將到期；其餘有效；還沒有版本的是「待簽回」。緊急天數在「客戶與 Site」的客戶資料設定（1～365，不可大於到期提醒天數）。
+- **API**：`GET /api/certificates` 多了 `status`、`issuer`（`self_signed` 為自簽）、`intermediate`、`expires_after` 篩選與 `sort=days|name`；`GET /api/certificates/summary`（各狀態張數）、`GET /api/certificates/issuers`（簽發者與張數）、`GET /api/certificates/{id}/versions/{version_id}/chain`（版本存的鏈）。
+
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
 資料庫遷移：`uv run alembic revision --autogenerate -m "..."` 建立，`uv run alembic upgrade head` 套用。Compose 啟動時由一次性的 `migrate` 容器自動套用。
