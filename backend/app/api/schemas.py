@@ -499,6 +499,7 @@ class TenantOut(ORMModel):
     name: str
     contact: str | None
     expiry_threshold_days: int
+    expiry_urgent_days: int
     created_at: datetime
 
 
@@ -506,12 +507,16 @@ class TenantCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     contact: str | None = Field(default=None, max_length=2000)
     expiry_threshold_days: int = Field(default=30, ge=1, le=365)
+    # Omitted: 7 days, or the threshold when that is smaller (Q-27 E2).
+    expiry_urgent_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class TenantUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     contact: str | None = Field(default=None, max_length=2000)
     expiry_threshold_days: int | None = Field(default=None, ge=1, le=365)
+    # Must not exceed the threshold after the update (422 urgent_days_above_threshold).
+    expiry_urgent_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class SiteOut(ORMModel):

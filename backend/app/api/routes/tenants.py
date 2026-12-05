@@ -6,7 +6,7 @@ from fastapi import APIRouter, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found
+from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
 from app.api.schemas import (
     SiteCreate,
     SiteOut,
@@ -18,6 +18,7 @@ from app.api.schemas import (
 from app.audit.auditor import Auditor
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
+from app.certs.expiry import default_urgent_days
 from app.models import Site, Tenant, User
 
 router = APIRouter(prefix="/api", tags=["tenants"])
@@ -46,6 +47,12 @@ async def load_site(db: AsyncSession, principal: Principal, site_id: uuid.UUID) 
     if site is None:
         raise not_found()
     return site
+
+
+def _check_expiry_days(threshold_days: int, urgent_days: int) -> None:
+    """The urgent band must not start before "expiring soon" (Q-27 E2; also a CHECK)."""
+    if urgent_days > threshold_days:
+        raise unprocessable("urgent_days_above_threshold")
 
 
 def _changes(obj: object, updates: dict[str, object]) -> dict[str, dict[str, object]]:
@@ -78,14 +85,18 @@ async def create_tenant(
     async with Auditor(ctx, principal).action(db, "tenant.create", object_type="tenant") as rec:
         if not principal.can_platform(P.TENANT_CREATE):
             raise forbidden()
+        data = body.model_dump()
+        if data["expiry_urgent_days"] is None:
+            data["expiry_urgent_days"] = default_urgent_days(body.expiry_threshold_days)
+        _check_expiry_days(data["expiry_threshold_days"], data["expiry_urgent_days"])
         if await db.scalar(select(Tenant.id).where(Tenant.name == body.name)):
             raise conflict("tenant_name_taken")
-        tenant = Tenant(**body.model_dump())
+        tenant = Tenant(**data)
         db.add(tenant)
         await db.flush()
         rec.tenant_id = tenant.id
         rec.object_id = tenant.id
-        rec.details = body.model_dump()
+        rec.details = data
     return tenant
 
 
@@ -106,6 +117,14 @@ async def update_tenant(
         if not principal.can_tenant(P.TENANT_UPDATE, tenant.id):
             raise forbidden()
         updates = body.model_dump(exclude_unset=True)
+        for field in ("expiry_threshold_days", "expiry_urgent_days"):
+            # Both columns are NOT NULL; null means "unchanged".
+            if updates.get(field, 0) is None:
+                del updates[field]
+        _check_expiry_days(
+            updates.get("expiry_threshold_days", tenant.expiry_threshold_days),
+            updates.get("expiry_urgent_days", tenant.expiry_urgent_days),
+        )
         new_name = updates.get("name")
         renamed = new_name is not None and new_name != tenant.name
         if renamed and await db.scalar(select(Tenant.id).where(Tenant.name == new_name)):

@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, created_at, str_enum, uuid_pk
@@ -12,11 +12,21 @@ from app.models.enums import SiteKind
 
 class Tenant(Base):
     __tablename__ = "tenant"
+    __table_args__ = (
+        # Q-27 E2 (M2 WP-7): "urgent" never starts before "expiring soon".
+        CheckConstraint(
+            "expiry_urgent_days BETWEEN 1 AND 365 AND expiry_urgent_days <= expiry_threshold_days",
+            name="expiry_urgent_days",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     name: Mapped[str] = mapped_column(String(200), unique=True)
     contact: Mapped[str | None] = mapped_column(Text)
+    # A certificate counts as "expiring soon" within this many days (unless it has its own
+    # expiry_notify_days) and as "urgent" within expiry_urgent_days (Q-27 E2).
     expiry_threshold_days: Mapped[int] = mapped_column(Integer, server_default=text("30"))
+    expiry_urgent_days: Mapped[int] = mapped_column(Integer, server_default=text("7"))
     created_at: Mapped[datetime] = created_at()
 
 
