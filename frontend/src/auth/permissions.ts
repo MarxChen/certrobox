@@ -93,3 +93,21 @@ export function can(
     (g) => g.tenant_id === tenantId && (g.site_id === null || g.site_id === siteId),
   )
 }
+
+/**
+ * `can_change` of backend/app/certs/scope.py (M2-Q08 C-1, rule A): a certificate linked to
+ * `siteIds` may be changed with a platform or tenant-wide grant, or with Site grants covering
+ * every one of its Sites. A shared certificate (no Site) needs a tenant-wide grant.
+ */
+export function canChangeCertificate(
+  grants: readonly ScopedGrant[],
+  perm: Permission,
+  tenantId: string,
+  siteIds: readonly string[],
+): boolean {
+  if (isPlatformFor(grants, perm)) return true
+  const held = grantsFor(grants, perm).filter((g) => g.tenant_id === tenantId)
+  if (held.some((g) => g.site_id === null)) return true
+  const sites = new Set(held.map((g) => g.site_id))
+  return siteIds.length > 0 && siteIds.every((id) => sites.has(id))
+}

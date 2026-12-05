@@ -16,7 +16,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
-import { sitesApi, tenantsApi, type Tenant, type TenantInput } from '@/api/tenants'
+import {
+  DEFAULT_URGENT_DAYS,
+  sitesApi,
+  tenantsApi,
+  type Tenant,
+  type TenantInput,
+} from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -108,6 +114,15 @@ const columnDefs = (): TableColumnDef<Tenant>[] => [
     render: (row) => String(row.expiry_threshold_days),
   },
   {
+    key: 'expiry_urgent_days',
+    title: t('tenants.urgentDays'),
+    defaultVisible: true,
+    defaultWidth: 150,
+    align: 'right',
+    className: 'crx-num crx-nowrap',
+    render: (row) => String(row.expiry_urgent_days),
+  },
+  {
     key: 'created_at',
     title: t('common.createdAt'),
     defaultVisible: true,
@@ -124,12 +139,18 @@ const columnsCtl = useTableColumns<Tenant>('tenants', columnDefs, (e) =>
 // --- create ------------------------------------------------------------------------------
 
 const showCreate = ref(false)
-const form = ref<TenantInput>({ name: '', contact: null, expiry_threshold_days: 30 })
+const emptyForm = (): TenantInput => ({
+  name: '',
+  contact: null,
+  expiry_threshold_days: 30,
+  expiry_urgent_days: DEFAULT_URGENT_DAYS,
+})
+const form = ref<TenantInput>(emptyForm())
 const formError = ref<string | null>(null)
 const saving = ref(false)
 
 function openCreate(): void {
-  form.value = { name: '', contact: null, expiry_threshold_days: 30 }
+  form.value = emptyForm()
   formError.value = null
   showCreate.value = true
 }
@@ -142,6 +163,7 @@ async function create(): Promise<void> {
       name: form.value.name.trim(),
       contact: form.value.contact?.trim() || null,
       expiry_threshold_days: form.value.expiry_threshold_days,
+      expiry_urgent_days: form.value.expiry_urgent_days,
     })
     showCreate.value = false
     message.success(t('common.saved'))
@@ -233,6 +255,16 @@ onMounted(load)
           v-model:value="form.expiry_threshold_days"
           :min="1"
           :max="365"
+        />
+      </n-form-item>
+      <n-form-item
+        :label="t('tenants.urgentDays')"
+        :feedback="t('tenants.urgentDaysHint')"
+      >
+        <n-input-number
+          v-model:value="form.expiry_urgent_days"
+          :min="1"
+          :max="form.expiry_threshold_days || 365"
         />
       </n-form-item>
       <n-space justify="end">

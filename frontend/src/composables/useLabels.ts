@@ -16,6 +16,13 @@ export function useLabels() {
     /** "user." -> audit.categories.user */
     category: (prefix: string) =>
       lookup(`audit.categories.${prefix.replace(/\.$/, '')}`, prefix),
+    /** Date only (certificate expiry in a list). */
+    date: (iso: string | null | undefined): string => {
+      if (!iso) return i18n.t('common.none')
+      return new Intl.DateTimeFormat(i18n.locale.value, { dateStyle: 'medium' }).format(
+        new Date(iso),
+      )
+    },
     dateTime: (iso: string | null | undefined): string => {
       if (!iso) return i18n.t('common.none')
       return new Intl.DateTimeFormat(i18n.locale.value, {

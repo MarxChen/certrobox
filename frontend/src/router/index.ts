@@ -58,6 +58,19 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: 'totp.title', parent: 'account' },
   },
   {
+    path: '/certificates',
+    name: 'certificates',
+    component: () => import('@/views/certificates/CertificatesView.vue'),
+    meta: { permission: 'cert.read', title: 'nav.certificates' },
+  },
+  {
+    path: '/certificates/:id',
+    name: 'certificate-detail',
+    component: () => import('@/views/certificates/CertificateDetailView.vue'),
+    props: true,
+    meta: { permission: 'cert.read', title: 'certs.detail', parent: 'certificates' },
+  },
+  {
     path: '/admin/tenants',
     name: 'tenants',
     component: () => import('@/views/admin/TenantsView.vue'),

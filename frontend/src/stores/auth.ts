@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client'
 import {
   can as canIn,
   canAny as canAnyIn,
+  canChangeCertificate,
   isPlatformFor,
   type Permission,
   type Scope,
@@ -30,6 +31,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   function isPlatform(perm: Permission): boolean {
     return isPlatformFor(grants.value, perm)
+  }
+
+  function canChangeCert(perm: Permission, tenantId: string, siteIds: readonly string[]): boolean {
+    return canChangeCertificate(grants.value, perm, tenantId, siteIds)
   }
 
   /** Load the current account; resolves to null when not signed in. */
@@ -71,6 +76,7 @@ export const useAuthStore = defineStore('auth', () => {
     can,
     canAny,
     isPlatform,
+    canChangeCert,
     refresh,
     ensureLoaded,
     logout,

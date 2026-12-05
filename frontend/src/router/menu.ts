@@ -9,6 +9,7 @@
 
 import {
   BuildingSkyscraper,
+  Certificate,
   Home,
   ListDetails,
   Settings,
@@ -50,6 +51,7 @@ export function isGroup(entry: MenuEntry): entry is MenuGroup {
 
 export const MENU: readonly MenuEntry[] = [
   { name: 'home', icon: Home },
+  { name: 'certificates', icon: Certificate, permission: 'cert.read' },
   { name: 'tenants', icon: BuildingSkyscraper, permission: 'tenant.read' },
   {
     key: 'users-group',
