@@ -64,6 +64,31 @@ export const routes: RouteRecordRaw[] = [
     meta: { permission: 'cert.read', title: 'nav.certificates' },
   },
   {
+    path: '/certificates/new/import',
+    name: 'certificate-import',
+    component: () => import('@/views/certificates/CertificateCreateView.vue'),
+    props: { kind: 'import' },
+    meta: { permission: 'cert.write', title: 'certs.create.titles.import', parent: 'certificates' },
+  },
+  {
+    path: '/certificates/new/self-signed',
+    name: 'certificate-self-signed',
+    component: () => import('@/views/certificates/CertificateCreateView.vue'),
+    props: { kind: 'self_signed' },
+    meta: {
+      permission: 'cert.write',
+      title: 'certs.create.titles.self_signed',
+      parent: 'certificates',
+    },
+  },
+  {
+    path: '/certificates/new/csr',
+    name: 'certificate-csr',
+    component: () => import('@/views/certificates/CertificateCreateView.vue'),
+    props: { kind: 'csr' },
+    meta: { permission: 'cert.write', title: 'certs.create.titles.csr', parent: 'certificates' },
+  },
+  {
     path: '/certificates/:id',
     name: 'certificate-detail',
     component: () => import('@/views/certificates/CertificateDetailView.vue'),

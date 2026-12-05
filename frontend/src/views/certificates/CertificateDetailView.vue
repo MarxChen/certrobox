@@ -3,6 +3,7 @@
  * Certificate details (M2 WP-7a; design v5 A3 within M2-Q14 option 1): the data M2 has, the
  * versions with their stored chain as a list (the chain graph and its checks are M3), and the
  * certificate's audit records. Bindings, push state and the impact view are M4.
+ * WP-7b: new versions (import, self-signed) and CSRs (renewal, download, cancel).
  */
 import {
   NAlert,
@@ -33,18 +34,22 @@ import {
   type Certificate,
   type CertVersion,
   type ChainEntry,
+  type Csr,
+  type ImportOptions,
 } from '@/api/certificates'
 import { sitesApi, tenantsApi, type Site } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import CertVersionDialog from '@/components/certs/CertVersionDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import type { StatusLevel } from '@/components/status'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
 import { tableButton } from '@/components/tableButton'
+import { useCertError, type CreateKind } from '@/composables/certificateCreate'
 import { EXPIRY_BADGE, colonHex, shortHex } from '@/composables/certificateList'
-import { useApiError } from '@/composables/useApiError'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
 import { useAuthStore } from '@/stores/auth'
@@ -58,11 +63,13 @@ const { t } = useI18n()
 const confirm = useConfirmDialog()
 const message = useMessage()
 const auth = useAuthStore()
-const describe = useApiError()
+const describe = useCertError()
 const labels = useLabels()
 
 const cert = ref<Certificate | null>(null)
 const versions = ref<CertVersion[]>([])
+const csrs = ref<Csr[]>([])
+const importOptions = ref<ImportOptions | null>(null)
 const sites = ref<Site[]>([])
 const tenantName = ref<string | null>(null)
 const audit = ref<AuditLog[]>([])
@@ -99,18 +106,25 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const [found, list] = await Promise.all([
+    const [found, list, csrRows] = await Promise.all([
       certificatesApi.get(props.id),
       certificatesApi.versions(props.id),
+      certificatesApi.csrs(props.id),
     ])
     cert.value = found
     versions.value = list
-    const [siteRows, tenant] = await Promise.allSettled([
+    csrs.value = csrRows
+    const [siteRows, tenant, options] = await Promise.allSettled([
       sitesApi.list(found.tenant_id),
       tenantsApi.get(found.tenant_id),
+      // The upload switch and limits are for writers only (the API answers 403 otherwise).
+      canWrite.value && importOptions.value === null
+        ? certificatesApi.importOptions()
+        : Promise.resolve(importOptions.value),
     ])
     sites.value = siteRows.status === 'fulfilled' ? siteRows.value : []
     tenantName.value = tenant.status === 'fulfilled' ? tenant.value.name : null
+    if (options.status === 'fulfilled') importOptions.value = options.value
   } catch (e) {
     error.value = describe(e)
   } finally {
@@ -200,6 +214,138 @@ function setCurrent(version: CertVersion): void {
     },
   })
 }
+
+const dialogKind = ref<CreateKind>('import')
+const showDialog = ref(false)
+
+function openDialog(kind: CreateKind): void {
+  dialogKind.value = kind
+  showDialog.value = true
+}
+
+// --- CSRs --------------------------------------------------------------------------------
+
+const pendingCsr = computed(() => csrs.value.find((c) => c.status === 'pending') ?? null)
+
+const CSR_BADGE: Record<Csr['status'], StatusLevel> = {
+  pending: 'running',
+  completed: 'valid',
+  cancelled: 'unknown',
+}
+
+async function downloadCsr(csr: Csr): Promise<void> {
+  try {
+    await certificatesApi.downloadCsr(props.id, csr.id)
+    await loadAudit()
+  } catch (e) {
+    message.error(describe(e))
+  }
+}
+
+function cancelCsr(csr: Csr): void {
+  confirm({
+    title: t('certs.csr.cancelTitle'),
+    content: t('certs.csr.cancelConfirm'),
+    positiveText: t('certs.csr.cancel'),
+    negativeText: t('common.close'),
+    danger: true,
+    onPositiveClick: async () => {
+      try {
+        await certificatesApi.cancelCsr(props.id, csr.id)
+        message.success(t('certs.csr.cancelled'))
+        await load()
+      } catch (e) {
+        message.error(describe(e))
+      }
+    },
+  })
+}
+
+function versionNoOf(versionId: string | null): string {
+  const found = versions.value.find((v) => v.id === versionId)
+  return found ? `v${found.version_no}` : t('common.none')
+}
+
+const csrColumns = (): TableColumnDef<Csr>[] => [
+  {
+    key: 'created_at',
+    title: t('common.createdAt'),
+    defaultVisible: true,
+    defaultWidth: 180,
+    pin: 'start',
+    className: NO_WRAP,
+    render: (row) => labels.dateTime(row.created_at),
+  },
+  {
+    key: 'status',
+    title: t('certs.columns.status'),
+    defaultVisible: true,
+    defaultWidth: 110,
+    className: NO_WRAP,
+    render: (row) =>
+      h(StatusBadge, { status: CSR_BADGE[row.status], label: t(`certs.csr.statuses.${row.status}`) }),
+  },
+  {
+    key: 'subject',
+    title: t('certs.subject'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: (row) => mono(row.subject_dn),
+  },
+  {
+    key: 'san',
+    title: t('certs.san'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: (row) => row.san.map((e) => e.value).join(t('common.listSeparator')),
+  },
+  {
+    key: 'algorithm',
+    title: t('certs.issue.algorithm'),
+    defaultVisible: true,
+    defaultWidth: 120,
+    className: NO_WRAP,
+    render: (row) => t(`certs.issue.algorithms.${row.algorithm}`),
+  },
+  {
+    key: 'version',
+    title: t('certs.csr.version'),
+    defaultVisible: true,
+    defaultWidth: 90,
+    className: NO_WRAP,
+    render: (row) => versionNoOf(row.version_id),
+  },
+  {
+    key: 'closed_at',
+    title: t('certs.csr.closedAt'),
+    defaultVisible: false,
+    defaultWidth: 180,
+    className: NO_WRAP,
+    render: (row) => labels.dateTime(row.closed_at),
+  },
+  {
+    key: 'actions',
+    title: t('common.actions'),
+    defaultVisible: true,
+    defaultWidth: 160,
+    pin: 'end',
+    className: NO_WRAP,
+    render: (row) =>
+      h(NSpace, { size: 4, wrap: false }, () => [
+        tableButton(t('certs.csr.download'), () => void downloadCsr(row), {
+          ariaLabel: t('certs.csr.downloadLabel', { time: labels.dateTime(row.created_at) }),
+        }),
+        canWrite.value && row.status === 'pending'
+          ? tableButton(t('certs.csr.cancel'), () => cancelCsr(row), {
+              danger: true,
+              ariaLabel: t('certs.csr.cancelLabel', { time: labels.dateTime(row.created_at) }),
+            })
+          : null,
+      ]),
+  },
+]
 
 const chainVersion = ref<CertVersion | null>(null)
 const chain = ref<ChainEntry[]>([])
@@ -329,6 +475,11 @@ const versionColumns = (): TableColumnDef<CertVersion>[] => [
 ]
 
 const versionsCtl = useTableColumns<CertVersion>('cert_versions', versionColumns, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
+
+// After NO_WRAP and mono: the columns are built right away.
+const csrCtl = useTableColumns<Csr>('certificate_csrs', csrColumns, (e) =>
   message.error(t('preferences.saveFailed', { error: describe(e) })),
 )
 
@@ -492,6 +643,19 @@ onMounted(load)
       key="versions"
       :title="t('certs.versions')"
     >
+      <template
+        v-if="canWrite"
+        #header-extra
+      >
+        <n-space :size="8">
+          <action-button @click="openDialog('import')">
+            {{ t('certs.version.titlesShort.import') }}
+          </action-button>
+          <action-button @click="openDialog('self_signed')">
+            {{ t('certs.version.titlesShort.self_signed') }}
+          </action-button>
+        </n-space>
+      </template>
       <div class="crx-table-tools">
         <table-column-settings :controller="versionsCtl" />
       </div>
@@ -507,6 +671,46 @@ onMounted(load)
       >
         <template #empty>
           {{ t('certs.noVersions') }}
+        </template>
+      </n-data-table>
+    </n-card>
+
+    <n-card
+      v-if="cert"
+      key="csrs"
+      :title="t('certs.csr.title')"
+    >
+      <template
+        v-if="canWrite && !pendingCsr"
+        #header-extra
+      >
+        <action-button @click="openDialog('csr')">
+          {{ t('certs.version.titlesShort.csr') }}
+        </action-button>
+      </template>
+      <n-alert
+        v-if="pendingCsr"
+        type="info"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('certs.csr.pendingHint') }}
+      </n-alert>
+      <div class="crx-table-tools">
+        <table-column-settings :controller="csrCtl" />
+      </div>
+      <n-data-table
+        size="small"
+        :single-line="true"
+        :columns="csrCtl.tableColumns.value"
+        :data="csrs"
+        :row-key="(row: Csr) => row.id"
+        :scroll-x="csrCtl.scrollX.value"
+        table-layout="fixed"
+        :data-table-key="csrCtl.tableKey"
+      >
+        <template #empty>
+          {{ t('certs.csr.empty') }}
         </template>
       </n-data-table>
     </n-card>
@@ -621,6 +825,15 @@ onMounted(load)
       </n-space>
     </n-form>
   </n-modal>
+
+  <cert-version-dialog
+    v-if="cert"
+    v-model:show="showDialog"
+    :kind="dialogKind"
+    :certificate="cert"
+    :options="importOptions"
+    @changed="load"
+  />
 
   <n-modal
     v-model:show="showChain"
