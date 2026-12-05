@@ -178,7 +178,13 @@ export const authApi = {
       method: 'POST',
       body: { current_password: currentPassword, new_password: newPassword },
     }),
-  totpSetup: () => api<TotpSetup>('/api/me/totp/setup', { method: 'POST' }),
+  /**
+   * Re-verify before a sensitive action: a TOTP code, or the login password for a local
+   * account without TOTP (accepted only by private key download, M2-Q03 C).
+   */
+  reauth: (proof: { code: string } | { password: string }) =>
+    api<void>('/api/auth/reauth', { method: 'POST', body: proof }),
+  totpSetup: () =>api<TotpSetup>('/api/me/totp/setup', { method: 'POST' }),
   totpConfirm: (code: string) => api<void>('/api/me/totp/confirm', { method: 'POST', body: { code } }),
   totpDisable: (code: string) => api<void>('/api/me/totp/disable', { method: 'POST', body: { code } }),
   trustedIps: () => api<TrustedIPList>('/api/me/trusted-ips'),

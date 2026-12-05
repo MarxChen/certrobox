@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, api, buildQuery, download, setUnauthorizedHandler } from './client'
+import {
+  ApiError,
+  api,
+  buildQuery,
+  download,
+  downloadWith,
+  setUnauthorizedHandler,
+} from './client'
 
 function respond(status: number, body: BodyInit | null, headers: Record<string, string> = {}) {
   return vi.fn().mockResolvedValue(new Response(body, { status, headers }))
@@ -107,5 +114,25 @@ describe('download', () => {
     vi.stubGlobal('fetch', respond(401, '{"detail":"not_authenticated"}'))
     await expect(download('/x')).rejects.toBeInstanceOf(ApiError)
     expect(onUnauthorized).toHaveBeenCalledOnce()
+  })
+
+  it('posts a JSON body with CSRF and keeps it out of the URL', async () => {
+    document.cookie = 'crx_csrf=tok123; path=/'
+    const fetchMock = respond(200, 'PEM', {
+      'Content-Disposition': 'attachment; filename="web-v1.key.pem"',
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(), revokeObjectURL: vi.fn() }))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    const body = { format: 'pfx', reason: 'renew', pfx_password: 'p'.repeat(12) }
+    const name = await downloadWith('/api/k', { method: 'POST', body }, 'fallback')
+
+    expect(name).toBe('web-v1.key.pem')
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/k')
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe(JSON.stringify(body))
+    expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('tok123')
   })
 })
