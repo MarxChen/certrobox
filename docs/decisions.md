@@ -1376,3 +1376,79 @@
 - 待簽 CSR 不會自動過期，也沒有排程清理；取消要由使用者操作。
 - 只支援 ASCII 網域名稱（IDN 請先轉成 `xn--` 形式）。
 - 自簽憑證的有效期從現在減 5 分鐘起算，所以剩餘天數比設定的少 5 分鐘。
+
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #23，2026-12-05 09:44（main ee7b8fa） |
+| 實測（2026-12-05 09:50，crx-dev，`crx-dev-wp6-check.sh`） | 39 項全部通過。第一次執行 38／39：唯一未通過的是腳本存 CSR 時多寫了一個換行，與 API 下載的內容比對不一致；腳本修正後重跑全部通過 |
+
+## M2 WP-7：憑證庫畫面（2026-12-05）
+
+範圍：M2 的第七個工作包。專案負責人於 2026-12-05 10:38 核准 WP-7 計畫（AUTH-WP-7，「全部核准」：範圍與做法、分成 WP-7a／7b／7c 三個 PR 依序進行、WP-7a 的後端增補、不做清單匯出、客戶的緊急天數欄位）。時間為台北時間。
+
+| 步驟 | 分支 | 內容 |
+| --- | --- | --- |
+| WP-7a 清單與明細 | `feat/m2-wp7a-cert-list` | 客戶的緊急天數、到期狀態、清單 API 增補、清單頁、明細頁 |
+| WP-7b 建立憑證 | `feat/m2-wp7b-cert-create` | 匯入、自簽、CSR 的畫面（Planned） |
+| WP-7c 下載與補齊鏈 | `feat/m2-wp7c-cert-download` | 下載對話框、補齊鏈的畫面（Planned） |
+
+不做：綁定數、推送狀態與推送按鈕、影響範圍（M4）；鏈圖與鏈的檢查（M3，M2-Q14 選項 1）；刪除與引退（另排）；清單匯出（畫面樣稿有，設計 v5 A3 沒列）；Site 層級的到期門檻。
+
+### 前置決策
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M2-Q14 明細頁範圍 | **選項 1**：只做 M2 已有資料的部分，鏈以清單呈現，依賴 M4 的欄位與區塊不顯示 | 2026-12-03 13:37 |
+| Q-27 到期門檻 | **E2**（建議為 E1，專案負責人選 E2）：「即將到期」＝剩餘天數 ≤ 門檻（憑證的 `expiry_notify_days`，沒有就用客戶的 `expiry_threshold_days`）；「緊急」＝剩餘天數 ≤ 客戶的緊急天數（新欄位，預設 7，可設定）；Site 覆寫 M2 不做 | 2026-12-05 10:00 |
+
+### 客戶的緊急天數（migration `0009`，D-5）
+
+- `tenant.expiry_urgent_days`：整數，`NOT NULL`，預設 7；CHECK `1～365` 且 ≤ `expiry_threshold_days`（等於時沒有「即將到期」段）。既有客戶設為 7，門檻小於 7 的設為門檻。
+- `/api/tenants` 的建立、修改、讀取都帶這個欄位。建立時沒給：7，門檻小於 7 時用門檻。修改後的組合違反規則時 422 `urgent_days_above_threshold`（只降門檻、不降緊急天數也會被擋）；`null` 視為不修改。
+- 權限與稽核沿用 `tenant.update`／`tenant.create`；修改寫進 `tenant.update` 的 `changes`（變更前後值）。不新增權限。
+- 畫面：客戶清單多一欄「緊急天數」，建立與編輯表單在「到期提醒」下面多一欄。
+
+### 到期狀態（`app/certs/expiry.py`、`app/services/cert_list.py`）
+
+| 狀態 | 條件 | StatusBadge |
+| --- | --- | --- |
+| `expired` 已過期 | 剩餘天數 < 0 | `expired`（桃紅，菱形） |
+| `urgent` 緊急 | 0 ≤ 剩餘天數 ≤ 緊急天數 | `urgent`（橘，方形） |
+| `soon` 即將到期 | 緊急天數 < 剩餘天數 ≤ 門檻 | `soon`（黃，圓形） |
+| `valid` 有效 | 剩餘天數 > 門檻 | `valid`（綠，圓形） |
+| `no_version` 待簽回 | 沒有目前版本（用 CSR 建立的新憑證） | `unknown`（灰，空心圓） |
+
+- 剩餘天數＝目前版本的 `not_after` 減現在，以整天無條件捨去（過期一小時是 `-1`）。
+- 門檻：憑證自己的 `expiry_notify_days`，沒有就用客戶的 `expiry_threshold_days`。緊急天數只在客戶層級；憑證門檻小於緊急天數時沒有「即將到期」段。
+- 在資料庫用同一個 SQL 運算式算（清單、篩選、排序、張數都用它），結果與 `expiry_status()` 一致（測試逐一比對邊界）。前端不自己算。
+
+### 清單 API（`GET /api/certificates` 等）
+
+| 項目 | 內容 |
+| --- | --- |
+| 回應增加 | `days_remaining`、`expiry_status`、`threshold_days`、`urgent_days`、`version_count`、`pending_csr`；所有回傳憑證的端點（含匯入、自簽、修改）都帶 |
+| 篩選增加 | `status`（可重複）、`issuer`（目前版本的簽發者 DN；`self_signed` 代表自簽，即 Subject 與 Issuer 相同）、`intermediate`（目前版本存的鏈裡有這個 SHA-256 指紋的中繼）、`expires_after`。`q` 擴大到名稱、Subject、SAN 的值、序號、指紋（序號與指紋可含冒號與空白，大小寫不拘；萬用字元照字面比對） |
+| 排序 | `sort=days`（預設，剩餘天數少的在前，沒有版本的在最後）、`sort=name` |
+| `GET /api/certificates/summary` | 同樣篩選下各狀態張數與總數；忽略自己的 `status` 篩選（狀態鈕的張數） |
+| `GET /api/certificates/issuers` | 同樣篩選下依目前版本簽發者分組的張數，自簽合成一列（`issuer_dn` 為 null）；忽略自己的 `issuer` 篩選；沒有版本的憑證不列入 |
+| `GET /api/certificates/{id}/versions/{version_id}/chain` | 該版本存的葉與中繼，葉在前：類型、Subject、Issuer、是否自簽、指紋、序號、有效期。不做 M3 的鏈檢查 |
+
+都從 `read_filter` 開始（範圍外的憑證不會被列出或計數），讀取不寫稽核（M1a）。測試涵蓋跨客戶讀不到（清單、張數、簽發者、鏈、明細）與 Site 範圍的讀取。
+
+### 畫面（WP-7a）
+
+- 側欄在「首頁」下面加「憑證」（`cert.read`）；路由 `/certificates`、`/certificates/:id`（`meta.parent: 'certificates'`）。
+- 清單：狀態鈕（附張數，點一下篩選，再點取消）、搜尋、客戶（系統管理員或多客戶時）、Site、簽發者（附張數）、標籤、到期日區間、排序；條件存在網址。伺服器端分頁。欄位：名稱、客戶、Subject CN、簽發者、到期日、剩餘天數、狀態、版本數、Site、標籤（預設隱藏）、SHA-256 指紋、操作「詳細」。
+- 明細：狀態與剩餘天數、客戶、Site、標籤、到期提醒（自己的或沿用客戶）、緊急天數、目前版本的 Subject／SAN／簽發者／有效期／序號／指紋；「編輯」（名稱、標籤、Site、到期提醒天數；`cert.write` 且符合規則 A 才顯示）。版本表：來源、有效期、沿用私鑰、中繼憑證數、指紋；「憑證鏈」開啟鏈清單，「設為目前版本」需確認。稽核紀錄（有 `audit.read` 才顯示）：最近 50 筆，連到稽核 Log 的完整查詢。
+- 前端的規則 A 判斷在 `src/auth/permissions.ts` 的 `canChangeCertificate`（與 `app/certs/scope.py` 的 `can_change` 相同），只決定畫面是否顯示按鈕。
+- 按鈕依 D5 過渡期：主要按鈕（每頁一顆）、`ActionButton`、表格內 `tableButton()`；沒有新增 secondary／text／quaternary 按鈕。
+- 稽核 Log 的分類加「憑證」（`certificate.`），憑證相關動作都有中文名稱。
+- `pages.spec.ts`：模擬 API 加上憑證端點；表格清單（每個 `tableKey` 都要列出）加上 `certificates`、`cert_versions`、`certificate_audit`。按鈕規則與白名單沒有修改。
+
+### 已知限制
+
+- 簽發者分組以 DN 字串比對；同一個 CA 換過 DN 寫法會分成兩列。
+- 自簽的判斷是 Subject 與 Issuer 相同（名稱層級），不驗證簽章。
+- 清單的 `q` 搜尋序號與指紋用部分比對，資料量很大時較慢；M2 不加索引。
