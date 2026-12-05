@@ -199,6 +199,14 @@ const IMPORT_OPTIONS = {
   max_certs: 20,
   password_max_length: 256,
 }
+const DOWNLOAD_OPTIONS = {
+  private_key_download_enabled: true,
+  pfx_password_min_length: 12,
+  pfx_password_max_length: 128,
+  pfx_algorithms: ['aes256', '3des'],
+  reason_max_length: 500,
+  reauth_max_age_minutes: 5,
+}
 const CSR = {
   id: 'csr1',
   certificate_id: 'c1',
@@ -317,6 +325,7 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
       [{ issuer_dn: 'CN=Test CA', self_signed: false, count: 1 }],
     ],
     ['GET', /^\/api\/certificates\/import-options$/, IMPORT_OPTIONS],
+    ['GET', /^\/api\/certificates\/download-options$/, DOWNLOAD_OPTIONS],
     ['GET', /^\/api\/certificates\/[^/]+$/, CERTIFICATE],
     ['GET', /^\/api\/certificates\/[^/]+\/csrs$/, [CSR]],
     ['GET', /^\/api\/certificates\/[^/]+\/versions$/, [CERT_VERSION]],

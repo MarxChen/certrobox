@@ -4,6 +4,7 @@
  * versions with their stored chain as a list (the chain graph and its checks are M3), and the
  * certificate's audit records. Bindings, push state and the impact view are M4.
  * WP-7b: new versions (import, self-signed) and CSRs (renewal, download, cancel).
+ * WP-7c: downloads of a version and chain completion (in the chain dialog).
  */
 import {
   NAlert,
@@ -33,12 +34,14 @@ import {
   certificatesApi,
   type Certificate,
   type CertVersion,
-  type ChainEntry,
   type Csr,
+  type DownloadOptions,
   type ImportOptions,
 } from '@/api/certificates'
 import { sitesApi, tenantsApi, type Site } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import CertChainDialog from '@/components/certs/CertChainDialog.vue'
+import CertDownloadDialog from '@/components/certs/CertDownloadDialog.vue'
 import CertVersionDialog from '@/components/certs/CertVersionDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { StatusLevel } from '@/components/status'
@@ -70,6 +73,7 @@ const cert = ref<Certificate | null>(null)
 const versions = ref<CertVersion[]>([])
 const csrs = ref<Csr[]>([])
 const importOptions = ref<ImportOptions | null>(null)
+const downloadOptions = ref<DownloadOptions | null>(null)
 const sites = ref<Site[]>([])
 const tenantName = ref<string | null>(null)
 const audit = ref<AuditLog[]>([])
@@ -114,17 +118,21 @@ async function load(): Promise<void> {
     cert.value = found
     versions.value = list
     csrs.value = csrRows
-    const [siteRows, tenant, options] = await Promise.allSettled([
+    const [siteRows, tenant, options, download] = await Promise.allSettled([
       sitesApi.list(found.tenant_id),
       tenantsApi.get(found.tenant_id),
       // The upload switch and limits are for writers only (the API answers 403 otherwise).
       canWrite.value && importOptions.value === null
         ? certificatesApi.importOptions()
         : Promise.resolve(importOptions.value),
+      downloadOptions.value === null
+        ? certificatesApi.downloadOptions()
+        : Promise.resolve(downloadOptions.value),
     ])
     sites.value = siteRows.status === 'fulfilled' ? siteRows.value : []
     tenantName.value = tenant.status === 'fulfilled' ? tenant.value.name : null
     if (options.status === 'fulfilled') importOptions.value = options.value
+    if (download.status === 'fulfilled') downloadOptions.value = download.value
   } catch (e) {
     error.value = describe(e)
   } finally {
@@ -347,29 +355,25 @@ const csrColumns = (): TableColumnDef<Csr>[] => [
   },
 ]
 
+// The version a dialog is about; kept after closing so the closing animation has content.
 const chainVersion = ref<CertVersion | null>(null)
-const chain = ref<ChainEntry[]>([])
-const chainLoading = ref(false)
-const chainError = ref<string | null>(null)
-const showChain = computed({
-  get: () => chainVersion.value !== null,
-  set: (open: boolean) => {
-    if (!open) chainVersion.value = null
-  },
-})
+const showChain = ref(false)
+const downloadVersion = ref<CertVersion | null>(null)
+const showDownload = ref(false)
 
-async function openChain(version: CertVersion): Promise<void> {
+function openChain(version: CertVersion): void {
   chainVersion.value = version
-  chain.value = []
-  chainError.value = null
-  chainLoading.value = true
-  try {
-    chain.value = await certificatesApi.chain(props.id, version.id)
-  } catch (e) {
-    chainError.value = describe(e)
-  } finally {
-    chainLoading.value = false
-  }
+  showChain.value = true
+}
+
+function openDownload(version: CertVersion): void {
+  downloadVersion.value = version
+  showDownload.value = true
+}
+
+async function chainChanged(): Promise<void> {
+  versions.value = await certificatesApi.versions(props.id).catch(() => versions.value)
+  await loadAudit()
 }
 
 function mono(full: string, shown: string = full): VNodeChild {
@@ -457,12 +461,15 @@ const versionColumns = (): TableColumnDef<CertVersion>[] => [
     key: 'actions',
     title: t('common.actions'),
     defaultVisible: true,
-    defaultWidth: 200,
+    defaultWidth: 260,
     pin: 'end',
     className: NO_WRAP,
     render: (row) =>
       h(NSpace, { size: 4, wrap: false }, () => [
-        tableButton(t('certs.chain'), () => void openChain(row), {
+        tableButton(t('certs.download.button'), () => openDownload(row), {
+          ariaLabel: t('certs.download.buttonLabel', { no: row.version_no }),
+        }),
+        tableButton(t('certs.chain'), () => openChain(row), {
           ariaLabel: t('certs.chainLabel', { no: row.version_no }),
         }),
         canWrite.value && !row.is_current
@@ -835,60 +842,23 @@ onMounted(load)
     @changed="load"
   />
 
-  <n-modal
+  <cert-chain-dialog
+    v-if="chainVersion"
     v-model:show="showChain"
-    preset="card"
-    :title="chainVersion ? t('certs.chainTitle', { no: chainVersion.version_no }) : ''"
-    :style="{ width: 'min(760px, calc(100vw - 32px))' }"
-  >
-    <n-text
-      depth="3"
-      class="crx-help"
-    >
-      {{ t('certs.chainHint') }}
-    </n-text>
-    <n-alert
-      v-if="chainError"
-      type="error"
-      :show-icon="false"
-      class="gap"
-    >
-      {{ chainError }}
-    </n-alert>
-    <n-spin
-      v-if="chainLoading"
-      size="small"
-    />
-    <ol class="chain">
-      <li
-        v-for="entry in chain"
-        :key="entry.fingerprint_sha256"
-      >
-        <n-descriptions
-          :column="1"
-          label-placement="left"
-          size="small"
-          :title="entry.self_signed ? `${t(`certs.kinds.${entry.kind}`)} · ${t('certs.selfSigned')}` : t(`certs.kinds.${entry.kind}`)"
-        >
-          <n-descriptions-item :label="t('certs.subject')">
-            <span class="crx-mono wrap">{{ entry.subject_dn }}</span>
-          </n-descriptions-item>
-          <n-descriptions-item :label="t('certs.columns.issuer')">
-            <span class="crx-mono wrap">{{ entry.issuer_dn }}</span>
-          </n-descriptions-item>
-          <n-descriptions-item :label="t('certs.validity')">
-            {{ labels.dateTime(entry.not_before) }} – {{ labels.dateTime(entry.not_after) }}
-          </n-descriptions-item>
-          <n-descriptions-item :label="t('certs.serial')">
-            <span class="crx-mono wrap">{{ colonHex(entry.serial_number) }}</span>
-          </n-descriptions-item>
-          <n-descriptions-item :label="t('certs.columns.fingerprint')">
-            <span class="crx-mono wrap">{{ colonHex(entry.fingerprint_sha256) }}</span>
-          </n-descriptions-item>
-        </n-descriptions>
-      </li>
-    </ol>
-  </n-modal>
+    :certificate-id="id"
+    :version="chainVersion"
+    :can-complete="canWrite"
+    @changed="chainChanged"
+  />
+
+  <cert-download-dialog
+    v-if="cert && downloadVersion"
+    v-model:show="showDownload"
+    :certificate="cert"
+    :version="downloadVersion"
+    :options="downloadOptions"
+    @downloaded="loadAudit"
+  />
 </template>
 
 <style scoped>
@@ -913,14 +883,5 @@ onMounted(load)
 .more {
   display: block;
   margin-top: 8px;
-}
-
-.chain {
-  margin: 12px 0 0;
-  padding-left: 20px;
-}
-
-.chain li + li {
-  margin-top: 16px;
 }
 </style>

@@ -155,7 +155,18 @@ export async function download(
   query?: Query,
   fallbackName = 'download',
 ): Promise<string> {
-  const options: RequestOptions = { query }
+  return downloadWith(path, { query }, fallbackName)
+}
+
+/**
+ * Like `download`, with any method and a JSON body (e.g. a private key download, whose reason
+ * and PFX password must not go into the URL). Returns the saved file name.
+ */
+export async function downloadWith(
+  path: string,
+  options: RequestOptions,
+  fallbackName = 'download',
+): Promise<string> {
   const response = await send(path, options, '*/*')
   if (!response.ok) return fail(response, options)
   const name = filenameOf(response, fallbackName)

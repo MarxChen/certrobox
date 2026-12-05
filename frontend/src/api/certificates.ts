@@ -1,4 +1,4 @@
-import { api, download, type Query } from './client'
+import { api, download, downloadWith, type Query } from './client'
 
 /** Expiry status computed by the API (M2 WP-7a, Q-27 E2). */
 export type ExpiryStatus = 'expired' | 'urgent' | 'soon' | 'valid' | 'no_version'
@@ -214,6 +214,65 @@ export interface CsrResult {
   pem: string
 }
 
+// --- download and chain completion (M2 WP-4 / WP-5 APIs, screens in WP-7c) --------------
+
+/** Formats without the private key: cert.read, audited, no reason or re-verification. */
+export type PublicFormat = 'fullchain' | 'cert' | 'chain' | 'der'
+export const PUBLIC_FORMATS: readonly PublicFormat[] = ['fullchain', 'cert', 'chain', 'der']
+/** Formats with the private key: cert.key_download, the deployment switch, a reason and a
+ * recent re-verification (M2-Q03 C, M2-Q13c). */
+export type KeyFormat = 'key' | 'bundle' | 'pfx'
+export const KEY_FORMATS: readonly KeyFormat[] = ['key', 'bundle', 'pfx']
+export type DownloadFormat = PublicFormat | KeyFormat
+export type PfxAlgorithm = 'aes256' | '3des'
+
+export interface DownloadOptions {
+  /** Deployment switch (M2-Q13c): off, key, bundle and PFX answer 403. */
+  private_key_download_enabled: boolean
+  pfx_password_min_length: number
+  pfx_password_max_length: number
+  pfx_algorithms: PfxAlgorithm[]
+  reason_max_length: number
+  reauth_max_age_minutes: number
+}
+
+export interface KeyDownloadBody {
+  format: KeyFormat
+  reason: string
+  pfx_password?: string
+  pfx_algorithm?: PfxAlgorithm
+}
+
+/** Where a chain certificate came from: already stored, another version of the tenant, AIA. */
+export type ChainSource = 'stored' | 'tenant' | 'aia'
+
+export interface ChainCert {
+  subject_dn: string
+  fingerprint_sha256: string
+  not_after: string
+  source: ChainSource
+}
+
+export interface AiaAttempt {
+  url: string
+  host: string | null
+  code: string
+}
+
+export interface ChainCompletionResult {
+  changed: boolean
+  root_reached: boolean
+  /** Intermediates, the leaf's issuer first; the root is never stored. */
+  before: ChainCert[]
+  after: ChainCert[]
+  root: ChainCert | null
+  aia: AiaAttempt[]
+  findings: Finding[]
+  /** Candidates that failed the certificate checks and were not used. */
+  excluded: Finding[]
+  version: CertVersion
+}
+
 function toQuery(filter: CertificateFilter): Query {
   return { ...filter }
 }
@@ -264,4 +323,26 @@ export const certificatesApi = {
     download(`/api/certificates/${id}/csrs/${csrId}/download`, undefined, 'request.csr'),
   cancelCsr: (id: string, csrId: string) =>
     api<Csr>(`/api/certificates/${id}/csrs/${csrId}/cancel`, { method: 'POST' }),
+  /** Download switch and limits; needs cert.read somewhere. */
+  downloadOptions: () => api<DownloadOptions>('/api/certificates/download-options'),
+  /** Save a public format of a version (audited). */
+  download: (id: string, versionId: string, format: PublicFormat) =>
+    download(
+      `/api/certificates/${id}/versions/${versionId}/download`,
+      { format },
+      'certificate',
+    ),
+  /** Save a format with the private key; POST so the reason and password stay out of URLs. */
+  downloadKey: (id: string, versionId: string, body: KeyDownloadBody) =>
+    downloadWith(
+      `/api/certificates/${id}/versions/${versionId}/key-download`,
+      { method: 'POST', body },
+      'certificate',
+    ),
+  /** Complete the stored chain (tenant intermediates, then AIA through the worker; ~35 s). */
+  completeChain: (id: string, versionId: string) =>
+    api<ChainCompletionResult>(
+      `/api/certificates/${id}/versions/${versionId}/complete-chain`,
+      { method: 'POST' },
+    ),
 }
