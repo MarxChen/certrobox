@@ -17,6 +17,7 @@ from app.api.errors import validation_error_handler
 from app.api.routes import (
     audit,
     auth,
+    cert_issue,
     certificates,
     identity_providers,
     me,
@@ -136,6 +137,7 @@ def create_app(
         audit,
         settings,
         certificates,
+        cert_issue,
     ):
         app.include_router(module.router)
 

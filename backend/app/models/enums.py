@@ -48,3 +48,11 @@ class CertSource(StrEnum):
     UPLOAD = "upload"
     SELF_SIGNED = "self_signed"
     CSR = "csr"
+
+
+class CsrStatus(StrEnum):
+    """State of a ``csr_request`` (M2-Q12a R1). No automatic expiry in M2."""
+
+    PENDING = "pending"  # waiting for the CA's signed certificate
+    COMPLETED = "completed"  # paired with an uploaded certificate (a new version)
+    CANCELLED = "cancelled"

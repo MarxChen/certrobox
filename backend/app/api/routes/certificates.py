@@ -7,7 +7,9 @@ version may reuse a previous version's key (M2-Q10 (a)); the user picks the curr
 (M2-Q11). Scope rules are in ``app.certs.scope`` (M2-Q02 A). Each action is audited once per
 Site of the certificate (Q-33 B). Private key upload depends on the deployment switch
 ``CRX_CERT_KEY_UPLOAD_ENABLED`` (M2-Q13). Downloads follow "M2 WP-4"; chain completion
-("M2 WP-5") asks the worker for AIA downloads and never connects out itself.
+("M2 WP-5") asks the worker for AIA downloads and never connects out itself. A new version
+uploaded without a key first pairs with the certificate's pending CSR ("M2 WP-6"; self-signed
+certificates and CSRs are created in ``app.api.routes.cert_issue``).
 """
 
 import re
@@ -78,9 +80,10 @@ from app.certs.scope import can_change, read_filter
 from app.core.context import RequestContext
 from app.egress.aia import AiaResult
 from app.egress.errors import AIA_WAIT_TIMEOUT, EgressError
-from app.models import Certificate, CertVersion, Tenant
+from app.models import Certificate, CertSource, CertVersion, CsrRequest, Tenant
 from app.services import certificates as svc
 from app.services import chain_completion
+from app.services import csr as csr_svc
 from app.services.cert_download import build_key_file
 from app.services.system_settings import load_settings
 from app.vault import Vault
@@ -222,6 +225,19 @@ async def _assess(
     rec.details["formats"] = list(outcome.formats)
     rec.details["findings"] = [f.code.value for f in outcome.findings]
     return outcome
+
+
+async def _make_first_current(
+    db: AsyncSession, cert: Certificate, version: CertVersion, rec: ActionRecord
+) -> None:
+    """A certificate without a current version (created with a CSR, M2 WP-6) takes its first
+    version as current, like an imported certificate (M2-Q11)."""
+    made_current = cert.current_version_id is None
+    if made_current:
+        cert.current_version_id = version.id
+        await db.flush()
+        await db.refresh(cert)
+    rec.details["made_current"] = made_current
 
 
 def _audit_version(rec: ActionRecord, version: CertVersion, reused_from: int | None) -> None:
@@ -690,8 +706,13 @@ async def create_version(
 
         version_id = await svc.new_id(db)
         reused_from: CertVersion | None = None
+        paired: CsrRequest | None = None
         if outcome.private_key_der is not None:
             key_enc = svc.seal_key(vault, cert.tenant_id, version_id, outcome.private_key_der)
+        # Without a key: the certificate's pending CSR first (M2-Q12a R1), then a previous
+        # version's key (M2-Q10 (a)).
+        elif (paired := await csr_svc.matching(db, cert, outcome.leaf_der)) is not None:
+            key_enc = csr_svc.take_key(vault, paired, version_id)
         else:
             reused_from = await svc.reusable_key_version(db, cert.id, outcome.leaf_der)
             if reused_from is None:
@@ -706,12 +727,17 @@ async def create_version(
             version_no=await svc.next_version_no(db, cert.id),
             private_key_enc=key_enc,
             key_reused=reused_from is not None,
+            source=CertSource.UPLOAD if paired is None else CertSource.CSR,
         )
         db.add(version)
         await db.flush()
+        if paired is not None:
+            csr_svc.complete(paired, version.id)
+            rec.details.update(source=CertSource.CSR.value, csr_id=str(paired.id))
+        await _make_first_current(db, cert, version, rec)
         await db.refresh(version)
         _audit_version(rec, version, None if reused_from is None else reused_from.version_no)
-    # A new version does not become current by itself (M2-Q11).
+    # Otherwise a new version does not become current by itself (M2-Q11).
     return ImportResult(
         certificate=_certificate_out(cert, site_ids, await _current(db, cert)),
         version=_version_out(version, cert.current_version_id),
