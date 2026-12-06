@@ -11,8 +11,9 @@
 > - M1f：介面通用（路徑導覽、表格欄位設定、側欄選取標示、SVG Logo）。
 > - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
 > - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
+> - M2 憑證庫：匯入（PEM、DER、P7B、PFX／P12，含 BER 編碼的 PFX）、驗證、私鑰信封加密、版本、自簽與 CSR、鏈補齊（AIA）、七種下載格式、清單與明細畫面。2026-12-06 專案負責人確認驗收。
 >
-> 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/decisions.md](docs/decisions.md)「治理決策（2026-12-02）」D8。憑證、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
+> 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。檢測、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
 
@@ -185,7 +186,8 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 `/api/certificates`：匯入新憑證、匯入新版本、切換目前版本、編輯名稱／標籤／Site、清單與明細。規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-3」章節；管理畫面在 WP-7。
 
 - **上傳格式**：JSON，檔案內容以 base64 放在 `files[].data`（不用 multipart，避免 api 把上傳內容寫進暫存檔）。一次上傳的所有檔案組成一張憑證。
-- **私鑰上傳開關**：預設關閉。在開發環境測試匯入時，於 `deploy/.env` 設 `CRX_CERT_KEY_UPLOAD_ENABLED=true` 後重建 api。正式部署：模式 A 要等實測通過並由專案負責人確認；模式 B／C 在 M2 期間維持未啟用。
+- **私鑰上傳開關**：預設關閉。在開發環境測試匯入時，於 `deploy/.env` 設 `CRX_CERT_KEY_UPLOAD_ENABLED=true` 後重建 api。正式部署：模式 A 已通過 Gate（2026-12-04 crx-dev 實測後專案負責人確認），可打開；模式 B／C 在 M2 期間維持未啟用。
+- **PFX／P12**：DER 與 BER 編碼都接受（Windows、Java 匯出的檔案常是 BER）；解密前先檢查 KDF 參數，見 decisions.md「PKCS#12 的 BER 編碼」。
 - **nginx**：`/api/certificates` 底下的請求整個留在記憶體（`client_body_buffer_size` 等於上限 2 MB），不產生 `client_body_temp` 暫存檔；api 容器關閉 core dump。
 
 ### 憑證下載（M2 WP-4）
