@@ -278,3 +278,62 @@ def pkcs12_pbe_key(iterations: int) -> bytes:
 
 def unknown_encryption_key() -> bytes:
     return seq(seq(oid("1.2.3.4.5"), octets(b"x")), octets(b"\x00" * 48))
+
+
+# --- BER encodings (Windows / Java style PKCS#12 exports) -----------------------------------
+
+
+def read_tlv(data: bytes, pos: int = 0) -> tuple[int, bytes, int]:
+    """(tag, contents, end) of the DER element at ``pos``."""
+    tag, first = data[pos], data[pos + 1]
+    pos += 2
+    if first < 0x80:
+        length = first
+    else:
+        size = first & 0x7F
+        length = int.from_bytes(data[pos : pos + size], "big")
+        pos += size
+    return tag, data[pos : pos + length], pos + length
+
+
+def elements(content: bytes) -> list[bytes]:
+    """The DER elements one after another in ``content``."""
+    out, pos = [], 0
+    while pos < len(content):
+        end = read_tlv(content, pos)[2]
+        out.append(content[pos:end])
+        pos = end
+    return out
+
+
+def _single_element(data: bytes) -> bool:
+    try:
+        return read_tlv(data)[2] == len(data)
+    except IndexError:
+        return False
+
+
+def to_ber(der: bytes, *, nested: bool = False, chunk: int = 512) -> bytes:
+    """``der`` in BER: indefinite lengths everywhere and OCTET STRINGs longer than ``chunk``
+    split into a constructed OCTET STRING. With ``nested``, a SEQUENCE carried in an OCTET
+    STRING (the PKCS#12 AuthenticatedSafe and SafeContents) is converted too, which breaks a
+    PKCS#12 MAC: use it on a file without one."""
+    tag, content, _ = read_tlv(der)
+    if tag & 0x20:
+        inner = b"".join(to_ber(e, nested=nested, chunk=chunk) for e in elements(content))
+        return bytes([tag, 0x80]) + inner + b"\x00\x00"
+    if tag != 0x04:
+        return der
+    # Salts and digests are short; only the large OCTET STRINGs hold encodings.
+    if nested and len(content) > 64 and content[0] == 0x30 and _single_element(content):
+        content = to_ber(content, nested=True, chunk=chunk)
+    if len(content) <= chunk:
+        return tlv(0x04, content)
+    parts = b"".join(tlv(0x04, content[i : i + chunk]) for i in range(0, len(content), chunk))
+    return b"\x24\x80" + parts + b"\x00\x00"
+
+
+def without_mac(pfx_der: bytes) -> bytes:
+    """The PFX without its MacData (PKCS#12 allows it; integrity is then not checked)."""
+    version, auth_safe, *_ = elements(read_tlv(pfx_der)[1])
+    return tlv(0x30, version + auth_safe)
