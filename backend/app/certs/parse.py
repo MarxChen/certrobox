@@ -136,8 +136,10 @@ class _Parser:
             self._add_certs(certs, index)
             self._formats.add(der_format)
             return
-        if kdf.looks_like_pkcs12(data):
-            self._pkcs12(data, index)
+        pfx = kdf.pkcs12_der(data)
+        if pfx is not None:
+            # The DER re-encoding (BER files are common) is both checked and decrypted.
+            self._pkcs12(pfx, index)
         elif kdf.looks_like_encrypted_pkcs8(data):
             self._encrypted_pkcs8(data, index)
         else:

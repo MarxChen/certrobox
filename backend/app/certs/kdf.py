@@ -1,8 +1,14 @@
 """Read KDF parameters of PKCS#12 files and encrypted PKCS#8 keys before decrypting them (M2-Q23).
 
 Decrypting runs the KDF with whatever cost the file declares, so the declared iteration counts
-and scrypt parameters are read first (DER only, with cryptography's declarative ASN.1) and the
-file is refused when they exceed the limits.
+and scrypt parameters are read first (with cryptography's declarative ASN.1, which reads DER)
+and the file is refused when they exceed the limits.
+
+PKCS#12 files are often BER-encoded (indefinite lengths, OCTET STRINGs split into chunks), as
+Windows and Java export them. ``pkcs12_der`` re-encodes the outer PFX structure in DER; that
+DER file is what gets checked and then decrypted. The AuthenticatedSafe inside it is covered
+by the MAC, so its bytes stay as they are (still BER) and only a DER copy is read for the
+parameters here (docs/decisions.md, "PKCS#12 的 BER 編碼").
 
 What cannot be checked beforehand: bags inside an *encrypted* PKCS#12 SafeContents (their own
 KDF parameters, and the size of a key inside) are only visible after decryption. The outer
@@ -161,12 +167,114 @@ def _wrapped(der: bytes) -> bytes:
     return b"\x30" + _der_length(len(der)) + der
 
 
-def looks_like_pkcs12(data: bytes) -> bool:
+# BER -> DER (X.690 8.1, 10.1, 10.2). Deliberately narrow: only what PKCS#12 encoders emit.
+_MAX_BER_DEPTH = 32
+_TAG_OCTET_STRING = 0x04
+_TAG_CONSTRUCTED_OCTET_STRING = 0x24
+_TAG_SET = 0x31
+_CONSTRUCTED = 0x20
+_CLASS_MASK = 0xC0
+_HIGH_TAG_NUMBER = 0x1F
+_INDEFINITE = 0x80
+_EOC = b"\x00\x00"
+
+
+def ber_to_der(data: bytes) -> bytes:
+    """Re-encode one BER element in DER. Raises ValueError for anything else.
+
+    Indefinite lengths become definite, constructed OCTET STRINGs are joined into one primitive
+    OCTET STRING and SET elements are sorted. Primitive contents are copied as they are (an
+    OCTET STRING holding another encoding is not looked into). Refused: high tag numbers,
+    lengths over 4 bytes, constructed universal types other than SEQUENCE, SET and OCTET
+    STRING, nesting deeper than 32 levels, and trailing data.
+    """
+    der, end = _ber_element(data, 0, 0)
+    if end != len(data):
+        raise ValueError("trailing data after the BER element")
+    return der
+
+
+def _ber_element(data: bytes, pos: int, depth: int) -> tuple[bytes, int]:
+    if depth > _MAX_BER_DEPTH:
+        raise ValueError("BER nesting too deep")
+    if pos + 2 > len(data):
+        raise ValueError("truncated BER element")
+    tag = data[pos]
+    if tag == 0 or tag & _HIGH_TAG_NUMBER == _HIGH_TAG_NUMBER:
+        raise ValueError("unsupported BER tag")
+    constructed = bool(tag & _CONSTRUCTED)
+    first = data[pos + 1]
+    pos += 2
+    length: int | None
+    if first == _INDEFINITE:
+        if not constructed:
+            raise ValueError("BER indefinite length on a primitive element")
+        length = None
+    elif first < _INDEFINITE:
+        length = first
+    else:
+        size = first & 0x7F
+        if size > 4 or pos + size > len(data):
+            raise ValueError("unsupported BER length")
+        length = int.from_bytes(data[pos : pos + size], "big")
+        pos += size
+    if length is not None and pos + length > len(data):
+        raise ValueError("BER length past the end of the data")
+
+    if not constructed and length is not None:  # a primitive always has a length (above)
+        content = data[pos : pos + length]
+        return bytes([tag]) + _der_length(len(content)) + content, pos + length
+
+    if tag & _CLASS_MASK == 0 and tag not in (0x30, _TAG_SET, _TAG_CONSTRUCTED_OCTET_STRING):
+        raise ValueError("unsupported constructed BER type")
+    children: list[bytes] = []
+    end = None if length is None else pos + length
+    while True:
+        if end is None:
+            if data[pos : pos + 2] == _EOC:
+                pos += 2
+                break
+        elif pos == end:
+            break
+        child, pos = _ber_element(data, pos, depth + 1)
+        if end is not None and pos > end:
+            raise ValueError("BER element overruns its parent")
+        children.append(child)
+
+    if tag == _TAG_CONSTRUCTED_OCTET_STRING:
+        chunks = []
+        for child in children:
+            if child[0] != _TAG_OCTET_STRING:
+                raise ValueError("BER constructed OCTET STRING holds another type")
+            chunks.append(_der_content(child))
+        content = b"".join(chunks)
+        return bytes([_TAG_OCTET_STRING]) + _der_length(len(content)) + content, pos
+    if tag == _TAG_SET:
+        children.sort()
+    content = b"".join(children)
+    return bytes([tag]) + _der_length(len(content)) + content, pos
+
+
+def _der_content(der: bytes) -> bytes:
+    """The contents octets of one DER element produced by ``_ber_element``."""
+    first = der[1]
+    start = 2 if first < _INDEFINITE else 2 + (first & 0x7F)
+    return der[start:]
+
+
+def pkcs12_der(data: bytes) -> bytes | None:
+    """``data`` re-encoded in DER when it is a PKCS#12 file (DER or BER), otherwise None."""
     try:
-        asn1.decode_der(_Pfx, data)
+        der = ber_to_der(data)
+        asn1.decode_der(_Pfx, der)
     except ValueError:
-        return False
-    return True
+        return None
+    return der
+
+
+def _decode_inner[T](cls: type[T], data: bytes) -> T:
+    """Decode a SEQUENCE OF carried in an OCTET STRING; it may be BER (see the module docs)."""
+    return asn1.decode_der(cls, _wrapped(ber_to_der(data)))
 
 
 def looks_like_encrypted_pkcs8(data: bytes) -> bool:
@@ -178,7 +286,10 @@ def looks_like_encrypted_pkcs8(data: bytes) -> bool:
 
 
 def check_pkcs12(data: bytes, limits: ImportLimits, *, file_index: int) -> None:
-    """Refuse a PKCS#12 file whose visible KDF parameters exceed the limits."""
+    """Refuse a PKCS#12 file whose visible KDF parameters exceed the limits.
+
+    ``data`` is the DER PFX from ``pkcs12_der``.
+    """
     try:
         pfx = asn1.decode_der(_Pfx, data)
         if pfx.version != 3 or pfx.auth_safe.content_type.dotted_string != _ID_DATA:
@@ -186,9 +297,7 @@ def check_pkcs12(data: bytes, limits: ImportLimits, *, file_index: int) -> None:
             raise CertImportError(IssueCode.UNSUPPORTED_ENCRYPTION, file=file_index)
         if pfx.mac_data is not None:
             _check_mac(pfx.mac_data, limits, file_index)
-        auth_safe = asn1.decode_der(
-            _AuthenticatedSafe, _wrapped(pfx.auth_safe.content.parse(bytes))
-        )
+        auth_safe = _decode_inner(_AuthenticatedSafe, pfx.auth_safe.content.parse(bytes))
         for info in auth_safe.items:
             kind = info.content_type.dotted_string
             if kind == _ID_ENCRYPTED_DATA:
@@ -199,7 +308,7 @@ def check_pkcs12(data: bytes, limits: ImportLimits, *, file_index: int) -> None:
                     file_index,
                 )
             elif kind == _ID_DATA:
-                bags = asn1.decode_der(_SafeContents, _wrapped(info.content.parse(bytes)))
+                bags = _decode_inner(_SafeContents, info.content.parse(bytes))
                 for bag in bags.items:
                     if bag.bag_id.dotted_string == _PKCS8_SHROUDED_KEY_BAG:
                         key = bag.bag_value.parse(_EncryptedPrivateKeyInfo)

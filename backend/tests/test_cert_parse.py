@@ -79,6 +79,44 @@ def test_pfx(legacy: bool) -> None:
     assert _same_key(parsed, h.leaf_key)
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["aes256", "3des"])
+def test_ber_pfx(legacy: bool) -> None:
+    # Windows and Java export BER: indefinite lengths, chunked OCTET STRINGs. The outer layer
+    # keeps the MAC valid; converting the inside too needs a file without a MAC.
+    h = cf.hierarchy()
+    data = cf.pfx(h.leaf_key, h.leaf, [h.inter], legacy=legacy)
+    for ber in (cf.to_ber(data), cf.to_ber(cf.without_mac(data), nested=True)):
+        assert ber[:2] == b"\x30\x80"
+        parsed = _parse(ber, password=cf.PASSWORD)
+        assert parsed.certificates == (h.leaf, h.inter)
+        assert _same_key(parsed, h.leaf_key)
+        assert parsed.formats == ("pkcs12",)
+
+
+def test_ber_pfx_is_decrypted_from_its_der_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The bytes checked for KDF parameters are the bytes decrypted.
+    h = cf.hierarchy()
+    data = cf.pfx(h.leaf_key, h.leaf)
+    seen: list[bytes] = []
+    original = pkcs12.load_pkcs12
+
+    def spy(blob: bytes, password: bytes | None):  # type: ignore[no-untyped-def]
+        seen.append(blob)
+        return original(blob, password)
+
+    monkeypatch.setattr(pkcs12, "load_pkcs12", spy)
+    _parse(cf.to_ber(data), password=cf.PASSWORD)
+    _parse(data, password=cf.PASSWORD)
+    assert seen == [data, data]
+
+
+def test_ber_pfx_wrong_password() -> None:
+    h = cf.hierarchy()
+    ber = cf.to_ber(cf.pfx(h.leaf_key, h.leaf))
+    assert _rejected(ber).code is IssueCode.PASSWORD_REQUIRED
+    assert _rejected(ber, password="wrong").code is IssueCode.WRONG_PASSWORD
+
+
 def test_pfx_without_password() -> None:
     h = cf.hierarchy()
     parsed = _parse(cf.pfx(h.leaf_key, h.leaf, password=None))
@@ -274,6 +312,18 @@ def test_legacy_pfx_kdf_iterations_checked(monkeypatch: pytest.MonkeyPatch) -> N
     data = cf.pfx(h.leaf_key, h.leaf, legacy=True, rounds=5000)
     _no_decryption(monkeypatch)
     error = _rejected(data, password=cf.PASSWORD, limits=ImportLimits(pbkdf2_max_iterations=4000))
+    assert error.code is IssueCode.KDF_ITERATIONS_TOO_HIGH
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["outer", "nested"])
+def test_ber_pfx_kdf_iterations_checked_before_decryption(
+    monkeypatch: pytest.MonkeyPatch, nested: bool
+) -> None:
+    h = cf.hierarchy()
+    data = cf.pfx(h.leaf_key, h.leaf, legacy=True, rounds=5000)
+    ber = cf.to_ber(cf.without_mac(data), nested=True) if nested else cf.to_ber(data)
+    _no_decryption(monkeypatch)
+    error = _rejected(ber, password=cf.PASSWORD, limits=ImportLimits(pbkdf2_max_iterations=4000))
     assert error.code is IssueCode.KDF_ITERATIONS_TOO_HIGH
 
 
