@@ -18,6 +18,7 @@ Across addresses: the leaves differ (``leaf_differs``, warning: one server behin
 balancer was not updated). Verdict: any error is red, any warning yellow, else green.
 """
 
+import base64
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
@@ -34,6 +35,7 @@ from app.checker.report import (
     CheckFinding,
     InspectionReport,
     PlatformResult,
+    RevocationResult,
     Severity,
     verdict_of,
 )
@@ -305,3 +307,71 @@ def evaluate_certificates(
         verdict=address.verdict,
         addresses=[address],
     )
+
+
+# --- revocation (WP-3b) ------------------------------------------------------------------------
+
+REVOKED = "revoked"
+REVOCATION_UNKNOWN = "revocation_unknown"
+
+
+def revocation_pairs(
+    address: AddressReport,
+) -> list[tuple[x509.Certificate, x509.Certificate | None]]:
+    """(certificate, issuer) for the leaf and each intermediate of the expected chain; the
+    issuer is None when the chain stops there (no root reached)."""
+    der = {c.sha256: c.der_b64 for c in address.certificates}
+    chain = [
+        x509.load_der_x509_certificate(base64.b64decode(der[e.sha256]))
+        for e in address.expected_chain
+        if e.sha256 in der
+    ]
+    pairs: list[tuple[x509.Certificate, x509.Certificate | None]] = []
+    for index, cert in enumerate(chain):
+        if cert.subject == cert.issuer:
+            break  # a root (or a self-signed leaf): not checked
+        pairs.append((cert, chain[index + 1] if index + 1 < len(chain) else None))
+    return pairs
+
+
+def apply_revocation(
+    report: InspectionReport, results: Mapping[str, Sequence[RevocationResult]]
+) -> InspectionReport:
+    """Add revocation results (per address ip) and their findings, and re-judge the verdict:
+    revoked is an error, unknown a warning (M3-Q14)."""
+    addresses: list[AddressReport] = []
+    for address in report.addresses:
+        found = list(results.get(address.ip or "", ()))
+        if not found:
+            addresses.append(address)
+            continue
+        findings = list(address.findings)
+        for r in found:
+            if r.status == "revoked":
+                findings.append(
+                    CheckFinding(
+                        code=REVOKED,
+                        severity="error",
+                        sha256=r.sha256,
+                        detail={
+                            "reason": r.reason,
+                            "revoked_at": r.revoked_at.isoformat() if r.revoked_at else None,
+                        },
+                    )
+                )
+            elif r.status == "unknown":
+                findings.append(
+                    CheckFinding(
+                        code=REVOCATION_UNKNOWN,
+                        severity="warning",
+                        sha256=r.sha256,
+                        detail={"reason": r.reason},
+                    )
+                )
+        addresses.append(
+            address.model_copy(
+                update={"revocation": found, "findings": findings, "verdict": verdict_of(findings)}
+            )
+        )
+    all_findings = list(report.findings) + [f for a in addresses for f in a.findings]
+    return report.model_copy(update={"addresses": addresses, "verdict": verdict_of(all_findings)})

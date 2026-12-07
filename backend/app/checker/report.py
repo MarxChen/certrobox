@@ -87,6 +87,17 @@ class PlatformResult(_Model):
     unparsed: list[str] = Field(default_factory=list)
 
 
+class RevocationResult(_Model):
+    """Revocation status of one certificate of the expected chain (M3-Q14, WP-3b)."""
+
+    sha256: str
+    status: Literal["good", "revoked", "unknown"]
+    method: Literal["ocsp", "crl"] | None = None
+    # Why the status is unknown (a code), or the revocation reason as published.
+    reason: str | None = None
+    revoked_at: datetime | None = None
+
+
 class ServerGuess(_Model):
     # A fixed code ("fortigate", "nginx", ...) or "unknown".
     type: str
@@ -103,6 +114,8 @@ class AddressReport(_Model):
     sent: list[SentEntry] = Field(default_factory=list)
     expected_chain: list[ChainEntry] = Field(default_factory=list)
     platforms: list[PlatformResult] = Field(default_factory=list)
+    # Leaf first, then each intermediate (roots are not checked); empty until checked (WP-3b).
+    revocation: list[RevocationResult] = Field(default_factory=list)
     server: ServerGuess | None = None
     findings: list[CheckFinding] = Field(default_factory=list)
 
