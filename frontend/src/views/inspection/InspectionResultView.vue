@@ -86,6 +86,7 @@ const targetText = computed(() => {
     if (r?.host) return r.port && r.port !== 443 ? `${r.host}:${r.port}` : r.host
     return d.target ?? ''
   }
+  if (d.leaf_name) return d.leaf_name
   return d.kind === 'file' ? t('inspection.targetFile') : t('inspection.targetVersion')
 })
 

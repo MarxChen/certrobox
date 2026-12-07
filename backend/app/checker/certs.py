@@ -24,13 +24,13 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
 from cryptography.utils import CryptographyDeprecationWarning
-from cryptography.x509.oid import ExtendedKeyUsageOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from app.certs.errors import IssueCode
 from app.certs.parse import fingerprint
 from app.certs.policy import CertRole, check_certificate, is_ca
 from app.checker.hostname import san_names
-from app.checker.report import CertInfo, CheckFinding, Severity
+from app.checker.report import CertInfo, CheckFinding, InspectionReport, Severity
 
 LEAF_NOT_SERVER_AUTH = "leaf_not_server_auth"
 
@@ -150,3 +150,37 @@ def cert_info(cert: x509.Certificate) -> CertInfo:
         san_dns=dns[:SAN_RECORD_MAX],
         san_ip=ips[:SAN_RECORD_MAX],
     )
+
+
+def _common_name(info: CertInfo) -> str | None:
+    try:
+        cert = x509.load_der_x509_certificate(base64.b64decode(info.der_b64))
+        attributes = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    except ValueError:
+        return None
+    value = attributes[0].value if attributes else None
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", "replace")
+    if not value:
+        return None
+    return value.strip() or None
+
+
+def leaf_name(report: InspectionReport) -> str | None:
+    """The leaf's common name, else its first DNS or IP SAN (WP-6b, lists and titles).
+
+    The leaf is the first certificate of the first expected chain; without one (no address
+    could be checked) the first certificate that is not a CA.
+    """
+    leaf: CertInfo | None = None
+    for address in report.addresses:
+        if address.expected_chain:
+            sha = address.expected_chain[0].sha256
+            leaf = next((c for c in address.certificates if c.sha256 == sha), None)
+            if leaf is not None:
+                break
+    if leaf is None:
+        leaf = next((c for a in report.addresses for c in a.certificates if not c.is_ca), None)
+    if leaf is None:
+        return None
+    return _common_name(leaf) or next(iter([*leaf.san_dns, *leaf.san_ip]), None)

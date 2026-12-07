@@ -15,6 +15,8 @@ export interface SystemSettings {
   truststore_auto_update: boolean
   /** Download size cap of one trust store list, in bytes (1–16 MiB). */
   truststore_max_bytes: number
+  /** Subdomains an online `*.example.com` target stands for (M3 WP-4a; 1–30 labels). */
+  inspection_wildcard_subdomains: string[]
 }
 
 export const settingsApi = {

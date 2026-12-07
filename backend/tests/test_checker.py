@@ -5,9 +5,11 @@ from datetime import timedelta
 import pytest
 from cryptography import x509
 from cryptography.x509 import verification
+from cryptography.x509.oid import NameOID
 
 from app.certs.parse import fingerprint
 from app.checker import PLATFORMS, evaluate_certificates, evaluate_probe
+from app.checker.certs import leaf_name
 from app.checker.hostname import dns_matches, host_matches
 from app.checker.order import analyse_chain
 from app.checker.report import InspectionReport
@@ -585,3 +587,34 @@ def test_tls_versions_reach_the_report() -> None:
     )
     assert files.addresses[0].tls_version is None
     assert files.addresses[0].protocols == {}
+
+
+def test_leaf_name() -> None:
+    p = c.pki("www.example.com")
+    stores = c.stores(p.root.cert)
+
+    def files(*certs: x509.Certificate) -> InspectionReport:
+        return evaluate_certificates(list(certs), stores=stores, now=NOW, expiring_within_days=30)
+
+    # The leaf's common name, whatever order the file has.
+    assert leaf_name(files(p.inter.cert, p.leaf.cert)) == "www.example.com"
+    # No common name: the first DNS SAN, else the first IP SAN.
+    no_cn = x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, "No CN")])
+    dns = c.issue("x", issuer=p.inter, subject=no_cn, san=("a.example.com", "b.example.com"))
+    assert leaf_name(files(dns.cert, p.inter.cert)) == "a.example.com"
+    ip = c.issue("x", issuer=p.inter, subject=no_cn, san_ip=("192.0.2.10",))
+    assert leaf_name(files(ip.cert, p.inter.cert)) == "192.0.2.10"
+    # Online: the first address with a chain; a failed address has none.
+    failed = AddressResult(ip="192.0.2.11", result="probe_handshake_failed")
+    online = evaluate_probe(
+        c.probe(failed, c.address(p.leaf.cert, p.inter.cert)),
+        stores=stores,
+        now=NOW,
+        expiring_within_days=30,
+    )
+    assert leaf_name(online) == "www.example.com"
+    # Nothing to name.
+    nothing = evaluate_probe(c.probe(failed), stores=stores, now=NOW, expiring_within_days=30)
+    assert leaf_name(nothing) is None
+    # A file with a CA certificate only: its chain starts there, so that is the name.
+    assert leaf_name(files(p.inter.cert)) == "Test Issuing CA"

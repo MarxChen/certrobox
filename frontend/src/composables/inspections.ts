@@ -5,6 +5,7 @@
  */
 import { getCurrentInstance, onBeforeUnmount, ref, type Ref } from 'vue'
 
+import type { ChainEntry } from '@/api/certificates'
 import type {
   AddressReport,
   CertInfo,
@@ -163,6 +164,38 @@ export function chainLayers(address: AddressReport): ChainLayer[] {
       revocation: address.revocation.find((r) => r.sha256 === entry.sha256) ?? null,
     }
   })
+}
+
+/**
+ * A version's stored chain (leaf, then intermediates; the root is never stored) as layers of
+ * the chain graph (WP-6b). There is no judgement: `cert` carries the names and dates only, and
+ * the certificate page shows its own details.
+ */
+export function storedLayers(chain: readonly ChainEntry[]): ChainLayer[] {
+  return chain.map((entry, i) => ({
+    level: i + 1,
+    sha256: entry.fingerprint_sha256,
+    cert: {
+      sha256: entry.fingerprint_sha256,
+      der_b64: '',
+      subject: entry.subject_dn,
+      issuer: entry.issuer_dn,
+      serial: entry.serial_number,
+      not_before: entry.not_before,
+      not_after: entry.not_after,
+      key: '',
+      signature_hash: '',
+      is_ca: entry.kind !== 'leaf',
+      self_signed: entry.self_signed,
+      san_dns: [],
+      san_ip: [],
+    },
+    kind: entry.kind === 'intermediate' && entry.self_signed ? 'root' : entry.kind,
+    source: 'sent',
+    findings: [],
+    worst: null,
+    revocation: null,
+  }))
 }
 
 // --- what the server sent -------------------------------------------------------------------

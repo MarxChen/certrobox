@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildThemeOverrides } from './naive'
+import { DARK_GREEN, DARK_ORANGE, DARK_RED, buildThemeOverrides } from './naive'
 import { THEMES, themeTokens } from './tokens'
 
 /** WCAG 2.x contrast ratio of two #rrggbb colors. */
@@ -79,5 +79,33 @@ describe('Naive UI theme overrides', () => {
     // Hover on any other item keeps bg-200.
     expect(menu.itemColorHover).toBe(c['bg-200'])
     expect(popup.optionColorHover).toBe(c['bg-200'])
+  })
+
+  it('dark green is the GitHub-style green: white text on the fill reaches 4.5:1', () => {
+    expect(contrast(DARK_GREEN.text, DARK_GREEN.fill)).toBeGreaterThanOrEqual(4.5)
+    // Green text and frames on the dark surfaces reach 3:1.
+    expect(contrast(DARK_GREEN.border, themeTokens.dark['bg-100'])).toBeGreaterThanOrEqual(3)
+    expect(buildThemeOverrides('dark').common?.successColor).toBe(DARK_GREEN.border)
+    expect(buildThemeOverrides('light').common?.successColor).toBe(themeTokens.light['status-valid'])
+  })
+
+  it('dark orange and red are the GitHub-style ones and read on the dark surfaces', () => {
+    const dark = buildThemeOverrides('dark').common
+    expect(dark?.warningColor).toBe(DARK_ORANGE.color)
+    expect(dark?.errorColor).toBe(DARK_RED.color)
+    for (const color of [DARK_ORANGE.color, DARK_RED.color]) {
+      expect(contrast(color, themeTokens.dark['bg-100'])).toBeGreaterThanOrEqual(4.5)
+    }
+    const light = buildThemeOverrides('light').common
+    expect(light?.warningColor).toBe(themeTokens.light['status-urgent'])
+    expect(light?.errorColor).toBe(themeTokens.light['status-critical'])
+  })
+
+  it('dark tables are framed like the filter fields; light tables keep the hairline', () => {
+    const dark = themeTokens.dark
+    const table = buildThemeOverrides('dark').DataTable
+    expect(table?.borderColor).toBe(dark['input-border'])
+    expect(contrast(hex(table?.borderColor, 'border'), hex(table?.tdColor, 'td'))).toBeGreaterThanOrEqual(3)
+    expect(buildThemeOverrides('light').DataTable?.borderColor).toBe(themeTokens.light.hairline)
   })
 })

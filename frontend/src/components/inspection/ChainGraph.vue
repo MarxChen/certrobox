@@ -9,7 +9,6 @@
  * Shared with the certificate page (WP-6b), where a stored chain has no judgement:
  * `judged` false hides the judgement and revocation.
  */
-import { NTag } from 'naive-ui'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -24,8 +23,8 @@ import CertDetails from './CertDetails.vue'
 withDefaults(
   defineProps<{
     layers: readonly ChainLayer[]
-    /** i18n group for the source labels: a file has no server. */
-    sources?: 'sources' | 'fileSources'
+    /** i18n group for the source labels: a file has no server, a stored chain neither. */
+    sources?: 'sources' | 'fileSources' | 'storedSources'
     judged?: boolean
     /** Text of a finding (the page owns the translation and its parameters). */
     describe?: (finding: CheckFinding) => string
@@ -67,18 +66,16 @@ function name(layer: ChainLayer): string {
       v-for="layer in layers"
       :key="layer.sha256"
       class="layer crx-print-block"
-      :class="[`layer--${layer.kind}`, layer.worst ? `layer--${layer.worst}` : '']"
+      :class="[
+        `layer--${layer.kind}`,
+        layer.worst ? `layer--${layer.worst}` : judged ? 'layer--ok' : '',
+      ]"
       :data-kind="layer.kind"
     >
       <div class="head">
         <span class="level">{{ t('inspection.layer', { n: layer.level }) }}</span>
-        <n-tag
-          size="small"
-          :bordered="false"
-        >
-          {{ t(`inspection.layers.${layer.kind}`) }}
-        </n-tag>
-        <span class="crx-muted source">{{ t(`inspection.${sources}.${layer.source}`) }}</span>
+        <span class="kind">{{ t(`inspection.layers.${layer.kind}`) }}</span>
+        <span class="source">{{ t(`inspection.${sources}.${layer.source}`) }}</span>
       </div>
       <div class="name">
         {{ name(layer) }}
@@ -142,10 +139,18 @@ function name(layer: ChainLayer): string {
         >
           {{ open.has(layer.sha256) ? t('inspection.hideDetails') : t('inspection.showDetails') }}
         </action-button>
-        <cert-details
-          v-if="open.has(layer.sha256)"
-          :cert="layer.cert"
-        />
+        <template v-if="open.has(layer.sha256)">
+          <!-- A stored chain has no DER here: the certificate page gives its own details. -->
+          <slot
+            v-if="$slots.details"
+            name="details"
+            :layer="layer"
+          />
+          <cert-details
+            v-else
+            :cert="layer.cert"
+          />
+        </template>
       </div>
     </li>
   </ol>
@@ -161,13 +166,27 @@ function name(layer: ChainLayer): string {
   gap: var(--space-4);
 }
 
+/*
+ * Owner request 2026-12-07 23:41: a thick green bar for a level without findings, and a frame
+ * that stands out on the dark theme. The dark green is the GitHub-style one (app.css).
+ */
 .layer {
   position: relative;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5);
   border: 1px solid var(--hairline);
-  border-left: 3px solid var(--accent);
+  border-left: 6px solid var(--accent);
   border-radius: var(--radius-md);
   background: var(--bg-100);
+}
+
+[data-theme='dark'] .layer {
+  border-color: var(--input-border);
+  border-left-color: var(--accent);
+}
+
+.layer--ok,
+[data-theme='dark'] .layer--ok {
+  border-left-color: var(--status-valid);
 }
 
 /* The line joining a level to the one above it. */
@@ -181,11 +200,13 @@ function name(layer: ChainLayer): string {
   background: var(--accent);
 }
 
-.layer--warning {
+.layer--warning,
+[data-theme='dark'] .layer--warning {
   border-left-color: var(--status-soon);
 }
 
-.layer--error {
+.layer--error,
+[data-theme='dark'] .layer--error {
   border-left-color: var(--status-critical);
 }
 
@@ -197,15 +218,27 @@ function name(layer: ChainLayer): string {
 }
 
 .level {
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-  font-weight: var(--type-label-weight);
-  letter-spacing: 0.08em;
-  color: var(--ink-muted);
+  font-size: var(--type-subtitle-size);
+  line-height: var(--type-subtitle-line);
+  font-weight: var(--type-subtitle-weight);
+  color: var(--ink);
+}
+
+/* The level type: solid text on a tinted chip, readable on both themes. */
+.kind {
+  padding: 1px var(--space-2);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-300);
+  color: var(--ink);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  font-weight: 600;
 }
 
 .source {
   font-size: var(--type-caption-size);
+  color: var(--ink-muted);
 }
 
 .name {

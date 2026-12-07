@@ -182,6 +182,13 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/views/inspection/InspectionsView.vue'),
     meta: { permission: 'inspect.read', title: 'inspection.listTitle' },
   },
+  // Before ":id" for the same reason (M3 WP-6b).
+  {
+    path: '/inspections/policies',
+    name: 'replacement-policies',
+    component: () => import('@/views/inspection/ReplacementPoliciesView.vue'),
+    meta: { permission: 'inspect.read', title: 'replacementPolicies.title' },
+  },
   {
     path: '/inspections/:id',
     name: 'inspection-result',

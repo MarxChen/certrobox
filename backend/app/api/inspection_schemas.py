@@ -63,6 +63,9 @@ class InspectionOut(BaseModel):
     verdict: InspectionVerdict | None
     error_code: str | None
     key_pair_result: KeyPairResult | None
+    # The leaf's common name (else first SAN), once done; set from WP-6b on, older results
+    # are filled in by migration 0013.
+    leaf_name: str | None
     created_by: uuid.UUID | None
     created_at: datetime
     started_at: datetime | None

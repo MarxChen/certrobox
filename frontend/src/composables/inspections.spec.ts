@@ -16,6 +16,7 @@ import {
   reportFileName,
   resultBadge,
   sentRows,
+  storedLayers,
   usePoller,
   worstSeverity,
 } from './inspections'
@@ -168,6 +169,27 @@ describe('sent certificates and the chain', () => {
     expect(layers[1]?.revocation?.status).toBe('good')
     expect(layers[1]?.worst).toBe('error')
     expect(layers[0]?.worst).toBeNull()
+  })
+
+  it('a stored chain becomes layers without judgement (WP-6b)', () => {
+    const entry = {
+      kind: 'leaf' as const,
+      subject_dn: 'CN=www.example.com',
+      issuer_dn: 'CN=Test CA',
+      self_signed: false,
+      fingerprint_sha256: 'a'.repeat(64),
+      serial_number: '1a2b',
+      not_before: NOW,
+      not_after: NOW,
+    }
+    const inter = { ...entry, kind: 'intermediate' as const, subject_dn: 'CN=Test CA', fingerprint_sha256: 'b'.repeat(64) }
+    const layers = storedLayers([entry, inter])
+    expect(layers.map((l) => [l.level, l.kind, l.sha256.slice(0, 1)])).toEqual([
+      [1, 'leaf', 'a'],
+      [2, 'intermediate', 'b'],
+    ])
+    expect(layers.every((l) => l.findings.length === 0 && l.revocation === null)).toBe(true)
+    expect(layers[0]?.cert?.subject).toBe('CN=www.example.com')
   })
 
   it('platform paths by name', () => {

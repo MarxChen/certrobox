@@ -190,7 +190,8 @@ const NO_WRAP = 'crx-nowrap'
 
 function targetText(row: Inspection): string {
   if (row.kind === 'online') return row.target ?? ''
-  return row.kind === 'file' ? t('inspection.targetFile') : t('inspection.targetVersion')
+  // The kind column already says file or library certificate (owner request 2026-12-07 23:46).
+  return row.leaf_name ?? t('common.none')
 }
 
 function resultCell(row: Inspection): VNodeChild {

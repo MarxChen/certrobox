@@ -32,6 +32,7 @@ from app.models.enums import InspectionKind, InspectionStatus, InspectionVerdict
 
 TARGET_MAX = 300
 ERROR_CODE_MAX = 64
+LEAF_NAME_MAX = 255
 
 
 class ProbeResultRecord(Base):
@@ -86,6 +87,8 @@ class ProbeResultRecord(Base):
     error_code: Mapped[str | None] = mapped_column(String(ERROR_CODE_MAX))
     # ``app.checker.report.InspectionReport`` as JSON.
     report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The leaf's common name (else first SAN) from the report, for lists and titles (WP-6b).
+    leaf_name: Mapped[str | None] = mapped_column(String(LEAF_NAME_MAX))
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )

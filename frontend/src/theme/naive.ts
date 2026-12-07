@@ -14,14 +14,43 @@ function pinShadow(theme: ThemeName): string {
   return theme === 'dark' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(27, 21, 51, 0.2)'
 }
 
+/**
+ * GitHub-style green for the dark theme (owner decision 2026-12-08 00:11): white text on the
+ * fill, the border for green text and frames. Overrides the DS v1.3 dark status-valid until
+ * the DS source is updated; styles/app.css sets the same values for the CSS variables.
+ */
+export const DARK_GREEN = { fill: '#238636', border: '#2ea043', text: '#ffffff' } as const
+
+/**
+ * GitHub-style orange and red for the dark theme (owner request 2026-12-08 00:16): text and
+ * frames in the color, badges on a 15% tint as before. Overrides the DS v1.3 dark
+ * status-urgent / status-critical; styles/app.css sets the same values.
+ */
+export const DARK_ORANGE = { color: '#f78166', bg: 'rgba(247, 129, 102, 0.15)' } as const
+export const DARK_RED = { color: '#f85149', bg: 'rgba(248, 81, 73, 0.15)' } as const
+
 export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
-  const c = themeTokens[theme]
+  const c =
+    theme === 'dark'
+      ? {
+          ...themeTokens.dark,
+          'status-valid': DARK_GREEN.border,
+          'status-valid-bg': DARK_GREEN.fill,
+          'status-urgent': DARK_ORANGE.color,
+          'status-urgent-bg': DARK_ORANGE.bg,
+          'status-critical': DARK_RED.color,
+          'status-critical-bg': DARK_RED.bg,
+        }
+      : themeTokens[theme]
   const s = sharedTokens
   const ty = typeTokens
   const accentBorder = `1px solid ${c.accent}`
   // Every input-like control shows a neutral frame (≥ 3:1), darker on hover, accent on focus.
   const inputBorder = `1px solid ${c['input-border']}`
   const inputBorderHover = `1px solid ${c['input-border-hover']}`
+  // The dark hairline hardly shows on bg-100: dark tables use the input frame color, 1px like
+  // the filter fields (owner request 2026-12-07 23:57). Light keeps the hairline.
+  const tableBorder = theme === 'dark' ? c['input-border'] : c.hairline
 
   return {
     common: {
@@ -121,9 +150,9 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       tdColorHover: c['bg-200'],
       // Pinned columns (solid td / th colors above): a hairline at their inner edge plus a
       // shadow while the other columns scroll under them; darker on the dark theme to show.
-      boxShadowAfter: `inset 1px 0 0 ${c.hairline}, inset 12px 0 8px -12px ${pinShadow(theme)}`,
-      boxShadowBefore: `inset -1px 0 0 ${c.hairline}, inset -12px 0 8px -12px ${pinShadow(theme)}`,
-      borderColor: c.hairline,
+      boxShadowAfter: `inset 1px 0 0 ${tableBorder}, inset 12px 0 8px -12px ${pinShadow(theme)}`,
+      boxShadowBefore: `inset -1px 0 0 ${tableBorder}, inset -12px 0 8px -12px ${pinShadow(theme)}`,
+      borderColor: tableBorder,
       thTextColor: c['ink-muted'],
       tdTextColor: c.ink,
       thFontWeight: '600',
