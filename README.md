@@ -12,8 +12,9 @@
 > - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
 > - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
 > - M2 憑證庫：匯入（PEM、DER、P7B、PFX／P12，含 BER 編碼的 PFX）、驗證、私鑰信封加密、版本、自簽與 CSR、鏈補齊（AIA）、七種下載格式、清單與明細畫面。2026-12-06 專案負責人確認驗收。
+> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）。
 >
-> 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。檢測、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
+> 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。檢測（TLS 探測、規則判斷）、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
 
@@ -226,6 +227,16 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **到期狀態**（Q-27 E2）：剩餘天數 < 0 已過期；≤ 客戶的「緊急天數」（預設 7）緊急；≤ 到期提醒天數（憑證自己的，沒有就用客戶的，預設 30）即將到期；其餘有效；還沒有版本的是「待簽回」。緊急天數在「客戶與 Site」的客戶資料設定（1～365，不可大於到期提醒天數）。
 - **API**：`GET /api/certificates` 多了 `status`、`issuer`（`self_signed` 為自簽）、`intermediate`、`expires_after` 篩選與 `sort=days|name`；`GET /api/certificates/summary`（各狀態張數）、`GET /api/certificates/issuers`（簽發者與張數）、`GET /api/certificates/{id}/versions/{version_id}/chain`（版本存的鏈）。
 
+### 信任庫（M3 WP-1）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M3 WP-1：信任庫」章節。檢測（WP-3 起）用信任庫判斷各平台是否信任一條憑證鏈。
+
+- **平台與來源**：Microsoft、Apple、Chrome、Mozilla 用 [CCADB](https://www.ccadb.org/) 公布的各平台 TLS 報表；Android 用 AOSP `platform/external/conscrypt` 的 `apex/ca-certificates/files`。只有狀態為 `Included` 的根憑證算進版本；平台公布的限制（如 Mozilla 的 `Distrust for TLS After Date`）原樣保存。
+- **更新**：worker 每週從上述網址下載（scheduler 每天 03:00 檢查，6 天內成功更新過的平台略過）；內容有變才建立新版本並設為使用中。系統設定「自動更新信任庫」可關閉。下載網址固定寫在程式裡，經 egress 的位址防護；worker 需要能連 `ccadb.my.salesforce-sites.com` 與 `android.googlesource.com`。
+- **畫面**：側欄「信任庫」（需要 `cert.read`，客戶帳號也能看）。系統管理員可以「立即更新」、上傳手動下載的檔案（沒有網際網路的環境；CCADB 報表 CSV，或 AOSP 的 tar.gz／PEM，上限 7 MiB）、把舊版本設為使用中。每個動作不論成功失敗都寫稽核（`truststore.*`）。
+- **實際下載測試**：`uv run pytest -m lab tests/test_truststore_lab.py -s`（需要網際網路，只在需要時手動執行）。
+- **資料來源標示**：CCADB 報表資料由 Common CA Database（CCADB）提供，依 [Community Data License Agreement – Permissive – Version 2.0](https://cdla.dev/permissive-2-0/) 授權使用。Android 憑證清單來自 Android Open Source Project。repo 不附任何信任庫資料。
+
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
 資料庫遷移：`uv run alembic revision --autogenerate -m "..."` 建立，`uv run alembic upgrade head` 套用。Compose 啟動時由一次性的 `migrate` 容器自動套用。
@@ -266,7 +277,7 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 | docker0 | —（由 Docker daemon 設定） | 10.77.77.0/27 | 不使用 |
 | crx_ingress | `CRX_INGRESS_SUBNET` | 10.77.77.32/27 | nginx（固定 `CRX_NGINX_IP`，預設 10.77.77.62）、api |
 | crx_internal（internal，無法對外） | `CRX_INTERNAL_SUBNET` | 10.77.77.64/27 | api、worker、scheduler、migrate、postgres、valkey |
-| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker（推送、檢測、OIDC 代連、AIA 下載；api 不對外連線） |
+| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker（推送、檢測、OIDC 代連、AIA 與信任庫下載；api 不對外連線） |
 | 保留 | — | 10.77.77.128/25 | 日後擴充 |
 
 所有容器都不掛 `docker.sock`；日後的 Docker 操作只經主機上的 crx-docker。
