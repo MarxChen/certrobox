@@ -66,7 +66,8 @@ class AddressResult(_Model):
     chain_truncated: bool = False
     protocols: dict[str, ProtocolSupport] = Field(default_factory=dict)
     http: HttpInfo | None = None
-    # OpenSSL's reason for a failed handshake, e.g. "tlsv1_alert_handshake_failure".
+    # OpenSSL's reason for a failed handshake, e.g. "tlsv1_alert_handshake_failure", or
+    # "connection_reset" when the connection was reset or closed twice during the handshake.
     alert: str | None = None
 
 

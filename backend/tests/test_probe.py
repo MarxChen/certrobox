@@ -10,6 +10,7 @@ import contextlib
 import ipaddress
 import socket
 import ssl
+import struct
 import uuid
 import warnings
 from collections.abc import AsyncIterator, Callable
@@ -35,7 +36,7 @@ from app.egress.guard import IPAddress
 from app.egress.jobs import EgressDeps, run_probe
 from app.probe import ProbeResult, parse_target, probe
 from app.probe import tls as probe_tls
-from app.probe.result import AddressResult
+from app.probe.result import PROTOCOLS, AddressResult
 from app.worker import PROBE_JOB_TIMEOUT_SECONDS, build_workers
 from tests import cert_fixtures as cf
 
@@ -300,6 +301,99 @@ async def test_not_tls_is_a_handshake_failure() -> None:
     assert address.alert
     assert address.chain == []
     assert address.protocols == {}
+
+
+@dataclass
+class Front:
+    port: int
+    # One entry per connection, in arrival order: True when it was reset.
+    resets: list[bool] = field(default_factory=list)
+
+
+@contextlib.asynccontextmanager
+async def resetting_front(backend_port: int, reset: Callable[[int], bool]) -> AsyncIterator[Front]:
+    """A TCP front for ``backend_port``: connection number n (from 0) is reset (RST) after its
+    ClientHello when ``reset(n)``, otherwise relayed to the backend."""
+    state = Front(port=0)
+    decisions = state.resets
+
+    async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(Exception):
+            while data := await src.read(65536):
+                dst.write(data)
+                await dst.drain()
+        dst.close()
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        number = len(decisions)
+        decisions.append(reset(number))
+        if decisions[number]:
+            with contextlib.suppress(Exception):
+                await reader.read(1024)
+                sock = writer.get_extra_info("socket")
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            writer.transport.abort()
+            return
+        up_reader, up_writer = await asyncio.open_connection("127.0.0.1", backend_port)
+        await asyncio.gather(pipe(reader, up_writer), pipe(up_reader, writer))
+
+    front = await asyncio.start_server(handle, "127.0.0.1", 0)
+    state.port = front.sockets[0].getsockname()[1]
+    try:
+        yield state
+    finally:
+        front.close()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(front.wait_closed(), 2)
+
+
+async def test_one_reset_is_retried(
+    tmp_path: Path, pki: cf.Hierarchy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(probe_tls, "RETRY_DELAY_SECONDS", 0.05)
+    ctx = server_context(tmp_path, [pki.leaf, pki.inter], pki.leaf_key)
+    async with tls_server(ctx) as server, resetting_front(server.port, lambda n: n == 0) as front:
+        address = only(await run(f"www.example.com:{front.port}"))
+    assert address.result == "ok"
+    assert address.alert is None
+    assert front.resets[:2] == [True, False]
+
+
+async def test_reset_twice_is_a_handshake_failure(
+    tmp_path: Path, pki: cf.Hierarchy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(probe_tls, "RETRY_DELAY_SECONDS", 0.05)
+    ctx = server_context(tmp_path, [pki.leaf, pki.inter], pki.leaf_key)
+    async with tls_server(ctx) as server, resetting_front(server.port, lambda n: True) as front:
+        address = only(await run(f"www.example.com:{front.port}"))
+    assert (address.result, address.alert) == ("probe_handshake_failed", "connection_reset")
+    assert front.resets == [True, True]  # one retry, then no version probes
+    assert address.protocols == {}
+
+
+async def test_version_probes_are_retried_after_a_reset(
+    tmp_path: Path, pki: cf.Hierarchy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(probe_tls, "RETRY_DELAY_SECONDS", 0.2)
+    connecting = 0
+    for name in PROTOCOLS:
+        try:
+            probe_tls.client_context(probe_tls._VERSIONS[name])
+        except (ValueError, ssl.SSLError):
+            continue
+        connecting += probe_tls._AVAILABLE[name]
+    ctx = server_context(tmp_path, [pki.leaf, pki.inter], pki.leaf_key)
+    # The main handshake goes through; the first try of every version probe is reset.
+    first_tries = range(1, 1 + connecting)
+    async with (
+        tls_server(ctx) as server,
+        resetting_front(server.port, lambda n: n in first_tries) as front,
+    ):
+        address = only(await run(f"www.example.com:{front.port}"))
+    assert address.result == "ok"
+    assert front.resets.count(True) == connecting
+    assert address.protocols["tls1_2"] == "supported"
+    assert address.protocols["tls1_3"] == "supported"
 
 
 async def test_closed_port_is_unreachable() -> None:

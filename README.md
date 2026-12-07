@@ -243,7 +243,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 規則見 [docs/decisions.md](docs/decisions.md) 的「M3 WP-2：TLS 探測」章節。`app/probe` 是不依賴 API 與資料庫的程式庫，檢測（WP-4 起）與 M4 的推送前後確認共用。
 
 - **輸入**：`example.com`、`example.com:8443`、`example.com@192.0.2.10`（只連指定位址，SNI 仍用網域）、IP 位址；國際化網域自動轉 punycode。
-- **做什麼**：解析出的每個位址（最多 8 個）各連一次，記錄伺服器實際送出的憑證與順序、協商的 TLS 版本、支援的 TLS 1.0～1.3、`GET /` 的 `Server` 標頭與頁面標題。不驗證憑證（判斷在 WP-3）。
+- **做什麼**：解析出的每個位址（最多 8 個）各連一次，記錄伺服器實際送出的憑證與順序、協商的 TLS 版本、支援的 TLS 1.0～1.3、`GET /` 的 `Server` 標頭與頁面標題。不驗證憑證（判斷在 WP-3）。握手被對方重置時同一位址重試一次，仍被重置時記為 `connection_reset`。
 - **在哪裡執行**：worker（job `probe_run`，api 不連外）；每個位址都經位址防護，平台本機、雲端 metadata、平台 Docker 網段一律不連。不支援 STARTTLS，不經 HTTP Proxy。
 - **實際站台測試**：`uv run pytest -m lab tests/test_probe_lab.py -s`（需要網際網路，只在需要時手動執行）。
 
