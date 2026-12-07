@@ -618,6 +618,8 @@ class SettingsOut(BaseModel):
     cert_scrypt_max_r: int
     cert_scrypt_max_p: int
     cert_password_max_length: int
+    truststore_auto_update: bool
+    truststore_max_bytes: int
 
 
 class SettingsUpdate(BaseModel):
@@ -641,6 +643,10 @@ class SettingsUpdate(BaseModel):
     cert_scrypt_max_r: int | None = Field(default=None, ge=1, le=16)
     cert_scrypt_max_p: int | None = Field(default=None, ge=1, le=4)
     cert_password_max_length: int | None = Field(default=None, ge=64, le=4096)
+    # Trust stores (M3 WP-1). Published lists are a few MB at most; the cap bounds what the
+    # worker downloads and parses.
+    truststore_auto_update: bool | None = None
+    truststore_max_bytes: int | None = Field(default=None, ge=1_048_576, le=16_777_216)
 
 
 # --- external account sources ----------------------------------------------------------
