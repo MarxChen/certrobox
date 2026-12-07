@@ -169,6 +169,26 @@ export const routes: RouteRecordRaw[] = [
     props: true,
     meta: { permission: 'cert.read', title: 'trustStores.detail', parent: 'trust-stores' },
   },
+  // Inspection (M3 WP-6a). "new" comes before ":id" so it is never taken for a result id.
+  {
+    path: '/inspections/new',
+    name: 'inspection-new',
+    component: () => import('@/views/inspection/InspectionNewView.vue'),
+    meta: { permission: 'inspect.run', title: 'inspection.newTitle' },
+  },
+  {
+    path: '/inspections',
+    name: 'inspections',
+    component: () => import('@/views/inspection/InspectionsView.vue'),
+    meta: { permission: 'inspect.read', title: 'inspection.listTitle' },
+  },
+  {
+    path: '/inspections/:id',
+    name: 'inspection-result',
+    component: () => import('@/views/inspection/InspectionResultView.vue'),
+    props: true,
+    meta: { permission: 'inspect.read', title: 'inspection.resultTitle', parent: 'inspections' },
+  },
   {
     path: '/forbidden',
     name: 'forbidden',

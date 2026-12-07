@@ -12,8 +12,8 @@ import {
   Certificate,
   Home,
   ListDetails,
+  Scan,
   Settings,
-  ShieldCheck,
   UserCircle,
   Users,
 } from '@vicons/tabler'
@@ -53,6 +53,17 @@ export function isGroup(entry: MenuEntry): entry is MenuGroup {
 export const MENU: readonly MenuEntry[] = [
   { name: 'home', icon: Home },
   { name: 'certificates', icon: Certificate, permission: 'cert.read' },
+  // Inspection (M3-Q24): the trust stores sit here because only the inspection uses them.
+  {
+    key: 'inspection-group',
+    title: 'nav.inspection',
+    icon: Scan,
+    children: [
+      { name: 'inspection-new', permission: 'inspect.run' },
+      { name: 'inspections', permission: 'inspect.read' },
+      { name: 'trust-stores', permission: 'cert.read' },
+    ],
+  },
   { name: 'tenants', icon: BuildingSkyscraper, permission: 'tenant.read' },
   {
     key: 'users-group',
@@ -66,7 +77,6 @@ export const MENU: readonly MenuEntry[] = [
   },
   { name: 'audit', icon: ListDetails, permission: 'audit.read' },
   { name: 'settings', icon: Settings, permission: 'settings.manage' },
-  { name: 'trust-stores', icon: ShieldCheck, permission: 'cert.read' },
   { name: 'account', icon: UserCircle },
 ]
 

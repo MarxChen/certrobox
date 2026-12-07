@@ -46,6 +46,9 @@ const ALL_PERMISSIONS: Permission[] = [
   'cert.write',
   'cert.key_download',
   'push.execute',
+  'inspect.run',
+  'inspect.read',
+  'policy.manage',
 ]
 
 const NOW = '2026-11-27T00:00:00+00:00'
@@ -328,6 +331,130 @@ const TRUST_ROOTS = [
   },
 ]
 
+const INSPECTION_OPTIONS = {
+  wildcard_subdomains: ['www', 'mail'],
+  max_lines: 20,
+  max_targets: 50,
+  max_outstanding: 100,
+  file_max_bytes: 1048576,
+  file_max_files: 10,
+  file_max_certs: 20,
+  private_key_upload_enabled: true,
+}
+
+const INSPECTION = {
+  id: 'i1',
+  batch_id: 'b1',
+  kind: 'online',
+  target: 'www.example.com',
+  certificate_id: null,
+  version_id: null,
+  tenant_id: 't1',
+  site_id: null,
+  status: 'done',
+  verdict: 'warning',
+  error_code: null,
+  key_pair_result: null,
+  created_by: 'u1',
+  created_at: NOW,
+  started_at: NOW,
+  finished_at: NOW,
+}
+
+const LEAF_SHA = 'a'.repeat(64)
+const INTER_SHA = 'b'.repeat(64)
+const ROOT_SHA = 'c'.repeat(64)
+
+function reportCert(sha256: string, subject: string, issuer: string) {
+  return {
+    sha256,
+    der_b64: 'MIIB',
+    subject,
+    issuer,
+    serial: '1A2B',
+    not_before: NOW,
+    not_after: '2027-11-27T00:00:00+00:00',
+    key: 'RSA 2048',
+    signature_hash: 'sha256',
+    is_ca: sha256 !== LEAF_SHA,
+    self_signed: sha256 === ROOT_SHA,
+    san_dns: sha256 === LEAF_SHA ? ['www.example.com'] : [],
+    san_ip: [],
+  }
+}
+
+function reportAddress(ip: string) {
+  return {
+    ip,
+    probe_result: 'ok',
+    tls_version: 'TLSv1.3',
+    protocols: { tls1_0: 'unsupported', tls1_1: 'unsupported', tls1_2: 'supported', tls1_3: 'supported' },
+    verdict: 'warning',
+    certificates: [
+      reportCert(LEAF_SHA, 'CN=www.example.com', 'CN=Test CA'),
+      reportCert(INTER_SHA, 'CN=Test CA', 'CN=Test Root'),
+      reportCert(ROOT_SHA, 'CN=Test Root', 'CN=Test Root'),
+    ],
+    sent: [
+      { position: 1, expected_position: 2, sha256: INTER_SHA, role: 'intermediate' },
+      { position: 2, expected_position: 1, sha256: LEAF_SHA, role: 'leaf' },
+    ],
+    expected_chain: [
+      { sha256: LEAF_SHA, role: 'leaf', source: 'sent' },
+      { sha256: INTER_SHA, role: 'intermediate', source: 'sent' },
+      { sha256: ROOT_SHA, role: 'root', source: 'trust_store' },
+    ],
+    platforms: [
+      {
+        platform: 'mozilla',
+        result: 'trusted',
+        path: [LEAF_SHA, INTER_SHA, ROOT_SHA],
+        reasons: [],
+        store_version_id: 'tv1',
+        constraints: {},
+        unparsed: [],
+      },
+      {
+        platform: 'android',
+        result: 'untrusted',
+        path: [],
+        reasons: [{ code: 'no_trusted_root', sha256: null }],
+        store_version_id: null,
+        constraints: {},
+        unparsed: [],
+      },
+    ],
+    revocation: [
+      { sha256: LEAF_SHA, status: 'good', method: 'ocsp', reason: null, revoked_at: null },
+      { sha256: INTER_SHA, status: 'unknown', method: null, reason: 'revocation_no_url', revoked_at: null },
+    ],
+    server: { type: 'nginx', evidence: 'server' },
+    findings: [
+      { code: 'order_wrong', severity: 'warning', sha256: null, detail: { sent: ['2', '1'] } },
+      {
+        code: 'revocation_unknown',
+        severity: 'warning',
+        sha256: INTER_SHA,
+        detail: { reason: 'revocation_no_url' },
+      },
+    ],
+    policies: [{ policy_id: 'p1', name: 'TWCA 2026', status: 'not_done', reasons: ['policy_chain_has_errors'] }],
+  }
+}
+
+const INSPECTION_DETAIL = {
+  ...INSPECTION,
+  report: {
+    host: 'www.example.com',
+    port: 443,
+    sni: 'www.example.com',
+    checked_at: NOW,
+    verdict: 'warning',
+    addresses: [reportAddress('192.0.2.10'), reportAddress('192.0.2.11')],
+    findings: [],
+  },
+}
+
 function me(overrides: Partial<Me> = {}): Me {
   return {
     id: 'u1',
@@ -421,6 +548,9 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
     ['GET', /^\/api\/trust-stores$/, TRUST_STORES],
     ['GET', /^\/api\/trust-stores\/[^/]+\/versions$/, TRUST_VERSIONS],
     ['GET', /^\/api\/trust-stores\/[^/]+\/versions\/[^/]+\/roots$/, TRUST_ROOTS],
+    ['GET', /^\/api\/inspections\/options$/, INSPECTION_OPTIONS],
+    ['GET', /^\/api\/inspections$/, { items: [INSPECTION], total: 1 }],
+    ['GET', /^\/api\/inspections\/[^/]+$/, INSPECTION_DETAIL],
   ]
 }
 
@@ -602,6 +732,9 @@ describe('every table has column settings', () => {
         'certificate_csrs',
         'certificates',
         'identity_providers',
+        'inspection_addresses',
+        'inspection_sent',
+        'inspections',
         'password_policies',
         'tenant_sites',
         'tenants',
@@ -1138,6 +1271,94 @@ describe('trust store pages', () => {
   it('an unknown platform shows not found without calling the API', async () => {
     const el = await open('/admin/trust-stores/java', me())
     expect(el.textContent).toContain('找不到資料')
+  })
+})
+
+describe('inspection pages', () => {
+  async function open(
+    path: string,
+    currentMe: Me,
+    overrides: [string, RegExp, unknown][] = [],
+  ): Promise<HTMLElement> {
+    mockApi(currentMe, overrides)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(unknownCalls).toEqual([])
+    return el
+  }
+
+  it('the result page shows the banner, addresses, sent order, chain, findings and policies', async () => {
+    const el = await open('/inspections/i1', me())
+    const text = el.textContent ?? ''
+    const banner = el.querySelector('[data-testid="verdict-banner"]')
+    expect(banner?.textContent).toContain('www.example.com')
+    expect(banner?.textContent).toContain('警告')
+    expect(banner?.querySelector('[data-platform="mozilla"]')?.textContent).toContain('✓')
+    expect(banner?.querySelector('[data-platform="android"]')?.textContent).toContain('✗')
+    // Two addresses: the summary table and a tab each.
+    expect(el.querySelector('[data-table-key="inspection_addresses"]')).not.toBeNull()
+    expect(text).toContain('192.0.2.11')
+    // The first address: TLS, server type with its steps, the sent table, the chain graph.
+    expect(text).toContain('TLS 1.3 支援')
+    expect(text).toContain('nginx')
+    expect(text).toContain('ssl_certificate')
+    expect(el.querySelector('[data-table-key="inspection_sent"]')).not.toBeNull()
+    expect(text).toContain('1 → 2')
+    expect(el.querySelectorAll('[data-kind]')).toHaveLength(3)
+    expect(el.querySelector('[data-kind="root"]')?.textContent).toContain('根憑證不查廢止')
+    expect(text).toContain('憑證的順序不對')
+    expect(text).toContain('無法確認 Test CA 的廢止狀態（憑證沒有 OCSP 或 CRL 位址）')
+    expect(text).toContain('找不到通往此平台信任根的路徑')
+    expect(text).toContain('下載正確順序的 fullchain')
+    expect(text).toContain('TWCA 2026')
+    expect(text).toContain('這個位址還有錯誤')
+    expect(text).toContain('匯出 JSON')
+  })
+
+  it('a failed result explains its code and offers no export', async () => {
+    const failed = { ...INSPECTION, status: 'failed', verdict: null, error_code: 'inspection_lost', report: null }
+    const el = await open('/inspections/i1', me(), [['GET', /^\/api\/inspections\/[^/]+$/, failed]])
+    const text = el.textContent ?? ''
+    expect(text).toContain('檢測失敗')
+    expect(text).toContain('背景工作程序沒有在時限內完成')
+    expect(text).not.toContain('匯出 JSON')
+  })
+
+  it('an old result without TLS fields says so', async () => {
+    const address = reportAddress('192.0.2.10')
+    const old = {
+      ...INSPECTION_DETAIL,
+      report: {
+        ...INSPECTION_DETAIL.report,
+        addresses: [{ ...address, tls_version: null, protocols: {} }],
+      },
+    }
+    const el = await open('/inspections/i1', me(), [['GET', /^\/api\/inspections\/[^/]+$/, old]])
+    expect(el.textContent).toContain('未記錄')
+    expect(el.querySelector('[data-table-key="inspection_addresses"]')).toBeNull()
+  })
+
+  it('the history lists results with their badge; the new page offers both kinds', async () => {
+    let el = await open('/inspections', me())
+    expect(el.querySelector('[data-table-key="inspections"]')).not.toBeNull()
+    expect(el.textContent).toContain('www.example.com')
+    expect(el.textContent).toContain('新檢測')
+    el = await open('/inspections/new', me())
+    const text = el.textContent ?? ''
+    expect(text).toContain('線上站台')
+    expect(text).toContain('憑證檔')
+    // The wildcard subdomains from the options, in the hint.
+    expect(text).toContain('www、mail')
+  })
+
+  it('the menu groups the inspection pages with the trust stores', () => {
+    const group = MENU_GROUPS.find((g) => g.key === 'inspection-group')
+    expect(group?.children.map((c) => c.name)).toEqual(['inspection-new', 'inspections', 'trust-stores'])
+    expect(MENU.some((e) => 'name' in e && e.name === 'trust-stores')).toBe(false)
   })
 })
 
