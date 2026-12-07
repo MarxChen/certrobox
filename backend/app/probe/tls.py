@@ -9,6 +9,8 @@ caller's address guard before connecting:
 2. ``GET /`` on that connection for the status, ``Server``, redirect target and page title;
 3. one handshake per TLS version (1.0-1.3) for the versions the server accepts.
 
+A handshake the server resets (no TLS alert) is tried once more after a short pause.
+
 Connections go straight to the checked address (no proxy). Every step has its own time limit,
 and the whole probe a deadline; what did not finish in time is reported as such.
 """
@@ -56,6 +58,9 @@ TEXT_MAX = 200
 DEADLINE_SECONDS = 60.0
 CLOSE_SECONDS = 1.0
 USER_AGENT = "CertRoboX-Probe"
+RETRY_DELAY_SECONDS = 0.5
+# The alert slot when the connection was reset or closed during the handshake (no TLS alert).
+CONNECTION_RESET = "connection_reset"
 
 _VERSIONS: dict[str, ssl.TLSVersion] = {
     "tls1_0": ssl.TLSVersion.TLSv1,
@@ -139,10 +144,26 @@ async def _connect(
         await _close(writer)
         raise _Failure(TIMEOUT) from None
     except OSError:
-        # Reset or closed during the handshake: what servers often do for an unwanted version.
+        # Reset or closed during the handshake: what servers often do for an unwanted version,
+        # and what some servers or middleboxes do now and then.
         await _close(writer)
-        raise _Failure(HANDSHAKE_FAILED) from None
+        raise _Failure(HANDSHAKE_FAILED, CONNECTION_RESET) from None
     return reader, writer
+
+
+async def _connect_retrying(
+    ip: IPAddress, target: Target, ctx: ssl.SSLContext, connect_timeout: float
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """``_connect``, once more after a reset during the handshake. Some servers reset now and
+    then (badssl.com from crx-dev: 3 of 12 handshakes, from the host's openssl too); one reset
+    must not read as a failed handshake or an unsupported version."""
+    try:
+        return await _connect(ip, target, ctx, connect_timeout)
+    except _Failure as failure:
+        if failure.alert != CONNECTION_RESET:
+            raise
+    await asyncio.sleep(RETRY_DELAY_SECONDS)
+    return await _connect(ip, target, ctx, connect_timeout)
 
 
 def _clean(value: str | None) -> str | None:
@@ -225,7 +246,7 @@ async def _main(
 ) -> AddressResult:
     async with limit:
         try:
-            reader, writer = await _connect(ip, target, client_context(), connect_timeout)
+            reader, writer = await _connect_retrying(ip, target, client_context(), connect_timeout)
         except _Failure as failure:
             return AddressResult(ip=str(ip), result=failure.code, alert=failure.alert)
         try:
@@ -263,7 +284,7 @@ async def _protocol(
         return "unknown"
     try:
         async with asyncio.timeout_at(deadline), limit:
-            _, writer = await _connect(ip, target, ctx, connect_timeout)
+            _, writer = await _connect_retrying(ip, target, ctx, connect_timeout)
             await _close(writer)
     except TimeoutError:
         return "unknown"
