@@ -2021,3 +2021,48 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 - 檢測範圍以憑證庫的 SAN 為準；要檢測不在憑證庫的主機，客戶帳號需請系統管理員代為檢測（M4 的監測端點清單另議）。
 - 沒有刪除與自動清除（M3-Q10）。
 
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #36，2026-12-07 15:35（main `75ef95d`） |
+| 實測（2026-12-07 15:37，crx-dev，`crx-dev-m3-wp4a-check.sh`） | 23 項全部通過：系統管理員（TOTP）一批三個目標各一次，worker 在 180 秒內完成，gis.moa.gov.tw 結論 ok、www.twca.com.tw 結論 warning（IPv6 連不到）、expired.badssl.com 結論 error；gis 的 fullchain 3 張；`*.twca.com.tw` 展開 8 筆全部完成（不存在的子網域是「完成、結論 error」：解析不到位址記在報告裡，不是工作失敗）；輸入錯誤的行號與行數上限；客戶帳號檢測不在自己憑證 SAN 的目標與 `domain@ip` 都是 403，看不到平台層級的結果（單筆 404、列表 0 筆）；三種稽核都有，`inspection.complete` 由 system 寫入，失敗的送出有失敗紀錄 |
+
+## M3 WP-4b：檔案與版本檢測（2026-12-07）
+
+範圍：M3 第四個工作包的後半，同一份授權（AUTH-WP-4，2026-12-07 14:44）。分支 `feat/m3-wp4b-file-version`，從 main `75ef95d` 開。時間為台北時間。
+
+### 檔案檢測 `POST /api/inspections/file`
+
+- 輸入與憑證匯入相同：`{"files": [{"data": base64}], "password"?, "tenant_id"?, "site_id"?}`，格式 PEM、DER、P7B、PKCS#12，可附私鑰；上限沿用匯入的系統設定（大小、檔案數、憑證數、KDF 等，M2-Q23）。歸屬規則同線上檢測。
+- 檔案在匯入用的隔離子程序（`app/certs/isolation.py`，有 CPU 與記憶體限制）讀取（`app/certs/inspect_file.py`）。子程序只回傳公開憑證（DER，依上傳順序、去重）與私鑰是否屬於葉憑證；私鑰與密碼不寫入資料庫、佇列、log 或稽核。
+- **私鑰（M3-Q19）**：私鑰上傳關閉時（`CRX_CERT_KEY_UPLOAD_ENABLED=false`），附私鑰的檔案回 422 `private_key_upload_disabled`，不寫入結果。成對結果存在 `key_pair_result`（`match`／`mismatch`）；不成對時報告有 `private_key_mismatch`（錯誤）。找不到唯一的葉憑證時不判斷成對（`key_pair_result` 為空）。
+- 讀不出任何憑證（格式錯誤、密碼錯誤、超過上限）回 422 `{"code":"inspection_file_rejected","findings":[...]}`，內容只有固定代碼與數字，與匯入相同。子程序忙碌時 503 `import_busy`。
+- 檢測：不連線，沒有主機名稱；規則引擎照檔案中的順序判斷（WP-3a 的檔案入口），缺中繼時一樣經 AIA 補上，並做葉與中繼的廢止查詢。報告只有一個位址（沒有 IP，`probe_result` 為 `file`），fullchain 下載同樣可用。
+- nginx 為 `/api/inspections` 設定與匯入相同的 2 MB 上限與記憶體緩衝（請求含私鑰與密碼，不寫暫存檔）；api 也對超過上限的 `Content-Length` 直接回 413。
+
+### 版本檢測 `POST /api/inspections/version`
+
+- `{"certificate_id", "version_id", "site_id"?}`。憑證必須同時在 `cert.read` 與 `inspect.run` 的讀取範圍內（M2 的憑證範圍規則：Site 帳號只看自己 Site 與共用的憑證），版本必須屬於該憑證，否則 404。
+- 結果屬於憑證的客戶（系統管理員做的也一樣，不會是平台層級）；指定的 Site 必須是憑證連結的 Site，或憑證為共用，否則 422 `certificate_not_in_site`。
+- worker 讀該版本的葉與鏈（公開憑證）檢測，方式同檔案檢測；版本在排隊期間被刪除時為失敗 `inspection_version_not_found`。
+
+### 稽核
+
+- `inspection.run` 的 `details`：檔案檢測記檔案數、格式、讀取發現的代碼、憑證數、成對結果（鍵名 `pairing`，避開 M1d 對含 `key` 的鍵名遮蔽）；版本檢測記憑證與版本 id。
+- `inspection.complete` 加上 `certificate_id`、`version_id`。
+
+### 與計畫的差異【判讀】
+
+- 計畫第 4 節「檔案檢測沒有主機名稱，`no_san` 為警告」：沿用 WP-3a 檔案入口的判斷，沒有另外調整。
+- 私鑰上傳關閉時回 422（照 M3-Q19 的建議）；M2 新增版本時同樣情況回 403，兩者狀態碼不同，錯誤代碼相同。
+
+### 測試
+
+`tests/test_inspection_file_version.py`：子程序的讀取結果只含公開資料（成對、不成對、沒有葉、亂碼、檔案數上限）；附私鑰的 PEM 成對、別的私鑰不成對（錯誤）；PFX 密碼與私鑰不出現在結果與稽核、密碼錯誤 422；私鑰上傳關閉時被拒且不寫入、只有憑證時可以；DER、P7B、亂碼、413；權限與跨客戶；版本檢測的報告與稽核、系統管理員的結果屬於憑證的客戶；Site 帳號只能檢測自己 Site 與共用的憑證、別的客戶 404、唯讀 403、版本不屬於憑證 404、`certificate_not_in_site`；版本在排隊期間被刪除。
+
+### 已知限制
+
+- 檔案檢測沒有主機名稱，不判斷名稱是否相符。
+- 版本檢測用的是憑證庫裡存的鏈（匯入時建好的），不是設備上實際送出的鏈；後者要用線上檢測。
+
