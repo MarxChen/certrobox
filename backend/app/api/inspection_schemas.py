@@ -6,6 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.api.cert_schemas import _Upload
 from app.checker.report import InspectionReport
 from app.models import InspectionKind, InspectionStatus, InspectionVerdict, KeyPairResult
 from app.probe.target import TARGET_MAX
@@ -24,6 +25,26 @@ class OnlineInspectionCreate(BaseModel):
     # Owner of the results. Omitted: the caller's only tenant (and Site); for a system
     # administrator, a platform-level inspection (M3-Q15).
     tenant_id: uuid.UUID | None = None
+    site_id: uuid.UUID | None = None
+
+
+class FileInspectionCreate(_Upload):
+    """A certificate file in the import formats, with an optional private key (only where
+    private-key upload is on, M3-Q19) and its password; neither is stored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_id: uuid.UUID | None = None
+    site_id: uuid.UUID | None = None
+
+
+class VersionInspectionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    certificate_id: uuid.UUID
+    version_id: uuid.UUID
+    # The result belongs to the certificate's tenant; a Site is optional for tenant-wide
+    # callers and needed for Site-scoped callers with several Sites.
     site_id: uuid.UUID | None = None
 
 
@@ -67,3 +88,8 @@ class InspectionOptions(BaseModel):
     max_lines: int
     max_targets: int
     max_outstanding: int
+    # File inspections use the import limits (M2-Q23 settings).
+    file_max_bytes: int
+    file_max_files: int
+    file_max_certs: int
+    private_key_upload_enabled: bool
