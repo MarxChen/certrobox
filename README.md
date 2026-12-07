@@ -189,7 +189,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **上傳格式**：JSON，檔案內容以 base64 放在 `files[].data`（不用 multipart，避免 api 把上傳內容寫進暫存檔）。一次上傳的所有檔案組成一張憑證。
 - **私鑰上傳開關**：預設關閉。在開發環境測試匯入時，於 `deploy/.env` 設 `CRX_CERT_KEY_UPLOAD_ENABLED=true` 後重建 api。正式部署：模式 A 已通過 Gate（2026-12-04 crx-dev 實測後專案負責人確認），可打開；模式 B／C 在 M2 期間維持未啟用。
 - **PFX／P12**：DER 與 BER 編碼都接受（Windows、Java 匯出的檔案常是 BER）；解密前先檢查 KDF 參數，見 decisions.md「PKCS#12 的 BER 編碼」。
-- **nginx**：`/api/certificates` 底下的請求整個留在記憶體（`client_body_buffer_size` 等於上限 2 MB），不產生 `client_body_temp` 暫存檔；api 容器關閉 core dump。
+- **nginx**：`/api/certificates` 與 `/api/inspections`（檔案檢測，M3 WP-4b）底下的請求整個留在記憶體（`client_body_buffer_size` 等於上限 2 MB），不產生 `client_body_temp` 暫存檔；api 容器關閉 core dump。
 
 ### 憑證下載（M2 WP-4）
 
@@ -263,6 +263,8 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **線上檢測**：`POST /api/inspections/online`，每行一個目標（`host`、`host:port`、`host@ip`、IP、`*.example.com` 依系統設定的子網域展開），一次最多 20 行、展開後 50 個目標。API 只寫入排隊中的結果並放進佇列，由 worker 檢測後寫回；用 `GET /api/inspections?batch_id=...` 或 `GET /api/inspections/{id}` 輪詢。`GET /api/inspections/{id}/fullchain` 下載伺服器應送出的鏈（PEM）。
 - **權限**：`inspect.run`（系統管理員、客戶管理員、Site 管理員、操作員）、`inspect.read`（以上加唯讀）。客戶帳號只能檢測自己憑證庫憑證 SAN 涵蓋的主機名稱；系統管理員不受限，可指定客戶或留為平台層級。
 - **稽核**：送出（`inspection.run`）、worker 完成每筆（`inspection.complete`，操作者為 `system`）、下載 fullchain。
+- **檔案檢測（M3 WP-4b）**：`POST /api/inspections/file`，格式與上限同憑證匯入（PEM、DER、P7B、PFX）；在隔離子程序讀取，只保留公開憑證與私鑰是否成對，私鑰與密碼不儲存。私鑰上傳關閉時（`CRX_CERT_KEY_UPLOAD_ENABLED=false`）不能附私鑰。
+- **版本檢測（M3 WP-4b）**：`POST /api/inspections/version`，檢測憑證庫某個版本的葉與鏈；需要能讀該憑證。
 - 結果目前不會自動刪除（保留期限在 M7）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。

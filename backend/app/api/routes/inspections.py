@@ -1,4 +1,5 @@
-"""Inspection API (M3 WP-4a): start online inspections, list and read their results.
+"""Inspection API (M3 WP-4a / WP-4b): start online, file and library-version inspections, list
+and read their results.
 
 Inspections run in the worker (M3-Q01 W1) and take up to two minutes, longer than a request
 may wait, so they are asynchronous (M3-Q17): the API checks permission and scope, stores one
@@ -19,27 +20,40 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import func, select, update
 
-from app.api.deps import DB, Ctx, CurrentPrincipal, forbidden, not_found
+from app.api.deps import DB, Ctx, CurrentPrincipal, forbidden, not_found, unprocessable
 from app.api.inspection_schemas import (
     BatchQueued,
+    FileInspectionCreate,
     InspectionDetail,
     InspectionOptions,
     InspectionOut,
     InspectionPage,
     OnlineInspectionCreate,
+    VersionInspectionCreate,
 )
-from app.audit.auditor import Auditor
+from app.api.routes.certificates import KEY_UPLOAD_DISABLED, Parser, _finding_out
+from app.audit.auditor import ActionRecord, Auditor
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
+from app.certs.errors import Finding, IssueCode, Severity
 from app.certs.export import PublicFormat, public_file
+from app.certs.inspect_file import FileOutcome, FileRequest, read_file
+from app.certs.isolation import ParseFailed, ParserBusy, ParseResourceLimit
+from app.certs.limits import ImportLimits
+from app.certs.scope import read_filter as cert_read_filter
 from app.checker.report import InspectionReport
+from app.core.context import RequestContext
 from app.egress.errors import EgressError
 from app.models import (
+    Certificate,
+    CertVersion,
     InspectionKind,
     InspectionStatus,
     InspectionVerdict,
+    KeyPairResult,
     ProbeResultRecord,
 )
+from app.services import certificates as cert_svc
 from app.services import inspections as svc
 from app.services.system_settings import load_settings
 
@@ -47,6 +61,7 @@ router = APIRouter(prefix="/api/inspections", tags=["inspections"])
 
 P = Permission
 OBJECT_TYPE = "probe_result"
+FILE_REJECTED = "inspection_file_rejected"
 
 
 def _out(row: ProbeResultRecord, now: datetime) -> InspectionOut:
@@ -88,7 +103,7 @@ async def _load(db: DB, principal: Principal, result_id: uuid.UUID) -> ProbeResu
 
 
 @router.get("/options", response_model=InspectionOptions)
-async def options(principal: CurrentPrincipal, db: DB) -> InspectionOptions:
+async def options(principal: CurrentPrincipal, db: DB, ctx: Ctx) -> InspectionOptions:
     _require(principal, P.INSPECT_RUN)
     settings = await load_settings(db)
     return InspectionOptions(
@@ -96,6 +111,10 @@ async def options(principal: CurrentPrincipal, db: DB) -> InspectionOptions:
         max_lines=svc.MAX_LINES,
         max_targets=svc.MAX_TARGETS,
         max_outstanding=svc.MAX_OUTSTANDING,
+        file_max_bytes=settings.cert_import_max_bytes,
+        file_max_files=settings.cert_import_max_files,
+        file_max_certs=settings.cert_import_max_certs,
+        private_key_upload_enabled=ctx.settings.cert_key_upload_enabled,
     )
 
 
@@ -132,50 +151,63 @@ async def create_online(
                 status.HTTP_403_FORBIDDEN,
                 {"code": "inspection_target_not_allowed", "targets": refused},
             )
-        now = datetime.now(UTC)
-        if await svc.outstanding(db, principal.user_id, now) + len(targets) > svc.MAX_OUTSTANDING:
-            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "inspection_queue_full")
+        await _check_outstanding(db, principal, len(targets))
+        rows = [
+            ProbeResultRecord(
+                tenant_id=owner.tenant_id,
+                site_id=owner.site_id,
+                batch_id=batch_id,
+                kind=InspectionKind.ONLINE,
+                target=text,
+                status=InspectionStatus.QUEUED,
+                created_by=principal.user_id,
+            )
+            for text in texts
+        ]
+        await _queue(ctx, rec, batch_id, rows)
+    return await _batch(db, batch_id)
 
-        # Committed before queueing, so the worker always finds the rows.
+
+async def _check_outstanding(db: DB, principal: Principal, adding: int) -> None:
+    now = datetime.now(UTC)
+    if await svc.outstanding(db, principal.user_id, now) + adding > svc.MAX_OUTSTANDING:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "inspection_queue_full")
+
+
+async def _queue(
+    ctx: RequestContext, rec: ActionRecord, batch_id: uuid.UUID, rows: list[ProbeResultRecord]
+) -> None:
+    """Store the rows (committed before queueing, so the worker always finds them) and queue
+    their ids. Raises 503 when the queue is down, after failing the rows."""
+    async with ctx.sessionmaker() as s:
+        s.add_all(rows)
+        await s.commit()
+        ids = [row.id for row in rows]
+    rec.details["ids"] = [str(i) for i in ids]
+    try:
+        for result_id in ids:
+            await ctx.egress.enqueue_inspection(result_id, ctx.trace_id)
+    except EgressError as exc:
+        # Rows not handed to the worker fail at once instead of waiting to read as lost.
         async with ctx.sessionmaker() as s:
-            rows = [
-                ProbeResultRecord(
-                    tenant_id=owner.tenant_id,
-                    site_id=owner.site_id,
-                    batch_id=batch_id,
-                    kind=InspectionKind.ONLINE,
-                    target=text,
-                    status=InspectionStatus.QUEUED,
-                    created_by=principal.user_id,
+            await s.execute(
+                update(ProbeResultRecord)
+                .where(
+                    ProbeResultRecord.batch_id == batch_id,
+                    ProbeResultRecord.status == InspectionStatus.QUEUED,
                 )
-                for text in texts
-            ]
-            s.add_all(rows)
+                .values(
+                    status=InspectionStatus.FAILED,
+                    error_code=exc.code,
+                    finished_at=datetime.now(UTC),
+                )
+            )
             await s.commit()
-            ids = [row.id for row in rows]
-        rec.details["ids"] = [str(i) for i in ids]
-        try:
-            for result_id in ids:
-                await ctx.egress.enqueue_inspection(result_id, ctx.trace_id)
-        except EgressError as exc:
-            # Rows not handed to the worker fail at once instead of waiting to read as lost.
-            async with ctx.sessionmaker() as s:
-                await s.execute(
-                    update(ProbeResultRecord)
-                    .where(
-                        ProbeResultRecord.batch_id == batch_id,
-                        ProbeResultRecord.status == InspectionStatus.QUEUED,
-                    )
-                    .values(
-                        status=InspectionStatus.FAILED,
-                        error_code=exc.code,
-                        finished_at=datetime.now(UTC),
-                    )
-                )
-                await s.commit()
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None
 
-    rows_now = (
+
+async def _batch(db: DB, batch_id: uuid.UUID) -> BatchQueued:
+    rows = (
         await db.scalars(
             select(ProbeResultRecord)
             .where(ProbeResultRecord.batch_id == batch_id)
@@ -183,7 +215,144 @@ async def create_online(
         )
     ).all()
     now = datetime.now(UTC)
-    return BatchQueued(batch_id=batch_id, items=[_out(row, now) for row in rows_now])
+    return BatchQueued(batch_id=batch_id, items=[_out(row, now) for row in rows])
+
+
+def _file_rejected(findings: tuple[Finding, ...]) -> HTTPException:
+    """422 with the import's finding codes (fixed codes and numbers only)."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        {
+            "code": FILE_REJECTED,
+            "findings": [_finding_out(f).model_dump() for f in findings],
+        },
+    )
+
+
+@router.post("/file", response_model=BatchQueued, status_code=status.HTTP_202_ACCEPTED)
+async def create_file(
+    body: FileInspectionCreate,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    parser: Parser,
+) -> BatchQueued:
+    """Inspect certificates from a file (M3 WP-4b). The file is read in the isolated parser;
+    only the public certificates and whether the key matches are kept (never the key or the
+    password)."""
+    batch_id = uuid.uuid4()
+    async with Auditor(ctx, principal).action(
+        db, "inspection.run", object_type=OBJECT_TYPE, object_id=batch_id
+    ) as rec:
+        rec.details = {"kind": InspectionKind.FILE.value, "files": len(body.files)}
+        _require(principal, P.INSPECT_RUN)
+        try:
+            owner = await svc.resolve_owner(db, principal, body.tenant_id, body.site_id)
+        except svc.ScopeError as exc:
+            raise HTTPException(exc.status, exc.code) from None
+        rec.tenant_id, rec.site_id = owner.tenant_id, owner.site_id
+        await _check_outstanding(db, principal, 1)
+        request = FileRequest(
+            files=body.file_bytes(),
+            password=body.password_text(),
+            limits=ImportLimits.from_settings(await load_settings(db)),
+        )
+        try:
+            outcome: FileOutcome = await parser.run(read_file, request)
+        except ParserBusy:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "import_busy") from None
+        except ParseResourceLimit:
+            raise _file_rejected(
+                (Finding(IssueCode.PARSE_RESOURCE_LIMIT, Severity.REJECT),)
+            ) from None
+        except ParseFailed:
+            raise _file_rejected((Finding(IssueCode.UNPARSEABLE, Severity.REJECT),)) from None
+        # Not "has_key"-like names: audit details mask every key containing "key" (M1d).
+        rec.details.update(
+            formats=list(outcome.formats),
+            findings=[f.code.value for f in outcome.findings],
+            certificates=len(outcome.certificates),
+        )
+        if outcome.has_private_key and not ctx.settings.cert_key_upload_enabled:
+            raise unprocessable(KEY_UPLOAD_DISABLED)
+        if not outcome.certificates:
+            raise _file_rejected(outcome.findings)
+        pairing = (
+            None
+            if outcome.key_matches is None
+            else KeyPairResult.MATCH
+            if outcome.key_matches
+            else KeyPairResult.MISMATCH
+        )
+        rec.details["pairing"] = None if pairing is None else pairing.value
+        row = ProbeResultRecord(
+            tenant_id=owner.tenant_id,
+            site_id=owner.site_id,
+            batch_id=batch_id,
+            kind=InspectionKind.FILE,
+            input_der=list(outcome.certificates),
+            key_pair_result=pairing,
+            status=InspectionStatus.QUEUED,
+            created_by=principal.user_id,
+        )
+        await _queue(ctx, rec, batch_id, [row])
+    return await _batch(db, batch_id)
+
+
+@router.post("/version", response_model=BatchQueued, status_code=status.HTTP_202_ACCEPTED)
+async def create_version(
+    body: VersionInspectionCreate, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> BatchQueued:
+    """Inspect a library version's leaf and chain (M3 WP-4b). The certificate must be readable
+    with both ``cert.read`` and ``inspect.run``; the result belongs to its tenant."""
+    batch_id = uuid.uuid4()
+    async with Auditor(ctx, principal).action(
+        db, "inspection.run", object_type=OBJECT_TYPE, object_id=batch_id
+    ) as rec:
+        rec.details = {
+            "kind": InspectionKind.VERSION.value,
+            "certificate_id": str(body.certificate_id),
+            "version_id": str(body.version_id),
+        }
+        _require(principal, P.INSPECT_RUN)
+        cert = await db.scalar(
+            select(Certificate).where(
+                Certificate.id == body.certificate_id,
+                cert_read_filter(principal, P.CERT_READ),
+                cert_read_filter(principal, P.INSPECT_RUN),
+            )
+        )
+        if cert is None:
+            raise not_found()
+        rec.tenant_id = cert.tenant_id
+        version = await db.scalar(
+            select(CertVersion).where(
+                CertVersion.id == body.version_id, CertVersion.certificate_id == cert.id
+            )
+        )
+        if version is None:
+            raise not_found()
+        try:
+            owner = await svc.resolve_owner(db, principal, cert.tenant_id, body.site_id)
+        except svc.ScopeError as exc:
+            raise HTTPException(exc.status, exc.code) from None
+        rec.site_id = owner.site_id
+        linked = await cert_svc.site_ids_of(db, cert.id)
+        if owner.site_id is not None and linked and owner.site_id not in linked:
+            raise unprocessable("certificate_not_in_site")
+        await _check_outstanding(db, principal, 1)
+        row = ProbeResultRecord(
+            tenant_id=owner.tenant_id,
+            site_id=owner.site_id,
+            batch_id=batch_id,
+            kind=InspectionKind.VERSION,
+            certificate_id=cert.id,
+            version_id=version.id,
+            status=InspectionStatus.QUEUED,
+            created_by=principal.user_id,
+        )
+        await _queue(ctx, rec, batch_id, [row])
+    return await _batch(db, batch_id)
 
 
 @router.get("", response_model=InspectionPage)

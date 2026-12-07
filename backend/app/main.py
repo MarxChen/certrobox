@@ -38,6 +38,8 @@ from app.egress.client import ArqEgressClient, EgressClient
 from app.vault import Vault
 
 TRACE_HEADER = "X-Trace-Id"
+# Paths taking certificate uploads (imports, M2 WP-3; file inspections, M3 WP-4b).
+UPLOAD_PATHS = ("/api/certificates", "/api/inspections")
 
 
 def _too_large_import(request: Request) -> bool:
@@ -46,7 +48,7 @@ def _too_large_import(request: Request) -> bool:
     Uploads are JSON (no multipart spooling to disk); nginx caps the same paths (M2-Q13).
     Requests without a length (chunked) are read and limited by the schema instead.
     """
-    if request.method != "POST" or not request.url.path.startswith("/api/certificates"):
+    if request.method != "POST" or not request.url.path.startswith(UPLOAD_PATHS):
         return False
     length = request.headers.get("content-length")
     return length is not None and (not length.isdigit() or int(length) > IMPORT_BODY_MAX)
