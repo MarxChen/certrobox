@@ -179,9 +179,9 @@ body {
 [data-theme='dark'] {
   --status-valid: #2ea043;
   --status-valid-bg: #238636;
-  /* GitHub-style orange and red (owner request 2026-12-08 00:16); badges keep a 15% tint. */
-  --status-urgent: #f78166;
-  --status-urgent-bg: rgba(247, 129, 102, 0.15);
+  /* Orange (owner request 2026-12-08 01:08) and GitHub red (00:16); badges keep a 15% tint. */
+  --status-urgent: #fe5327;
+  --status-urgent-bg: rgba(254, 83, 39, 0.15);
   --status-critical: #f85149;
   --status-critical-bg: rgba(248, 81, 73, 0.15);
 }
