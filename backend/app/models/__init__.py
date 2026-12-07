@@ -30,6 +30,7 @@ from app.models.idp import (
 )
 from app.models.inspection import ProbeResultRecord
 from app.models.password_policy import PasswordHistory, PasswordPolicy
+from app.models.replacement_policy import ReplacementPolicy
 from app.models.setting import SystemSetting
 from app.models.tenant import Site, Tenant
 from app.models.truststore import TrustRoot, TrustStoreEntry, TrustStoreStatus, TrustStoreVersion
@@ -56,6 +57,7 @@ __all__ = [
     "ProbeResultRecord",
     "ProviderType",
     "RateLimitCounter",
+    "ReplacementPolicy",
     "Role",
     "RoleAssignment",
     "SamlAssertionSeen",

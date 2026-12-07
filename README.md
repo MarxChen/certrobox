@@ -265,6 +265,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **稽核**：送出（`inspection.run`）、worker 完成每筆（`inspection.complete`，操作者為 `system`）、下載 fullchain。
 - **檔案檢測（M3 WP-4b）**：`POST /api/inspections/file`，格式與上限同憑證匯入（PEM、DER、P7B、PFX）；在隔離子程序讀取，只保留公開憑證與私鑰是否成對，私鑰與密碼不儲存。私鑰上傳關閉時（`CRX_CERT_KEY_UPLOAD_ENABLED=false`）不能附私鑰。
 - **版本檢測（M3 WP-4b）**：`POST /api/inspections/version`，檢測憑證庫某個版本的葉與鏈；需要能讀該憑證。
+- **本次更換政策（M3 WP-5）**：`/api/replacement-policies` 管理「新中繼、舊中繼、應有鏈、發行日」規則；平台政策由系統管理員建立、所有客戶適用，客戶政策由客戶管理員建立（權限 `policy.manage`）。葉的簽發者是政策的新或舊中繼時，檢測報告的每個位址會列出該政策「已完成／未完成」與原因；不影響綠黃紅結論。規則見 decisions.md「M3 WP-5：本次更換政策」。
 - 結果目前不會自動刪除（保留期限在 M7）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。

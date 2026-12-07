@@ -2066,3 +2066,64 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 - 檔案檢測沒有主機名稱，不判斷名稱是否相符。
 - 版本檢測用的是憑證庫裡存的鏈（匯入時建好的），不是設備上實際送出的鏈；後者要用線上檢測。
 
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #37，2026-12-07 16:00（main `88e2a7f`） |
+| 實測（2026-12-07 16:11，crx-dev，`crx-dev-m3-wp4b-check.sh`，私鑰上傳開啟） | 19 項全部通過：gis.moa.gov.tw 實際送出的 5 張做檔案檢測，結論 ok、5/5 平台信任，fullchain 可下載；測試憑證附同一把私鑰為 match、附別的私鑰為 mismatch（錯誤）、不附私鑰時成對結果空白；PFX（隨機密碼）為 match，稽核沒有密碼；亂碼 422 `inspection_file_rejected`；3 MB 請求被 nginx 擋下（413）；Beta銀行的 star-nchc 版本檢測完成、5/5 平台信任，報告有兩筆 `revoked`；不存在的版本 404；檔案與版本檢測都有稽核紀錄 |
+| 廢止結果確認（16:17，`crx-dev-m3-revoked-detail.sh`） | 兩筆都是 OCSP 回覆的真實廢止，原因 `superseded`：中繼 TWCA SSL Certification Authority（CYBER Root 下，2023-02-23 簽發）廢止於 2026-11-05T17:00:00Z，葉 `*.nchc.org.tw` 廢止於 17:33:21Z。這與 TWCA 公告的中繼憑證更換一致（序號隨機性不符 CA/Browser Forum 要求，舊中繼須於 2026-11-06 00:00 前廢止，客戶以原金鑰重新簽發）。M2 匯入的是舊憑證，判為錯誤是正確結果，不是誤判。5/5 平台信任是因為各平台的信任庫只看路徑，不看廢止 |
+
+## M3 WP-5：本次更換政策（2026-12-07）
+
+範圍：M3 第五個工作包。計畫 `WP-5-Plan.md`，專案負責人 2026-12-07 16:06 核准（AUTH-WP-5，第 6 節的建議全部照用）。分支 `feat/m3-wp5-replacement-policy`，從 main `88e2a7f` 開。畫面在 WP-6。時間為台北時間。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| M3-Q07 | 客戶層級＋平台層級：系統管理員建平台政策（所有客戶的檢測都套用），客戶管理員建自己客戶的政策；每層可多組，名稱在同一層級內不重複 |
+| M3-Q20 | 依「葉的簽發者是政策的新中繼或舊中繼」自動判斷適用；worker 檢測時套用並寫進報告（快照，之後改政策不影響已存的結果） |
+| M3-Q21 | 「已完成」包含「憑證鏈正確」：該位址沒有錯誤才算已完成 |
+| M3-Q22 | 新增權限 `policy.manage`：系統管理員（平台與所有客戶）、客戶管理員（自己客戶）；有 `inspect.read` 的人可以看平台政策與自己客戶的政策 |
+| M3-Q23 | 不影響綠黃紅結論，報告另列 |
+
+### 資料表 `replacement_policy`（migration `0012`）
+
+`tenant_id`（NULL = 平台）、`name`（同層級唯一）、`description`、`enabled`、`new_intermediates`（1～10 張）、`old_intermediates`（0～10 張）、`expected_chain`（NULL 或 1～10 張，新中繼在前、往上到根）、`issued_after`、`created_by`、`created_at`、`updated_at`。憑證存公開的 DER（只收 CA 憑證），比對用 SHA-256 指紋。客戶刪除時政策一起刪除。
+
+### 規則（`app/checker/policy.py`）
+
+對每個位址的應有鏈：
+- **適用**：葉的簽發者（應有鏈第二張）是新中繼或舊中繼之一；不適用的政策不列出。
+- **已完成**：以下全部成立；否則**未完成**並列出原因代碼：
+  - 簽發者是新中繼（`policy_old_intermediate`）；
+  - 有設應有鏈時，葉以上的應有鏈與政策相同（`policy_chain_mismatch`）；
+  - 有設發行日時，葉的 notBefore 晚於該時間（`policy_issued_too_early`）；
+  - 該位址沒有錯誤，含廢止（`policy_chain_has_errors`）。
+- 結果放在報告每個位址的 `policies`（`policy_id`、當時的名稱、`done`／`not_done`、原因）。線上檢測多個 IP 時各自判斷；檔案與版本檢測同樣套用。
+- 套用的政策：結果所屬客戶的啟用政策＋平台的啟用政策；平台層級的檢測只套用平台政策。
+
+### API（`/api/replacement-policies`）
+
+| 方法與路徑 | 權限 | 說明 |
+| --- | --- | --- |
+| `GET ""` | `inspect.read` | 平台政策與自己客戶的政策；`tenant_id` 可縮小到某客戶＋平台 |
+| `GET /{id}` | `inspect.read` | 單筆，各憑證附主體、簽發者、效期、指紋與 PEM |
+| `POST ""` | `policy.manage` | 系統管理員不給 `tenant_id` 為平台政策；客戶管理員自動帶入自己的客戶 |
+| `PATCH /{id}` | `policy.manage` | `expected_chain: []` 取消鏈檢查、`clear_issued_after: true` 取消發行日 |
+| `DELETE /{id}` | `policy.manage` | 已存的報告保留當時的政策名稱與結果 |
+
+- 錯誤：憑證讀不出、一個項目不只一張 422 `policy_certificate_invalid`；不是 CA 422 `policy_certificate_not_ca`；含私鑰 422 `policy_private_key_not_allowed`（都附欄位與位置）；名稱重複 409 `policy_name_taken`；範圍外 404；客戶管理員改平台政策 403。
+- 稽核：`replacement_policy.create`／`update`／`delete`，成功與失敗都寫；details 記名稱、各欄的指紋清單、發行日；修改記 `changes`（前後值）。讀取不稽核。
+
+### 測試
+
+`tests/test_replacement_policy.py`（規則，本機測試 PKI）：已完成、舊中繼、不適用、鏈不同與發行日太早、位址有錯誤、多個 IP 各自判斷、檔案報告與 JSON 往返、沒有政策時不變。`tests/test_replacement_policies_api.py`：平台與客戶政策、客戶管理員不能改平台政策與別的客戶的政策、唯讀與 Site 管理員能看不能建、稽核員 403；非 CA、私鑰、亂碼、多張、名稱重複與各自的失敗稽核；修改的前後值與刪除；worker 套用自己客戶與平台的啟用政策（停用的、別的客戶的、不適用的都不套用），平台層級的檢測只套用平台政策。`tests/test_rbac.py`：`policy.manage` 的對照表。
+
+### 已知限制
+
+- 已存的結果不會因為新增或修改政策而重算，要重新檢測。
+- 政策只看葉的直接簽發者；交互憑證造成的多條路徑以報告的應有鏈為準。
+- 前端權限型別與政策管理畫面在 WP-6。
+
