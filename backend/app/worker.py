@@ -26,9 +26,12 @@ from app.egress.client import (
     AIA_WAIT_SECONDS,
     AUTH_QUEUE,
     JOB_NAME,
+    PROBE_JOB_NAME,
+    PROBE_WAIT_SECONDS,
     TRUSTSTORE_JOB_NAME,
 )
-from app.egress.jobs import EgressDeps, run_aia_fetch, run_request
+from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
+from app.probe import tls as probe_tls
 from app.truststore import refresh as truststore_refresh
 from app.vault import Vault
 
@@ -44,6 +47,9 @@ AIA_KEEP_RESULT_SECONDS = AIA_WAIT_SECONDS + 25
 # Trust store updates (M3 WP-1): nobody waits for the result; the job records it itself.
 TRUSTSTORE_JOB_TIMEOUT_SECONDS = truststore_refresh.JOB_SECONDS + 30
 TRUSTSTORE_KEEP_RESULT_SECONDS = 600
+# TLS probes (M3 WP-2): the probe keeps its own deadline; the API waits PROBE_WAIT_SECONDS.
+PROBE_JOB_TIMEOUT_SECONDS = probe_tls.DEADLINE_SECONDS + 5
+PROBE_KEEP_RESULT_SECONDS = PROBE_WAIT_SECONDS + 25
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -74,6 +80,12 @@ async def truststore_refresh_job(ctx: dict[str, Any], payload: dict[str, Any]) -
     return await truststore_refresh.run_truststore_refresh(deps, payload)
 
 
+async def probe_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``PROBE_JOB_NAME`` on the general queue (M3 WP-2)."""
+    deps: EgressDeps = ctx["egress_deps"]
+    return await run_probe(deps, payload)
+
+
 class _HideLoginJobs(logging.Filter):
     """arq logs each job's arguments; login jobs carry authorization codes."""
 
@@ -98,6 +110,13 @@ def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]
                 name=TRUSTSTORE_JOB_NAME,
                 timeout=TRUSTSTORE_JOB_TIMEOUT_SECONDS,
                 keep_result=TRUSTSTORE_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                probe_job,
+                name=PROBE_JOB_NAME,
+                timeout=PROBE_JOB_TIMEOUT_SECONDS,
+                keep_result=PROBE_KEEP_RESULT_SECONDS,
                 max_tries=1,
             ),
         ],

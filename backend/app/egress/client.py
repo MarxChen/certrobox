@@ -1,7 +1,8 @@
 """API side of outbound requests: hand them to the worker and wait.
 
 Login requests go to ``AUTH_QUEUE``, served by its own arq worker with its own concurrency, so
-logins never wait behind pushes or scans. Chain completion (M2 WP-5) goes to the general queue.
+logins never wait behind pushes or scans. Chain completion (M2 WP-5), trust store updates
+(M3 WP-1) and TLS probes (M3 WP-2) go to the general queue.
 Jobs expire shortly after the API stops waiting, so a backlog never runs stale requests.
 """
 
@@ -22,7 +23,7 @@ from app.egress.errors import (
     EGRESS_UNAVAILABLE,
     EgressError,
 )
-from app.egress.jobs import EgressDeps, run_aia_fetch, run_request
+from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.models import TrustPlatform
 from app.truststore.refresh import run_truststore_refresh
 
@@ -41,12 +42,18 @@ AIA_WAIT_SECONDS = 35.0
 TRUSTSTORE_JOB_NAME = "truststore_refresh"
 TRUSTSTORE_EXPIRES_SECONDS = 3600
 EGRESS_QUEUE_UNAVAILABLE = AIA_UNAVAILABLE
+# TLS probes (M3 WP-2), general queue. The job limits itself to tls.DEADLINE_SECONDS; the API
+# waits a little longer so a running probe can finish.
+PROBE_JOB_NAME = "probe_run"
+PROBE_WAIT_SECONDS = 70.0
 
 
 class EgressClient(Protocol):
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
     async def fetch_aia(self, version_id: uuid.UUID) -> dict[str, Any]: ...
+
+    async def probe(self, target: str) -> dict[str, Any]: ...
 
     async def enqueue_truststore_refresh(
         self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
@@ -119,6 +126,17 @@ class ArqEgressClient:
             timed_out=AIA_WAIT_TIMEOUT,
         )
 
+    async def probe(self, target: str) -> dict[str, Any]:
+        """Probe one target in the worker and wait for the ``ProbeResult`` payload."""
+        return await self._run(
+            PROBE_JOB_NAME,
+            {"target": target},
+            queue=None,
+            wait=PROBE_WAIT_SECONDS,
+            unavailable=AIA_UNAVAILABLE,
+            timed_out=AIA_WAIT_TIMEOUT,
+        )
+
     async def enqueue_truststore_refresh(
         self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
     ) -> None:
@@ -153,6 +171,7 @@ class InlineEgressClient:
         self.calls: list[dict[str, Any]] = []
         self.aia_calls: list[dict[str, Any]] = []
         self.truststore_calls: list[dict[str, Any]] = []
+        self.probe_calls: list[dict[str, Any]] = []
         # Tests set this to simulate a queue that cannot be reached.
         self.queue_down = False
 
@@ -168,6 +187,13 @@ class InlineEgressClient:
         payload = {"version_id": str(version_id)}
         self.aia_calls.append(payload)
         return await run_aia_fetch(self.deps, payload)
+
+    async def probe(self, target: str) -> dict[str, Any]:
+        if self.deps is None or self.queue_down:
+            raise EgressError(AIA_UNAVAILABLE)
+        payload = {"target": target}
+        self.probe_calls.append(payload)
+        return await run_probe(self.deps, payload)
 
     async def enqueue_truststore_refresh(
         self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
