@@ -95,6 +95,10 @@ class _Links:
         return self.names_match(cert, cert) and self.signature(cert, cert) is not False
 
 
+# Shared with the inspection's per-platform path building (app.checker.trust, M3 WP-3).
+Links = _Links
+
+
 @dataclass(frozen=True)
 class _Path:
     intermediates: tuple[x509.Certificate, ...]
