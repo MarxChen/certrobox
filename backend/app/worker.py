@@ -2,8 +2,8 @@
 
 Two arq workers run in this one process, each with its own queue and concurrency:
 
-- the general queue (pushes, probes, scans, notifications, AIA downloads for chain completion),
-  ``CRX_WORKER_MAX_JOBS``;
+- the general queue (pushes, probes, scans, notifications, AIA downloads for chain completion,
+  trust store updates), ``CRX_WORKER_MAX_JOBS``;
 - ``crx:auth``, outbound requests for logins (``app.egress``), ``CRX_AUTH_WORKER_MAX_JOBS``.
 
 A busy push queue can therefore never delay a login. Run with: ``python -m app.worker``
@@ -21,8 +21,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
 from app.egress import aia
-from app.egress.client import AIA_JOB_NAME, AIA_WAIT_SECONDS, AUTH_QUEUE, JOB_NAME
+from app.egress.client import (
+    AIA_JOB_NAME,
+    AIA_WAIT_SECONDS,
+    AUTH_QUEUE,
+    JOB_NAME,
+    TRUSTSTORE_JOB_NAME,
+)
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_request
+from app.truststore import refresh as truststore_refresh
 from app.vault import Vault
 
 logger = logging.getLogger(__name__)
@@ -34,6 +41,9 @@ AUTH_KEEP_RESULT_SECONDS = 30
 # later at most. The API waits AIA_WAIT_SECONDS, so the result is not needed for long after.
 AIA_JOB_TIMEOUT_SECONDS = aia.JOB_SECONDS + 5
 AIA_KEEP_RESULT_SECONDS = AIA_WAIT_SECONDS + 25
+# Trust store updates (M3 WP-1): nobody waits for the result; the job records it itself.
+TRUSTSTORE_JOB_TIMEOUT_SECONDS = truststore_refresh.JOB_SECONDS + 30
+TRUSTSTORE_KEEP_RESULT_SECONDS = 600
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -58,6 +68,12 @@ async def aia_fetch(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
     return await run_aia_fetch(deps, payload)
 
 
+async def truststore_refresh_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``TRUSTSTORE_JOB_NAME`` on the general queue (M3 WP-1)."""
+    deps: EgressDeps = ctx["egress_deps"]
+    return await truststore_refresh.run_truststore_refresh(deps, payload)
+
+
 class _HideLoginJobs(logging.Filter):
     """arq logs each job's arguments; login jobs carry authorization codes."""
 
@@ -75,6 +91,13 @@ def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]
                 name=AIA_JOB_NAME,
                 timeout=AIA_JOB_TIMEOUT_SECONDS,
                 keep_result=AIA_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                truststore_refresh_job,
+                name=TRUSTSTORE_JOB_NAME,
+                timeout=TRUSTSTORE_JOB_TIMEOUT_SECONDS,
+                keep_result=TRUSTSTORE_KEEP_RESULT_SECONDS,
                 max_tries=1,
             ),
         ],
