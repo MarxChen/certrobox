@@ -1947,3 +1947,77 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 
 `tests/test_probe.py` 以本機的 TCP 前端在 ClientHello 後送出 RST：重置一次後重試成功、重置兩次為 `connection_reset`（且只連兩次、不做版本判斷）、每個版本判斷的第一次都被重置時仍判為支援。
 
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #35，2026-12-07 13:26（main `4d9da74`） |
+| 實測一（2026-12-07 13:38，crx-dev，`crx-dev-m3-reset-check.sh`，每站連 5 次） | 6 項中 3 項通過：badssl.com 與 untrusted-root.badssl.com 各 5 次都完成（重試有效）；revoked.badssl.com 5 次中 1 次 `egress_timeout`，後段的檢測逾時或握手失敗。對 badssl.com（單一 IP）連了約 75 次之後才開始失敗，推測是對方的連線限制 |
+| 實測二（2026-12-07 13:42，等 5 分鐘後，`CRX_TRIES=1` 每站一次） | 6 項中 5 項通過；未通過的是 badssl.com 兩次都被重置，正確記為 `connection_reset`。同時間主機上的 openssl 連 badssl.com 3 次中 2 次被重置（errno 104），確認是對方的問題 |
+
+結論：重試照設計運作，不再增加重試次數。badssl.com 不適合連續測試；之後的實測腳本每個站台只測一次。
+
+## M3 WP-4a：檢測 API（線上檢測）（2026-12-07）
+
+範圍：M3 第四個工作包的前半。計畫 `WP-4-Plan.md`，專案負責人 2026-12-07 14:44 核准（AUTH-WP-4，第 5 節的建議全部照用）。分支 `feat/m3-wp4a-inspection-api`，從 main `4d9da74` 開。檔案檢測與版本檢測在 WP-4b（`feat/m3-wp4b-file-version`），畫面在 WP-6。時間為台北時間。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| M3-Q04 | 客戶帳號只能檢測自己看得到的憑證庫憑證（任何版本）SAN 涵蓋的主機名稱，萬用字元 SAN 照 RFC 6125 只比對最左邊一層；IP 目標只限 IP SAN 有列的；不能用 `domain@ip`。指定了 Site 時，只算連結到該 Site 的憑證與未連結任何 Site（共用）的憑證。平台範圍（系統管理員）不受限，但 worker 的位址防護照擋 |
+| M3-Q05 | 新增權限 `inspect.run`（系統管理員、客戶管理員、Site 管理員、操作員）與 `inspect.read`（以上加唯讀）；稽核員兩者都沒有。範圍照一般規則：客戶層級看全客戶，Site 層級只看自己 Site 的結果 |
+| M3-Q06 | 結果存在新資料表 `probe_result`（migration `0011`） |
+| M3-Q10 | M3 不自動刪除，也不提供刪除 API；保留期限留 M7 |
+| M3-Q15 | 系統管理員可指定客戶（與 Site）；不指定時為平台層級（`tenant_id` NULL），只有平台範圍看得到 |
+| M3-Q17 | 非同步：API 檢查權限與範圍、每個目標寫一筆 `queued`、提交後才把 id 放進佇列；worker 寫回報告。呼叫端輪詢 |
+| M3-Q18 | 一次最多 20 行輸入、展開後最多 50 個目標、每個帳號未完成的檢測最多 50 筆；萬用字元預設子網域 `www, mail, vpn, webmail, portal, remote, sslvpn, api`，系統設定 `inspection_wildcard_subdomains`，最多 30 個 |
+
+### 資料表 `probe_result`
+
+- 欄位：`tenant_id`（NULL = 平台層級）、`site_id`（與 `tenant_id` 組合外鍵，必須屬於同一客戶）、`batch_id`（同一次送出的目標）、`kind`（`online`／`file`／`version`）、`target`（正規化後的目標文字）、`certificate_id`／`version_id`／`input_der`／`key_pair_result`（WP-4b 用）、`status`（`queued`／`running`／`done`／`failed`）、`verdict`（`ok`／`warning`／`error`）、`error_code`、`report`（檢測報告 JSON）、`created_by`、`created_at`／`started_at`／`finished_at`。
+- CHECK 約束：有 Site 就要有客戶；只有線上檢測有 `target`、只有版本檢測有 `version_id`、只有檔案檢測有 `input_der`；`done` 一定有報告、`failed` 一定有錯誤代碼。客戶或 Site 刪除時結果一起刪除（CASCADE）；建立者刪除時保留結果（`created_by` 設 NULL）。
+- 結果不含私鑰；`input_der` 只放公開的憑證。
+
+### API（`/api/inspections`）
+
+| 方法與路徑 | 權限 | 說明 |
+| --- | --- | --- |
+| `GET /options` | `inspect.run` | 萬用字元子網域與各項上限（給畫面用） |
+| `POST /online` | `inspect.run` | `{"targets": [...], "tenant_id"?, "site_id"?}`；回 202 與這一批的各筆結果（`batch_id`、`items`） |
+| `GET ""` | `inspect.read` | 列表；可依 `batch_id`、`tenant_id`、`site_id`、`kind`、`verdict`、`status`、`created_after`／`created_before` 篩選，`limit`（最多 200）／`offset` |
+| `GET /{id}` | `inspect.read` | 單筆與完整報告 |
+| `GET /{id}/fullchain?ip=` | `inspect.read` | 應有鏈的葉與中繼（不含根）PEM，即伺服器應送出的內容；不給 `ip` 時取第一個有鏈的位址 |
+
+- **輸入**：每行一個目標，格式同 TLS 探測（`host`、`host:port`、`host@ip`、IP）；空白行略過。`*.example.com` 展開成各預設子網域；`*.com`、`*.IP`、含 `@` 的萬用字元不接受。重複目標只留第一個。
+- **歸屬**：客戶層級的帳號只有一個客戶時自動帶入；只有 Site 層級指派的帳號只有一個 Site 時自動帶入，否則要指定。範圍外的客戶或 Site 回 404（與不存在相同）。
+- **錯誤**：422 `{"code","lines"}`（`no_targets`、`too_many_lines`、`invalid_target` 附行號、`too_many_targets`）；422 `tenant_required`／`site_required`／`unknown_site`；403 `{"code":"inspection_target_not_allowed","targets":[...]}`（列出不允許的目標，整批都不執行）；429 `inspection_queue_full`；503 佇列無法使用（這一批已寫入的筆數立即改為失敗）。
+- **逾時與遺失**：佇列中的工作 10 分鐘後過期；`queued`／`running` 超過 10 分鐘的結果顯示為失敗 `inspection_lost`，也不再算入未完成筆數。worker 之後才拿到這種工作時直接記為遺失，不執行。worker 的工作期限（125 秒）遠小於 10 分鐘。
+- **到期警告天數**：結果屬於客戶時用該客戶的到期門檻（`expiry_threshold_days`），平台層級用 30 天。
+
+### worker
+
+- 佇列只帶結果 id 與 trace id（`{"id","trace_id"}`，不接受其他欄位）；worker 從資料表讀目標、重新解析，每條連線照樣經位址防護。
+- 流程：鎖定該筆 → 不是 `queued` 就略過 → 改為 `running` 並提交 → 執行 WP-3b 的檢測 → 寫回報告或錯誤代碼。worker 端的例外只記錄類型，不記內容。
+- 原本 WP-3b 的「api 等待結果」用戶端（`ArqEgressClient.inspect()`）改為 `enqueue_inspection()`，api 不再等待檢測結果。
+
+### 稽核
+
+| 動作 | 寫入者 | 內容 |
+| --- | --- | --- |
+| `inspection.run` | api（使用者） | 成功與失敗都寫；`object_id` 為 `batch_id`；`details`：輸入行數、展開後目標、各筆 id、被拒的目標 |
+| `inspection.complete` | worker（`system`） | 每筆一則，沿用同一個 trace id；成功或失敗（`reason` 為錯誤代碼）；`details`：種類、目標、`batch_id`、建立者、結論 |
+| `inspection.fullchain_download` | api（使用者） | 下載的位址與各張憑證的 SHA-256 |
+
+列表與單筆讀取不稽核（M1a「讀取不稽核」）。
+
+### 測試
+
+`tests/test_inspections_api.py`（以固定的探測結果代替連線）：系統管理員批次與萬用字元展開、報告與兩種稽核；探測失敗的結果與稽核；輸入錯誤的行號、行數與目標數上限、子網域設定去重與格式錯誤；佇列無法使用時整批失敗；未完成筆數上限、10 分鐘後顯示遺失且不再計數、worker 拿到遺失或已完成的工作；客戶帳號的 SAN 範圍（萬用字元、IP SAN、多一層子網域、`domain@ip`、別的客戶的憑證）；Site 帳號（自己 Site 與共用的憑證、別的 Site 被拒、自動帶入 Site、指定別的 Site 或客戶為 404）；系統管理員指定歸屬；各角色權限（唯讀能看不能做、稽核員都不行）；客戶、Site、平台層級的結果互相看不到（列表、單筆與 fullchain 都 404）；fullchain 內容與順序、稽核。`tests/test_inspection_job.py`：佇列用戶端、worker 期限小於遺失時間。`tests/test_rbac.py`：新權限的對照表。
+
+### 已知限制
+
+- 前端的權限型別與畫面在 WP-6；這個 PR 只有 API。
+- 檢測範圍以憑證庫的 SAN 為準；要檢測不在憑證庫的主機，客戶帳號需請系統管理員代為檢測（M4 的監測端點清單另議）。
+- 沒有刪除與自動清除（M3-Q10）。
+
