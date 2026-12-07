@@ -72,6 +72,7 @@ export const ACTION_CATEGORIES = [
   'tenant.',
   'site.',
   'certificate.',
+  'truststore.',
   'settings.',
   'audit.',
 ] as const

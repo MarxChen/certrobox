@@ -167,6 +167,21 @@ onMounted(load)
         </div>
       </n-form-item>
       <n-form-item
+        :label="t('settings.truststoreAutoUpdate')"
+        :show-feedback="false"
+        class="field"
+      >
+        <div class="control">
+          <n-switch v-model:value="form.truststore_auto_update" />
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
+            {{ t('settings.truststoreAutoUpdateHint') }}
+          </n-text>
+        </div>
+      </n-form-item>
+      <n-form-item
         :label="t('settings.publicEmailDomains')"
         :show-feedback="false"
         class="field"

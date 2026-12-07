@@ -13,6 +13,7 @@ import {
   Home,
   ListDetails,
   Settings,
+  ShieldCheck,
   UserCircle,
   Users,
 } from '@vicons/tabler'
@@ -65,6 +66,7 @@ export const MENU: readonly MenuEntry[] = [
   },
   { name: 'audit', icon: ListDetails, permission: 'audit.read' },
   { name: 'settings', icon: Settings, permission: 'settings.manage' },
+  { name: 'trust-stores', icon: ShieldCheck, permission: 'cert.read' },
   { name: 'account', icon: UserCircle },
 ]
 
