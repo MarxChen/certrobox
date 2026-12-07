@@ -2211,6 +2211,7 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
   - 改用 GitHub 的綠色：綠色文字與框線用 `#2ea043`；綠色徽章（正常、信任、未廢止、有效、啟用等 `status-valid`）改成 `#238636` 實心底、白字、`#2ea043` 框線。白字對比 4.6:1。
   - 影響所有頁面：狀態徽章、結果頁的平台標籤與左框、鏈圖左框、Naive UI 的 success 色。淺色主題不變。黃、紅等其他狀態色仍是淡底色字。
   - 2026-12-08 00:16 追加：深色的橘色（`status-urgent`）改 GitHub 橘 `#f78166`、紅色（`status-critical`）改 GitHub 紅 `#f85149`；徽章仍是 15% 淡底色字（沒有要求改實心），Naive UI 的 warning、error 色跟著改。黃色（`status-soon`）、粉紅（`status-expired`）不變。
+  - 2026-12-08 01:08 再改：深色的橘色改用專案負責人截圖取的 `#fe5327`（取代 GitHub 橘 `#f78166`），徽章仍是 15% 淡底色字。這個橘與紅色 `#f85149` 色相相近，「急迫」與「錯誤」主要靠徽章圖形（方點與三角形）與文字區分。
   - DS v1.3 的匯出檔（`docs/ui/`、`tokens.css`、`tokens.ts`、`components.css`）不改。覆寫放在 `styles/app.css` 與 `theme/naive.ts` 的 `DARK_GREEN`、`DARK_ORANGE`、`DARK_RED`。之後 DS 原稿更新深色 `status-valid` 並重新匯出時，要移除這兩處覆寫。
 - **深色主題的表格框線**（專案負責人 2026-12-07 23:57）：所有表格（Naive UI DataTable，含固定欄的分隔線）在深色主題改用輸入框的框線色 `--input-border`，1px；淺色維持 `--hairline`。改在 `theme/naive.ts`，不動 DS 產生的 tokens。影響所有頁面的表格。
 - **檢測紀錄的種類**（專案負責人 2026-12-07 23:46）：「種類」欄改為「線上」「上傳的憑證檔」「憑證庫的憑證」（原為「檔案」「憑證庫版本」）；「目標」欄只放名稱（檔案與版本檢測放網站憑證名稱，讀不出時顯示「—」），不再重複種類。
@@ -2244,4 +2245,6 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 ## M3 WP-6b 後續：新檢測頁的 `網域@IP:埠` 範例（2026-12-08）
 
 專案負責人 2026-12-08 00:41 要求。新檢測頁「檢測目標」的範例加一行 `www.example.com@192.0.2.10:465`，說明文字加上「網域@IP:埠」。後端早已支援（`tests/test_probe_target.py`、`tests/test_inspections_api.py`），只改 i18n；`views/pages.spec.ts` 檢查提示文字。
+
+合併：PR #41，2026-12-08 01:00（main `cbb4e58`）。01:05 專案負責人回報畫面沒有新範例：說明文字也是舊的，判斷為 crx-dev 的 nginx 映像尚未重建（前端在建 nginx 映像時編譯），已請他重建後確認。
 
