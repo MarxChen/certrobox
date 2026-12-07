@@ -78,9 +78,12 @@ function isFinding(value: unknown): value is Finding {
   )
 }
 
-/** The findings of a rejected import (`422 certificate_rejected`), else null. */
-export function rejectedFindings(error: unknown): Finding[] | null {
-  if (!(error instanceof ApiError) || error.code !== 'certificate_rejected') return null
+/**
+ * The findings of a rejected import (`422 certificate_rejected`), or of a file inspection
+ * whose file could not be read (`422 inspection_file_rejected`, same findings), else null.
+ */
+export function rejectedFindings(error: unknown, code = 'certificate_rejected'): Finding[] | null {
+  if (!(error instanceof ApiError) || error.code !== code) return null
   const list = error.detail?.findings
   return Array.isArray(list) ? list.filter(isFinding) : []
 }

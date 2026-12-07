@@ -16,6 +16,8 @@ SentRole = Literal["leaf", "intermediate", "cross", "root", "extra"]
 # Where a certificate of the expected chain comes from.
 ChainSource = Literal["sent", "aia", "trust_store"]
 PlatformOutcome = Literal["trusted", "untrusted", "not_checked"]
+# Same values as the probe's ProtocolSupport (app/probe/result.py).
+ProtocolSupport = Literal["supported", "unsupported", "unknown"]
 
 DetailValue = str | int | bool | None | list[str]
 
@@ -121,6 +123,11 @@ class AddressReport(_Model):
     ip: str | None
     # The probe's per-address result ("ok", "egress_timeout", ...); "file" for file checks.
     probe_result: str
+    # The negotiated version ("TLSv1.3") and the support of each version ("tls1_0" ...
+    # "tls1_3") as the probe found them (02 section 5.2 step 2); empty for file checks and in
+    # results stored before WP-6a.
+    tls_version: str | None = None
+    protocols: dict[str, ProtocolSupport] = Field(default_factory=dict)
     verdict: Verdict
     certificates: list[CertInfo] = Field(default_factory=list)
     sent: list[SentEntry] = Field(default_factory=list)

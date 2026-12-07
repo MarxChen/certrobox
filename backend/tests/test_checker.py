@@ -547,3 +547,41 @@ def test_report_payload_round_trip_for_probe_with_server() -> None:
     assert report.addresses[0].server is not None
     assert report.addresses[0].server.type == "nginx"
     assert InspectionReport.from_payload(report.to_payload()) == report
+
+
+def test_tls_versions_reach_the_report() -> None:
+    p = c.pki()
+    protocols = {
+        "tls1_0": "unsupported",
+        "tls1_1": "unsupported",
+        "tls1_2": "supported",
+        "tls1_3": "supported",
+    }
+    failed = AddressResult(
+        ip="192.0.2.11",
+        result="probe_handshake_failed",
+        protocols={"tls1_2": "unknown"},
+    )
+    report = evaluate_probe(
+        c.probe(c.address(p.leaf.cert, p.inter.cert, protocols=protocols), failed),
+        stores=c.stores(p.root.cert),
+        now=NOW,
+        expiring_within_days=30,
+    )
+    ok, bad = report.addresses
+    assert ok.tls_version == "TLSv1.3"
+    assert ok.protocols == protocols
+    assert bad.tls_version is None
+    assert bad.protocols == {"tls1_2": "unknown"}
+    # Results stored before the fields existed still load (empty values).
+    payload = report.to_payload()
+    for a in payload["addresses"]:  # type: ignore[union-attr]
+        del a["tls_version"], a["protocols"]  # type: ignore[index]
+    old = InspectionReport.from_payload(payload)
+    assert old.addresses[0].tls_version is None
+    assert old.addresses[0].protocols == {}
+    files = evaluate_certificates(
+        [p.leaf.cert, p.inter.cert], stores=c.stores(p.root.cert), now=NOW, expiring_within_days=30
+    )
+    assert files.addresses[0].tls_version is None
+    assert files.addresses[0].protocols == {}

@@ -164,6 +164,8 @@ def evaluate_address(
         return AddressReport(
             ip=address.ip,
             probe_result=address.result,
+            tls_version=address.tls_version,
+            protocols=address.protocols,
             verdict=verdict_of([finding]),
             findings=[finding],
         )
@@ -184,6 +186,8 @@ def evaluate_address(
         return AddressReport(
             ip=address.ip,
             probe_result=address.result,
+            tls_version=address.tls_version,
+            protocols=address.protocols,
             verdict=verdict_of(findings),
             server=server,
             findings=findings,
@@ -201,6 +205,8 @@ def evaluate_address(
         update={
             "ip": address.ip,
             "probe_result": address.result,
+            "tls_version": address.tls_version,
+            "protocols": address.protocols,
             "verdict": verdict_of(findings),
             "server": server,
             "findings": findings,

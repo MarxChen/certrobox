@@ -12,9 +12,9 @@
 > - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
 > - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
 > - M2 憑證庫：匯入（PEM、DER、P7B、PFX／P12，含 BER 編碼的 PFX）、驗證、私鑰信封加密、版本、自簽與 CSR、鏈補齊（AIA）、七種下載格式、清單與明細畫面。2026-12-06 專案負責人確認驗收。
-> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）；WP-2 TLS 探測（程式庫與 worker 工作，尚無畫面）；WP-3a 規則引擎的離線判斷（程式庫，尚無 API 與畫面）；WP-3b 廢止查詢（OCSP、CRL）與 worker 的線上檢測工作（尚無 API 與畫面）。
+> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）；WP-2 TLS 探測（程式庫與 worker 工作，尚無畫面）；WP-3a 規則引擎的離線判斷（程式庫，尚無 API 與畫面）；WP-3b 廢止查詢（OCSP、CRL）與 worker 的線上檢測工作；WP-4 檢測 API（線上、檔案、版本）；WP-5 本次更換政策（API，畫面在 WP-6b）；WP-6a 檢測畫面（新檢測、檢測紀錄、結果頁與憑證鏈圖）。
 >
-> 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。檢測（TLS 探測、規則判斷）、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
+> 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ## 架構概要
 
@@ -233,7 +233,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **平台與來源**：Microsoft、Apple、Chrome、Mozilla 用 [CCADB](https://www.ccadb.org/) 公布的各平台 TLS 報表；Android 用 AOSP `platform/external/conscrypt` 的 `apex/ca-certificates/files`。只有狀態為 `Included` 的根憑證算進版本；平台公布的限制（如 Mozilla 的 `Distrust for TLS After Date`）原樣保存。
 - **更新**：worker 每週從上述網址下載（scheduler 每天 03:00 檢查，6 天內成功更新過的平台略過）；內容有變才建立新版本並設為使用中。系統設定「自動更新信任庫」可關閉。下載網址固定寫在程式裡，經 egress 的位址防護；worker 需要能連 `ccadb.my.salesforce-sites.com` 與 `android.googlesource.com`。
-- **畫面**：側欄「信任庫」（需要 `cert.read`，客戶帳號也能看）。系統管理員可以「立即更新」、上傳手動下載的檔案（沒有網際網路的環境；CCADB 報表 CSV，或 AOSP 的 tar.gz／PEM，上限 7 MiB）、把舊版本設為使用中。每個動作不論成功失敗都寫稽核（`truststore.*`）。
+- **畫面**：側欄「檢測」群組的「信任庫」（WP-6a 從第一層移入；需要 `cert.read`，客戶帳號也能看）。系統管理員可以「立即更新」、上傳手動下載的檔案（沒有網際網路的環境；CCADB 報表 CSV，或 AOSP 的 tar.gz／PEM，上限 7 MiB）、把舊版本設為使用中。每個動作不論成功失敗都寫稽核（`truststore.*`）。
 - **實際下載測試**：`uv run pytest -m lab tests/test_truststore_lab.py -s`（需要網際網路，只在需要時手動執行）。
 - **序號注意**：有幾張平台信任的根憑證序號是 0 或負數；升級 `cryptography` 前先跑上面的 `lab` 測試（見 decisions.md「M3 WP-1：信任庫」已知限制）。
 - **資料來源標示**：CCADB 報表資料由 Common CA Database（CCADB）提供，依 [Community Data License Agreement – Permissive – Version 2.0](https://cdla.dev/permissive-2-0/) 授權使用。Android 憑證清單來自 Android Open Source Project。repo 不附任何信任庫資料。
@@ -266,6 +266,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **檔案檢測（M3 WP-4b）**：`POST /api/inspections/file`，格式與上限同憑證匯入（PEM、DER、P7B、PFX）；在隔離子程序讀取，只保留公開憑證與私鑰是否成對，私鑰與密碼不儲存。私鑰上傳關閉時（`CRX_CERT_KEY_UPLOAD_ENABLED=false`）不能附私鑰。
 - **版本檢測（M3 WP-4b）**：`POST /api/inspections/version`，檢測憑證庫某個版本的葉與鏈；需要能讀該憑證。
 - **本次更換政策（M3 WP-5）**：`/api/replacement-policies` 管理「新中繼、舊中繼、應有鏈、發行日」規則；平台政策由系統管理員建立、所有客戶適用，客戶政策由客戶管理員建立（權限 `policy.manage`）。葉的簽發者是政策的新或舊中繼時，檢測報告的每個位址會列出該政策「已完成／未完成」與原因；不影響綠黃紅結論。規則見 decisions.md「M3 WP-5：本次更換政策」。
+- **檢測畫面（M3 WP-6a）**：側欄「檢測」群組的「新檢測」（線上或檔案）、「檢測紀錄」與結果頁。結果頁有各平台信任結果、每個 IP 的 TLS 版本、實際送出的鏈與順序、憑證鏈圖、問題與修正建議（含伺服器類型的設定位置）、更換政策結果，可下載 fullchain、匯出 JSON、列印或存成 PDF。報告的每個位址記錄協商的 TLS 版本與各版本是否支援（`tls_version`、`protocols`，WP-6a 前的結果沒有）。規則見 decisions.md「M3 WP-6a：檢測畫面」。
 - 結果目前不會自動刪除（保留期限在 M7）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
