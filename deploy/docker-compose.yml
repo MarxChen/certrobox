@@ -162,7 +162,10 @@ services:
       - "127.0.0.1:8443:443"
     volumes:
       - nginx_tls:/etc/nginx/tls
+    # crx_edge is the only non-internal network nginx is on, so the published port goes
+    # through it. crx_ingress is internal: the api behind nginx cannot connect out.
     networks:
+      crx_edge: {}
       crx_ingress:
         # Fixed so the api can trust forwarding headers from this one address only.
         ipv4_address: ${CRX_NGINX_IP:?set CRX_NGINX_IP in deploy/.env}
@@ -176,8 +179,17 @@ services:
       retries: 5
 
 networks:
+  # nginx only: carries the published port. Never attach the api or other services here.
+  crx_edge:
+    name: crx_edge
+    ipam:
+      config:
+        - subnet: ${CRX_EDGE_SUBNET:?set CRX_EDGE_SUBNET in deploy/.env}
+  # nginx -> api. Internal: no route out, so the api never connects out (only the worker,
+  # on crx_egress, does).
   crx_ingress:
     name: crx_ingress
+    internal: true
     ipam:
       config:
         - subnet: ${CRX_INGRESS_SUBNET:?set CRX_INGRESS_SUBNET in deploy/.env}

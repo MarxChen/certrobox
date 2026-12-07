@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # Identifier lookups on the login page per source IP and minute.
     discover_rate_per_minute: int = Field(default=30, ge=1)
 
-    # Whole Docker range (crx_ingress / internal / egress); outbound calls never go there.
+    # Whole Docker range (crx_ingress / internal / egress / edge); outbound calls never go there.
     docker_network: IPNetwork | None = None
     # Concurrent jobs of the worker's general queue and of its dedicated login queue.
     worker_max_jobs: int = Field(default=10, ge=1)
