@@ -12,7 +12,7 @@
 > - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
 > - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
 > - M2 憑證庫：匯入（PEM、DER、P7B、PFX／P12，含 BER 編碼的 PFX）、驗證、私鑰信封加密、版本、自簽與 CSR、鏈補齊（AIA）、七種下載格式、清單與明細畫面。2026-12-06 專案負責人確認驗收。
-> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）；WP-2 TLS 探測（程式庫與 worker 工作，尚無畫面）；WP-3a 規則引擎的離線判斷（程式庫，尚無 API 與畫面）；WP-3b 廢止查詢（OCSP、CRL）與 worker 的線上檢測工作；WP-4 檢測 API（線上、檔案、版本）；WP-5 本次更換政策（API，畫面在 WP-6b）；WP-6a 檢測畫面（新檢測、檢測紀錄、結果頁與憑證鏈圖）。
+> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）；WP-2 TLS 探測（程式庫與 worker 工作，尚無畫面）；WP-3a 規則引擎的離線判斷（程式庫，尚無 API 與畫面）；WP-3b 廢止查詢（OCSP、CRL）與 worker 的線上檢測工作；WP-4 檢測 API（線上、檔案、版本）；WP-5 本次更換政策；WP-6a 檢測畫面（新檢測、檢測紀錄、結果頁與憑證鏈圖）；WP-6b 憑證明細的版本檢測、更換政策畫面與萬用字元子網域設定。
 >
 > 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
 
@@ -262,10 +262,12 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **線上檢測**：`POST /api/inspections/online`，每行一個目標（`host`、`host:port`、`host@ip`、IP、`*.example.com` 依系統設定的子網域展開），一次最多 20 行、展開後 50 個目標。API 只寫入排隊中的結果並放進佇列，由 worker 檢測後寫回；用 `GET /api/inspections?batch_id=...` 或 `GET /api/inspections/{id}` 輪詢。`GET /api/inspections/{id}/fullchain` 下載伺服器應送出的鏈（PEM）。
 - **權限**：`inspect.run`（系統管理員、客戶管理員、Site 管理員、操作員）、`inspect.read`（以上加唯讀）。客戶帳號只能檢測自己憑證庫憑證 SAN 涵蓋的主機名稱；系統管理員不受限，可指定客戶或留為平台層級。
+- **上線前檢測**：`www.example.com@203.0.113.10`（可加 `:埠`）直接連到該 IP，TLS 的 SNI 與 HTTP 的 Host 仍用網域，適合網站或 WAF VIP 切換前檢查。客戶帳號也可以用（WP-6b 起），網域須在自己憑證的 SAN 範圍內，IP 不限（含私有位址）；worker 的位址防護照擋 loopback、link-local、保留位址與 Docker 網段。worker 能連到不該讓客戶探測的網段時，請用防火牆限制 `crx_egress` 的出口（見 decisions.md「M3 WP-6b」）。
 - **稽核**：送出（`inspection.run`）、worker 完成每筆（`inspection.complete`，操作者為 `system`）、下載 fullchain。
 - **檔案檢測（M3 WP-4b）**：`POST /api/inspections/file`，格式與上限同憑證匯入（PEM、DER、P7B、PFX）；在隔離子程序讀取，只保留公開憑證與私鑰是否成對，私鑰與密碼不儲存。私鑰上傳關閉時（`CRX_CERT_KEY_UPLOAD_ENABLED=false`）不能附私鑰。
 - **版本檢測（M3 WP-4b）**：`POST /api/inspections/version`，檢測憑證庫某個版本的葉與鏈；需要能讀該憑證。
-- **本次更換政策（M3 WP-5）**：`/api/replacement-policies` 管理「新中繼、舊中繼、應有鏈、發行日」規則；平台政策由系統管理員建立、所有客戶適用，客戶政策由客戶管理員建立（權限 `policy.manage`）。葉的簽發者是政策的新或舊中繼時，檢測報告的每個位址會列出該政策「已完成／未完成」與原因；不影響綠黃紅結論。規則見 decisions.md「M3 WP-5：本次更換政策」。
+- **本次更換政策（M3 WP-5）**：`/api/replacement-policies` 管理「新中繼、舊中繼、應有鏈、發行日」規則；平台政策由系統管理員建立、所有客戶適用，客戶政策由客戶管理員建立（權限 `policy.manage`）。葉的簽發者是政策的新或舊中繼時，檢測報告的每個位址會列出該政策「已完成／未完成」與原因；不影響綠黃紅結論。規則見 decisions.md「M3 WP-5：本次更換政策」。畫面在側欄「檢測」→「更換政策」（WP-6b）。
+- **憑證庫整合（M3 WP-6b）**：憑證明細的版本表有「檢測」按鈕，「憑證鏈」對話框改用與結果頁相同的鏈圖。檢測紀錄的檔案與版本檢測以網站憑證名稱（CN，沒有時用 SAN）顯示。系統設定可改「萬用字元檢查的子網域」（1～30 個）。
 - **檢測畫面（M3 WP-6a）**：側欄「檢測」群組的「新檢測」（線上或檔案）、「檢測紀錄」與結果頁。結果頁有各平台信任結果、每個 IP 的 TLS 版本、實際送出的鏈與順序、憑證鏈圖、問題與修正建議（含伺服器類型的設定位置）、更換政策結果，可下載 fullchain、匯出 JSON、列印或存成 PDF。報告的每個位址記錄協商的 TLS 版本與各版本是否支援（`tls_version`、`protocols`，WP-6a 前的結果沒有）。規則見 decisions.md「M3 WP-6a：檢測畫面」。
 - 結果目前不會自動刪除（保留期限在 M7）。
 
