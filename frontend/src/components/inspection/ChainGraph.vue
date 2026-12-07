@@ -24,8 +24,8 @@ import CertDetails from './CertDetails.vue'
 withDefaults(
   defineProps<{
     layers: readonly ChainLayer[]
-    /** i18n group for the source labels: a file has no server. */
-    sources?: 'sources' | 'fileSources'
+    /** i18n group for the source labels: a file has no server, a stored chain neither. */
+    sources?: 'sources' | 'fileSources' | 'storedSources'
     judged?: boolean
     /** Text of a finding (the page owns the translation and its parameters). */
     describe?: (finding: CheckFinding) => string
@@ -142,10 +142,18 @@ function name(layer: ChainLayer): string {
         >
           {{ open.has(layer.sha256) ? t('inspection.hideDetails') : t('inspection.showDetails') }}
         </action-button>
-        <cert-details
-          v-if="open.has(layer.sha256)"
-          :cert="layer.cert"
-        />
+        <template v-if="open.has(layer.sha256)">
+          <!-- A stored chain has no DER here: the certificate page gives its own details. -->
+          <slot
+            v-if="$slots.details"
+            name="details"
+            :layer="layer"
+          />
+          <cert-details
+            v-else
+            :cert="layer.cert"
+          />
+        </template>
       </div>
     </li>
   </ol>

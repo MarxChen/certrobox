@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * The stored chain of a version as a list (M2-Q14: the graph and its checks are M3), and its
+ * The stored chain of a version in the shared chain graph (M3 WP-6b; its checks are the
+ * version's inspection), and its
  * completion (M2 WP-7c on the WP-5 API): intermediates of the same tenant first, then AIA
  * through the worker (up to about 35 seconds). Only the version's chain changes; the root is
  * never stored.
@@ -27,6 +28,7 @@ import {
   type ChainEntry,
 } from '@/api/certificates'
 import ActionButton from '@/components/ActionButton.vue'
+import ChainGraph from '@/components/inspection/ChainGraph.vue'
 import { useCertError } from '@/composables/certificateCreate'
 import {
   AIA_RESULTS,
@@ -35,6 +37,7 @@ import {
   type CompletionFailure,
 } from '@/composables/certificateDownload'
 import { colonHex, shortHex } from '@/composables/certificateList'
+import { storedLayers } from '@/composables/inspections'
 import { useLabels } from '@/composables/useLabels'
 
 import FindingList from './FindingList.vue'
@@ -60,6 +63,10 @@ const completing = ref(false)
 const result = ref<ChainCompletionResult | null>(null)
 const failure = ref<CompletionFailure | null>(null)
 const failureText = ref('')
+
+// The shared chain graph (M3 WP-6b), without judgement: that is the version's inspection.
+const layers = computed(() => storedLayers(chain.value))
+const byFingerprint = computed(() => new Map(chain.value.map((c) => [c.fingerprint_sha256, c])))
 
 // Self-signed by name, as in the list (WP-7a).
 const selfSigned = computed(() => props.version.subject_dn === props.version.issuer_dn)
@@ -150,35 +157,42 @@ function sourceText(cert: ChainCert): string {
       v-if="loading"
       size="small"
     />
-    <ol class="chain">
-      <li
-        v-for="entry in chain"
-        :key="entry.fingerprint_sha256"
-      >
+    <chain-graph
+      v-if="chain.length"
+      class="gap"
+      :layers="layers"
+      sources="storedSources"
+      :judged="false"
+    >
+      <template #details="{ layer }">
         <n-descriptions
+          v-if="byFingerprint.get(layer.sha256)"
           :column="1"
           label-placement="left"
           size="small"
-          :title="entry.self_signed ? `${t(`certs.kinds.${entry.kind}`)} · ${t('certs.selfSigned')}` : t(`certs.kinds.${entry.kind}`)"
+          bordered
+          class="details"
+          :title="byFingerprint.get(layer.sha256)?.self_signed ? t('certs.selfSigned') : undefined"
         >
           <n-descriptions-item :label="t('certs.subject')">
-            <span class="crx-mono wrap">{{ entry.subject_dn }}</span>
+            <span class="crx-mono wrap">{{ byFingerprint.get(layer.sha256)?.subject_dn }}</span>
           </n-descriptions-item>
           <n-descriptions-item :label="t('certs.columns.issuer')">
-            <span class="crx-mono wrap">{{ entry.issuer_dn }}</span>
+            <span class="crx-mono wrap">{{ byFingerprint.get(layer.sha256)?.issuer_dn }}</span>
           </n-descriptions-item>
           <n-descriptions-item :label="t('certs.validity')">
-            {{ labels.dateTime(entry.not_before) }} – {{ labels.dateTime(entry.not_after) }}
+            {{ labels.dateTime(byFingerprint.get(layer.sha256)?.not_before ?? '') }} –
+            {{ labels.dateTime(byFingerprint.get(layer.sha256)?.not_after ?? '') }}
           </n-descriptions-item>
           <n-descriptions-item :label="t('certs.serial')">
-            <span class="crx-mono wrap">{{ colonHex(entry.serial_number) }}</span>
+            <span class="crx-mono wrap">{{ colonHex(byFingerprint.get(layer.sha256)?.serial_number ?? '') }}</span>
           </n-descriptions-item>
           <n-descriptions-item :label="t('certs.columns.fingerprint')">
-            <span class="crx-mono wrap">{{ colonHex(entry.fingerprint_sha256) }}</span>
+            <span class="crx-mono wrap">{{ colonHex(layer.sha256) }}</span>
           </n-descriptions-item>
         </n-descriptions>
-      </li>
-    </ol>
+      </template>
+    </chain-graph>
 
     <template v-if="canComplete">
       <n-divider title-placement="left">
@@ -361,13 +375,8 @@ function sourceText(cert: ChainCert): string {
   margin: var(--space-3) 0;
 }
 
-.chain {
-  margin: 12px 0 0;
-  padding-left: 20px;
-}
-
-.chain li + li {
-  margin-top: 16px;
+.details {
+  margin-top: var(--space-2);
 }
 
 .complete {

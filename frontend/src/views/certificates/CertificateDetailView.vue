@@ -5,6 +5,7 @@
  * certificate's audit records. Bindings, push state and the impact view are M4.
  * WP-7b: new versions (import, self-signed) and CSRs (renewal, download, cancel).
  * WP-7c: downloads of a version and chain completion (in the chain dialog).
+ * M3 WP-6b: inspecting a version, and the chain dialog in the shared chain graph.
  */
 import {
   NAlert,
@@ -28,6 +29,7 @@ import {
 } from 'naive-ui'
 import { computed, h, onMounted, ref, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 
 import { auditApi, type AuditLog } from '@/api/audit'
 import {
@@ -38,6 +40,7 @@ import {
   type DownloadOptions,
   type ImportOptions,
 } from '@/api/certificates'
+import { inspectionsApi } from '@/api/inspections'
 import { sitesApi, tenantsApi, type Site } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
 import CertChainDialog from '@/components/certs/CertChainDialog.vue'
@@ -66,6 +69,7 @@ const { t } = useI18n()
 const confirm = useConfirmDialog()
 const message = useMessage()
 const auth = useAuthStore()
+const router = useRouter()
 const describe = useCertError()
 const labels = useLabels()
 
@@ -87,6 +91,23 @@ const canWrite = computed(
   () => cert.value !== null && auth.canChangeCert('cert.write', cert.value.tenant_id, cert.value.site_ids),
 )
 const canReadAudit = computed(() => auth.canAny('audit.read'))
+// Version inspection (M3 WP-6b, M3-Q29): the API checks cert.read and inspect.run again.
+const canInspect = computed(() => auth.canAny('inspect.run'))
+const inspecting = ref(false)
+
+async function inspectVersion(version: CertVersion): Promise<void> {
+  if (inspecting.value) return
+  inspecting.value = true
+  try {
+    const queued = await inspectionsApi.version(props.id, version.id)
+    const first = queued.items[0]
+    if (first) await router.push({ name: 'inspection-result', params: { id: first.id } })
+  } catch (e) {
+    message.error(describe(e))
+  } finally {
+    inspecting.value = false
+  }
+}
 const siteName = computed(() => new Map(sites.value.map((s) => [s.id, s.name])))
 const current = computed(() => cert.value?.current_version ?? null)
 
@@ -472,6 +493,11 @@ const versionColumns = (): TableColumnDef<CertVersion>[] => [
         tableButton(t('certs.chain'), () => openChain(row), {
           ariaLabel: t('certs.chainLabel', { no: row.version_no }),
         }),
+        canInspect.value
+          ? tableButton(t('certs.inspect'), () => void inspectVersion(row), {
+              ariaLabel: t('certs.inspectLabel', { no: row.version_no }),
+            })
+          : null,
         canWrite.value && !row.is_current
           ? tableButton(t('certs.setCurrent'), () => setCurrent(row), {
               ariaLabel: t('certs.setCurrentLabel', { no: row.version_no }),

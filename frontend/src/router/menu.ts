@@ -61,6 +61,7 @@ export const MENU: readonly MenuEntry[] = [
     children: [
       { name: 'inspection-new', permission: 'inspect.run' },
       { name: 'inspections', permission: 'inspect.read' },
+      { name: 'replacement-policies', permission: 'inspect.read' },
       { name: 'trust-stores', permission: 'cert.read' },
     ],
   },

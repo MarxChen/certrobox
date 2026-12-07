@@ -190,6 +190,7 @@ const NO_WRAP = 'crx-nowrap'
 
 function targetText(row: Inspection): string {
   if (row.kind === 'online') return row.target ?? ''
+  if (row.leaf_name) return row.leaf_name
   return row.kind === 'file' ? t('inspection.targetFile') : t('inspection.targetVersion')
 }
 

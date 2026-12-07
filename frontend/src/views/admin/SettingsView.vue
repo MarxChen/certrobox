@@ -21,12 +21,17 @@ const { t } = useI18n()
 const message = useMessage()
 const describe = useApiError()
 
-type ScalarSettings = Omit<SystemSettings, 'public_email_domains'>
+type ScalarSettings = Omit<SystemSettings, 'public_email_domains' | 'inspection_wildcard_subdomains'>
+
+/** Bounds of the wildcard subdomains (backend MAX_WILDCARD_SUBDOMAINS). */
+const SUBDOMAINS_MAX = 30
 
 const current = ref<SystemSettings | null>(null)
 const form = ref<ScalarSettings | null>(null)
 /** Public mail domains, one per line (the server normalizes, de-duplicates and sorts). */
 const publicDomainsText = ref('')
+/** Wildcard subdomains, one per line (M3 WP-6b; order kept, duplicates dropped). */
+const subdomainsText = ref('')
 const error = ref<string | null>(null)
 const saving = ref(false)
 
@@ -39,6 +44,20 @@ function normalizedDomains(text: string): string[] {
   return [...new Set(domains)].sort()
 }
 
+/** The subdomain labels as the server will store them: lower case, in order, once each. */
+function normalizedLabels(text: string): string[] {
+  const labels = text
+    .split(/[\s,]+/)
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean)
+  return [...new Set(labels)]
+}
+
+const subdomainCount = computed(() => normalizedLabels(subdomainsText.value).length)
+const subdomainsValid = computed(
+  () => subdomainCount.value >= 1 && subdomainCount.value <= SUBDOMAINS_MAX,
+)
+
 const changes = computed<Partial<SystemSettings>>(() => {
   if (!current.value || !form.value) return {}
   const out: Partial<SystemSettings> = {}
@@ -49,15 +68,24 @@ const changes = computed<Partial<SystemSettings>>(() => {
   const domains = normalizedDomains(publicDomainsText.value)
   const before = normalizedDomains(current.value.public_email_domains.join('\n'))
   if (domains.join('\n') !== before.join('\n')) out.public_email_domains = domains
+  const labels = normalizedLabels(subdomainsText.value)
+  if (labels.join('\n') !== current.value.inspection_wildcard_subdomains.join('\n')) {
+    out.inspection_wildcard_subdomains = labels
+  }
   return out
 })
 const dirty = computed(() => Object.keys(changes.value).length > 0)
 
 function apply(next: SystemSettings): void {
   current.value = next
-  const { public_email_domains: domains, ...scalars } = next
+  const {
+    public_email_domains: domains,
+    inspection_wildcard_subdomains: subdomains,
+    ...scalars
+  } = next
   form.value = scalars
   publicDomainsText.value = domains.join('\n')
+  subdomainsText.value = subdomains.join('\n')
 }
 
 async function load(): Promise<void> {
@@ -203,11 +231,34 @@ onMounted(load)
           </n-text>
         </div>
       </n-form-item>
+      <n-form-item
+        :label="t('settings.wildcardSubdomains')"
+        :show-feedback="false"
+        class="field"
+      >
+        <div class="control control--wide">
+          <n-input
+            v-model:value="subdomainsText"
+            type="textarea"
+            :autosize="{ minRows: 4, maxRows: 12 }"
+            class="crx-mono"
+            data-testid="wildcard-subdomains"
+            :status="subdomainsValid ? undefined : 'error'"
+            :input-props="{ spellcheck: false, autocapitalize: 'off' }"
+          />
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
+            {{ t('settings.wildcardSubdomainsHint', { max: SUBDOMAINS_MAX, n: subdomainCount }) }}
+          </n-text>
+        </div>
+      </n-form-item>
       <n-button
         type="primary"
         attr-type="submit"
         :loading="saving"
-        :disabled="!dirty || form.trusted_ip_max_per_user === null"
+        :disabled="!dirty || form.trusted_ip_max_per_user === null || !subdomainsValid"
       >
         {{ t('common.save') }}
       </n-button>

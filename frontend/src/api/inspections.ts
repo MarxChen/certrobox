@@ -154,6 +154,8 @@ export interface Inspection {
   verdict: Verdict | null
   error_code: string | null
   key_pair_result: KeyPairResult | null
+  /** The leaf's common name (else first SAN) once done; names file and version results. */
+  leaf_name: string | null
   created_by: string | null
   created_at: string
   started_at: string | null

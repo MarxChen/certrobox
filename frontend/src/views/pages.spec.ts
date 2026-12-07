@@ -331,6 +331,29 @@ const TRUST_ROOTS = [
   },
 ]
 
+const POLICY_CERT = {
+  sha256: 'c'.repeat(64),
+  subject: 'CN=New Issuing CA,O=Test',
+  issuer: 'CN=Test Root CA',
+  not_before: NOW,
+  not_after: '2030-01-01T00:00:00+00:00',
+  pem: '-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----',
+}
+const REPLACEMENT_POLICY = {
+  id: 'p1',
+  tenant_id: null,
+  name: 'TWCA 2026',
+  description: null,
+  enabled: true,
+  new_intermediates: [POLICY_CERT],
+  old_intermediates: [],
+  expected_chain: null,
+  issued_after: null,
+  created_by: 'u1',
+  created_at: NOW,
+  updated_at: NOW,
+}
+
 const INSPECTION_OPTIONS = {
   wildcard_subdomains: ['www', 'mail'],
   max_lines: 20,
@@ -355,6 +378,7 @@ const INSPECTION = {
   verdict: 'warning',
   error_code: null,
   key_pair_result: null,
+  leaf_name: 'www.example.com',
   created_by: 'u1',
   created_at: NOW,
   started_at: NOW,
@@ -543,8 +567,10 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
         truststore_auto_update: true,
         truststore_max_bytes: 8 * 1024 * 1024,
         public_email_domains: ['gmail.com', 'outlook.com'],
+        inspection_wildcard_subdomains: ['www', 'mail'],
       },
     ],
+    ['GET', /^\/api\/replacement-policies$/, [REPLACEMENT_POLICY]],
     ['GET', /^\/api\/trust-stores$/, TRUST_STORES],
     ['GET', /^\/api\/trust-stores\/[^/]+\/versions$/, TRUST_VERSIONS],
     ['GET', /^\/api\/trust-stores\/[^/]+\/versions\/[^/]+\/roots$/, TRUST_ROOTS],
@@ -736,6 +762,7 @@ describe('every table has column settings', () => {
         'inspection_sent',
         'inspections',
         'password_policies',
+        'replacement_policies',
         'tenant_sites',
         'tenants',
         'trust_roots',
@@ -1232,6 +1259,41 @@ describe('system settings page', () => {
       public_email_domains: ['gmail.com', 'icloud.com', 'outlook.com'],
     })
   })
+
+  it('edits the wildcard subdomains in order, and refuses an empty list', async () => {
+    const currentMe = me()
+    mockApi(currentMe, [['PATCH', /^\/api\/settings$/, {}]])
+    const router = newRouter()
+    await router.push('/admin/settings')
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    const area = el.querySelector<HTMLTextAreaElement>('[data-testid="wildcard-subdomains"] textarea')
+    expect(area?.value).toBe('www\nmail')
+    const save = [...el.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === '儲存',
+    )
+    const type = async (value: string): Promise<void> => {
+      if (area) {
+        area.value = value
+        area.dispatchEvent(new Event('input'))
+      }
+      await settle()
+    }
+    await type('')
+    expect(save?.disabled).toBe(true)
+    await type('WWW\nmail')
+    expect(save?.disabled).toBe(true)
+    await type('mail\nwww\nvpn\nmail')
+    expect(save?.disabled).toBe(false)
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    save?.click()
+    await settle()
+    const patch = calls.find(([url, init]) => url === '/api/settings' && init?.method === 'PATCH')
+    expect(JSON.parse(patch?.[1]?.body as string)).toEqual({
+      inspection_wildcard_subdomains: ['mail', 'www', 'vpn'],
+    })
+  })
 })
 
 describe('trust store pages', () => {
@@ -1355,9 +1417,88 @@ describe('inspection pages', () => {
     expect(text).toContain('www、mail')
   })
 
+  it('a version is inspected from the certificate page, and its chain uses the graph', async () => {
+    const queued = { batch_id: 'b2', items: [{ ...INSPECTION, id: 'i9', kind: 'version' }] }
+    const el = await open('/certificates/c1', me(), [
+      ['POST', /^\/api\/inspections\/version$/, queued],
+    ])
+    const inspect = el.querySelector<HTMLButtonElement>('button[aria-label="檢測版本 1"]')
+    expect(inspect).not.toBeNull()
+    inspect?.click()
+    await settle()
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    const post = calls.find(([url, init]) => url === '/api/inspections/version' && init?.method === 'POST')
+    expect(JSON.parse(post?.[1]?.body as string)).toEqual({
+      certificate_id: 'c1',
+      version_id: 'v1',
+      site_id: null,
+    })
+    // Then the result page of the queued inspection.
+    await settle()
+    expect(el.querySelector('[data-testid="verdict-banner"]')).not.toBeNull()
+  })
+
+  it('the chain dialog of a version uses the chain graph without judgement', async () => {
+    const el = await open('/certificates/c1', me())
+    el.querySelector<HTMLButtonElement>('button[aria-label="版本 1 的憑證鏈"]')?.click()
+    await settle()
+    const layer = document.querySelector('.layer[data-kind="leaf"]')
+    expect(layer?.textContent).toContain('憑證庫保存')
+    expect(layer?.querySelector('.badges')).toBeNull()
+  })
+
+  it('a read-only account sees no inspect button on the certificate page', async () => {
+    const readOnly = me({
+      roles: [{ role: 'readonly', tenant_id: 't1', site_id: null, permissions: ['cert.read', 'inspect.read'] }],
+      permissions: ['cert.read', 'inspect.read'],
+    })
+    const el = await open('/certificates/c1', readOnly)
+    expect(el.querySelector('button[aria-label="檢測版本 1"]')).toBeNull()
+  })
+
+  it('lists the replacement policies; a platform policy can be edited by a system admin', async () => {
+    const el = await open('/inspections/policies', me())
+    expect(el.querySelector('[data-table-key="replacement_policies"]')).not.toBeNull()
+    const text = el.textContent ?? ''
+    expect(text).toContain('TWCA 2026')
+    expect(text).toContain('平台（所有客戶）')
+    expect(text).toContain('New Issuing CA')
+    expect(el.querySelector('button[aria-label="編輯政策 TWCA 2026"]')).not.toBeNull()
+    expect(el.querySelector('button[aria-label="刪除政策 TWCA 2026"]')).not.toBeNull()
+  })
+
+  it('a tenant account sees platform policies without edit buttons', async () => {
+    const perms: Permission[] = ['inspect.read', 'inspect.run', 'policy.manage']
+    const tenantAdmin = me({
+      tenant_id: 't1',
+      roles: [{ role: 'tenant_admin', tenant_id: 't1', site_id: null, permissions: perms }],
+      permissions: perms,
+    })
+    const el = await open('/inspections/policies', tenantAdmin)
+    expect(el.textContent).toContain('TWCA 2026')
+    expect(el.querySelector('button[aria-label="編輯政策 TWCA 2026"]')).toBeNull()
+    // Its own tenant's policies can still be created.
+    expect(el.textContent).toContain('新增政策')
+  })
+
+  it('file and version results are named by their leaf, else by their kind', async () => {
+    const file = { ...INSPECTION, id: 'f1', kind: 'file', target: null, leaf_name: '*.files.test' }
+    const old = { ...INSPECTION, id: 'v1', kind: 'version', target: null, leaf_name: null }
+    const el = await open('/inspections', me(), [
+      ['GET', /^\/api\/inspections$/, { items: [file, old], total: 2 }],
+    ])
+    expect(el.textContent).toContain('*.files.test')
+    expect(el.textContent).toContain('憑證庫的版本')
+  })
+
   it('the menu groups the inspection pages with the trust stores', () => {
     const group = MENU_GROUPS.find((g) => g.key === 'inspection-group')
-    expect(group?.children.map((c) => c.name)).toEqual(['inspection-new', 'inspections', 'trust-stores'])
+    expect(group?.children.map((c) => c.name)).toEqual([
+      'inspection-new',
+      'inspections',
+      'replacement-policies',
+      'trust-stores',
+    ])
     expect(MENU.some((e) => 'name' in e && e.name === 'trust-stores')).toBe(false)
   })
 })
