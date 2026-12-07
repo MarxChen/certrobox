@@ -1134,8 +1134,9 @@ export default {
       file: '憑證檔',
     },
     targets: '檢測目標',
-    targetsHint: '每行一個：網域、網域:埠、網域{\'@\'}IP（連到指定的 IP，SNI 與 Host 仍用網域，可在切換上線前檢測），或 *.網域（檢查常見子網域：{subdomains}）。最多 {lines} 行。',
-    targetsPlaceholder: 'www.example.com\nmail.example.com:465\nwww.example.com{\'@\'}192.0.2.10',
+    targetsHint: '每行一個：網域、網域:埠、網域{\'@\'}IP 或 網域{\'@\'}IP:埠（連到指定的 IP，SNI 與 Host 仍用網域，可在切換上線前檢測），或 *.網域（檢查常見子網域：{subdomains}）。最多 {lines} 行。',
+    targetsPlaceholder:
+      'www.example.com\nmail.example.com:465\nwww.example.com{\'@\'}192.0.2.10\nwww.example.com{\'@\'}192.0.2.10:465',
     tenant: '客戶',
     platformLevel: '平台（不屬於任何客戶）',
     site: 'Site',

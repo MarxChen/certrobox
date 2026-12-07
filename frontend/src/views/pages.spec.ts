@@ -1420,8 +1420,9 @@ describe('inspection pages', () => {
     const text = el.textContent ?? ''
     expect(text).toContain('線上站台')
     expect(text).toContain('憑證檔')
-    // The wildcard subdomains from the options, in the hint.
+    // The wildcard subdomains from the options, in the hint; a pinned address may carry a port.
     expect(text).toContain('www、mail')
+    expect(text).toContain('網域@IP:埠')
   })
 
   it('a version is inspected from the certificate page, and its chain uses the graph', async () => {

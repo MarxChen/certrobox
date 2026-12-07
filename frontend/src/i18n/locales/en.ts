@@ -1145,8 +1145,9 @@ const en: typeof zhTW = {
     },
     targets: 'Targets',
     targetsHint:
-      'One per line: domain, domain:port, domain{\'@\'}IP (connect to that IP, still sending the domain as SNI and Host, e.g. before going live), or *.domain (checks common subdomains: {subdomains}). Up to {lines} lines.',
-    targetsPlaceholder: 'www.example.com\nmail.example.com:465\nwww.example.com{\'@\'}192.0.2.10',
+      'One per line: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port (connect to that IP, still sending the domain as SNI and Host, e.g. before going live), or *.domain (checks common subdomains: {subdomains}). Up to {lines} lines.',
+    targetsPlaceholder:
+      'www.example.com\nmail.example.com:465\nwww.example.com{\'@\'}192.0.2.10\nwww.example.com{\'@\'}192.0.2.10:465',
     tenant: 'Customer',
     platformLevel: 'Platform (no customer)',
     site: 'Site',
