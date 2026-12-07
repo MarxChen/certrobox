@@ -1,6 +1,7 @@
 """Operator CLI and the Alembic migration."""
 
 import asyncio
+import json
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -13,9 +14,11 @@ import app.models  # noqa: F401
 from alembic import command
 from app.audit.log import verify_chain
 from app.auth.rbac import Permission
+from app.checker import evaluate_certificates
 from app.cli import CLIError, create_admin
 from app.db.base import Base
 from app.models import AuditResult, Role
+from tests import checker_fixtures
 from tests.conftest import BACKEND_DIR, ClientFactory, PgServer
 from tests.helpers import Factory, login
 
@@ -182,6 +185,46 @@ async def test_csr_request_migration_round_trip(pg_server: PgServer, database: s
         await asyncio.to_thread(command.upgrade, cfg, "head")
         async with engine.connect() as conn:
             assert await conn.scalar(query) is True
+    finally:
+        await engine.dispose()
+
+
+async def test_leaf_name_migration_fills_old_results(pg_server: PgServer, database: str) -> None:
+    """0013 adds probe_result.leaf_name and fills it from stored reports (M3 WP-6b)."""
+    p = checker_fixtures.pki("old.example.com")
+    report = evaluate_certificates(
+        [p.leaf.cert, p.inter.cert],
+        stores=checker_fixtures.stores(p.root.cert),
+        now=checker_fixtures.NOW,
+        expiring_within_days=30,
+    )
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, "0012")
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO probe_result (kind, input_der, status, verdict, report)"
+                    " VALUES ('file', ARRAY['\\x00'::bytea], 'done', :verdict,"
+                    " CAST(:report AS jsonb))"
+                ),
+                {"verdict": report.verdict, "report": json.dumps(report.to_payload())},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO probe_result (kind, target, status)"
+                    " VALUES ('online', 'q', 'queued')"
+                )
+            )
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                text("SELECT kind, leaf_name FROM probe_result ORDER BY kind")
+            )
+            assert [tuple(r) for r in rows] == [("file", "old.example.com"), ("online", None)]
     finally:
         await engine.dispose()
 

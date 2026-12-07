@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.log import SYSTEM_ACTOR, AuditEntry, append
 from app.certs.parse import fingerprint
 from app.checker import evaluate_certificates, evaluate_probe
+from app.checker.certs import leaf_name
 from app.checker.evaluate import apply_revocation, revocation_pairs
 from app.checker.order import MISSING_INTERMEDIATE
 from app.checker.policy import Policy, apply_policies
@@ -44,6 +45,7 @@ from app.models import (
     ProbeResultRecord,
     ReplacementPolicy,
 )
+from app.models.inspection import LEAF_NAME_MAX
 from app.probe import ProbeResult, tls
 from app.probe.target import TARGET_MAX
 from app.services import inspections as svc
@@ -321,6 +323,8 @@ async def _finish(
         row.status = InspectionStatus.DONE
         row.verdict = InspectionVerdict(report.verdict)
         row.report = report.to_payload()
+        name = leaf_name(report)
+        row.leaf_name = name[:LEAF_NAME_MAX] if name else None
         row.error_code = None
     else:
         row.status = InspectionStatus.FAILED

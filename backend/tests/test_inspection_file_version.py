@@ -126,7 +126,12 @@ async def test_file_with_matching_key(
     assert (item["kind"], item["status"], item["key_pair_result"]) == ("file", "done", "match")
     assert item["tenant_id"] == str(world.acme.id)
     assert item["target"] is None
+    # No target, so lists name the result by its leaf (WP-6b).
+    assert item["leaf_name"] == "www.example.com"
+    [listed] = (await client.get("/api/inspections")).json()["items"]
+    assert listed["leaf_name"] == "www.example.com"
     detail = (await client.get(f"/api/inspections/{item['id']}")).json()
+    assert detail["leaf_name"] == "www.example.com"
     [address] = detail["report"]["addresses"]
     assert address["probe_result"] == "file"
     assert "private_key_mismatch" not in [x["code"] for x in address["findings"]]
@@ -299,6 +304,7 @@ async def test_version_inspection(
     assert response.status_code == 202, response.text
     [item] = response.json()["items"]
     assert (item["kind"], item["status"]) == ("version", "done")
+    assert item["leaf_name"] == "www.example.com"
     assert (item["certificate_id"], item["version_id"]) == (cert_id, version_id)
     assert (item["tenant_id"], item["site_id"]) == (str(world.acme.id), None)
     detail = (await acme.get(f"/api/inspections/{item['id']}")).json()

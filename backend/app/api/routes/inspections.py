@@ -79,6 +79,7 @@ def _out(row: ProbeResultRecord, now: datetime) -> InspectionOut:
         verdict=row.verdict,
         error_code=code,
         key_pair_result=row.key_pair_result,
+        leaf_name=row.leaf_name,
         created_by=row.created_by,
         created_at=row.created_at,
         started_at=row.started_at,
