@@ -38,6 +38,9 @@ class Permission(StrEnum):
     # Certificate inspection (M3-Q05, 2026-12-07): run inspections, and read their results.
     INSPECT_RUN = "inspect.run"
     INSPECT_READ = "inspect.read"
+    # Replacement policies (M3-Q22, 2026-12-07): tenant policies by tenant administrators,
+    # platform policies by system administrators; reading needs inspect.read.
+    POLICY_MANAGE = "policy.manage"
 
 
 P = Permission
@@ -64,6 +67,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.PUSH_EXECUTE,
             P.INSPECT_RUN,
             P.INSPECT_READ,
+            P.POLICY_MANAGE,
         }
     ),
     Role.SITE_ADMIN: frozenset(

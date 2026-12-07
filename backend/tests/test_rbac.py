@@ -32,6 +32,8 @@ EXPECTED: dict[Role, set[Permission]] = {
         P.PUSH_EXECUTE,
         P.INSPECT_RUN,
         P.INSPECT_READ,
+        # Replacement policies of the own tenant (M3-Q22).
+        P.POLICY_MANAGE,
     },
     Role.SITE_ADMIN: {
         P.TENANT_READ,
