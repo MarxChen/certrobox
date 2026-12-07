@@ -285,10 +285,15 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 | 網路 | 變數 | 預設網段 | 成員 |
 | --- | --- | --- | --- |
 | docker0 | —（由 Docker daemon 設定） | 10.77.77.0/27 | 不使用 |
-| crx_ingress | `CRX_INGRESS_SUBNET` | 10.77.77.32/27 | nginx（固定 `CRX_NGINX_IP`，預設 10.77.77.62）、api |
+| crx_ingress（internal，無法對外） | `CRX_INGRESS_SUBNET` | 10.77.77.32/27 | nginx（固定 `CRX_NGINX_IP`，預設 10.77.77.62）、api |
 | crx_internal（internal，無法對外） | `CRX_INTERNAL_SUBNET` | 10.77.77.64/27 | api、worker、scheduler、migrate、postgres、valkey |
-| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker（推送、檢測、OIDC 代連、AIA 與信任庫下載；api 不對外連線） |
-| 保留 | — | 10.77.77.128/25 | 日後擴充 |
+| crx_egress | `CRX_EGRESS_SUBNET` | 10.77.77.96/27 | worker（推送、檢測、OIDC 代連、AIA 與信任庫下載） |
+| crx_edge | `CRX_EDGE_SUBNET` | 10.77.77.128/27 | 只有 nginx（對外開的 port 經這個網路） |
+| 保留 | — | 10.77.77.160/27 起 | 日後擴充 |
+
+api 只在兩個 internal 網路上，沒有對外路由，連不到外網；對外連線一律由 worker 在 crx_egress 上執行。nginx 需要一個非 internal 的網路才能開 port，所以另外放在只有它自己的 crx_edge。
+
+**從舊版升級**：`deploy/.env` 要加上 `CRX_EDGE_SUBNET`（預設 `10.77.77.128/27`，不可與其他網段重疊），並先 `docker compose -f deploy/docker-compose.yml down`（不加 `-v`，資料保留）再 `up -d`，讓 Docker 重建網路；已存在的網路不會自動改成 internal。
 
 所有容器都不掛 `docker.sock`；日後的 Docker 操作只經主機上的 crx-docker。
 
