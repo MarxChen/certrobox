@@ -297,14 +297,21 @@ async def test_tenant_accounts_inspect_only_their_certificate_names(
     )
     await library(sessionmaker, world.beta, "beta", dns=["beta.test"])
     client = await as_user(make_client, "acme-admin")
-    allowed = ["www.acme.test", "acme.test:8443", "192.0.2.5"]
+    allowed = [
+        "www.acme.test",
+        "acme.test:8443",
+        "192.0.2.5",
+        # Pinned addresses (M3-Q04 as changed for WP-6b): the name decides, any address.
+        "www.acme.test@192.0.2.9",
+        "acme.test@10.20.30.40:8443",
+    ]
     response = await client.post(ONLINE, json={"targets": allowed})
     assert response.status_code == 202, response.text
     assert {i["tenant_id"] for i in response.json()["items"]} == {str(world.acme.id)}
 
     refused = [
         "a.b.acme.test",  # a wildcard covers one label only
-        "www.acme.test@192.0.2.9",  # no pinned addresses
+        "example.com@192.0.2.5",  # an allowed address does not allow another name
         "192.0.2.6",
         "beta.test",  # another tenant's certificate
         "example.com",

@@ -7,7 +7,9 @@
   address guard still refuses the platform itself, metadata and the Docker range). Otherwise
   only host names covered by a DNS name in the SAN of a certificate the caller can see in the
   chosen tenant (and Site), any version, wildcards matched as for TLS; IP targets only when an IP
-  SAN lists them; never ``name@address`` (that would let a name stand for any address).
+  SAN lists them. ``name@address`` (checking a site before its address goes live) is allowed
+  when the name is, with any address, private ones included (changed by the project owner
+  2026-12-07 for WP-6b; the address guard above still applies).
 * Results are owned by a tenant and optionally a Site; ``tenant_id`` NULL is a platform-level
   inspection, visible with platform scope only (M3-Q15).
 """
@@ -196,8 +198,8 @@ class AllowedNames:
     ips: frozenset[str]
 
     def allows(self, target: Target) -> bool:
-        if target.ip is not None:
-            return False
+        # ``name@ip`` (pre-go-live checks): the name decides and any address is accepted
+        # (M3-Q04 as changed 2026-12-07); the worker's address guard still applies.
         if target.host_ip is not None:
             return str(target.host_ip) in self.ips
         return any(dns_matches(pattern, target.host) for pattern in self.dns)
