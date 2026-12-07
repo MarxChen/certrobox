@@ -1794,3 +1794,83 @@ CI（`.github/workflows/ci.yml`）原本執行 `uv run pytest`，沒有排除 `l
 ### 已知限制
 
 - nginx 本身在 crx_edge 上仍可連外（Docker 開 port 需要非 internal 網路）。nginx 不需要對外連線；若要再收緊，需在主機防火牆（crx-docker）處理，不在本 PR 範圍。
+
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #32，2026-12-07 10:44（main `68f7c9c`） |
+| 實測（2026-12-07 10:57，crx-dev，`crx-dev-m3-netfix-check.sh`） | 11 項全部通過：crx_ingress、crx_internal 是 internal；crx_edge 只有 nginx、crx_egress 只有 worker；`https://127.0.0.1:8443/health` 與前端頁面 200；api 沒有預設路由、連不到 gis.moa.gov.tw:443；worker 探測 gis.moa.gov.tw 取得 5 張的鏈；經 nginx 的登入失敗稽核紀錄來源 IP 為 10.77.77.129（crx_edge 閘道），偽造的 `X-Real-IP` 被忽略 |
+
+## M3 WP-3a：規則引擎（離線判斷）（2026-12-07）
+
+範圍：M3 第三個工作包的前半。專案負責人 2026-12-07 11:00 核准 WP-3 計畫（AUTH-WP-3，含第 11 節全部建議：拆 3a／3b、模組名稱 `app/checker`、M3-Q11～Q14）。分支 `feat/m3-wp3a-checker`，從 main `68f7c9c` 開。時間為台北時間。
+
+`app/checker` 是程式庫，不依賴 API、資料庫與佇列（M3-Q01 W1、D3）：輸入 TLS 探測的結果（或檔案中的憑證）、各平台使用中的信任庫、時間、到期警告天數，輸出 JSON 可序列化的報告（`InspectionReport`）。WP-3a 不連網路：AIA 補中繼與廢止查詢在 WP-3b；檢測 API、結果儲存與稽核在 WP-4。worker 讀信任庫用 `app/truststore/anchors.py`（使用中的版本，依版本 id 快取解析後的根憑證）。
+
+### 決定
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M3-Q11 名稱比對 | 只比 SAN，**不退回 CN**；沒有 SAN 時，線上檢測為錯誤、檔案檢測（沒有主機名稱）為警告 | 11:00 |
+| M3-Q12 各平台建鏈 | 自己建鏈（擴充 M2 `app/certs/chain.py` 的 `Links`），列出每個平台實際走的路徑與逐張的失敗原因；測試以 cryptography `x509.verification.PolicyBuilder` 當對照組，一般情況兩者結果必須一致 | 11:00 |
+| M3-Q13 平台限制 | 依計畫第 4 節的表解讀 `trust_store_entry.attrs`；Chrome 以葉的 notBefore 近似 SCT 時間；Apple、Mozilla 的自由文字限制只顯示不套用 | 11:00 |
+| M3-Q14 廢止查詢 | 葉與中繼；OCSP 優先、CRL 備援；廢止為錯誤、無法確認為警告；CRL 上限 10 MiB（WP-3b 實作） | 11:00 |
+
+### 規則與等級（02 §5.3）
+
+| 規則 | 代碼 | 等級 |
+| --- | --- | --- |
+| 主機名稱不符合 SAN（RFC 6125：萬用字元只能是最左邊一整個標籤、只配一層、不配裸網域，不接受部分萬用字元與 `*.com`；IP 目標只比 IP SAN） | `hostname_mismatch` | 錯誤 |
+| 葉沒有 SAN | `no_san` | 錯誤（檔案檢測為警告） |
+| 已過期／尚未生效／即將到期（葉與中繼；伺服器送出的根過期只是警告；平台信任庫的根不檢查） | `expired`／`not_yet_valid`／`expiring_soon` | 錯誤／錯誤／警告 |
+| RSA < 2048、不支援的金鑰、SHA-1／MD5 簽章（根自己的簽章不看） | 沿用 M2 代碼 | 錯誤 |
+| 葉的 EKU 不含 serverAuth | `leaf_not_server_auth` | 錯誤 |
+| 鏈接不到根 | `missing_intermediate` | 錯誤 |
+| 送出的中繼名稱相符但不是簽發的那一張（例如舊版中繼） | `wrong_issuer` | 錯誤 |
+| 名稱與金鑰識別碼相符但簽章不對 | `signature_invalid` | 錯誤 |
+| 葉不在第一張，或鏈上的憑證順序不對 | `order_wrong` | 警告 |
+| 送出不在任何路徑上的憑證（含重複送同一張） | `extra_certificate` | 警告 |
+| 送出自簽根 | `root_sent` | 資訊 |
+| 送出交互憑證（從葉往上的另一條路徑，不是應有鏈） | `cross_certificate` | 資訊 |
+| 某平台不信任 | `platform_untrusted` | 錯誤 |
+| 同一網域各位址送出的葉不同 | `leaf_differs` | 警告 |
+| 位址握手失敗、沒有憑證 | 探測結果代碼 | 錯誤 |
+| 位址沒有檢測到（連不到、逾時、被位址防護擋下；例如 Docker 網路沒有 IPv6） | 探測結果代碼 | 警告 |
+| 沒有任何位址檢測到 | `no_address_checked` | 錯誤 |
+| 檔案檢測：私鑰與葉不成對（私鑰只在 api 的解析子程序比對，結果才進入檢測） | `private_key_mismatch` | 錯誤 |
+
+結論：有錯誤為紅、只有警告為黃、其餘為綠。
+
+### 應有鏈與送出的鏈
+
+- 應有鏈用 M2 的離線鏈建構（C1：先選接到自簽根的路徑、再選最短…），候選是送出的憑證、補到的中繼（3b）與「名稱可能是簽發者」的平台根憑證。每張送出的憑證標「目前位置 → 應在位置」與角色：葉、中繼、交互、根、多餘。
+- 交互憑證：送出的憑證不在應有鏈上，但能從應有鏈往上接（名稱相符且簽章驗得過），角色為「交互」而不是「多餘」。
+
+### 各平台建鏈
+
+- 每個平台各自建鏈，候選是送出的憑證（與 3b 補到的中繼）加上該平台使用中版本的根。與平台的根**主體與公鑰相同**的憑證就是那個根，路徑到此為止（伺服器送的舊交互版本也算接上）。
+- 路徑上檢查：葉與中繼的效期；中繼是 CA、有 Key Usage 時含 keyCertSign、pathLenConstraint、有 EKU 時含 serverAuth；SHA-1／MD5；中繼與根的名稱限制（只看 DNS 名稱與 IP）；平台公布的限制（M3-Q13）。簽章無法驗證（SHA-1）的連結仍接上，但記 `signature_unverifiable`。
+- 多條路徑時任一條通過即信任，顯示最短、最早到期最晚的那條；都不通過時顯示原因最少的那條。沒有路徑接到平台的根：`no_trusted_root`；接到不在信任庫的自簽根：`untrusted_root`。
+- 平台限制的日期【判讀】：「某日之後」以該日 24:00（UTC）為界，葉的 notBefore 在那之後才算；Microsoft 停用日從該日 00:00 起生效；Microsoft 的 Not Before Date 只在 EKU List 空白或含 Server Authentication 時套用。日期格式容許 `2026.04.15`、`2026-04-15`、`2026 Apr 15` 等；讀不懂的值列在 `unparsed`、不套用（crx-dev 實測時列出實際格式）。
+- 平台還沒有使用中的信任庫版本：該平台「未檢測」，不算失敗。
+
+### 伺服器類型推測
+
+依 `Server`、頁面標題、轉址路徑的固定規則：FortiGate（含 SSL VPN 登入頁）、FortiWeb、FortiADC、FortiAnalyzer、FortiClient EMS、Palo Alto（GlobalProtect、管理介面）、Aruba、ClearPass、Proxmox VE、F5 BIG-IP、Citrix NetScaler、IIS、nginx、Apache；其他為 `unknown`。處理步驟文字在 WP-6。
+
+### 與計畫的差異【判讀】
+
+- 計畫沒有列「送錯中繼」：實作時發現名稱相同、金鑰不同的中繼（例如伺服器還裝著舊版中繼）在 M2 的規則下只會被當成「多餘」，看不出原因，所以加了 `wrong_issuer`（錯誤）。
+- 位址沒有檢測到（連不到、逾時）算警告而非錯誤：Docker 網路沒有 IPv6 時，有 AAAA 的站台每次都會連不到 IPv6 位址，算錯誤會讓幾乎所有雙協定站台變紅。
+
+### 測試
+
+`tests/test_checker.py`（本機產生的測試 PKI，不連外、不碰資料庫）：主機名稱與萬用字元、IP SAN、CN 不採用、正常鏈、順序錯、缺中繼、多餘與重複、送根、送錯中繼、交互憑證在各平台走不同路徑、效期、葉 EKU、中繼問題（過期、非 CA、無 keyCertSign、EKU、名稱限制、pathLen）、未知與私有根、三個平台的限制欄位、日期格式、與 cryptography 驗證器對照 8 種情況、多位址葉不同與連不到、檔案檢測的私鑰結果、伺服器類型。`tests/test_checker_anchors.py`：資料庫中使用中的版本轉成檢測輸入（含快取與平台限制）。
+
+### 已知限制
+
+- Chrome 的 SCT 時間以 notBefore 近似；Apple、Mozilla 的自由文字限制不套用。
+- 名稱限制只看 DNS 名稱與 IP，不看 Directory Name 等其他型態。
+- 不檢查憑證透明度（CT／SCT）、OCSP Must-Staple。
+
