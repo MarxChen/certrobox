@@ -1922,3 +1922,28 @@ CI（`.github/workflows/ci.yml`）原本執行 `uv run pytest`，沒有排除 `l
 - 不使用 Delta CRL、間接 CRL；CRL 超過 10 MiB 時為「無法確認」。
 - 廢止查詢用檢測當時的時間，不支援指定時間點。
 
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #34，2026-12-07 12:16（main `53759a8`） |
+| 實測（2026-12-07 12:28，crx-dev，`crx-dev-m3-wp3b-check.sh`） | 10 項全部通過：單元測試 80 項；經佇列由 worker 檢測 gis.moa.gov.tw（5/5 平台信任）與 www.twca.com.tw（兩個 IPv4 位址 10/10 平台信任，IPv6 連不到為警告），葉與中繼的 OCSP 都是 good；revoked.badssl.com 經 CRL 判為廢止（key_compromise）；incomplete-chain.badssl.com 經 AIA 補上中繼後改判 `intermediate_not_sent`；Mozilla 與 Microsoft 的日期欄位全部讀得懂（月/日/年） |
+
+## M3 探測：握手被重置時重試一次（2026-12-07）
+
+範圍：M3 WP-2 TLS 探測的修正。專案負責人 2026-12-07 12:32 選定「重試一次並記下重置，單獨一個小 PR，在 WP-4 之前」。分支 `feat/m3-probe-reset-retry`，從 main `53759a8` 開。時間為台北時間。
+
+### 原因
+
+WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_handshake_failed`，沒有 TLS alert）。crx-dev 診斷（12:32，`crx-dev-badssl-diag.sh`）：主機上的 openssl 與 worker 都會偶發被對方重置連線，同一個站台這次成功、下次被重置；預設連法 12 次中 3 次被重置，只用 TLS 1.2 的 12 次都成功（樣本不足以斷定與 TLS 1.3 有關）。不是 OpenSSL 3.5 的後量子金鑰交換造成：worker 以預設連法連 badssl.com 也能成功。
+
+### 決定
+
+- 握手期間連線被重置或關閉（沒有 TLS alert）時，暫停 0.5 秒後對同一位址重試一次；仍被重置時結果為 `probe_handshake_failed`，`alert` 記 `connection_reset`（原本是空白）。
+- 各 TLS 版本的支援判斷也一樣重試一次；兩次都被重置才算「不支援」（伺服器常以重置拒絕不要的舊版本）。
+- 有 TLS alert 的失敗、連不到、逾時都不重試。重試在原本的位址期限內，不延長整個探測的期限。
+
+### 測試
+
+`tests/test_probe.py` 以本機的 TCP 前端在 ClientHello 後送出 RST：重置一次後重試成功、重置兩次為 `connection_reset`（且只連兩次、不做版本判斷）、每個版本判斷的第一次都被重置時仍判為支援。
+
