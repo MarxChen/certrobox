@@ -2,8 +2,9 @@
 
 Login requests go to ``AUTH_QUEUE``, served by its own arq worker with its own concurrency, so
 logins never wait behind pushes or scans. Chain completion (M2 WP-5), trust store updates
-(M3 WP-1), TLS probes (M3 WP-2) and inspections (M3 WP-3b) go to the general queue.
-Jobs expire shortly after the API stops waiting, so a backlog never runs stale requests.
+(M3 WP-1), TLS probes (M3 WP-2) and inspections (M3 WP-4a) go to the general queue.
+Jobs expire shortly after the API stops waiting (or, for jobs nobody waits for, after their
+result stops mattering), so a backlog never runs stale requests.
 """
 
 import asyncio
@@ -47,10 +48,11 @@ EGRESS_QUEUE_UNAVAILABLE = AIA_UNAVAILABLE
 # waits a little longer so a running probe can finish.
 PROBE_JOB_NAME = "probe_run"
 PROBE_WAIT_SECONDS = 70.0
-# Online inspections (M3 WP-3b), general queue: probe, AIA, judging, revocation. The job limits
-# itself to inspection.DEADLINE_SECONDS; arq stops it 5 seconds later; the API waits longer.
+# Inspections (M3 WP-3b / WP-4a), general queue, fire and forget: the worker stores the result
+# in the probe_result row the API created. A job no worker started before the row reads as lost
+# (app.services.inspections.LOST_AFTER) is dropped.
 INSPECT_JOB_NAME = "inspect_run"
-INSPECT_WAIT_SECONDS = inspection.DEADLINE_SECONDS + 10
+INSPECT_EXPIRES_SECONDS = 600
 
 
 class EgressClient(Protocol):
@@ -60,7 +62,7 @@ class EgressClient(Protocol):
 
     async def probe(self, target: str) -> dict[str, Any]: ...
 
-    async def inspect(self, target: str, expiring_within_days: int | None) -> dict[str, Any]: ...
+    async def enqueue_inspection(self, result_id: uuid.UUID, trace_id: str) -> None: ...
 
     async def enqueue_truststore_refresh(
         self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
@@ -144,16 +146,23 @@ class ArqEgressClient:
             timed_out=AIA_WAIT_TIMEOUT,
         )
 
-    async def inspect(self, target: str, expiring_within_days: int | None) -> dict[str, Any]:
-        """Inspect one target in the worker and wait for the ``InspectionReport`` payload."""
-        return await self._run(
-            INSPECT_JOB_NAME,
-            {"target": target, "expiring_within_days": expiring_within_days},
-            queue=None,
-            wait=INSPECT_WAIT_SECONDS,
-            unavailable=AIA_UNAVAILABLE,
-            timed_out=AIA_WAIT_TIMEOUT,
-        )
+    async def enqueue_inspection(self, result_id: uuid.UUID, trace_id: str) -> None:
+        """Queue the completion of one ``probe_result`` row and return at once. One job per
+        row (a second enqueue of the same row is ignored); a job no worker started before the
+        row reads as lost is dropped."""
+        payload = {"id": str(result_id), "trace_id": trace_id}
+        try:
+            redis = await self._redis()
+            job = await redis.enqueue_job(
+                INSPECT_JOB_NAME,
+                payload,
+                _job_id=f"inspect:{result_id}",
+                _expires=INSPECT_EXPIRES_SECONDS,
+            )
+        except _QUEUE_ERRORS:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE) from None
+        if job is None:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
 
     async def enqueue_truststore_refresh(
         self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
@@ -193,6 +202,8 @@ class InlineEgressClient:
         self.inspect_calls: list[dict[str, Any]] = []
         # Tests set this to simulate a queue that cannot be reached.
         self.queue_down = False
+        # Tests turn this off to keep inspections queued.
+        self.run_inspections = True
 
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.deps is None:
@@ -214,12 +225,15 @@ class InlineEgressClient:
         self.probe_calls.append(payload)
         return await run_probe(self.deps, payload)
 
-    async def inspect(self, target: str, expiring_within_days: int | None) -> dict[str, Any]:
+    async def enqueue_inspection(self, result_id: uuid.UUID, trace_id: str) -> None:
+        """Runs the job at once unless ``run_inspections`` is off (the row then stays
+        queued, as with a busy worker)."""
         if self.deps is None or self.queue_down:
-            raise EgressError(AIA_UNAVAILABLE)
-        payload = {"target": target, "expiring_within_days": expiring_within_days}
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
+        payload = {"id": str(result_id), "trace_id": trace_id}
         self.inspect_calls.append(payload)
-        return await inspection.run_inspect(self.deps, payload)
+        if self.run_inspections:
+            await inspection.run_stored(self.deps, payload)
 
     async def enqueue_truststore_refresh(
         self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str

@@ -1,0 +1,288 @@
+"""Inspection API (M3 WP-4a): start online inspections, list and read their results.
+
+Inspections run in the worker (M3-Q01 W1) and take up to two minutes, longer than a request
+may wait, so they are asynchronous (M3-Q17): the API checks permission and scope, stores one
+``queued`` row per target, records ``inspection.run`` and queues the row ids; the worker stores
+each report and records ``inspection.complete``. Callers poll the rows. Reads are not audited
+(M1a); the fullchain download is, like the certificate downloads (M2 WP-4).
+
+Permissions (M3-Q05): ``inspect.run`` to start, ``inspect.read`` to read. Scope (M3-Q04): see
+``app.services.inspections``.
+"""
+
+import base64
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy import func, select, update
+
+from app.api.deps import DB, Ctx, CurrentPrincipal, forbidden, not_found
+from app.api.inspection_schemas import (
+    BatchQueued,
+    InspectionDetail,
+    InspectionOptions,
+    InspectionOut,
+    InspectionPage,
+    OnlineInspectionCreate,
+)
+from app.audit.auditor import Auditor
+from app.auth.principal import Principal
+from app.auth.rbac import Permission
+from app.certs.export import PublicFormat, public_file
+from app.checker.report import InspectionReport
+from app.egress.errors import EgressError
+from app.models import (
+    InspectionKind,
+    InspectionStatus,
+    InspectionVerdict,
+    ProbeResultRecord,
+)
+from app.services import inspections as svc
+from app.services.system_settings import load_settings
+
+router = APIRouter(prefix="/api/inspections", tags=["inspections"])
+
+P = Permission
+OBJECT_TYPE = "probe_result"
+
+
+def _out(row: ProbeResultRecord, now: datetime) -> InspectionOut:
+    shown, code = svc.shown_status(row, now)
+    return InspectionOut(
+        id=row.id,
+        batch_id=row.batch_id,
+        kind=row.kind,
+        target=row.target,
+        certificate_id=row.certificate_id,
+        version_id=row.version_id,
+        tenant_id=row.tenant_id,
+        site_id=row.site_id,
+        status=shown,
+        verdict=row.verdict,
+        error_code=code,
+        key_pair_result=row.key_pair_result,
+        created_by=row.created_by,
+        created_at=row.created_at,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+    )
+
+
+def _require(principal: Principal, perm: Permission) -> None:
+    if not principal.permissions() & {perm}:
+        raise forbidden()
+
+
+async def _load(db: DB, principal: Principal, result_id: uuid.UUID) -> ProbeResultRecord:
+    row = await db.scalar(
+        select(ProbeResultRecord).where(
+            ProbeResultRecord.id == result_id, svc.result_filter(principal)
+        )
+    )
+    if row is None:
+        raise not_found()
+    return row
+
+
+@router.get("/options", response_model=InspectionOptions)
+async def options(principal: CurrentPrincipal, db: DB) -> InspectionOptions:
+    _require(principal, P.INSPECT_RUN)
+    settings = await load_settings(db)
+    return InspectionOptions(
+        wildcard_subdomains=list(settings.inspection_wildcard_subdomains),
+        max_lines=svc.MAX_LINES,
+        max_targets=svc.MAX_TARGETS,
+        max_outstanding=svc.MAX_OUTSTANDING,
+    )
+
+
+@router.post("/online", response_model=BatchQueued, status_code=status.HTTP_202_ACCEPTED)
+async def create_online(
+    body: OnlineInspectionCreate, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> BatchQueued:
+    batch_id = uuid.uuid4()
+    async with Auditor(ctx, principal).action(
+        db, "inspection.run", object_type=OBJECT_TYPE, object_id=batch_id
+    ) as rec:
+        rec.details = {"kind": InspectionKind.ONLINE.value, "lines": len(body.targets)}
+        _require(principal, P.INSPECT_RUN)
+        try:
+            owner = await svc.resolve_owner(db, principal, body.tenant_id, body.site_id)
+        except svc.ScopeError as exc:
+            raise HTTPException(exc.status, exc.code) from None
+        rec.tenant_id, rec.site_id = owner.tenant_id, owner.site_id
+        settings = await load_settings(db)
+        try:
+            targets = svc.expand_targets(body.targets, settings.inspection_wildcard_subdomains)
+        except svc.InspectionInputError as exc:
+            rec.reason = exc.code
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": exc.code, "lines": exc.lines}
+            ) from None
+        texts = [svc.target_text(t) for t in targets]
+        rec.details["targets"] = texts
+        refused = await svc.outside_scope(db, principal, owner, targets)
+        if refused:
+            rec.reason = "inspection_target_not_allowed"
+            rec.details["refused"] = refused
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "inspection_target_not_allowed", "targets": refused},
+            )
+        now = datetime.now(UTC)
+        if await svc.outstanding(db, principal.user_id, now) + len(targets) > svc.MAX_OUTSTANDING:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "inspection_queue_full")
+
+        # Committed before queueing, so the worker always finds the rows.
+        async with ctx.sessionmaker() as s:
+            rows = [
+                ProbeResultRecord(
+                    tenant_id=owner.tenant_id,
+                    site_id=owner.site_id,
+                    batch_id=batch_id,
+                    kind=InspectionKind.ONLINE,
+                    target=text,
+                    status=InspectionStatus.QUEUED,
+                    created_by=principal.user_id,
+                )
+                for text in texts
+            ]
+            s.add_all(rows)
+            await s.commit()
+            ids = [row.id for row in rows]
+        rec.details["ids"] = [str(i) for i in ids]
+        try:
+            for result_id in ids:
+                await ctx.egress.enqueue_inspection(result_id, ctx.trace_id)
+        except EgressError as exc:
+            # Rows not handed to the worker fail at once instead of waiting to read as lost.
+            async with ctx.sessionmaker() as s:
+                await s.execute(
+                    update(ProbeResultRecord)
+                    .where(
+                        ProbeResultRecord.batch_id == batch_id,
+                        ProbeResultRecord.status == InspectionStatus.QUEUED,
+                    )
+                    .values(
+                        status=InspectionStatus.FAILED,
+                        error_code=exc.code,
+                        finished_at=datetime.now(UTC),
+                    )
+                )
+                await s.commit()
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None
+
+    rows_now = (
+        await db.scalars(
+            select(ProbeResultRecord)
+            .where(ProbeResultRecord.batch_id == batch_id)
+            .order_by(ProbeResultRecord.id)
+        )
+    ).all()
+    now = datetime.now(UTC)
+    return BatchQueued(batch_id=batch_id, items=[_out(row, now) for row in rows_now])
+
+
+@router.get("", response_model=InspectionPage)
+async def list_inspections(
+    principal: CurrentPrincipal,
+    db: DB,
+    batch_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    kind: InspectionKind | None = None,
+    verdict: InspectionVerdict | None = None,
+    statuses: Annotated[list[InspectionStatus] | None, Query(alias="status")] = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> InspectionPage:
+    _require(principal, P.INSPECT_READ)
+    conditions = [svc.result_filter(principal)]
+    if batch_id is not None:
+        conditions.append(ProbeResultRecord.batch_id == batch_id)
+    if tenant_id is not None:
+        conditions.append(ProbeResultRecord.tenant_id == tenant_id)
+    if site_id is not None:
+        conditions.append(ProbeResultRecord.site_id == site_id)
+    if kind is not None:
+        conditions.append(ProbeResultRecord.kind == kind)
+    if verdict is not None:
+        conditions.append(ProbeResultRecord.verdict == verdict)
+    if statuses:
+        # Stored statuses; a lost row still reads as failed in the answer.
+        conditions.append(ProbeResultRecord.status.in_(statuses))
+    if created_after is not None:
+        conditions.append(ProbeResultRecord.created_at >= created_after)
+    if created_before is not None:
+        conditions.append(ProbeResultRecord.created_at < created_before)
+    total = await db.scalar(select(func.count()).select_from(ProbeResultRecord).where(*conditions))
+    rows = await db.scalars(
+        select(ProbeResultRecord)
+        .where(*conditions)
+        .order_by(ProbeResultRecord.created_at.desc(), ProbeResultRecord.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    now = datetime.now(UTC)
+    return InspectionPage(items=[_out(row, now) for row in rows], total=int(total or 0))
+
+
+@router.get("/{result_id}", response_model=InspectionDetail)
+async def get_inspection(
+    result_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> InspectionDetail:
+    _require(principal, P.INSPECT_READ)
+    row = await _load(db, principal, result_id)
+    report = None if row.report is None else InspectionReport.from_payload(row.report)
+    return InspectionDetail(**_out(row, datetime.now(UTC)).model_dump(), report=report)
+
+
+@router.get("/{result_id}/fullchain")
+async def download_fullchain(
+    result_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    ip: Annotated[str | None, Query(max_length=45)] = None,
+) -> Response:
+    """The expected chain in the right order (leaf and intermediates, no root) of one address
+    (the first with a chain when ``ip`` is omitted), as PEM: what the server should send."""
+    async with Auditor(ctx, principal).action(
+        db, "inspection.fullchain_download", object_type=OBJECT_TYPE, object_id=result_id
+    ) as rec:
+        _require(principal, P.INSPECT_READ)
+        row = await _load(db, principal, result_id)
+        rec.tenant_id, rec.site_id = row.tenant_id, row.site_id
+        if row.report is None:
+            raise not_found()
+        report = InspectionReport.from_payload(row.report)
+        address = next(
+            (a for a in report.addresses if a.expected_chain and (ip is None or a.ip == ip)),
+            None,
+        )
+        if address is None:
+            raise not_found()
+        der = {c.sha256: base64.b64decode(c.der_b64) for c in address.certificates}
+        chain = [e for e in address.expected_chain if e.role != "root" and e.sha256 in der]
+        if not chain or chain[0].role != "leaf":
+            raise not_found()
+        rec.details = {"ip": address.ip, "certificates": [e.sha256 for e in chain]}
+        file = public_file(
+            PublicFormat.FULLCHAIN, der[chain[0].sha256], [der[e.sha256] for e in chain[1:]]
+        )
+    host = (report.host or "inspection").replace("*", "_")
+    filename = f"{host}{file.suffix}"
+    return Response(
+        content=file.data,
+        media_type=file.media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

@@ -20,6 +20,7 @@ from app.api.routes import (
     cert_issue,
     certificates,
     identity_providers,
+    inspections,
     me,
     password_policies,
     settings,
@@ -140,6 +141,7 @@ def create_app(
         certificates,
         cert_issue,
         trust_stores,
+        inspections,
     ):
         app.include_router(module.router)
 
