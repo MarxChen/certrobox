@@ -378,10 +378,24 @@ def test_microsoft_constraints() -> None:
     assert _constrained("microsoft", {"Microsoft TLD Restriction": ".com;.tw"}).result == "trusted"
 
 
+def test_ccadb_dates_are_applied() -> None:
+    issued = NOW - timedelta(days=30)
+    mozilla = {"Distrust for TLS After Date": f"{issued.month}/{issued.day - 1}/{issued.year}"}
+    assert [r.code for r in _constrained("mozilla", mozilla).reasons] == ["distrusted_after_date"]
+    microsoft = {
+        "Microsoft Not Before Date": f"{issued.month}/{issued.day - 1}/{issued.year}",
+        "Microsoft Not Before EKU List": "Server Authentication",
+    }
+    assert [r.code for r in _constrained("microsoft", microsoft).reasons] == [
+        "distrusted_after_date"
+    ]
+
+
 def test_unreadable_and_free_text_constraints() -> None:
     result = _constrained(
         "mozilla",
         {
+            "CA Owner": "Test Owner",
             "Distrust for TLS After Date": "sometime",
             "Mozilla Applied Constraints": "*.gov.tw",
             "Mozilla Status": "Included",
@@ -396,7 +410,17 @@ def test_unreadable_and_free_text_constraints() -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["2026.04.15", "2026-04-15", "2026/04/15", "2026 Apr 15", "15 Apr 2026", "Apr 15, 2026"]
+    "text",
+    [
+        "4/15/2026",  # CCADB's layout
+        "04/15/2026",
+        "2026.04.15",
+        "2026-04-15",
+        "2026/04/15",
+        "2026 Apr 15",
+        "15 Apr 2026",
+        "Apr 15, 2026",
+    ],
 )
 def test_date_formats(text: str) -> None:
     parsed = parse_date(text)

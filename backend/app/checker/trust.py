@@ -37,6 +37,7 @@ of the intermediates and the root; the platform's published constraints for the 
 | Apple     | Apple Applied Constraints               | free text: shown, not applied             |
 | Mozilla   | Mozilla Applied Constraints             | free text: shown, not applied             |
 
+Dates in CCADB's reports are month/day/year ("4/15/2026"); other common layouts are read too.
 A value that cannot be read is listed in ``unparsed`` and not applied.
 """
 
@@ -102,6 +103,8 @@ _WEAK_HASHES = frozenset({"sha1", "md5"})
 _SERVER_AUTH_NAMES = ("server authentication", "1.3.6.1.5.5.7.3.1")
 _LIST_SPLIT = re.compile(r"[,;|\s]+")
 _DATE_FORMATS = (
+    # CCADB's reports (seen on crx-dev 2026-12-07): month/day/year, e.g. "4/15/2026".
+    "%m/%d/%Y",
     "%Y.%m.%d",
     "%Y-%m-%d",
     "%Y/%m/%d",
@@ -433,8 +436,16 @@ def _rank(path: _Path, leaf: x509.Certificate) -> tuple[object, ...]:
     return (len(path.chain), -earliest.timestamp(), tuple(fingerprint(c) for c in certs))
 
 
+# Columns kept with the root that are not constraints.
+_NOT_CONSTRAINTS = frozenset({"CA Owner"})
+
+
 def _shown_constraints(attrs: Mapping[str, str]) -> dict[str, str]:
-    return {k: v for k, v in sorted(attrs.items()) if v and not k.endswith(" Status")}
+    return {
+        k: v
+        for k, v in sorted(attrs.items())
+        if v and not k.endswith(" Status") and k not in _NOT_CONSTRAINTS
+    }
 
 
 def evaluate_platform(

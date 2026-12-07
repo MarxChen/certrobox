@@ -5,9 +5,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from cryptography.x509 import ocsp
+from cryptography.x509.oid import AuthorityInformationAccessOID, ExtendedKeyUsageOID, NameOID
 
 from app.checker.trust import Anchor, PlatformStore
 from app.probe import AddressResult, ProbeResult, SentCert
@@ -74,6 +75,9 @@ def issue(
     not_before: datetime = NOW - timedelta(days=30),
     not_after: datetime = NOW + timedelta(days=300),
     subject: x509.Name | None = None,
+    ocsp_url: str | None = None,
+    crl_url: str | None = None,
+    ca_issuers: str | None = None,
 ) -> Node:
     """A certificate signed by ``issuer`` (self-signed when None), ECDSA P-256 / SHA-256."""
     key = key or ec.generate_private_key(ec.SECP256R1())
@@ -108,6 +112,24 @@ def issue(
         builder = builder.add_extension(x509.ExtendedKeyUsage(list(eku)), False)
     if name_constraints is not None:
         builder = builder.add_extension(name_constraints, True)
+    access = [
+        x509.AccessDescription(method, x509.UniformResourceIdentifier(url))
+        for method, url in (
+            (AuthorityInformationAccessOID.OCSP, ocsp_url),
+            (AuthorityInformationAccessOID.CA_ISSUERS, ca_issuers),
+        )
+        if url
+    ]
+    if access:
+        builder = builder.add_extension(x509.AuthorityInformationAccess(access), False)
+    if crl_url:
+        point = x509.DistributionPoint(
+            full_name=[x509.UniformResourceIdentifier(crl_url)],
+            relative_name=None,
+            reasons=None,
+            crl_issuer=None,
+        )
+        builder = builder.add_extension(x509.CRLDistributionPoints([point]), False)
     return Node(builder.sign(signer_key, hashes.SHA256()), key)
 
 
@@ -180,3 +202,62 @@ def probe(
         addresses=list(addresses),
         error=error,
     )
+
+
+# --- revocation (WP-3b) -----------------------------------------------------------------------
+
+
+def ocsp_response(
+    cert: x509.Certificate,
+    issuer: Node,
+    *,
+    status: ocsp.OCSPCertStatus = ocsp.OCSPCertStatus.GOOD,
+    signer: Node | None = None,
+    this_update: datetime = NOW - timedelta(hours=1),
+    next_update: datetime | None = NOW + timedelta(days=3),
+    revoked_at: datetime | None = None,
+    reason: x509.ReasonFlags | None = None,
+    include_signer: bool = False,
+) -> bytes:
+    """An OCSP response for ``cert``, signed by ``signer`` (default: the issuer itself)."""
+    signer = signer or issuer
+    builder = ocsp.OCSPResponseBuilder().add_response(
+        cert=cert,
+        issuer=issuer.cert,
+        algorithm=hashes.SHA1(),  # noqa: S303 - OCSP CertID, RFC 6960
+        cert_status=status,
+        this_update=this_update,
+        next_update=next_update,
+        revocation_time=revoked_at if status == ocsp.OCSPCertStatus.REVOKED else None,
+        revocation_reason=reason if status == ocsp.OCSPCertStatus.REVOKED else None,
+    )
+    builder = builder.responder_id(ocsp.OCSPResponderEncoding.HASH, signer.cert)
+    if include_signer:
+        builder = builder.certificates([signer.cert])
+    return builder.sign(signer.key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+
+def crl(
+    issuer: Node,
+    *revoked: tuple[x509.Certificate, x509.ReasonFlags | None],
+    signer: Node | None = None,
+    next_update: datetime = NOW + timedelta(days=7),
+    last_update: datetime = NOW - timedelta(hours=1),
+) -> bytes:
+    builder = (
+        x509.CertificateRevocationListBuilder()
+        .issuer_name(issuer.cert.subject)
+        .last_update(last_update)
+        .next_update(next_update)
+    )
+    for cert, reason in revoked:
+        entry = (
+            x509.RevokedCertificateBuilder()
+            .serial_number(cert.serial_number)
+            .revocation_date(NOW - timedelta(days=2))
+        )
+        if reason is not None:
+            entry = entry.add_extension(x509.CRLReason(reason), False)
+        builder = builder.add_revoked_certificate(entry.build())
+    signed = builder.sign((signer or issuer).key, hashes.SHA256())
+    return signed.public_bytes(serialization.Encoding.DER)

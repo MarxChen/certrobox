@@ -221,17 +221,22 @@ async def _request(
     settings: Settings,
     max_bytes: int,
     timeout_seconds: float | None,
+    post: tuple[bytes, str] | None = None,
 ) -> tuple[int, str | None, bytes]:
     name = f"[{target.host}]" if ":" in target.host else target.host
     host_header = name if target.port in (80, 443) else f"{name}:{target.port}"
     timeout = httpx.Timeout(timeout_seconds or settings.egress_timeout_seconds)
+    headers = {"Host": host_header, "Accept": "*/*"}
+    if post is not None:
+        headers["Content-Type"] = post[1]
     try:
         async with (
             httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client,
             client.stream(
-                "GET",
+                "POST" if post is not None else "GET",
                 pinned_url(url, ip),
-                headers={"Host": host_header, "Accept": "*/*"},
+                headers=headers,
+                content=post[0] if post is not None else None,
                 extensions={"sni_hostname": target.host},
             ) as response,
         ):
@@ -264,12 +269,15 @@ async def fetch(
     *,
     max_bytes: int = MAX_RESPONSE_BYTES,
     timeout_seconds: float | None = None,
+    post: tuple[bytes, str] | None = None,
 ) -> bytes:
     """One URL, following up to MAX_REDIRECTS redirects, each hop checked by the address guard.
     Raises AiaFailure(code).
 
     Also used for trust store downloads (M3 WP-1, ``app.truststore.refresh``), with a larger
-    size cap and timeout; those URLs are fixed in code, never taken from a request.
+    size cap and timeout; those URLs are fixed in code, never taken from a request. And for
+    revocation checks (M3 WP-3b, ``app.egress.revocation``): ``post`` is (body, content type)
+    for an OCSP request sent by POST; redirects keep the method.
     """
     for _ in range(MAX_REDIRECTS + 1):
         if _scheme(url) not in _SCHEMES:
@@ -280,7 +288,7 @@ async def fetch(
             raise AiaFailure(NOT_ALLOWED) from None
         ip = await _checked_address(target.host, target.port, settings, resolver)
         status, location, body = await _request(
-            url, target, ip, settings, max_bytes, timeout_seconds
+            url, target, ip, settings, max_bytes, timeout_seconds, post
         )
         if status in _REDIRECTS:
             try:
