@@ -16,12 +16,16 @@ export function useLabels() {
     /** "user." -> audit.categories.user */
     category: (prefix: string) =>
       lookup(`audit.categories.${prefix.replace(/\.$/, '')}`, prefix),
-    /** Date only (certificate expiry in a list). */
+    /**
+     * Date only (certificate issue and expiry dates), always yyyy/mm/dd in local time
+     * (owner request 2026-12-07: no "年月日").
+     */
     date: (iso: string | null | undefined): string => {
       if (!iso) return i18n.t('common.none')
-      return new Intl.DateTimeFormat(i18n.locale.value, { dateStyle: 'medium' }).format(
-        new Date(iso),
-      )
+      const d = new Date(iso)
+      if (Number.isNaN(d.getTime())) return iso
+      const pad = (n: number) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`
     },
     dateTime: (iso: string | null | undefined): string => {
       if (!iso) return i18n.t('common.none')

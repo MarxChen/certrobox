@@ -1162,8 +1162,8 @@ const en: typeof zhTW = {
     refused: 'Outside your scope: {targets}',
     kinds: {
       online: 'Online',
-      file: 'File',
-      version: 'Library version',
+      file: 'Uploaded file',
+      version: 'Library certificate',
     },
     statuses: {
       queued: 'Queued',

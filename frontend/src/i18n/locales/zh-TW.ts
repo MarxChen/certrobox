@@ -1149,8 +1149,8 @@ export default {
     refused: '不在你的範圍內：{targets}',
     kinds: {
       online: '線上',
-      file: '檔案',
-      version: '憑證庫版本',
+      file: '上傳的憑證檔',
+      version: '憑證庫的憑證',
     },
     statuses: {
       queued: '排隊中',

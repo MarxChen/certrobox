@@ -1372,6 +1372,13 @@ describe('inspection pages', () => {
     expect(text).toContain('1 → 2')
     expect(el.querySelectorAll('[data-kind]')).toHaveLength(3)
     expect(el.querySelector('[data-kind="root"]')?.textContent).toContain('根憑證不查廢止')
+    // Each judged level is marked: green without findings, else by its worst finding.
+    for (const layer of el.querySelectorAll('.layer')) {
+      expect(['layer--ok', 'layer--warning', 'layer--error'].some((c) => layer.classList.contains(c))).toBe(true)
+    }
+    // Issue and expiry dates are yyyy/mm/dd.
+    expect(text).toMatch(/\d{4}\/\d{2}\/\d{2}/)
+    expect(text).not.toMatch(/\d{4}年\d{1,2}月\d{1,2}日/)
     expect(text).toContain('憑證的順序不對')
     expect(text).toContain('無法確認 Test CA 的廢止狀態（憑證沒有 OCSP 或 CRL 位址）')
     expect(text).toContain('找不到通往此平台信任根的路徑')
@@ -1445,6 +1452,7 @@ describe('inspection pages', () => {
     const layer = document.querySelector('.layer[data-kind="leaf"]')
     expect(layer?.textContent).toContain('憑證庫保存')
     expect(layer?.querySelector('.badges')).toBeNull()
+    expect(layer?.classList.contains('layer--ok')).toBe(false)
   })
 
   it('a read-only account sees no inspect button on the certificate page', async () => {
@@ -1481,14 +1489,17 @@ describe('inspection pages', () => {
     expect(el.textContent).toContain('新增政策')
   })
 
-  it('file and version results are named by their leaf, else by their kind', async () => {
+  it('file and version results are named by their leaf; the kind column says what was inspected', async () => {
     const file = { ...INSPECTION, id: 'f1', kind: 'file', target: null, leaf_name: '*.files.test' }
     const old = { ...INSPECTION, id: 'v1', kind: 'version', target: null, leaf_name: null }
     const el = await open('/inspections', me(), [
       ['GET', /^\/api\/inspections$/, { items: [file, old], total: 2 }],
     ])
-    expect(el.textContent).toContain('*.files.test')
-    expect(el.textContent).toContain('憑證庫的版本')
+    const rows = [...el.querySelectorAll('[data-table-key="inspections"] tbody tr')].map((r) => r.textContent ?? '')
+    expect(rows[0]).toContain('*.files.test')
+    expect(rows[0]).toContain('上傳的憑證檔')
+    expect(rows[1]).toContain('憑證庫的憑證')
+    expect(el.textContent).not.toContain('憑證庫的版本')
   })
 
   it('the menu groups the inspection pages with the trust stores', () => {
