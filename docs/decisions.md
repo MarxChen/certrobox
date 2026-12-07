@@ -1558,6 +1558,138 @@ PR #28 合併後的 main `ed77734`，與驗證時再跑的 PR #28 head（`2d1b55
 ### 待處理（不影響 M2 驗收，另案處理）
 
 - 憑證清單頁有兩顆主要按鈕（「搜尋」「匯入」），與 DS「一個畫面最多一顆」不一致；與使用者、客戶頁面的既有做法相同（WP-7b 已提出）。
-- Valkey 連不上時，補齊鏈與 SSO 登入回 500，應為 503：`app/egress/client.py` 沒有接 `redis.exceptions.RedisError`（M2 之前就存在）。
-- pytest 的 `lab` marker 尚未登記；第一個實驗室測試出現前要登記。
+- Valkey 連不上時，補齊鏈與 SSO 登入回 500，應為 503：`app/egress/client.py` 沒有接 `redis.exceptions.RedisError`（M2 之前就存在）。**M3 WP-1 已修正**，見「M3 WP-1：信任庫」。
+- pytest 的 `lab` marker 尚未登記；第一個實驗室測試出現前要登記。**M3 WP-1 已登記**。
 - 實驗室網段：M4 推送開始前由專案負責人提供。
+
+## M3 檢測（2026-12-07）
+
+時間為台北時間。專案負責人 2026-12-07 01:31 核准 M3 計畫（AUTH-M3：範圍、工作包拆分與流程）。M3 拆成 WP-1 信任庫、WP-2 TLS 探測、WP-3 規則引擎、WP-4 檢測 API、WP-5 更換政策、WP-6 畫面；每個 WP 開始前另外授權（AUTH-WP-n），合併後在 crx-dev 做本機同步測試。
+
+### 前置決策
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| M3-Q01（Q-31）檢測在哪裡執行 | **W1**：M3 的檢測、OCSP／CRL、信任庫下載都由 worker 經 egress 佇列執行，api 不直接連外。`app/probe` 與檢查程式寫成程式庫，不依賴 API 路由與資料庫，M4 的 crx-agent 可以直接使用。模式 B／C 由誰檢測在 M5 決定 | 01:28 |
+| M3-Q02（Q-04）信任庫平台 | **P1**：Microsoft、Apple、Chrome、Mozilla、Android 五個平台，不含 Java | 07:02 |
+| M3-Q03 信任庫來源與更新 | **S1**：CCADB 各平台的 TLS 報表（CSV，含 PEM）與 AOSP `platform/external/conscrypt` 的 `apex/ca-certificates/files`；worker 每週自動更新，另可手動上傳（沒有網際網路的環境），每次內容有變就存一個版本 | 07:02 |
+| M3-Q06 資料表欄位（WP-1 部分，D-5） | WP-1 計畫第 3 節的草案，隨 AUTH-WP-1 一起核准；實作時的差異見「M3 WP-1：信任庫」 | 07:32 |
+
+CCADB 報表的欄位由專案負責人在 crx-dev 確認（07:06，雲端工作環境的 proxy 擋 CCADB）：四份都有 `SHA-256 Fingerprint`、`X.509 Certificate (PEM)` 與各平台的狀態欄（`Mozilla Status`、`Google Chrome Status`、`Apple Status`、`Microsoft Status`），以及各平台的限制欄。
+
+## M3 WP-1：信任庫（2026-12-07）
+
+範圍：M3 的第一個工作包。專案負責人 2026-12-07 07:32 授權（AUTH-WP-1，含資料表草案）。分支 `feat/m3-wp1-trust-store`，從 main `b675036` 開。
+
+### 資料表（migration `0010`，M3-Q06）
+
+信任庫全平台共用，不帶 `tenant_id`。
+
+| 資料表 | 內容 |
+| --- | --- |
+| `trust_root` | 根憑證本體，同一張只存一份：`sha256`（DER 的 SHA-256，64 字元小寫 hex，唯一）、`der`、`subject`、`issuer`、`not_before`、`not_after` |
+| `trust_store_version` | `platform`、`source`（`online`／`upload`）、`source_ref`（下載網址或 `upload`）、`content_sha256`、`root_count`（大於 0）、`skipped_count`、`invalid_count`、`is_active`、`created_by`（排程更新為 null）。每個平台只有一個生效版本（部分唯一索引 `uq_trust_store_version_active`） |
+| `trust_store_entry` | 版本包含哪些根憑證：`version_id`（刪版本時一起刪）、`root_id`（根憑證有版本使用時不能刪）、`attrs`（來源的狀態欄與限制欄原樣保存，WP-3 才解讀）。(`version_id`, `root_id`) 唯一 |
+| `trust_store_status` | 每個平台一列：`refresh_requested_at`、`last_checked_at`、`last_result`（`created`／`unchanged`／`failed`）、`last_error_code`（只存代碼，不存回應內容） |
+
+與草案的差異【判讀】：
+
+- 主鍵一律是 `uuidv7()` 的 `id`（專案慣例），草案中當主鍵的欄位（`trust_root.sha256`、`trust_store_status.platform`、`trust_store_entry` 的組合）改為唯一限制。
+- 雜湊存成 hex 文字（有格式檢查），不是 bytea，與憑證庫的指紋欄位一致。
+- 多了 `skipped_count`、`invalid_count`（略過與無效的列數）與 `refresh_requested_at`（畫面顯示「更新中」）。
+- 上傳的 `source_ref` 一律記 `upload`，不記檔名（檔名是使用者輸入，不需要保存）。
+
+### 來源解析（`app/truststore/sources.py`）
+
+純函式，不連網路、不碰資料庫。
+
+| 項目 | 做法 |
+| --- | --- |
+| CCADB 報表（Microsoft、Apple、Chrome、Mozilla） | CSV（UTF-8，可有 BOM）。檢查必要欄位；只有狀態欄為 `Included`（不分大小寫）的列算進版本，其他狀態只記略過筆數【判讀，計畫第 2 節請審閱的項目】。PEM 要能解析成 X.509，且 SHA-256 與報表的指紋欄一致 |
+| `attrs` | 狀態欄、`CA Owner` 與各平台的限制欄：Mozilla `Distrust for TLS After Date`、`Mozilla Applied Constraints`；Chrome `sct_not_after_sec`、`permitted_dns_names`；Apple `Apple Applied Constraints`；Microsoft `Microsoft Not Before EKU List`、`Microsoft Not Before Date`、`Microsoft Disallow EKU List`、`Microsoft Disabled Date`、`Microsoft TLD Restriction`。每個值最多 2048 字元 |
+| AOSP（Android） | gzip 的 tar 檔（gitiles `+archive` 下載的格式），或含 PEM 的文字檔（手動上傳）。tar 最多 2000 個成員、每個 256 KiB，只讀一般檔案 |
+| 拒絕 | 格式不符 `truststore_format`、無法解析 `truststore_unparseable`、沒有可用的根 `truststore_empty`、超過大小 `truststore_too_large`、超過 1000 張 `truststore_too_many_roots`。無法使用的列（PEM 壞掉、指紋不符）超過一筆就整次拒絕（計畫「超過一筆」，`MAX_INVALID_ROWS = 1`） |
+| 內容雜湊 | 去重、依指紋排序後的「指紋＋`attrs`」計算，與 CSV 的列順序、換行無關 |
+
+### 匯入與版本（`app/truststore/store.py`）
+
+- 內容雜湊與該平台**最新**版本相同：結果 `unchanged`，不產生版本，生效版本不變，只更新檢查時間。
+- 不同：建立新版本並設為生效版本，結果 `created`。
+- 切換版本：管理員可以把舊版本設為生效版本。之後的自動更新只要公布內容沒變，就維持管理員選的版本；內容有變時會建立新版本並改用新版本【判讀】。
+- 失敗（下載或解析）：不產生版本，生效版本不變，`trust_store_status` 記錯誤代碼。
+
+### 下載（worker，M3-Q01 W1）
+
+| 項目 | 做法 |
+| --- | --- |
+| 誰下載 | worker 的一般佇列，job `truststore_refresh`（`app/truststore/refresh.py`，計畫寫在 `app/egress/jobs.py`，改放在信任庫模組），不重試 |
+| 網址 | 只來自程式內的固定清單 `SOURCE_URLS`（CCADB 四份報表、AOSP 的 tar 檔）；佇列與 API 只帶平台名稱 |
+| 連線 | 沿用 `app.egress.aia.fetch`：位址防護（M2-Q22 P2）、連到檢查過的位址、轉址每一跳重新檢查、不使用 proxy |
+| 上限 | 大小上限為系統設定 `truststore_max_bytes`；下載逾時 60 秒；整個工作 150 秒 |
+| 資料庫 | 連線與解析時不持有資料庫 session |
+| 錯誤代碼 | 下載錯誤沿用 AIA 的代碼，前綴改為 `truststore_`（例如 `truststore_http_error`）；位址與連線錯誤維持 `egress_not_allowed`、`egress_unreachable`、`egress_timeout` |
+
+Android 的下載網址（gitiles `+archive/refs/heads/main/apex/ca-certificates/files.tar.gz`）在雲端工作環境無法連線確認，由 crx-dev 的本機同步測試與 `lab` 測試驗證。
+
+### 排程（`app/scheduler.py`）
+
+- scheduler 每天 03:00（台北，19:00 UTC）把五個平台各排一次更新。
+- worker 在下列情況略過排程更新（不寫稽核）：系統設定 `truststore_auto_update` 關閉；或該平台上次成功檢查不到 6 天。
+- 效果是每週更新一次，新安裝的系統一天內就會有資料【判讀：計畫寫「每週排一次」，改成每天檢查、6 天內略過，避免新安裝要等一週】。
+- 管理員按「立即更新」不受這兩個條件限制。
+
+### 系統設定
+
+| 設定 | 預設 | 範圍 |
+| --- | --- | --- |
+| `truststore_auto_update` | 開 | — |
+| `truststore_max_bytes` | 8 MiB | 1～16 MiB |
+
+與計畫的差異【判讀】：計畫寫預設 32 MiB、範圍 1～64 MiB。實際報表都在 1～3 MiB 之間，解析時整份放在記憶體，所以改小。手動上傳另有 7 MiB 上限，因為上傳是 base64 放在 JSON 裡，nginx 的請求上限是 10 MiB。
+
+### API（`app/api/routes/trust_stores.py`）
+
+| 路徑 | 權限 | 說明 |
+| --- | --- | --- |
+| `GET /api/trust-stores` | 任何範圍的 `cert.read`（客戶帳號可看） | 各平台的生效版本、版本數、下載網址、最近檢查結果、是否更新中；`can_manage` 告訴畫面是否顯示管理按鈕 |
+| `GET /api/trust-stores/{platform}/versions` | 同上 | 版本清單（建立者顯示帳號名稱） |
+| `GET /api/trust-stores/{platform}/versions/{id}/roots` | 同上 | 根憑證清單；版本不屬於該平台回 404 |
+| `POST /api/trust-stores/{platform}/refresh` | 平台範圍的 `settings.manage` | 排進 worker，回 202；佇列無法使用回 503 `egress_unavailable` |
+| `POST /api/trust-stores/{platform}/upload` | 同上 | body 是 base64 的檔案內容；沿用 M2 的解析隔離（子程序、資源上限），忙碌時 503 `import_busy` |
+| `POST /api/trust-stores/{platform}/versions/{id}/activate` | 同上 | 切換生效版本 |
+
+「更新中」：要求時間晚於最近檢查時間，且不超過一小時（佇列中的工作一小時後過期）。
+
+### 稽核
+
+| 動作 | 寫入時機 | `details` |
+| --- | --- | --- |
+| `truststore.refresh` | 管理員要求立即更新（含權限不足、佇列無法使用） | `platform` |
+| `truststore.update` | worker 每次下載（成功、沒變、失敗都寫；排程略過不寫）。執行者是要求的管理員，排程為 `system`；與 `truststore.refresh` 用同一個追蹤編號 | `platform`、`source`、`result`、`version_id`、`root_count`、`skipped_count`、`invalid_count`；失敗時原因只寫代碼 |
+| `truststore.upload` | 手動上傳 | 同上 |
+| `truststore.activate` | 切換版本 | `platform`、`version_id`、`previous_version_id` |
+
+檢視是一般讀取，不寫稽核（M1a「讀取不稽核」）。稽核 Log 頁的類別多了「信任庫」。
+
+### 畫面
+
+- 側欄新增「信任庫」，放在「系統設定」之後，任何有 `cert.read` 的帳號都看得到【判讀：計畫寫「系統設定下」，但系統設定頁只有系統管理員能進，客戶帳號也要能看信任庫，所以放在頂層】。
+- 列表（`/admin/trust-stores`）：各平台一列；更新中時每 3 秒重新讀取。系統管理員有列內「立即更新」。
+- 明細（`/admin/trust-stores/:platform`）：下載網址、最近一次更新、版本清單（「檢視根憑證」「設為使用中」，切換前確認）、根憑證清單（主體、到期日、平台限制、指紋）。系統管理員另有「立即更新」（主要按鈕）與上傳。
+- 系統設定頁新增「自動更新信任庫」開關；`truststore_max_bytes` 只能經 API 修改，畫面不顯示。
+- 表格 key：`trust_stores`、`trust_store_versions`、`trust_roots`。
+
+### M2 遺留項目
+
+- Valkey 連不上時回 503：`app/egress/client.py` 把 `redis.exceptions.RedisError` 一起視為佇列無法使用，補齊鏈、SSO 登入與信任庫更新都回 503 `egress_unavailable`，附測試。
+- pytest 的 `lab` marker 已在 `pyproject.toml` 登記。第一個 `lab` 測試是 `tests/test_truststore_lab.py`（實際下載五個平台），只在專案負責人要求時執行：`uv run pytest -m lab tests/test_truststore_lab.py -s`。
+
+### 授權與來源標示
+
+CCADB 的報表以 CDLA-Permissive-2.0 授權，要求標示來源；README 的「信任庫」一節已標示。repo 不附任何信任庫資料快照。
+
+### 已知限制
+
+- 只保存平台公布的限制（`attrs`），還不套用；「某日後不信任」等判斷在 WP-3。
+- 舊版本與不再使用的根憑證不會自動刪除；資料量小（每個版本最多 1000 筆關聯），之後需要時再加清理。
+- 排程更新在 worker 忙碌或 Valkey 無法使用時沒有補排，等隔天再排。

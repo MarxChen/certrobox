@@ -12,6 +12,7 @@ from typing import Any, Protocol
 
 from arq import ArqRedis, create_pool
 from arq.jobs import Job
+from redis.exceptions import RedisError
 
 from app.core.config import Settings
 from app.egress.errors import (
@@ -22,6 +23,12 @@ from app.egress.errors import (
     EgressError,
 )
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_request
+from app.models import TrustPlatform
+from app.truststore.refresh import run_truststore_refresh
+
+# Valkey unreachable or failing. redis-py's ConnectionError is not the built-in one, so the
+# built-in OSError / ConnectionError alone missed it and the API answered 500 (M2 carry-over).
+_QUEUE_ERRORS = (OSError, ConnectionError, RedisError)
 
 AUTH_QUEUE = "crx:auth"
 JOB_NAME = "egress_request"
@@ -29,12 +36,21 @@ JOB_NAME = "egress_request"
 AIA_JOB_NAME = "aia_fetch"
 # Longer than the job's own limit (app.egress.aia.JOB_SECONDS), so a running job can finish.
 AIA_WAIT_SECONDS = 35.0
+# Trust store updates (M3 WP-1), general queue, fire and forget: the API does not wait. A job
+# no worker started within this time is dropped (the next request or the scheduler retries).
+TRUSTSTORE_JOB_NAME = "truststore_refresh"
+TRUSTSTORE_EXPIRES_SECONDS = 3600
+EGRESS_QUEUE_UNAVAILABLE = AIA_UNAVAILABLE
 
 
 class EgressClient(Protocol):
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
     async def fetch_aia(self, version_id: uuid.UUID) -> dict[str, Any]: ...
+
+    async def enqueue_truststore_refresh(
+        self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
+    ) -> None: ...
 
     async def close(self) -> None: ...
 
@@ -69,7 +85,7 @@ class ArqEgressClient:
         try:
             redis = await self._redis()
             job: Job | None = await redis.enqueue_job(job_name, payload, **options)
-        except (OSError, ConnectionError):
+        except _QUEUE_ERRORS:
             raise EgressError(unavailable) from None
         if job is None:
             raise EgressError(unavailable)
@@ -79,7 +95,7 @@ class ArqEgressClient:
             raise EgressError(timed_out) from None
         except EgressError:
             raise
-        except (OSError, ConnectionError):
+        except _QUEUE_ERRORS:
             raise EgressError(unavailable) from None
         return result
 
@@ -103,6 +119,25 @@ class ArqEgressClient:
             timed_out=AIA_WAIT_TIMEOUT,
         )
 
+    async def enqueue_truststore_refresh(
+        self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
+    ) -> None:
+        """Queue a trust store update and return at once; the job records its own result."""
+        payload = {
+            "platform": platform.value,
+            "requested_by": str(requested_by),
+            "trace_id": trace_id,
+        }
+        try:
+            redis = await self._redis()
+            job = await redis.enqueue_job(
+                TRUSTSTORE_JOB_NAME, payload, _expires=TRUSTSTORE_EXPIRES_SECONDS
+            )
+        except _QUEUE_ERRORS:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE) from None
+        if job is None:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
+
     async def close(self) -> None:
         if self._pool is not None:
             await self._pool.aclose()
@@ -117,6 +152,9 @@ class InlineEgressClient:
         self.deps = deps
         self.calls: list[dict[str, Any]] = []
         self.aia_calls: list[dict[str, Any]] = []
+        self.truststore_calls: list[dict[str, Any]] = []
+        # Tests set this to simulate a queue that cannot be reached.
+        self.queue_down = False
 
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.deps is None:
@@ -130,6 +168,20 @@ class InlineEgressClient:
         payload = {"version_id": str(version_id)}
         self.aia_calls.append(payload)
         return await run_aia_fetch(self.deps, payload)
+
+    async def enqueue_truststore_refresh(
+        self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
+    ) -> None:
+        """Runs the job at once (the real client only queues it)."""
+        if self.deps is None or self.queue_down:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
+        payload = {
+            "platform": platform.value,
+            "requested_by": str(requested_by),
+            "trace_id": trace_id,
+        }
+        self.truststore_calls.append(payload)
+        await run_truststore_refresh(self.deps, payload)
 
     async def close(self) -> None:
         return None

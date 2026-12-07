@@ -61,6 +61,10 @@ class SystemSettings:
     cert_scrypt_max_r: int = 8
     cert_scrypt_max_p: int = 1
     cert_password_max_length: int = 1024
+    # Trust stores (M3 WP-1, M3-Q03 S1): scheduled weekly download, and the largest list
+    # accepted (download or upload).
+    truststore_auto_update: bool = True
+    truststore_max_bytes: int = 8 * 1024 * 1024
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready values (lists for list settings), as stored and as the API returns."""

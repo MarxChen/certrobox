@@ -25,6 +25,7 @@ from app.api.routes import (
     settings,
     sso,
     tenants,
+    trust_stores,
     users,
 )
 from app.auth.client_ip import resolve_client_ip
@@ -138,6 +139,7 @@ def create_app(
         settings,
         certificates,
         cert_issue,
+        trust_stores,
     ):
         app.include_router(module.router)
 

@@ -215,11 +215,16 @@ def _scheme(url: str) -> str:
 
 
 async def _request(
-    url: str, target: EgressTarget, ip: IPAddress, settings: Settings
+    url: str,
+    target: EgressTarget,
+    ip: IPAddress,
+    settings: Settings,
+    max_bytes: int,
+    timeout_seconds: float | None,
 ) -> tuple[int, str | None, bytes]:
     name = f"[{target.host}]" if ":" in target.host else target.host
     host_header = name if target.port in (80, 443) else f"{name}:{target.port}"
-    timeout = httpx.Timeout(settings.egress_timeout_seconds)
+    timeout = httpx.Timeout(timeout_seconds or settings.egress_timeout_seconds)
     try:
         async with (
             httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client,
@@ -235,12 +240,12 @@ async def _request(
             if response.status_code != 200:
                 return response.status_code, None, b""
             length = response.headers.get("content-length", "")
-            if length.isdigit() and int(length) > MAX_RESPONSE_BYTES:
+            if length.isdigit() and int(length) > max_bytes:
                 raise AiaFailure(TOO_LARGE)
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
-                if len(body) > MAX_RESPONSE_BYTES:
+                if len(body) > max_bytes:
                     raise AiaFailure(TOO_LARGE)
             return 200, None, bytes(body)
     except httpx.TimeoutException:
@@ -252,8 +257,20 @@ async def _request(
         raise AiaFailure(UNREACHABLE) from None
 
 
-async def fetch(url: str, settings: Settings, resolver: Resolver) -> bytes:
-    """One AIA URL, following up to MAX_REDIRECTS redirects. Raises AiaFailure(code)."""
+async def fetch(
+    url: str,
+    settings: Settings,
+    resolver: Resolver,
+    *,
+    max_bytes: int = MAX_RESPONSE_BYTES,
+    timeout_seconds: float | None = None,
+) -> bytes:
+    """One URL, following up to MAX_REDIRECTS redirects, each hop checked by the address guard.
+    Raises AiaFailure(code).
+
+    Also used for trust store downloads (M3 WP-1, ``app.truststore.refresh``), with a larger
+    size cap and timeout; those URLs are fixed in code, never taken from a request.
+    """
     for _ in range(MAX_REDIRECTS + 1):
         if _scheme(url) not in _SCHEMES:
             raise AiaFailure(UNSUPPORTED_SCHEME)
@@ -262,7 +279,9 @@ async def fetch(url: str, settings: Settings, resolver: Resolver) -> bytes:
         except ValueError:
             raise AiaFailure(NOT_ALLOWED) from None
         ip = await _checked_address(target.host, target.port, settings, resolver)
-        status, location, body = await _request(url, target, ip, settings)
+        status, location, body = await _request(
+            url, target, ip, settings, max_bytes, timeout_seconds
+        )
         if status in _REDIRECTS:
             try:
                 url = urljoin(url, location or "")

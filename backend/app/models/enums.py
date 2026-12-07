@@ -56,3 +56,28 @@ class CsrStatus(StrEnum):
     PENDING = "pending"  # waiting for the CA's signed certificate
     COMPLETED = "completed"  # paired with an uploaded certificate (a new version)
     CANCELLED = "cancelled"
+
+
+class TrustPlatform(StrEnum):
+    """Trust stores evaluated by the inspection (M3-Q02 P1, 2026-12-07). Java is not included."""
+
+    MICROSOFT = "microsoft"
+    APPLE = "apple"
+    CHROME = "chrome"
+    MOZILLA = "mozilla"
+    ANDROID = "android"
+
+
+class TrustStoreSource(StrEnum):
+    """How a trust store version arrived (M3-Q03 S1)."""
+
+    ONLINE = "online"  # downloaded by the worker from the platform's fixed source URL
+    UPLOAD = "upload"  # a source file uploaded by a system administrator (offline appliances)
+
+
+class TrustRefreshResult(StrEnum):
+    """Outcome of the latest update attempt of one platform (``trust_store_status``)."""
+
+    CREATED = "created"  # a new version was stored and activated
+    UNCHANGED = "unchanged"  # same content as the latest version: nothing stored
+    FAILED = "failed"

@@ -258,6 +258,76 @@ const IDP = {
   discovery: { fetched_at: NOW, expires_at: NOW },
 }
 
+const TRUST_STORES = {
+  auto_update: true,
+  max_bytes: 8 * 1024 * 1024,
+  upload_max_bytes: 7 * 1024 * 1024,
+  can_manage: true,
+  platforms: [
+    {
+      platform: 'mozilla',
+      source_url:
+        'https://ccadb.my.salesforce-sites.com/ccadb/Report?Name=MozillaTLSServerAuthenticationCSV',
+      active: { id: 'tv1', created_at: NOW, source: 'online', root_count: 1 },
+      version_count: 2,
+      refresh_requested_at: null,
+      refresh_pending: false,
+      last_checked_at: NOW,
+      last_result: 'failed',
+      last_error_code: 'egress_timeout',
+    },
+    {
+      platform: 'android',
+      source_url: 'https://android.googlesource.com/x.tar.gz',
+      active: null,
+      version_count: 0,
+      refresh_requested_at: null,
+      refresh_pending: false,
+      last_checked_at: null,
+      last_result: null,
+      last_error_code: null,
+    },
+  ],
+}
+
+const TRUST_VERSIONS = [
+  {
+    id: 'tv1',
+    platform: 'mozilla',
+    created_at: NOW,
+    source: 'online',
+    source_ref: TRUST_STORES.platforms[0]?.source_url,
+    root_count: 1,
+    skipped_count: 3,
+    invalid_count: 0,
+    is_active: true,
+    created_by: null,
+  },
+  {
+    id: 'tv0',
+    platform: 'mozilla',
+    created_at: NOW,
+    source: 'upload',
+    source_ref: 'upload',
+    root_count: 1,
+    skipped_count: 0,
+    invalid_count: 0,
+    is_active: false,
+    created_by: 'root',
+  },
+]
+
+const TRUST_ROOTS = [
+  {
+    sha256: 'a'.repeat(64),
+    subject: 'CN=Test Root',
+    issuer: 'CN=Test Root',
+    not_before: NOW,
+    not_after: NOW,
+    attrs: { 'Mozilla Status': 'Included', 'Distrust for TLS After Date': '2026.04.15' },
+  },
+]
+
 function me(overrides: Partial<Me> = {}): Me {
   return {
     id: 'u1',
@@ -343,9 +413,14 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
         require_admin_totp: false,
         require_admin_trusted_ip: false,
         audit_log_read_access: true,
+        truststore_auto_update: true,
+        truststore_max_bytes: 8 * 1024 * 1024,
         public_email_domains: ['gmail.com', 'outlook.com'],
       },
     ],
+    ['GET', /^\/api\/trust-stores$/, TRUST_STORES],
+    ['GET', /^\/api\/trust-stores\/[^/]+\/versions$/, TRUST_VERSIONS],
+    ['GET', /^\/api\/trust-stores\/[^/]+\/versions\/[^/]+\/roots$/, TRUST_ROOTS],
   ]
 }
 
@@ -530,6 +605,9 @@ describe('every table has column settings', () => {
         'password_policies',
         'tenant_sites',
         'tenants',
+        'trust_roots',
+        'trust_store_versions',
+        'trust_stores',
         'user_identities',
         'user_roles',
         'users',
@@ -1020,6 +1098,46 @@ describe('system settings page', () => {
     expect(JSON.parse(patch?.[1]?.body as string)).toEqual({
       public_email_domains: ['gmail.com', 'icloud.com', 'outlook.com'],
     })
+  })
+})
+
+describe('trust store pages', () => {
+  async function open(path: string, currentMe: Me): Promise<HTMLElement> {
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(unknownCalls).toEqual([])
+    return el
+  }
+
+  it('lists the platforms with the failed update and its reason', async () => {
+    const el = await open('/admin/trust-stores', me())
+    const text = el.textContent ?? ''
+    expect(text).toContain('Mozilla（Firefox）')
+    expect(text).toContain('更新失敗')
+    expect(text).toContain('下載逾時')
+    expect(text).toContain('尚未更新')
+    expect(el.querySelector('[data-table-key="trust_stores"]')).not.toBeNull()
+  })
+
+  it('shows the versions and the roots of the version in use', async () => {
+    const el = await open('/admin/trust-stores/mozilla', me())
+    const text = el.textContent ?? ''
+    expect(el.querySelector('[data-table-key="trust_store_versions"]')).not.toBeNull()
+    expect(el.querySelector('[data-table-key="trust_roots"]')).not.toBeNull()
+    expect(text).toContain('CN=Test Root')
+    expect(text).toContain('Distrust for TLS After Date: 2026.04.15')
+    expect(text).toContain('設為使用中')
+    expect(el.querySelector('input[type="file"]')).not.toBeNull()
+  })
+
+  it('an unknown platform shows not found without calling the API', async () => {
+    const el = await open('/admin/trust-stores/java', me())
+    expect(el.textContent).toContain('找不到資料')
   })
 })
 

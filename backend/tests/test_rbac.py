@@ -261,6 +261,8 @@ async def test_system_admin_manages_tenants_and_settings(
         "cert_scrypt_max_r": 8,
         "cert_scrypt_max_p": 1,
         "cert_password_max_length": 1024,
+        "truststore_auto_update": True,
+        "truststore_max_bytes": 8_388_608,
     }
     (row,) = await factory.audit("settings.update")
     assert row.details == {"changes": {"require_admin_totp": {"old": False, "new": True}}}

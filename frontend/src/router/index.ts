@@ -154,6 +154,21 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/views/admin/SettingsView.vue'),
     meta: { permission: 'settings.manage', title: 'nav.settings' },
   },
+  // Trust stores (M3 WP-1): visible to everyone with certificate access; updating, uploading
+  // and switching versions need settings.manage (checked by the API).
+  {
+    path: '/admin/trust-stores',
+    name: 'trust-stores',
+    component: () => import('@/views/admin/TrustStoresView.vue'),
+    meta: { permission: 'cert.read', title: 'nav.trustStores' },
+  },
+  {
+    path: '/admin/trust-stores/:platform',
+    name: 'trust-store-detail',
+    component: () => import('@/views/admin/TrustStoreDetailView.vue'),
+    props: true,
+    meta: { permission: 'cert.read', title: 'trustStores.detail', parent: 'trust-stores' },
+  },
   {
     path: '/forbidden',
     name: 'forbidden',
