@@ -8,7 +8,8 @@ dropped).
 
 Chain completion (M2 WP-5) works the same way on the general queue: the API sends a certificate
 version id, the worker reads that version's stored chain and follows AIA from its top
-(``app.egress.aia``).
+(``app.egress.aia``). TLS probes (M3 WP-2) too: the API sends the target text, the worker
+parses it and connects through ``app.probe`` with the same address guard.
 """
 
 import datetime as dt
@@ -28,6 +29,8 @@ from app.egress.errors import EGRESS_IDP_ERROR, EGRESS_NOT_ALLOWED, EgressError
 from app.egress.guard import Resolver, system_resolver
 from app.egress.targets import allowed_targets, cached_document, discovery_url
 from app.models import CertVersion, IdpMetadataCache, ProviderType, TenantIdp
+from app.probe import parse_target, probe
+from app.probe.target import TARGET_MAX
 from app.sso.config import OidcSecrets, oidc_config
 from app.sso.oidc import OidcError, check_discovery
 from app.sso.secrets import SecretsUnavailableError, open_secrets
@@ -205,6 +208,31 @@ async def run_aia_fetch(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, 
         top = version.chain_der[-1] if version.chain_der else version.leaf_der
     start = x509.load_der_x509_certificate(top)
     result = await aia.fetch_issuers(start, settings=deps.settings, resolver=deps.resolver)
+    return result.to_payload()
+
+
+class ProbeRequest(BaseModel):
+    """TLS probe (M3 WP-2): the text of one target. The API checks who may probe what (WP-4);
+    the worker parses it again and applies the address guard to every address."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target: str = Field(max_length=TARGET_MAX)
+
+
+async def run_probe(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, Any]:
+    """Probe one target; returns ``ProbeResult`` as JSON. No database access."""
+    try:
+        req = ProbeRequest.model_validate(payload)
+        target = parse_target(req.target)
+    except ValueError:
+        raise EgressError(EGRESS_NOT_ALLOWED) from None
+    result = await probe(
+        target,
+        resolver=deps.resolver,
+        blocked=lambda ip: aia.address_blocked(ip, deps.settings),
+        connect_timeout=deps.settings.egress_timeout_seconds,
+    )
     return result.to_payload()
 
 
