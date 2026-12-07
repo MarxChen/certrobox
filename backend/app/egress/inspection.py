@@ -1,36 +1,45 @@
-"""Inspections, run by the worker (M3 WP-3b / WP-4a, 02 section 5.2): probe, complete missing
-intermediates through AIA, judge with the platforms' active trust stores, check revocation.
+"""Inspections, run by the worker (M3 WP-3b / WP-4a / WP-4b, 02 section 5.2).
+
+Online: probe, complete missing intermediates through AIA, judge with the platforms' active
+trust stores, check revocation. File and version: the same without the probe, on the uploaded
+certificates or on a library version's leaf and chain (public certificates only).
 
 The queue carries only the id of a ``probe_result`` row the API created (and the request's
-trace id): targets stay in the database. The worker parses the target again and applies the
-address guard to every connection (probe, AIA, OCSP, CRL), stores the report in the row and
-records ``inspection.complete`` in the audit log (success or failure).
+trace id): targets and certificates stay in the database. The worker parses the target again
+and applies the address guard to every connection (probe, AIA, OCSP, CRL), stores the report
+in the row and records ``inspection.complete`` in the audit log (success or failure).
 """
 
 import asyncio
 import logging
 import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from cryptography import x509
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.log import SYSTEM_ACTOR, AuditEntry, append
 from app.certs.parse import fingerprint
-from app.checker import evaluate_probe
+from app.checker import evaluate_certificates, evaluate_probe
 from app.checker.evaluate import apply_revocation, revocation_pairs
 from app.checker.order import MISSING_INTERMEDIATE
 from app.checker.report import InspectionReport
+from app.checker.trust import PlatformStore
 from app.egress import aia, revocation
 from app.egress.errors import EGRESS_NOT_ALLOWED, EgressError
 from app.egress.jobs import EgressDeps, run_probe
 from app.models import (
     AuditResult,
+    CertVersion,
     InspectionKind,
     InspectionStatus,
     InspectionVerdict,
+    KeyPairResult,
     ProbeResultRecord,
 )
 from app.probe import ProbeResult, tls
@@ -45,6 +54,8 @@ DEADLINE_SECONDS = tls.DEADLINE_SECONDS + aia.JOB_SECONDS + revocation.JOB_SECON
 TIMEOUT = "egress_timeout"
 # An unexpected error in the worker (logged with its type only).
 INTERNAL_ERROR = "inspection_error"
+# A version inspection whose version was deleted before the worker took it.
+VERSION_GONE = "inspection_version_not_found"
 TRACE_ID_MAX = 64
 AUDIT_ACTION = "inspection.complete"
 OBJECT_TYPE = "probe_result"
@@ -90,28 +101,69 @@ async def _complete(
     return {ip: found[fp] for ip, fp in wanted.items() if found.get(fp)}
 
 
-async def inspect(deps: EgressDeps, req: InspectRequest) -> InspectionReport:
-    probe = ProbeResult.from_payload(await run_probe(deps, {"target": req.target}))
-    async with deps.sessionmaker() as db:
-        stores = await active_stores(db)
-    now = datetime.now(UTC)
-    report = evaluate_probe(
-        probe, stores=stores, now=now, expiring_within_days=req.expiring_within_days
-    )
+Judge = Callable[[Mapping[str, Sequence[x509.Certificate]]], InspectionReport]
+
+
+async def _judge_completed(deps: EgressDeps, judge: Judge, now: datetime) -> InspectionReport:
+    """Judge, complete missing intermediates through AIA and judge again, then add the
+    revocation results (shared by every kind of inspection)."""
+    report = judge({})
     completed = await _complete(deps, report)
     if completed:
-        report = evaluate_probe(
-            probe,
-            stores=stores,
-            now=now,
-            expiring_within_days=req.expiring_within_days,
-            completed=completed,
-        )
+        report = judge(completed)
     chains = {a.ip or "": revocation_pairs(a) for a in report.addresses if a.expected_chain}
     results = await revocation.check_chains(
         chains, settings=deps.settings, resolver=deps.resolver, now=now
     )
     return apply_revocation(report, results)
+
+
+async def _stores(deps: EgressDeps) -> list[PlatformStore]:
+    async with deps.sessionmaker() as db:
+        return list(await active_stores(db))
+
+
+async def inspect(deps: EgressDeps, req: InspectRequest) -> InspectionReport:
+    probe = ProbeResult.from_payload(await run_probe(deps, {"target": req.target}))
+    stores = await _stores(deps)
+    now = datetime.now(UTC)
+    return await _judge_completed(
+        deps,
+        lambda completed: evaluate_probe(
+            probe,
+            stores=stores,
+            now=now,
+            expiring_within_days=req.expiring_within_days,
+            completed=completed,
+        ),
+        now,
+    )
+
+
+async def inspect_certificates(
+    deps: EgressDeps,
+    certificates: Sequence[x509.Certificate],
+    *,
+    key_matches: bool | None,
+    expiring_within_days: int | None,
+) -> InspectionReport:
+    """File and version inspections (M3 WP-4b): the certificates in the order given, no
+    hostname; AIA completion and revocation as for an online inspection."""
+    stores = await _stores(deps)
+    now = datetime.now(UTC)
+    return await _judge_completed(
+        deps,
+        lambda completed: evaluate_certificates(
+            certificates,
+            stores=stores,
+            now=now,
+            expiring_within_days=expiring_within_days,
+            key_matches=key_matches,
+            # A file report has one address, without an ip.
+            completed=completed.get("", ()),
+        ),
+        now,
+    )
 
 
 async def run_inspect(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, Any]:
@@ -125,12 +177,55 @@ async def run_inspect(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, An
     return report.to_payload()
 
 
-async def _run(deps: EgressDeps, kind: InspectionKind, target: str | None, days: int) -> Any:
-    if kind != InspectionKind.ONLINE or target is None:
-        # File and version inspections arrive with WP-4b.
-        raise EgressError(EGRESS_NOT_ALLOWED)
+@dataclass(frozen=True)
+class _Job:
+    """What a stored row asks for, read while the row is locked."""
+
+    kind: InspectionKind
+    days: int
+    target: str | None = None
+    # File: the uploaded certificates; version: the version's leaf and chain.
+    certificates: tuple[bytes, ...] = ()
+    key_matches: bool | None = None
+
+
+async def _job_of(db: AsyncSession, row: ProbeResultRecord) -> _Job:
+    days = await svc.expiring_days(db, row.tenant_id)
+    if row.kind == InspectionKind.ONLINE:
+        return _Job(row.kind, days, target=row.target)
+    if row.kind == InspectionKind.FILE:
+        matches = (
+            None if row.key_pair_result is None else row.key_pair_result == KeyPairResult.MATCH
+        )
+        return _Job(row.kind, days, certificates=tuple(row.input_der or ()), key_matches=matches)
+    version = None
+    if row.version_id is not None:
+        version = await db.scalar(
+            select(CertVersion).where(
+                CertVersion.id == row.version_id,
+                CertVersion.certificate_id == row.certificate_id,
+                CertVersion.tenant_id == row.tenant_id,
+            )
+        )
+    if version is None:  # deleted after the inspection was queued
+        return _Job(row.kind, days)
+    return _Job(row.kind, days, certificates=(version.leaf_der, *version.chain_der))
+
+
+async def _run(deps: EgressDeps, job: _Job) -> InspectionReport:
     async with asyncio.timeout(DEADLINE_SECONDS):
-        return await inspect(deps, InspectRequest(target=target, expiring_within_days=days))
+        if job.kind == InspectionKind.ONLINE:
+            if job.target is None:
+                raise EgressError(EGRESS_NOT_ALLOWED)
+            return await inspect(
+                deps, InspectRequest(target=job.target, expiring_within_days=job.days)
+            )
+        if not job.certificates:
+            raise EgressError(VERSION_GONE)
+        certificates = [x509.load_der_x509_certificate(der) for der in job.certificates]
+        return await inspect_certificates(
+            deps, certificates, key_matches=job.key_matches, expiring_within_days=job.days
+        )
 
 
 async def run_stored(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, Any]:
@@ -152,14 +247,13 @@ async def run_stored(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, Any
             return {"status": await _finish(db, row, req, report=None, code=svc.LOST)}
         row.status = InspectionStatus.RUNNING
         row.started_at = now
-        kind, target = row.kind, row.target
-        days = await svc.expiring_days(db, row.tenant_id)
+        job = await _job_of(db, row)
         await db.commit()
 
     report: InspectionReport | None = None
     code: str | None = None
     try:
-        report = await _run(deps, kind, target, days)
+        report = await _run(deps, job)
     except EgressError as exc:
         code = exc.code
     except TimeoutError:
@@ -196,6 +290,8 @@ async def _finish(
     details: dict[str, Any] = {
         "kind": row.kind.value,
         "target": row.target,
+        "certificate_id": None if row.certificate_id is None else str(row.certificate_id),
+        "version_id": None if row.version_id is None else str(row.version_id),
         "batch_id": None if row.batch_id is None else str(row.batch_id),
         "requested_by": None if row.created_by is None else str(row.created_by),
     }
