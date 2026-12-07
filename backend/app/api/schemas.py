@@ -22,7 +22,7 @@ from app.auth.passwords import MAX_PASSWORD_LENGTH
 from app.models import AccountType, AuditResult, ProviderType, Role, SiteKind
 from app.models import password_policy as pp
 from app.services.passwords import PolicySource
-from app.services.system_settings import MAX_PUBLIC_EMAIL_DOMAINS
+from app.services.system_settings import MAX_PUBLIC_EMAIL_DOMAINS, MAX_WILDCARD_SUBDOMAINS
 
 Username = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9._@-]+$")
 Password = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
@@ -601,6 +601,17 @@ Domain = Annotated[
         pattern=r"^@?([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?$",
     ),
 ]
+# One DNS label (a subdomain checked for "*.example.com", M3 WP-4).
+DnsLabel = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        min_length=1,
+        max_length=63,
+        pattern=r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+    ),
+]
 
 
 class SettingsOut(BaseModel):
@@ -620,6 +631,7 @@ class SettingsOut(BaseModel):
     cert_password_max_length: int
     truststore_auto_update: bool
     truststore_max_bytes: int
+    inspection_wildcard_subdomains: list[str]
 
 
 class SettingsUpdate(BaseModel):
@@ -647,6 +659,10 @@ class SettingsUpdate(BaseModel):
     # worker downloads and parses.
     truststore_auto_update: bool | None = None
     truststore_max_bytes: int | None = Field(default=None, ge=1_048_576, le=16_777_216)
+    # Online inspection (M3 WP-4): replaces the whole list; duplicates are dropped on save.
+    inspection_wildcard_subdomains: list[DnsLabel] | None = Field(
+        default=None, min_length=1, max_length=MAX_WILDCARD_SUBDOMAINS
+    )
 
 
 # --- external account sources ----------------------------------------------------------

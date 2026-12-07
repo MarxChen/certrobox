@@ -256,6 +256,15 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - `app/checker` 本身不連網路。線上檢測由 worker 的 `inspect_run` 工作執行（M3 WP-3b）：TLS 探測 → 判斷 → 缺中繼時經 AIA 補上再判斷 → 葉與中繼的廢止查詢（先 OCSP、再 CRL；廢止為錯誤、無法確認為警告）。所有下載都經 `app/egress` 的位址防護，一次檢測最多 6 次下載、20 秒，CRL 上限 10 MiB。規則見 decisions.md「M3 WP-3b：廢止查詢與 worker 檢測工作」。
 - 檢測 API 與結果儲存在 WP-4，畫面在 WP-6。
 
+### 檢測 API（M3 WP-4a）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M3 WP-4a：檢測 API（線上檢測）」章節。
+
+- **線上檢測**：`POST /api/inspections/online`，每行一個目標（`host`、`host:port`、`host@ip`、IP、`*.example.com` 依系統設定的子網域展開），一次最多 20 行、展開後 50 個目標。API 只寫入排隊中的結果並放進佇列，由 worker 檢測後寫回；用 `GET /api/inspections?batch_id=...` 或 `GET /api/inspections/{id}` 輪詢。`GET /api/inspections/{id}/fullchain` 下載伺服器應送出的鏈（PEM）。
+- **權限**：`inspect.run`（系統管理員、客戶管理員、Site 管理員、操作員）、`inspect.read`（以上加唯讀）。客戶帳號只能檢測自己憑證庫憑證 SAN 涵蓋的主機名稱；系統管理員不受限，可指定客戶或留為平台層級。
+- **稽核**：送出（`inspection.run`）、worker 完成每筆（`inspection.complete`，操作者為 `system`）、下載 fullchain。
+- 結果目前不會自動刪除（保留期限在 M7）。
+
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
 資料庫遷移：`uv run alembic revision --autogenerate -m "..."` 建立，`uv run alembic upgrade head` 套用。Compose 啟動時由一次性的 `migrate` 容器自動套用。

@@ -1,8 +1,10 @@
-"""The worker's online inspection job ``inspect_run`` (M3 WP-3b): probe, AIA completion, the
-active trust stores from the database, revocation. The probe is replaced by a fixed result;
-AIA, OCSP and CRL downloads are answered by respx for the pinned test address."""
+"""The worker's online inspection (M3 WP-3b): probe, AIA completion, the active trust stores
+from the database, revocation. The probe is replaced by a fixed result; AIA, OCSP and CRL
+downloads are answered by respx for the pinned test address. The stored job (WP-4a) is
+tested through the API in ``test_inspections_api.py``."""
 
 import ipaddress
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -17,11 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.checker.report import InspectionReport
 from app.core.config import Settings
 from app.egress import inspection
-from app.egress.client import INSPECT_JOB_NAME, INSPECT_WAIT_SECONDS, InlineEgressClient
+from app.egress.client import INSPECT_EXPIRES_SECONDS, INSPECT_JOB_NAME, InlineEgressClient
 from app.egress.errors import EgressError
 from app.egress.guard import IPAddress
 from app.egress.jobs import EgressDeps
 from app.models import TrustPlatform, TrustStoreSource
+from app.services import inspections as svc
 from app.truststore.sources import parse
 from app.truststore.store import import_version
 from app.worker import INSPECT_JOB_TIMEOUT_SECONDS, build_workers
@@ -150,19 +153,21 @@ async def test_revoked_leaf_is_an_error(
     p = leaf_only
     await _trust(sessionmaker, p)
     _serve(router, p, ocsp.OCSPCertStatus.REVOKED)
-    client = InlineEgressClient(_deps(sessionmaker, egress_settings))
-    report = InspectionReport.from_payload(await client.inspect(HOST, None))
-    assert client.inspect_calls == [{"target": HOST, "expiring_within_days": None}]
+    payload = await inspection.run_inspect(_deps(sessionmaker, egress_settings), {"target": HOST})
+    report = InspectionReport.from_payload(payload)
     [address] = report.addresses
     revoked = [f for f in address.findings if f.code == "revoked"]
     assert [(f.severity, f.sha256) for f in revoked] == [("error", address.revocation[0].sha256)]
     assert address.verdict == "error"
     assert report.verdict == "error"
 
-    client.queue_down = True
+
+async def test_queued_client_runs_the_stored_job(egress_settings: Settings) -> None:
+    client = InlineEgressClient(None)
     with pytest.raises(EgressError) as exc:
-        await client.inspect(HOST, None)
+        await client.enqueue_inspection(uuid.uuid4(), "trace")
     assert exc.value.code == "egress_unavailable"
+    assert svc.LOST_AFTER.total_seconds() == INSPECT_EXPIRES_SECONDS
 
 
 @pytest.mark.parametrize(
@@ -189,4 +194,6 @@ def test_worker_registers_inspect_run(egress_settings: Settings) -> None:
     job = general.functions[INSPECT_JOB_NAME]
     assert job.max_tries == 1
     assert job.timeout_s == INSPECT_JOB_TIMEOUT_SECONDS
-    assert inspection.DEADLINE_SECONDS < INSPECT_JOB_TIMEOUT_SECONDS < INSPECT_WAIT_SECONDS
+    assert inspection.DEADLINE_SECONDS < INSPECT_JOB_TIMEOUT_SECONDS
+    # A running job always ends (or is stopped) well before its row reads as lost.
+    assert svc.LOST_AFTER.total_seconds() > INSPECT_JOB_TIMEOUT_SECONDS

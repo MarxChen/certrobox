@@ -26,7 +26,6 @@ from app.egress.client import (
     AIA_WAIT_SECONDS,
     AUTH_QUEUE,
     INSPECT_JOB_NAME,
-    INSPECT_WAIT_SECONDS,
     JOB_NAME,
     PROBE_JOB_NAME,
     PROBE_WAIT_SECONDS,
@@ -52,9 +51,10 @@ TRUSTSTORE_KEEP_RESULT_SECONDS = 600
 # TLS probes (M3 WP-2): the probe keeps its own deadline; the API waits PROBE_WAIT_SECONDS.
 PROBE_JOB_TIMEOUT_SECONDS = probe_tls.DEADLINE_SECONDS + 5
 PROBE_KEEP_RESULT_SECONDS = PROBE_WAIT_SECONDS + 25
-# Online inspections (M3 WP-3b): the job keeps its own deadline; the API waits longer.
+# Inspections (M3 WP-4a): the job keeps its own deadline and stores the result in the database;
+# nobody reads the arq result.
 INSPECT_JOB_TIMEOUT_SECONDS = inspection.DEADLINE_SECONDS + 5
-INSPECT_KEEP_RESULT_SECONDS = INSPECT_WAIT_SECONDS + 25
+INSPECT_KEEP_RESULT_SECONDS = 60
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -92,9 +92,9 @@ async def probe_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
 
 
 async def inspect_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
-    """Job ``INSPECT_JOB_NAME`` on the general queue (M3 WP-3b)."""
+    """Job ``INSPECT_JOB_NAME`` on the general queue: complete one probe_result row (M3 WP-4a)."""
     deps: EgressDeps = ctx["egress_deps"]
-    return await inspection.run_inspect(deps, payload)
+    return await inspection.run_stored(deps, payload)
 
 
 class _HideLoginJobs(logging.Filter):

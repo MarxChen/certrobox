@@ -35,6 +35,9 @@ class Permission(StrEnum):
     CERT_WRITE = "cert.write"
     CERT_KEY_DOWNLOAD = "cert.key_download"
     PUSH_EXECUTE = "push.execute"
+    # Certificate inspection (M3-Q05, 2026-12-07): run inspections, and read their results.
+    INSPECT_RUN = "inspect.run"
+    INSPECT_READ = "inspect.read"
 
 
 P = Permission
@@ -59,6 +62,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.CERT_WRITE,
             P.CERT_KEY_DOWNLOAD,
             P.PUSH_EXECUTE,
+            P.INSPECT_RUN,
+            P.INSPECT_READ,
         }
     ),
     Role.SITE_ADMIN: frozenset(
@@ -70,10 +75,21 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.CERT_WRITE,
             P.CERT_KEY_DOWNLOAD,
             P.PUSH_EXECUTE,
+            P.INSPECT_RUN,
+            P.INSPECT_READ,
         }
     ),
-    Role.OPERATOR: frozenset({P.TENANT_READ, P.SITE_READ, P.CERT_READ, P.PUSH_EXECUTE}),
-    Role.READONLY: frozenset({P.TENANT_READ, P.SITE_READ, P.CERT_READ}),
+    Role.OPERATOR: frozenset(
+        {
+            P.TENANT_READ,
+            P.SITE_READ,
+            P.CERT_READ,
+            P.PUSH_EXECUTE,
+            P.INSPECT_RUN,
+            P.INSPECT_READ,
+        }
+    ),
+    Role.READONLY: frozenset({P.TENANT_READ, P.SITE_READ, P.CERT_READ, P.INSPECT_READ}),
     Role.AUDITOR: frozenset({P.AUDIT_READ}),
 }
 
