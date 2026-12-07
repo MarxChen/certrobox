@@ -282,4 +282,29 @@ describe('preferences store', () => {
     expect(prefs.theme).toBe('dark')
     expect(root.dataset.theme).toBe('dark')
   })
+
+  it('prints in the light theme without saving it, then restores the theme', async () => {
+    fakeColorScheme(true)
+    const auth = useAuthStore()
+    auth.me = me({ theme: 'dark', table_density: 'compact', tables: {} })
+    const prefs = usePreferencesStore()
+    const save = vi.spyOn(authApi, 'updatePreferences')
+    let themeWhilePrinting: string | undefined
+    // happy-dom has no print().
+    vi.stubGlobal('print', () => {
+      themeWhilePrinting = root.dataset.theme
+    })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 0
+    })
+    await prefs.printInLightTheme()
+    expect(themeWhilePrinting).toBe('light')
+    window.dispatchEvent(new Event('afterprint'))
+    await nextTick()
+    expect(prefs.theme).toBe('dark')
+    expect(root.dataset.theme).toBe('dark')
+    expect(save).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
 })

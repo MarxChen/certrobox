@@ -40,6 +40,9 @@ export type Permission =
   | 'cert.write'
   | 'cert.key_download'
   | 'push.execute'
+  | 'inspect.run'
+  | 'inspect.read'
+  | 'policy.manage'
 
 export interface ScopedGrant {
   role: Role

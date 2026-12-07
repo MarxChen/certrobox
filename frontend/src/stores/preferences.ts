@@ -15,7 +15,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { computed, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, ref, watch, watchEffect } from 'vue'
 
 import {
   authApi,
@@ -128,6 +128,30 @@ export const usePreferencesStore = defineStore('preferences', () => {
     await save({ table_density: value })
   }
 
+  /**
+   * Print the page in the light theme (paper is white, M3-Q08): the theme changes for the
+   * print only, is never saved, and comes back when the print dialog closes.
+   */
+  async function printInLightTheme(): Promise<void> {
+    const before = theme.value
+    let restored = false
+    const restore = () => {
+      if (restored) return
+      restored = true
+      theme.value = before
+    }
+    theme.value = 'light'
+    await nextTick()
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    window.addEventListener('afterprint', restore, { once: true })
+    try {
+      window.print()
+    } finally {
+      // Browsers whose print() returns at once fire afterprint later; the others already did.
+      setTimeout(restore, 60_000)
+    }
+  }
+
   // --- side menu ------------------------------------------------------------------------
 
   /** The account's choice for wide screens (narrow screens always start collapsed). */
@@ -190,6 +214,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     resolvedTheme,
     setTheme,
     setTableDensity,
+    printInLightTheme,
     sidebarCollapsed,
     setSidebarCollapsed,
     tableLayout,

@@ -142,6 +142,33 @@ body {
   width: min(560px, calc(100vw - 32px));
 }
 
+/*
+ * Printing (the inspection result as a PDF, M3-Q08): only the page content, without the top
+ * bar, the side menu, the breadcrumb and controls marked crx-no-print. The light theme is
+ * applied for the print by the page (usePreferencesStore().printInLightTheme).
+ */
+@media print {
+  .app-header,
+  .app-sider,
+  .crx-crumbs,
+  .crx-no-print {
+    display: none !important;
+  }
+
+  .app-shell {
+    min-height: 0;
+    background: none;
+  }
+
+  .app-main.app-content {
+    padding: 0;
+  }
+
+  .crx-print-block {
+    break-inside: avoid;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
