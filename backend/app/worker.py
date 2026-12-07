@@ -20,11 +20,13 @@ from arq.worker import Worker, func
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
-from app.egress import aia
+from app.egress import aia, inspection
 from app.egress.client import (
     AIA_JOB_NAME,
     AIA_WAIT_SECONDS,
     AUTH_QUEUE,
+    INSPECT_JOB_NAME,
+    INSPECT_WAIT_SECONDS,
     JOB_NAME,
     PROBE_JOB_NAME,
     PROBE_WAIT_SECONDS,
@@ -50,6 +52,9 @@ TRUSTSTORE_KEEP_RESULT_SECONDS = 600
 # TLS probes (M3 WP-2): the probe keeps its own deadline; the API waits PROBE_WAIT_SECONDS.
 PROBE_JOB_TIMEOUT_SECONDS = probe_tls.DEADLINE_SECONDS + 5
 PROBE_KEEP_RESULT_SECONDS = PROBE_WAIT_SECONDS + 25
+# Online inspections (M3 WP-3b): the job keeps its own deadline; the API waits longer.
+INSPECT_JOB_TIMEOUT_SECONDS = inspection.DEADLINE_SECONDS + 5
+INSPECT_KEEP_RESULT_SECONDS = INSPECT_WAIT_SECONDS + 25
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -86,6 +91,12 @@ async def probe_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
     return await run_probe(deps, payload)
 
 
+async def inspect_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``INSPECT_JOB_NAME`` on the general queue (M3 WP-3b)."""
+    deps: EgressDeps = ctx["egress_deps"]
+    return await inspection.run_inspect(deps, payload)
+
+
 class _HideLoginJobs(logging.Filter):
     """arq logs each job's arguments; login jobs carry authorization codes."""
 
@@ -117,6 +128,13 @@ def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]
                 name=PROBE_JOB_NAME,
                 timeout=PROBE_JOB_TIMEOUT_SECONDS,
                 keep_result=PROBE_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                inspect_job,
+                name=INSPECT_JOB_NAME,
+                timeout=INSPECT_JOB_TIMEOUT_SECONDS,
+                keep_result=INSPECT_KEEP_RESULT_SECONDS,
                 max_tries=1,
             ),
         ],
