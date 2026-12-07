@@ -1874,3 +1874,51 @@ CI（`.github/workflows/ci.yml`）原本執行 `uv run pytest`，沒有排除 `l
 - 名稱限制只看 DNS 名稱與 IP，不看 Directory Name 等其他型態。
 - 不檢查憑證透明度（CT／SCT）、OCSP Must-Staple。
 
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #33，2026-12-07 11:23（main `a453d79`） |
+| 實測（2026-12-07 11:32，crx-dev，`crx-dev-m3-wp3a-check.sh`） | 11 項中 9 項通過：gis.moa.gov.tw、www.twca.com.tw 五個平台都信任（Apple 經交互憑證接到 Global Root，路徑 5 張）；badssl.com 的 expired、wrong.host、self-signed、incomplete-chain 都判斷正確。未通過 2 項：(1) CCADB 的日期是「月/日/年」（Mozilla 的 Distrust for TLS After Date、Microsoft 的 Not Before Date），WP-3a 讀不懂、沒有套用，WP-3b 修正（見下一節）；(2) badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_handshake_failed`），雲端環境沒有這些網域的 DNS、無法重現，原因待 crx-dev 的 openssl 結果確認，不在 WP-3b 修改 |
+
+## M3 WP-3b：廢止查詢與 worker 檢測工作（2026-12-07）
+
+範圍：M3 第三個工作包的後半，同一份授權（AUTH-WP-3，2026-12-07 11:00）。分支 `feat/m3-wp3b-revocation`，從 main `a453d79` 開。時間為台北時間。
+
+### WP-3a 實測後的修正
+
+- CCADB 日期格式加上「月/日/年」（`4/15/2026`、`04/15/2026`），放在第一順位；Mozilla 的 Distrust for TLS After Date 與 Microsoft 的 Not Before Date 現在會套用。
+- Microsoft 的「CA Owner」不是限制，不再列在平台限制欄。
+- 序號為 0 或負數的平台根憑證（M3 WP-1 已知限制）讀入時不再印出 cryptography 的棄用警告；憑證照常使用。
+
+### 廢止查詢（M3-Q14）
+
+- **對象**：應有鏈上的葉與每張中繼（簽發者是鏈上的下一張）；自簽的根、自簽的葉不查。鏈接不到根時，最上面那張沒有簽發者，結果為「無法確認」（`revocation_issuer_missing`）。
+- **順序**：先 OCSP（憑證 AIA 的 OCSP 網址，最多 2 個）；沒有網址、下載失敗或回答 unknown 時改查 CRL（CRL Distribution Points，最多 2 個）。都沒有結果時為「無法確認」，原因取 OCSP 的（OCSP 有回答時）或最後一個失敗原因。
+- **OCSP**（RFC 6960／RFC 5019）：CertID 用 SHA-1（識別碼，不是簽章；回應器普遍只認這個）；整個 GET 網址不超過 255 字元時用 GET，否則 POST（`application/ocsp-request`）；不帶 nonce。回應必須是 successful、對應到這張憑證（序號、簽發者名稱與金鑰雜湊）、由簽發者本身或簽發者簽發且有 OCSP Signing EKU、目前有效的回應器憑證簽章；時間：thisUpdate 不在未來、nextUpdate 不在過去（各容許 5 分鐘誤差），沒有 nextUpdate 時 thisUpdate 不超過 7 天。
+- **CRL**（RFC 5280）：DER 或 PEM；簽發者名稱等於憑證的簽發者、以簽發者的金鑰驗證簽章、nextUpdate 不在過去。不使用 Delta CRL 與間接 CRL。同一次檢測中同一個 CRL 網址只下載一次。
+- **等級**：廢止（`revoked`，細節含原因與廢止時間）為錯誤；無法確認（`revocation_unknown`，細節含原因代碼）為警告。
+- **原因代碼**：`revocation_no_url`、`revocation_issuer_missing`、`ocsp_unparseable`、`ocsp_not_successful`、`ocsp_wrong_certificate`、`ocsp_bad_signature`、`ocsp_stale`、`ocsp_unknown`、`crl_unparseable`、`crl_wrong_issuer`、`crl_bad_signature`、`crl_stale`；下載失敗：`revocation_http_error`、`revocation_too_large`、`revocation_unsupported_scheme`、位址防護與連線的代碼（`egress_not_allowed` 等）、`egress_timeout`、`revocation_budget_exhausted`。
+
+### 下載與上限
+
+- 只在 worker 下載（M3-Q01 W1），與 AIA 共用 `app/egress/aia.fetch` 的位址防護（拒絕 loopback、metadata、平台 Docker 網段；只接受 http、https；不經 proxy；轉址也檢查）。`fetch` 為此加上 POST（OCSP 用）。
+- 一次檢測最多下載 6 次、總共 20 秒；OCSP 回應上限 64 KiB；CRL 上限 10 MiB、單次 15 秒。超過次數的憑證為「無法確認」（`revocation_budget_exhausted`），超過時間的為 `egress_timeout`。
+
+### worker 檢測工作 `inspect_run`
+
+- 佇列只帶目標文字與到期警告天數（`{"target", "expiring_within_days"}`，不接受其他欄位，天數 1～365 或不給）；worker 自己重新解析目標，每條連線都經位址防護。
+- 步驟：TLS 探測（WP-2）→ 讀各平台使用中的信任庫（`app/truststore/anchors.py`）→ 規則引擎判斷 → 有 `missing_intermediate` 的位址以 AIA 補中繼（每張不同的最上層憑證下載一次）後重新判斷 → 廢止查詢 → 加上廢止的結果與結論。
+- 期限：整個工作 120 秒（探測 + AIA + 廢止 + 10 秒判斷），arq 的 job timeout 125 秒，api 端等待 130 秒，不重試（`max_tries=1`）。
+- 只讀信任庫、不寫任何資料；結果儲存、權限與稽核在 WP-4 的檢測 API。佇列用戶端：`ArqEgressClient.inspect()`；測試用 `InlineEgressClient.inspect()`。
+
+### 測試
+
+`tests/test_revocation.py`（本機產生的 PKI、OCSP 回應與 CRL，respx 代替網路）：OCSP 正常／廢止（原因與時間）／unknown、委任回應器有無 OCSP Signing EKU、他人簽章、過期與未來時間、沒有 nextUpdate 太舊、別張憑證的回應、unsuccessful、亂碼；CRL 正常／廢止／PEM／簽章不符／過期／簽發者不符／亂碼；GET 與 POST；下載：葉走 OCSP、中繼走 CRL、OCSP 失敗改 CRL、unknown 保留 OCSP 原因、沒有網址與沒有簽發者、CRL 共用一次下載、CRL 太大、次數上限、位址防護擋下 metadata 位址。`tests/test_inspection_job.py`（資料庫中的 Mozilla 信任庫）：只送葉時經 AIA 補中繼得到 `intermediate_not_sent`、Mozilla 信任、葉與中繼廢止查詢正常；葉被廢止為錯誤；佇列用戶端與佇列不通；錯誤的工作內容；worker 註冊 `inspect_run`。`tests/test_checker.py` 加上月/日/年日期與 CA Owner。
+
+### 已知限制
+
+- 不帶 OCSP nonce，不檢查 OCSP Must-Staple 與伺服器 stapling 的回應。
+- 不使用 Delta CRL、間接 CRL；CRL 超過 10 MiB 時為「無法確認」。
+- 廢止查詢用檢測當時的時間，不支援指定時間點。
+

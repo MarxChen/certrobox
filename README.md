@@ -12,7 +12,7 @@
 > - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
 > - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
 > - M2 憑證庫：匯入（PEM、DER、P7B、PFX／P12，含 BER 編碼的 PFX）、驗證、私鑰信封加密、版本、自簽與 CSR、鏈補齊（AIA）、七種下載格式、清單與明細畫面。2026-12-06 專案負責人確認驗收。
-> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）；WP-2 TLS 探測（程式庫與 worker 工作，尚無畫面）；WP-3a 規則引擎的離線判斷（程式庫，尚無 API 與畫面）。
+> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）；WP-2 TLS 探測（程式庫與 worker 工作，尚無畫面）；WP-3a 規則引擎的離線判斷（程式庫，尚無 API 與畫面）；WP-3b 廢止查詢（OCSP、CRL）與 worker 的線上檢測工作（尚無 API 與畫面）。
 >
 > 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。檢測（TLS 探測、規則判斷）、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
 
@@ -253,7 +253,8 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **判斷**：主機名稱與 SAN（不退回 CN）、效期與即將到期、金鑰長度與簽章演算法、伺服器送出的鏈與應有順序（缺漏、順序錯、多餘、送錯中繼、自簽根、交互憑證）、五個平台各自建鏈與平台公布的限制（Mozilla、Chrome、Microsoft 的日期、網域與用途限制）、各位址的葉憑證是否相同、伺服器類型推測。
 - **結論**：有錯誤為紅、只有警告為黃、其餘為綠；某平台不信任算錯誤，平台還沒有信任庫版本時顯示「未檢測」。
-- WP-3a 不連網路：AIA 補中繼與廢止查詢（OCSP、CRL）在 WP-3b，檢測 API 與結果儲存在 WP-4，畫面在 WP-6。
+- `app/checker` 本身不連網路。線上檢測由 worker 的 `inspect_run` 工作執行（M3 WP-3b）：TLS 探測 → 判斷 → 缺中繼時經 AIA 補上再判斷 → 葉與中繼的廢止查詢（先 OCSP、再 CRL；廢止為錯誤、無法確認為警告）。所有下載都經 `app/egress` 的位址防護，一次檢測最多 6 次下載、20 秒，CRL 上限 10 MiB。規則見 decisions.md「M3 WP-3b：廢止查詢與 worker 檢測工作」。
+- 檢測 API 與結果儲存在 WP-4，畫面在 WP-6。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
