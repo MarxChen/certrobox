@@ -2127,3 +2127,50 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 - 政策只看葉的直接簽發者；交互憑證造成的多條路徑以報告的應有鏈為準。
 - 前端權限型別與政策管理畫面在 WP-6。
 
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #38，2026-12-07 17:19（main `2ad5c36`） |
+| 實測（2026-12-07 17:43，crx-dev，`crx-dev-m3-wp5-check.sh`） | 15 項全部通過：www.twca.com.tw 送出的鏈是 EVSSL SubCA，經 CYBER Root CA G3 的交互憑證往上，以 EVSSL SubCA 為新中繼的政策為「已完成」；同一政策把發行日設為明天時為「未完成」（`policy_issued_too_early`），綠黃紅結論不變；Beta銀行的 star-nchc 版本（舊 TWCA SSL Certification Authority 簽發、已廢止）套用「新：更換後的 TWCA SSL Certification Authority、舊：原中繼」的政策為「未完成」（`policy_old_intermediate`、`policy_chain_has_errors`）；政策建立、修改、刪除與名稱重複（409）的稽核都有。gis.moa.gov.tw 目前的葉已由更換後的 TWCA SSL Certification Authority（主體沒有 OU）簽發 |
+
+## M3 WP-6a：檢測畫面（2026-12-07）
+
+範圍：M3 第六個工作包的前半。計畫 `WP-6-Plan.md`，專案負責人 2026-12-07 17:48 核准（AUTH-WP-6，第 6 節的建議全部照用）。分支 `feat/m3-wp6a-inspection-ui`，從 main `2ad5c36` 開。憑證明細的版本檢測、政策管理畫面與萬用字元子網域設定在 WP-6b。時間為台北時間。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| M3-Q24 | 側欄新增「檢測」群組：新檢測、檢測紀錄、更換政策（WP-6b）、信任庫（原本在第一層，移入群組） |
+| M3-Q25 | 憑證鏈圖自行用 Naive UI 卡片與 CSS 畫（`ChainGraph.vue`），不加圖表套件 |
+| M3-Q26 | 多個 IP 時先列位址表（結論、TLS、葉是否與其他位址不同），下方每個 IP 一個分頁 |
+| M3-Q27 | 送出一個目標直接到結果頁；多個目標到「檢測紀錄」並篩選該批次。每 2 秒輪詢一次；結果頁 3 分鐘後停止並提示可重新整理 |
+| M3-Q08 | 匯出 JSON 與「列印／存成 PDF」（瀏覽器列印，暫時切成淺色主題，不儲存偏好），不加 PDF 套件 |
+| M3-Q28 | 伺服器類型修正建議：通用三步驟，加上各類型（nginx、Apache、IIS、FortiGate、FortiGate SSL VPN、Palo Alto、GlobalProtect、F5 BIG-IP、Proxmox VE）一句設定位置 |
+| M3-Q29 | 新檢測頁不放「版本」分頁；版本檢測從憑證明細進入（WP-6b） |
+| 報告加 TLS 版本 | 專案負責人 2026-12-07 核准在 6a 一併修改後端：報告每個位址加 `tls_version`（協商的版本）與 `protocols`（各版本 `supported`／`unsupported`／`unknown`）。探測（WP-2）原本就有這些資料，WP-3a 的報告沒有帶出。舊的結果沒有這兩欄，畫面顯示「沒有紀錄」 |
+
+### 畫面
+
+| 路徑 | 權限 | 內容 |
+| --- | --- | --- |
+| `/inspections/new` | `inspect.run` | 線上（每行一個目標，提示格式與上限）與檔案（格式同憑證匯入，私鑰上傳關閉時不能附私鑰）兩個分頁；系統管理員可選客戶或「平台層級」；可選 Site。檔案大小與數量在送出前先檢查；密碼送出後清空 |
+| `/inspections` | `inspect.read` | 篩選類型、結論、狀態、建立時間、批次；有排隊或執行中的結果時每 2 秒更新 |
+| `/inspections/:id` | `inspect.read` | 結論橫幅（各平台信任與否）、位址表與每個 IP 的分頁；每個位址：TLS 版本、伺服器類型與修正建議、實際送出的鏈（順序錯誤標示「1 → 2」）、憑證鏈圖、各平台的路徑、問題與建議、fullchain 下載、更換政策結果。按鈕：開啟憑證（版本檢測）、再檢測一次（線上與版本）、匯出 JSON、列印 |
+
+- 憑證鏈圖：由葉往根，每層一張卡片（層級、葉／中繼／交互憑證／根、來源），顯示簽發者、到期日、該層的問題與廢止結果，可展開完整欄位與 PEM。同主體有自簽版本的中繼標為「交互憑證」。
+- 問題文字依代碼翻譯（`inspection.findings.*`），附上報告的參數；原始英文訊息不顯示。
+- 列印隱藏頂列、側欄、路徑導覽與按鈕；區塊不跨頁切開。
+- 前端權限型別加入 `inspect.run`、`inspect.read`、`policy.manage`。
+
+### 測試
+
+後端 `tests/test_checker.py`：TLS 版本進入報告（成功與失敗的位址）、沒有這兩欄的舊報告仍能讀取、檔案報告為空值。前端 `composables/inspections.spec.ts`：目標解析、鏈的層級與交互憑證、送出順序、平台路徑、問題排序、匯出檔名、輪詢的停止與時間上限；`views/pages.spec.ts`：三個頁面可顯示、按鈕規則、表格欄位設定；`stores/preferences.spec.ts`：列印時是淺色主題、不儲存、印完還原。
+
+### 已知限制
+
+- 畫面沒有自動化的瀏覽器測試，由專案負責人依 PR 的手動檢查清單驗證（M3-Q09 的 TWCA 截圖在 M3 驗收前補）。
+- 「列印／存成 PDF」的版面依瀏覽器而定。
+- 結果頁 3 分鐘後停止輪詢；worker 仍在執行時要手動重新整理。
+
