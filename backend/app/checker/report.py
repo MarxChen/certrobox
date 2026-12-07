@@ -105,6 +105,18 @@ class ServerGuess(_Model):
     evidence: Literal["server", "title", "location"] | None = None
 
 
+class PolicyResult(_Model):
+    """One replacement policy that applies to this address (M3 WP-5): "done" when the new
+    intermediate, the expected chain and the issue date all hold and the chain is correct."""
+
+    policy_id: str
+    # The policy's name at inspection time (the report is a snapshot).
+    name: str
+    status: Literal["done", "not_done"]
+    # Fixed codes, empty when done.
+    reasons: list[str] = Field(default_factory=list)
+
+
 class AddressReport(_Model):
     ip: str | None
     # The probe's per-address result ("ok", "egress_timeout", ...); "file" for file checks.
@@ -118,6 +130,8 @@ class AddressReport(_Model):
     revocation: list[RevocationResult] = Field(default_factory=list)
     server: ServerGuess | None = None
     findings: list[CheckFinding] = Field(default_factory=list)
+    # Replacement policies that apply (WP-5); they do not change the verdict (M3-Q23).
+    policies: list[PolicyResult] = Field(default_factory=list)
 
 
 class InspectionReport(_Model):
