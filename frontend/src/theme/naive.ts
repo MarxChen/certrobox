@@ -14,8 +14,22 @@ function pinShadow(theme: ThemeName): string {
   return theme === 'dark' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(27, 21, 51, 0.2)'
 }
 
+/**
+ * GitHub-style green for the dark theme (owner decision 2026-12-08 00:11): white text on the
+ * fill, the border for green text and frames. Overrides the DS v1.3 dark status-valid until
+ * the DS source is updated; styles/app.css sets the same values for the CSS variables.
+ */
+export const DARK_GREEN = { fill: '#238636', border: '#2ea043', text: '#ffffff' } as const
+
 export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
-  const c = themeTokens[theme]
+  const c =
+    theme === 'dark'
+      ? {
+          ...themeTokens.dark,
+          'status-valid': DARK_GREEN.border,
+          'status-valid-bg': DARK_GREEN.fill,
+        }
+      : themeTokens[theme]
   const s = sharedTokens
   const ty = typeTokens
   const accentBorder = `1px solid ${c.accent}`

@@ -167,13 +167,10 @@ function name(layer: ChainLayer): string {
 }
 
 /*
- * Owner request 2026-12-07 23:41: a thick green bar for a level without findings (bright green
- * on the dark theme), and a frame that stands out on the dark theme. The DS has no
- * fluorescent green, so the dark value is local to this component.
+ * Owner request 2026-12-07 23:41: a thick green bar for a level without findings, and a frame
+ * that stands out on the dark theme. The dark green is the GitHub-style one (app.css).
  */
 .layer {
-  --chain-ok: var(--status-valid);
-
   position: relative;
   padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5);
   border: 1px solid var(--hairline);
@@ -183,15 +180,13 @@ function name(layer: ChainLayer): string {
 }
 
 [data-theme='dark'] .layer {
-  --chain-ok: #39ff88;
-
   border-color: var(--input-border);
   border-left-color: var(--accent);
 }
 
 .layer--ok,
 [data-theme='dark'] .layer--ok {
-  border-left-color: var(--chain-ok);
+  border-left-color: var(--status-valid);
 }
 
 /* The line joining a level to the one above it. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildThemeOverrides } from './naive'
+import { DARK_GREEN, buildThemeOverrides } from './naive'
 import { THEMES, themeTokens } from './tokens'
 
 /** WCAG 2.x contrast ratio of two #rrggbb colors. */
@@ -79,6 +79,14 @@ describe('Naive UI theme overrides', () => {
     // Hover on any other item keeps bg-200.
     expect(menu.itemColorHover).toBe(c['bg-200'])
     expect(popup.optionColorHover).toBe(c['bg-200'])
+  })
+
+  it('dark green is the GitHub-style green: white text on the fill reaches 4.5:1', () => {
+    expect(contrast(DARK_GREEN.text, DARK_GREEN.fill)).toBeGreaterThanOrEqual(4.5)
+    // Green text and frames on the dark surfaces reach 3:1.
+    expect(contrast(DARK_GREEN.border, themeTokens.dark['bg-100'])).toBeGreaterThanOrEqual(3)
+    expect(buildThemeOverrides('dark').common?.successColor).toBe(DARK_GREEN.border)
+    expect(buildThemeOverrides('light').common?.successColor).toBe(themeTokens.light['status-valid'])
   })
 
   it('dark tables are framed like the filter fields; light tables keep the hairline', () => {
