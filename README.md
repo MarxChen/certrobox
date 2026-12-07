@@ -12,7 +12,7 @@
 > - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
 > - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
 > - M2 憑證庫：匯入（PEM、DER、P7B、PFX／P12，含 BER 編碼的 PFX）、驗證、私鑰信封加密、版本、自簽與 CSR、鏈補齊（AIA）、七種下載格式、清單與明細畫面。2026-12-06 專案負責人確認驗收。
-> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）。
+> - M3 檢測（進行中）：WP-1 信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）；WP-2 TLS 探測（程式庫與 worker 工作，尚無畫面）。
 >
 > 合併到 main 不等於里程碑驗收完成；驗收狀態另行記錄，見 [docs/status.md](docs/status.md)。檢測（TLS 探測、規則判斷）、推送等業務功能尚未實作。完整設計見 [docs/design.md](docs/design.md)（原始設計的匯出副本），實作決策見 [docs/decisions.md](docs/decisions.md)。
 
@@ -235,7 +235,17 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **更新**：worker 每週從上述網址下載（scheduler 每天 03:00 檢查，6 天內成功更新過的平台略過）；內容有變才建立新版本並設為使用中。系統設定「自動更新信任庫」可關閉。下載網址固定寫在程式裡，經 egress 的位址防護；worker 需要能連 `ccadb.my.salesforce-sites.com` 與 `android.googlesource.com`。
 - **畫面**：側欄「信任庫」（需要 `cert.read`，客戶帳號也能看）。系統管理員可以「立即更新」、上傳手動下載的檔案（沒有網際網路的環境；CCADB 報表 CSV，或 AOSP 的 tar.gz／PEM，上限 7 MiB）、把舊版本設為使用中。每個動作不論成功失敗都寫稽核（`truststore.*`）。
 - **實際下載測試**：`uv run pytest -m lab tests/test_truststore_lab.py -s`（需要網際網路，只在需要時手動執行）。
+- **序號注意**：有幾張平台信任的根憑證序號是 0 或負數；升級 `cryptography` 前先跑上面的 `lab` 測試（見 decisions.md「M3 WP-1：信任庫」已知限制）。
 - **資料來源標示**：CCADB 報表資料由 Common CA Database（CCADB）提供，依 [Community Data License Agreement – Permissive – Version 2.0](https://cdla.dev/permissive-2-0/) 授權使用。Android 憑證清單來自 Android Open Source Project。repo 不附任何信任庫資料。
+
+### TLS 探測（M3 WP-2）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M3 WP-2：TLS 探測」章節。`app/probe` 是不依賴 API 與資料庫的程式庫，檢測（WP-4 起）與 M4 的推送前後確認共用。
+
+- **輸入**：`example.com`、`example.com:8443`、`example.com@192.0.2.10`（只連指定位址，SNI 仍用網域）、IP 位址；國際化網域自動轉 punycode。
+- **做什麼**：解析出的每個位址（最多 8 個）各連一次，記錄伺服器實際送出的憑證與順序、協商的 TLS 版本、支援的 TLS 1.0～1.3、`GET /` 的 `Server` 標頭與頁面標題。不驗證憑證（判斷在 WP-3）。
+- **在哪裡執行**：worker（job `probe_run`，api 不連外）；每個位址都經位址防護，平台本機、雲端 metadata、平台 Docker 網段一律不連。不支援 STARTTLS，不經 HTTP Proxy。
+- **實際站台測試**：`uv run pytest -m lab tests/test_probe_lab.py -s`（需要網際網路，只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 

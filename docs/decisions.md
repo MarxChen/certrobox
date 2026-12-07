@@ -1693,3 +1693,60 @@ CCADB 的報表以 CDLA-Permissive-2.0 授權，要求標示來源；README 的�
 - 只保存平台公布的限制（`attrs`），還不套用；「某日後不信任」等判斷在 WP-3。
 - 舊版本與不再使用的根憑證不會自動刪除；資料量小（每個版本最多 1000 筆關聯），之後需要時再加清理。
 - 排程更新在 worker 忙碌或 Valkey 無法使用時沒有補排，等隔天再排。
+- 有幾張平台信任的根憑證序號是 0 或負數（RFC 5280 不允許）。目前的 cryptography 50.0.2 只發 `CryptographyDeprecationWarning`，之後的版本會拒絕讀取；屆時這些列會變成無效，同一份清單超過一張就整次拒絕（生效版本不變）。專案負責人 2026-12-07 09:31 決定（AUTH-WP-2 第 5 節）**不改規則**：這些根仍被平台信任，略過會讓 WP-3 誤判，而且驗證中繼簽章需要它們的公鑰。升級 cryptography 前先跑信任庫的 `lab` 測試（`pyproject.toml` 已加註解），真的要升級到會拒絕的版本時再另案處理。
+
+### 合併與實測
+
+| 項目 | 結果 |
+| --- | --- |
+| 合併 | PR #30，2026-12-07 08:56（main `bf85e34`） |
+| 實測（2026-12-07 09:25，crx-dev，`crx-dev-m3-wp1-check.sh`） | 39 項全部通過。worker 連得到 CCADB 與 AOSP；五個平台更新成功：Microsoft 181、Apple 117、Chrome 95、Mozilla 112、Android 149 張；再更新一次為 `unchanged`；上傳少一張的報表建立新版本（111 張）、壞檔 422 `truststore_format`、切回下載的版本；客戶帳號可看（`can_manage` 為 false）、更新與切換 403；稽核 `truststore.*` 成功與失敗都有紀錄 |
+| `lab` 測試 | 5 項通過。五個平台的略過筆數都是 0：CCADB 各平台報表本來就只列 `Included` 的根，「只算 Included」不會漏掉；Android 的 gitiles 下載網址確認可用 |
+
+## M3 WP-2：TLS 探測（2026-12-07）
+
+範圍：M3 的第二個工作包。專案負責人 2026-12-07 09:31 授權（AUTH-WP-2，含第 5 節的序號處理）。分支 `feat/m3-wp2-tls-probe`，從 main `bf85e34` 開。時間為台北時間。
+
+`app/probe` 是程式庫，不依賴 API、資料庫與佇列（M3-Q01 W1），M4 的 crx-agent 推送前後確認也用它（D2）。它**不驗證**伺服器憑證，只收集伺服器送出的東西；判斷是 WP-3 的工作。WP-2 沒有 API、不存結果、不寫稽核：檢測 API、結果儲存與稽核在 WP-4。
+
+### 目標（`app/probe/target.py`，02 §5.1）
+
+| 形式 | 說明 |
+| --- | --- |
+| `example.com`、`example.com:8443` | 預設 port 443 |
+| `example.com@192.0.2.10[:port]`、`example.com@[2001:db8::1]:port` | 只連指定的位址，SNI 仍用網域 |
+| `192.0.2.10[:port]`、`2001:db8::1`、`[2001:db8::1]:port` | 不送 SNI（TLS 不允許位址當 SNI） |
+
+- 開頭的 `https://` 與網址路徑會略過，方便直接貼網址；其他協定拒絕。
+- 國際化網域轉成 punycode（IDNA 2008、UTS #46，用已安裝的 `idna` 套件，不新增依賴）。
+- 拒絕：萬用字元（WP-4 才展開）、底線、標籤格式錯誤、port 超出範圍、IPv6 zone、超過 300 字元。錯誤代碼 `probe_invalid_target`。
+
+### 探測（`app/probe/tls.py`，02 §5.2 第 1～2 步）
+
+| 步驟 | 做法 |
+| --- | --- |
+| 位址 | 解析 A／AAAA，最多連 8 個（其餘列在 `skipped_addresses`）；IPv4-mapped 視為同一個 IPv4。每個位址各自經呼叫端的位址檢查，worker 用 `aia.address_blocked`（同 M2-Q22 P2：擋 loopback、link-local／metadata、平台 Docker 網段、IPv4-mapped／NAT64 內嵌位址；私有網段允許）。被擋的位址不連線，記 `egress_not_allowed`，其他位址照常 |
+| 握手 | 每個位址一次：TLS 1.0 起、OpenSSL 安全等級 0（舊設備也能檢測），不驗證憑證。記錄 `get_unverified_chain()` 的全部憑證（伺服器送出的順序，最多 20 張、每張 64 KiB，超過記 `chain_truncated`）、協商的版本與 cipher |
+| HTTP | 同一條連線送 `GET /`（`Host` 為網域、不帶 cookie 或認證、不跟轉址），最多讀 64 KiB、5 秒；只保留狀態碼、`Server`、`Location` 的主機與路徑（不含查詢字串）、`<title>`（各最多 200 字）。不是 HTTP 的服務記 `http: null`，不算錯誤 |
+| 版本 | 每個位址對 TLS 1.0、1.1、1.2、1.3 各握手一次：`supported`／`unsupported`／`unknown`（本機 OpenSSL 無法提供該版本，或逾時） |
+| 時間 | 連線逾時 `CRX_EGRESS_TIMEOUT_SECONDS`、握手 10 秒、HTTP 5 秒；整個探測 60 秒，超過時沒完成的位址記 `egress_timeout`、版本記 `unknown`；同時最多 8 條連線 |
+| 連線 | 直連檢查過的位址，不走 proxy |
+
+每個位址的結果：`ok`、`egress_not_allowed`、`egress_unreachable`、`egress_timeout`、`probe_handshake_failed`（附 OpenSSL 的原因，例如 `wrong_version_number`）、`probe_no_certificate`。名稱解析不到時整體 `error` 為 `egress_unreachable`。結果只含公開資訊，錯誤只記代碼。
+
+### worker 與佇列
+
+- job `probe_run`（一般佇列，不重試）：佇列只帶目標字串，worker 重新解析並套用位址檢查；不碰資料庫。arq 在 65 秒強制停止，API 最多等 70 秒（`EgressClient.probe()`）。佇列無法使用記 `egress_unavailable`、等待逾時記 `egress_timeout`（代碼與鏈補齊相同；HTTP 狀態碼由 WP-4 的 API 決定）。
+- WP-4 才會有呼叫它的 API；WP-2 只提供用戶端方法與測試。
+
+### 與計畫的差異【判讀】
+
+- 計畫寫「握手失敗時記 TLS alert」，實作記的是 OpenSSL 的原因字串（含 alert 名稱，例如 `tlsv1_alert_protocol_version`），因為 Python 只提供這個。
+- asyncio 的握手逾時會變成「連線中斷」，看起來像伺服器拒絕；改用自己的逾時，逾時一律記 `egress_timeout`。
+
+### 已知限制
+
+- 不支援 STARTTLS（SMTP、LDAP 等），只做直接 TLS。
+- 不支援 SSLv3 以下；TLS 1.0／1.1 是否能探測取決於執行環境的 OpenSSL（目前 3.5，安全等級 0 時可以）。
+- 不經企業 HTTP Proxy：經 proxy 看不到每個 IP。只能經 proxy 對外的環境無法檢測外部站台。
+- HTTP 只看 `GET /` 的第一個回應，不跟轉址；伺服器類型推測規則在 WP-3。
