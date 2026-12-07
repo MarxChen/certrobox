@@ -5,7 +5,7 @@ from httpx import AsyncClient
 
 from app.auth.rbac import ROLE_PERMISSIONS, Permission
 from app.models import Role, Site, Tenant
-from app.services.system_settings import DEFAULT_PUBLIC_EMAIL_DOMAINS
+from app.services.system_settings import DEFAULT_PUBLIC_EMAIL_DOMAINS, DEFAULT_WILDCARD_SUBDOMAINS
 from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
 
@@ -30,6 +30,8 @@ EXPECTED: dict[Role, set[Permission]] = {
         P.CERT_WRITE,
         P.CERT_KEY_DOWNLOAD,
         P.PUSH_EXECUTE,
+        P.INSPECT_RUN,
+        P.INSPECT_READ,
     },
     Role.SITE_ADMIN: {
         P.TENANT_READ,
@@ -39,10 +41,20 @@ EXPECTED: dict[Role, set[Permission]] = {
         P.CERT_WRITE,
         P.CERT_KEY_DOWNLOAD,
         P.PUSH_EXECUTE,
+        P.INSPECT_RUN,
+        P.INSPECT_READ,
     },
-    # Operators can push but not download private keys.
-    Role.OPERATOR: {P.TENANT_READ, P.SITE_READ, P.CERT_READ, P.PUSH_EXECUTE},
-    Role.READONLY: {P.TENANT_READ, P.SITE_READ, P.CERT_READ},
+    # Operators can push and inspect but not download private keys.
+    Role.OPERATOR: {
+        P.TENANT_READ,
+        P.SITE_READ,
+        P.CERT_READ,
+        P.PUSH_EXECUTE,
+        P.INSPECT_RUN,
+        P.INSPECT_READ,
+    },
+    # Read-only accounts see inspection results but cannot run inspections (M3-Q05).
+    Role.READONLY: {P.TENANT_READ, P.SITE_READ, P.CERT_READ, P.INSPECT_READ},
     # Auditors only see the audit log.
     Role.AUDITOR: {P.AUDIT_READ},
 }
@@ -263,6 +275,7 @@ async def test_system_admin_manages_tenants_and_settings(
         "cert_password_max_length": 1024,
         "truststore_auto_update": True,
         "truststore_max_bytes": 8_388_608,
+        "inspection_wildcard_subdomains": list(DEFAULT_WILDCARD_SUBDOMAINS),
     }
     (row,) = await factory.audit("settings.update")
     assert row.details == {"changes": {"require_admin_totp": {"old": False, "new": True}}}

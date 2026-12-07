@@ -37,6 +37,10 @@ async def update_settings(
             submitted["public_email_domains"] = await _public_domains(
                 db, submitted["public_email_domains"]
             )
+        if "inspection_wildcard_subdomains" in submitted:
+            # In the order given, without duplicates.
+            labels = submitted["inspection_wildcard_subdomains"]
+            submitted["inspection_wildcard_subdomains"] = list(dict.fromkeys(labels))
         updates = {k: v for k, v in submitted.items() if current[k] != v}
         if updates.get("require_admin_trusted_ip"):
             # Refuse to enable while any active system administrator has an empty list.

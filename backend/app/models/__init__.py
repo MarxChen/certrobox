@@ -8,6 +8,10 @@ from app.models.enums import (
     AuditResult,
     CertSource,
     CsrStatus,
+    InspectionKind,
+    InspectionStatus,
+    InspectionVerdict,
+    KeyPairResult,
     ProviderType,
     Role,
     SiteKind,
@@ -24,6 +28,7 @@ from app.models.idp import (
     TenantIdp,
     TenantIdpDomain,
 )
+from app.models.inspection import ProbeResultRecord
 from app.models.password_policy import PasswordHistory, PasswordPolicy
 from app.models.setting import SystemSetting
 from app.models.tenant import Site, Tenant
@@ -41,9 +46,14 @@ __all__ = [
     "CsrRequest",
     "CsrStatus",
     "IdpMetadataCache",
+    "InspectionKind",
+    "InspectionStatus",
+    "InspectionVerdict",
+    "KeyPairResult",
     "LoginChallenge",
     "PasswordHistory",
     "PasswordPolicy",
+    "ProbeResultRecord",
     "ProviderType",
     "RateLimitCounter",
     "Role",

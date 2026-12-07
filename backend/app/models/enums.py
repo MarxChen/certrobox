@@ -81,3 +81,31 @@ class TrustRefreshResult(StrEnum):
     CREATED = "created"  # a new version was stored and activated
     UNCHANGED = "unchanged"  # same content as the latest version: nothing stored
     FAILED = "failed"
+
+
+class InspectionKind(StrEnum):
+    """What a ``probe_result`` row inspected (M3 WP-4; M4 adds the push post-check)."""
+
+    ONLINE = "online"  # a server, through the TLS probe
+    FILE = "file"  # uploaded certificates (WP-4b)
+    VERSION = "version"  # a certificate library version (WP-4b)
+
+
+class InspectionStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class InspectionVerdict(StrEnum):
+    OK = "ok"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class KeyPairResult(StrEnum):
+    """File inspection with a private key: whether key and leaf certificate belong together."""
+
+    MATCH = "match"
+    MISMATCH = "mismatch"

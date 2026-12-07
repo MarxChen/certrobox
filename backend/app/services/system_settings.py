@@ -37,6 +37,18 @@ DEFAULT_PUBLIC_EMAIL_DOMAINS: tuple[str, ...] = (
     "ymail.com",
 )
 MAX_PUBLIC_EMAIL_DOMAINS = 200
+# Online inspection (M3 WP-4, M3-Q18): "*.example.com" is checked as these subdomains.
+DEFAULT_WILDCARD_SUBDOMAINS: tuple[str, ...] = (
+    "www",
+    "mail",
+    "vpn",
+    "webmail",
+    "portal",
+    "remote",
+    "sslvpn",
+    "api",
+)
+MAX_WILDCARD_SUBDOMAINS = 30
 
 
 @dataclass(frozen=True)
@@ -65,6 +77,8 @@ class SystemSettings:
     # accepted (download or upload).
     truststore_auto_update: bool = True
     truststore_max_bytes: int = 8 * 1024 * 1024
+    # Online inspection (M3 WP-4): one DNS label each, lower case, in the order given.
+    inspection_wildcard_subdomains: tuple[str, ...] = DEFAULT_WILDCARD_SUBDOMAINS
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready values (lists for list settings), as stored and as the API returns."""
@@ -72,7 +86,7 @@ class SystemSettings:
 
 
 _KEYS = {f.name for f in fields(SystemSettings)}
-_LIST_KEYS = {"public_email_domains"}
+_LIST_KEYS = {"public_email_domains", "inspection_wildcard_subdomains"}
 
 
 async def load_settings(db: AsyncSession) -> SystemSettings:
