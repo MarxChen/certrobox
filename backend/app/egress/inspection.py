@@ -14,13 +14,13 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
 from cryptography import x509
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.log import SYSTEM_ACTOR, AuditEntry, append
@@ -28,6 +28,7 @@ from app.certs.parse import fingerprint
 from app.checker import evaluate_certificates, evaluate_probe
 from app.checker.evaluate import apply_revocation, revocation_pairs
 from app.checker.order import MISSING_INTERMEDIATE
+from app.checker.policy import Policy, apply_policies
 from app.checker.report import InspectionReport
 from app.checker.trust import PlatformStore
 from app.egress import aia, revocation
@@ -41,6 +42,7 @@ from app.models import (
     InspectionVerdict,
     KeyPairResult,
     ProbeResultRecord,
+    ReplacementPolicy,
 )
 from app.probe import ProbeResult, tls
 from app.probe.target import TARGET_MAX
@@ -187,9 +189,43 @@ class _Job:
     # File: the uploaded certificates; version: the version's leaf and chain.
     certificates: tuple[bytes, ...] = ()
     key_matches: bool | None = None
+    # Replacement policies to apply (WP-5): the owner tenant's and the platform's, enabled.
+    policies: tuple[Policy, ...] = ()
+
+
+async def _policies_for(db: AsyncSession, tenant_id: uuid.UUID | None) -> tuple[Policy, ...]:
+    """Enabled platform policies, plus the tenant's when the result belongs to a tenant."""
+    level: ColumnElement[bool] = ReplacementPolicy.tenant_id.is_(None)
+    if tenant_id is not None:
+        level = or_(level, ReplacementPolicy.tenant_id == tenant_id)
+    rows = await db.scalars(
+        select(ReplacementPolicy)
+        .where(ReplacementPolicy.enabled.is_(True), level)
+        .order_by(ReplacementPolicy.name, ReplacementPolicy.id)
+    )
+    return tuple(policy_of(row) for row in rows)
+
+
+def policy_of(row: ReplacementPolicy) -> Policy:
+    def certs(ders: list[bytes]) -> list[x509.Certificate]:
+        return [x509.load_der_x509_certificate(d) for d in ders]
+
+    return Policy.of(
+        id=str(row.id),
+        name=row.name,
+        new=certs(row.new_intermediates),
+        old=certs(row.old_intermediates),
+        expected_chain=None if row.expected_chain is None else certs(row.expected_chain),
+        issued_after=row.issued_after,
+    )
 
 
 async def _job_of(db: AsyncSession, row: ProbeResultRecord) -> _Job:
+    job = await _target_of(db, row)
+    return replace(job, policies=await _policies_for(db, row.tenant_id))
+
+
+async def _target_of(db: AsyncSession, row: ProbeResultRecord) -> _Job:
     days = await svc.expiring_days(db, row.tenant_id)
     if row.kind == InspectionKind.ONLINE:
         return _Job(row.kind, days, target=row.target)
@@ -217,15 +253,17 @@ async def _run(deps: EgressDeps, job: _Job) -> InspectionReport:
         if job.kind == InspectionKind.ONLINE:
             if job.target is None:
                 raise EgressError(EGRESS_NOT_ALLOWED)
-            return await inspect(
+            report = await inspect(
                 deps, InspectRequest(target=job.target, expiring_within_days=job.days)
             )
-        if not job.certificates:
-            raise EgressError(VERSION_GONE)
-        certificates = [x509.load_der_x509_certificate(der) for der in job.certificates]
-        return await inspect_certificates(
-            deps, certificates, key_matches=job.key_matches, expiring_within_days=job.days
-        )
+        else:
+            if not job.certificates:
+                raise EgressError(VERSION_GONE)
+            certificates = [x509.load_der_x509_certificate(der) for der in job.certificates]
+            report = await inspect_certificates(
+                deps, certificates, key_matches=job.key_matches, expiring_within_days=job.days
+            )
+    return apply_policies(report, job.policies)
 
 
 async def run_stored(deps: EgressDeps, payload: dict[str, Any]) -> dict[str, Any]:
