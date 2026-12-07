@@ -11,6 +11,9 @@ from app.models.enums import (
     ProviderType,
     Role,
     SiteKind,
+    TrustPlatform,
+    TrustRefreshResult,
+    TrustStoreSource,
 )
 from app.models.idp import (
     IdpMetadataCache,
@@ -24,6 +27,7 @@ from app.models.idp import (
 from app.models.password_policy import PasswordHistory, PasswordPolicy
 from app.models.setting import SystemSetting
 from app.models.tenant import Site, Tenant
+from app.models.truststore import TrustRoot, TrustStoreEntry, TrustStoreStatus, TrustStoreVersion
 from app.models.user import RoleAssignment, User, UserIdentity, UserTrustedIP
 
 __all__ = [
@@ -53,6 +57,13 @@ __all__ = [
     "Tenant",
     "TenantIdp",
     "TenantIdpDomain",
+    "TrustPlatform",
+    "TrustRefreshResult",
+    "TrustRoot",
+    "TrustStoreEntry",
+    "TrustStoreSource",
+    "TrustStoreStatus",
+    "TrustStoreVersion",
     "User",
     "UserIdentity",
     "UserSession",
