@@ -21,6 +21,14 @@ function pinShadow(theme: ThemeName): string {
  */
 export const DARK_GREEN = { fill: '#238636', border: '#2ea043', text: '#ffffff' } as const
 
+/**
+ * GitHub-style orange and red for the dark theme (owner request 2026-12-08 00:16): text and
+ * frames in the color, badges on a 15% tint as before. Overrides the DS v1.3 dark
+ * status-urgent / status-critical; styles/app.css sets the same values.
+ */
+export const DARK_ORANGE = { color: '#f78166', bg: 'rgba(247, 129, 102, 0.15)' } as const
+export const DARK_RED = { color: '#f85149', bg: 'rgba(248, 81, 73, 0.15)' } as const
+
 export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
   const c =
     theme === 'dark'
@@ -28,6 +36,10 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
           ...themeTokens.dark,
           'status-valid': DARK_GREEN.border,
           'status-valid-bg': DARK_GREEN.fill,
+          'status-urgent': DARK_ORANGE.color,
+          'status-urgent-bg': DARK_ORANGE.bg,
+          'status-critical': DARK_RED.color,
+          'status-critical-bg': DARK_RED.bg,
         }
       : themeTokens[theme]
   const s = sharedTokens

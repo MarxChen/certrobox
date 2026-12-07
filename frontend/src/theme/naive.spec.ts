@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { DARK_GREEN, buildThemeOverrides } from './naive'
+import { DARK_GREEN, DARK_ORANGE, DARK_RED, buildThemeOverrides } from './naive'
 import { THEMES, themeTokens } from './tokens'
 
 /** WCAG 2.x contrast ratio of two #rrggbb colors. */
@@ -87,6 +87,18 @@ describe('Naive UI theme overrides', () => {
     expect(contrast(DARK_GREEN.border, themeTokens.dark['bg-100'])).toBeGreaterThanOrEqual(3)
     expect(buildThemeOverrides('dark').common?.successColor).toBe(DARK_GREEN.border)
     expect(buildThemeOverrides('light').common?.successColor).toBe(themeTokens.light['status-valid'])
+  })
+
+  it('dark orange and red are the GitHub-style ones and read on the dark surfaces', () => {
+    const dark = buildThemeOverrides('dark').common
+    expect(dark?.warningColor).toBe(DARK_ORANGE.color)
+    expect(dark?.errorColor).toBe(DARK_RED.color)
+    for (const color of [DARK_ORANGE.color, DARK_RED.color]) {
+      expect(contrast(color, themeTokens.dark['bg-100'])).toBeGreaterThanOrEqual(4.5)
+    }
+    const light = buildThemeOverrides('light').common
+    expect(light?.warningColor).toBe(themeTokens.light['status-urgent'])
+    expect(light?.errorColor).toBe(themeTokens.light['status-critical'])
   })
 
   it('dark tables are framed like the filter fields; light tables keep the hairline', () => {
