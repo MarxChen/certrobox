@@ -1739,6 +1739,10 @@ CCADB 的報表以 CDLA-Permissive-2.0 授權，要求標示來源；README 的�
 - job `probe_run`（一般佇列，不重試）：佇列只帶目標字串，worker 重新解析並套用位址檢查；不碰資料庫。arq 在 65 秒強制停止，API 最多等 70 秒（`EgressClient.probe()`）。佇列無法使用記 `egress_unavailable`、等待逾時記 `egress_timeout`（代碼與鏈補齊相同；HTTP 狀態碼由 WP-4 的 API 決定）。
 - WP-4 才會有呼叫它的 API；WP-2 只提供用戶端方法與測試。
 
+### CI 排除 `lab` 測試
+
+CI（`.github/workflows/ci.yml`）原本執行 `uv run pytest`，沒有排除 `lab`，所以 WP-1 的信任庫 `lab` 測試在 CI 上實際連了 CCADB 與 AOSP（剛好通過）。WP-2 的 PR #31 在 CI 上探測 gis.moa.gov.tw 時逾時（GitHub 的執行環境連不到），因此發現。依 CLAUDE.md「實驗室測試只在使用者明確要求時手動執行」，CI 改為 `uv run pytest -m "not lab"`。
+
 ### 與計畫的差異【判讀】
 
 - 計畫寫「握手失敗時記 TLS alert」，實作記的是 OpenSSL 的原因字串（含 alert 名稱，例如 `tlsv1_alert_protocol_version`），因為 Python 只提供這個。
