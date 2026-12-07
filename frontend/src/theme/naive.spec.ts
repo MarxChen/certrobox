@@ -80,4 +80,12 @@ describe('Naive UI theme overrides', () => {
     expect(menu.itemColorHover).toBe(c['bg-200'])
     expect(popup.optionColorHover).toBe(c['bg-200'])
   })
+
+  it('dark tables are framed like the filter fields; light tables keep the hairline', () => {
+    const dark = themeTokens.dark
+    const table = buildThemeOverrides('dark').DataTable
+    expect(table?.borderColor).toBe(dark['input-border'])
+    expect(contrast(hex(table?.borderColor, 'border'), hex(table?.tdColor, 'td'))).toBeGreaterThanOrEqual(3)
+    expect(buildThemeOverrides('light').DataTable?.borderColor).toBe(themeTokens.light.hairline)
+  })
 })

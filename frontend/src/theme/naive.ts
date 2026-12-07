@@ -22,6 +22,9 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
   // Every input-like control shows a neutral frame (≥ 3:1), darker on hover, accent on focus.
   const inputBorder = `1px solid ${c['input-border']}`
   const inputBorderHover = `1px solid ${c['input-border-hover']}`
+  // The dark hairline hardly shows on bg-100: dark tables use the input frame color, 1px like
+  // the filter fields (owner request 2026-12-07 23:57). Light keeps the hairline.
+  const tableBorder = theme === 'dark' ? c['input-border'] : c.hairline
 
   return {
     common: {
@@ -121,9 +124,9 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       tdColorHover: c['bg-200'],
       // Pinned columns (solid td / th colors above): a hairline at their inner edge plus a
       // shadow while the other columns scroll under them; darker on the dark theme to show.
-      boxShadowAfter: `inset 1px 0 0 ${c.hairline}, inset 12px 0 8px -12px ${pinShadow(theme)}`,
-      boxShadowBefore: `inset -1px 0 0 ${c.hairline}, inset -12px 0 8px -12px ${pinShadow(theme)}`,
-      borderColor: c.hairline,
+      boxShadowAfter: `inset 1px 0 0 ${tableBorder}, inset 12px 0 8px -12px ${pinShadow(theme)}`,
+      boxShadowBefore: `inset -1px 0 0 ${tableBorder}, inset -12px 0 8px -12px ${pinShadow(theme)}`,
+      borderColor: tableBorder,
       thTextColor: c['ink-muted'],
       tdTextColor: c.ink,
       thFontWeight: '600',
