@@ -14,6 +14,7 @@ Jobs outside the caller's read scope are 404; readable but not allowed is 403.
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -54,8 +55,36 @@ def _readable(principal: Principal) -> ColumnElement[bool]:
     return principal.site_filter(P.CERT_READ, PushJob.tenant_id, PushJob.site_id)
 
 
-def _out(job: PushJob) -> PushJobOut:
-    return PushJobOut.model_validate(job, from_attributes=True)
+async def _outs(db: AsyncSession, jobs: Sequence[PushJob]) -> list[PushJobOut]:
+    """The jobs with their certificate's name and version number, for the push history
+    (M4 WP-4b). Both rows share the job's tenant (composite foreign keys), so they are in the
+    caller's read scope whenever the job is."""
+    cert_ids = {job.certificate_id for job in jobs}
+    version_ids = {job.version_id for job in jobs}
+    names: dict[uuid.UUID, str] = {}
+    numbers: dict[uuid.UUID, int] = {}
+    if cert_ids:
+        rows = await db.execute(
+            select(Certificate.id, Certificate.name).where(Certificate.id.in_(cert_ids))
+        )
+        names = {cert_id: name for cert_id, name in rows}
+        version_rows = await db.execute(
+            select(CertVersion.id, CertVersion.version_no).where(CertVersion.id.in_(version_ids))
+        )
+        numbers = {version_id: number for version_id, number in version_rows}
+    return [
+        PushJobOut.model_validate(job, from_attributes=True).model_copy(
+            update={
+                "certificate_name": names.get(job.certificate_id),
+                "version_no": numbers.get(job.version_id),
+            }
+        )
+        for job in jobs
+    ]
+
+
+async def _out(db: AsyncSession, job: PushJob) -> PushJobOut:
+    return (await _outs(db, [job]))[0]
 
 
 def _require_read(principal: Principal) -> None:
@@ -178,7 +207,7 @@ async def push_now(
         stored = await s.get(PushJob, job_id)
         if stored is None:  # pragma: no cover - jobs are never deleted
             raise not_found()
-        return _out(stored)
+        return await _out(s, stored)
 
 
 @router.get("/api/push-jobs", response_model=PushJobPage)
@@ -209,14 +238,16 @@ async def list_push_jobs(
     if job_type is not None:
         conditions.append(PushJob.job_type == job_type)
     total = await db.scalar(select(func.count()).select_from(PushJob).where(*conditions))
-    rows = await db.scalars(
-        select(PushJob)
-        .where(*conditions)
-        .order_by(PushJob.created_at.desc(), PushJob.id.desc())
-        .limit(limit)
-        .offset(offset)
+    jobs = list(
+        await db.scalars(
+            select(PushJob)
+            .where(*conditions)
+            .order_by(PushJob.created_at.desc(), PushJob.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
     )
-    return PushJobPage(items=[_out(job) for job in rows], total=int(total or 0))
+    return PushJobPage(items=await _outs(db, jobs), total=int(total or 0))
 
 
 @router.get("/api/push-jobs/{job_id}", response_model=PushJobDetail)
@@ -226,7 +257,7 @@ async def get_push_job(job_id: uuid.UUID, principal: CurrentPrincipal, db: DB) -
         select(PushJobStep).where(PushJobStep.job_id == job.id).order_by(PushJobStep.seq)
     )
     return PushJobDetail(
-        **_out(job).model_dump(),
+        **(await _out(db, job)).model_dump(),
         steps=[PushStepOut.model_validate(s, from_attributes=True) for s in steps],
         result=job.result,
     )

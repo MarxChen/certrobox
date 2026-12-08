@@ -264,6 +264,10 @@ async def test_push_success(
     assert binding.observed_at is not None
 
     detail = (await op.get(f"/api/push-jobs/{job_id}")).json()
+    # WP-4b: the history shows the certificate's name and the version number.
+    assert (detail["certificate_name"], detail["version_no"]) == ("www.example.com", 1)
+    [listed] = (await op.get("/api/push-jobs")).json()["items"]
+    assert (listed["certificate_name"], listed["version_no"]) == ("www.example.com", 1)
     assert [step["step"] for step in detail["steps"]] == [
         "policy",
         "precheck",
