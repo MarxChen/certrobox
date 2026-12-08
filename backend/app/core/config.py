@@ -84,7 +84,15 @@ class Settings(BaseSettings):
     cert_parse_cpu_seconds: int = Field(default=30, ge=1, le=300)
     cert_parse_memory_mb: int = Field(default=1536, ge=256, le=8192)
 
-    @field_validator("trusted_proxies", mode="before")
+    # Built-in crx-agent (mode A, M4 WP-2b). Device networks the agent may connect to, for
+    # pushes and their checks (M4-Q11). Empty means no device at all (W2-f): a forgotten
+    # setting blocks pushes instead of allowing any address. Comma-separated CIDRs.
+    agent_device_networks: Annotated[tuple[IPNetwork, ...], NoDecode] = ()
+    # Fault injection (W1-e, W2-g): lab only, off by default. The API never accepts faults;
+    # only lab tests calling the worker's push function directly can ask for them.
+    agent_fault_injection: bool = False
+
+    @field_validator("trusted_proxies", "agent_device_networks", mode="before")
     @classmethod
     def _parse_networks(cls, value: object) -> object:
         if isinstance(value, str):

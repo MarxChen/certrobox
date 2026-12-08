@@ -18,7 +18,8 @@ APP_DIR = Path(__file__).resolve().parents[1] / "app"
 SECRET = b'{"token":"pretend-device-token"}'
 # Modules allowed to take plaintext device credentials out of the vault. The push worker joins
 # in WP-2b; adding a caller is a reviewed change.
-ALLOWED_OPEN_CALLERS: frozenset[str] = frozenset()
+# The worker's push job builds the agent's message (M4 WP-2b, reviewed in its PR).
+ALLOWED_OPEN_CALLERS: frozenset[str] = frozenset({"push/run.py"})
 
 
 def _ref() -> TargetCredentialRef:

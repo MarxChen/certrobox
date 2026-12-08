@@ -23,6 +23,7 @@ from app.api.routes import (
     inspections,
     me,
     password_policies,
+    push,
     replacement_policies,
     settings,
     sso,
@@ -148,6 +149,7 @@ def create_app(
         inspections,
         replacement_policies,
         targets,
+        push,
     ):
         app.include_router(module.router)
 

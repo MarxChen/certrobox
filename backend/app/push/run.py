@@ -1,0 +1,538 @@
+"""The worker's ``push_run`` job (M4 WP-2b): one push or cleanup job, start to end.
+
+The queue carries only the job's id and the request's trace id (M4-Q02). The worker:
+
+1. locks the row and marks it running (anything but a queued job is skipped);
+2. reads the target, binding and version, checks again that the job may run, and decrypts the
+   device credential (``app.vault.target_credentials``) and, for a push, the private key
+   (``open_cert_key(..., KeyUse.PUSH)``);
+3. hands the job message to the crx-agent over the channel (mode A: ``LocalChannel``, in this
+   process, never through Valkey); the secrets are wiped when the agent is done;
+4. stores the outcome, the agent's result (no secrets) and its steps; on success updates the
+   binding's current version and measured fingerprint; on ``rollback_failed`` locks the target
+   (G-16); schedules the one automatic retry (W2-d); writes ``push.complete`` /
+   ``cleanup.complete`` to the audit log (system actor, success or failure).
+
+Fault injection (W1-e / W2-g) can only be passed by a caller of ``run_push`` itself (lab
+tests); the queued payload has no field for it, and the agent refuses faults unless
+``CRX_AGENT_FAULT_INJECTION`` is on.
+"""
+
+import logging
+import re
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.agent.channel import Channel
+from app.agent.policy import AgentPolicy
+from app.agent.protocol import (
+    AnyJob,
+    BindingRecord,
+    CheckRecord,
+    CleanupJobMessage,
+    CleanupPayload,
+    Fault,
+    JobMessage,
+    JobType,
+    Material,
+    Outcome,
+    PostcheckPlan,
+    PushPayload,
+    ResultMessage,
+    TargetSpec,
+)
+from app.agent.runner import Agent, AgentDeps
+from app.agent.secrets import Secret
+from app.audit.log import SYSTEM_ACTOR, AuditEntry, append
+from app.connectors.base import (
+    DEVICE_API_ERROR,
+    DEVICE_TIMEOUT,
+    DEVICE_UNREACHABLE,
+    ConnectorRegistry,
+)
+from app.connectors.devices import DeviceDefinition, DeviceRegistry
+from app.core.config import Settings
+from app.egress.aia import address_blocked
+from app.egress.guard import system_resolver
+from app.models import (
+    AuditResult,
+    Binding,
+    Certificate,
+    CertVersion,
+    PushJob,
+    PushJobStep,
+    PushJobType,
+    PushStatus,
+    Target,
+)
+from app.models.push import CODE_MAX, DETAIL_MAX
+from app.push import service as svc
+from app.services.system_settings import load_settings
+from app.vault import Vault, VaultError
+from app.vault.cert_keys import CertKeyRef, KeyUse, open_cert_key
+from app.vault.target_credentials import TargetCredentialRef, open_target_credential
+
+logger = logging.getLogger(__name__)
+
+# The agent's deadline for starting to change the device (W2: 15 minutes).
+JOB_DEADLINE = timedelta(minutes=15)
+# arq stops the job after this (deadline plus room for the rollback and its check).
+JOB_TIMEOUT_SECONDS = 20 * 60
+AUDIT_PUSH = "push.complete"
+AUDIT_CLEANUP = "cleanup.complete"
+OBJECT_TYPE = "push_job"
+TRACE_ID_MAX = 64
+AGENT_CONNECT_TIMEOUT = 10.0
+
+# Console-side codes (the agent's and the Connectors' codes come in the result).
+TARGET_GONE = "target_not_found"
+BINDING_GONE = "binding_not_found"
+BINDING_CHANGED = "binding_changed"
+VAULT_UNAVAILABLE = "vault_unavailable"
+NOTHING_TO_KEEP = "cleanup_nothing_to_keep"
+CHANNEL_ERROR = "agent_channel_error"
+
+# Outcomes after which the service presents the version pushed.
+SUCCESSFUL = frozenset(
+    {Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE, Outcome.ALREADY_CURRENT}
+)
+# W2-d: failed without changing the device, for a reason that may pass. Wrong credentials,
+# refusals and policy rejections are not retried.
+RETRY_CODES = frozenset({DEVICE_UNREACHABLE, DEVICE_TIMEOUT, DEVICE_API_ERROR})
+
+_SHORT_NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class PushRequest(BaseModel):
+    """What goes over the queue: the job's id and the request's trace id, nothing else."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    trace_id: str | None = Field(default=None, max_length=TRACE_ID_MAX)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class PushDeps:
+    sessionmaker: async_sessionmaker[AsyncSession]
+    vault: Vault | None
+    settings: Settings
+    devices: DeviceRegistry
+    channel: Channel
+    clock: Callable[[], datetime] = field(default=_now)
+
+
+def agent_policy(settings: Settings) -> AgentPolicy:
+    """The built-in agent's policy from ``.env`` (M4-Q11, W2-f, W2-g).
+
+    No device network configured means no device at all: every address is blocked."""
+    networks = settings.agent_device_networks
+
+    def blocked(ip: Any) -> bool:
+        return not networks or address_blocked(ip, settings)
+
+    return AgentPolicy(
+        blocked=blocked,
+        device_networks=networks,
+        job_types=frozenset({JobType.PUSH.value, JobType.CLEANUP.value}),
+        fault_injection=settings.agent_fault_injection,
+    )
+
+
+def local_agent(settings: Settings, connectors: ConnectorRegistry | None = None) -> Agent:
+    """Mode A: the crx-agent inside the worker. Connectors are registered from WP-3 on."""
+    return Agent(
+        AgentDeps(
+            connectors=connectors or ConnectorRegistry(),
+            policy=agent_policy(settings),
+            resolver=system_resolver,
+            connect_timeout=AGENT_CONNECT_TIMEOUT,
+        )
+    )
+
+
+def short_name(certificate_name: str) -> str:
+    """The certificate's short name for device object names (``<short name>-<yyyymmdd>``)."""
+    name = certificate_name.strip().replace("*", "star")
+    name = _SHORT_NAME_BAD.sub("-", name).strip("-._")
+    return (name or "cert")[:48]
+
+
+class _Refused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass
+class _Secrets:
+    """Plaintext copies to wipe once the message is built (``Secret`` keeps its own)."""
+
+    buffers: list[bytearray] = field(default_factory=list)
+
+    def keep(self, data: bytes | bytearray) -> bytearray:
+        # A bytearray from the vault is wiped in place; ``bytes`` cannot be, so it is copied
+        # and the copy is the one passed on.
+        buffer = data if isinstance(data, bytearray) else bytearray(data)
+        self.buffers.append(buffer)
+        return buffer
+
+    def wipe(self) -> None:
+        for buffer in self.buffers:
+            buffer[:] = bytes(len(buffer))
+
+
+# --- building the message -------------------------------------------------------------------
+
+
+async def _last_success(db: AsyncSession, binding_id: uuid.UUID) -> PushJob | None:
+    return await db.scalar(
+        select(PushJob)
+        .where(
+            PushJob.binding_id == binding_id,
+            PushJob.job_type == PushJobType.PUSH,
+            PushJob.outcome.in_([Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE]),
+        )
+        .order_by(PushJob.finished_at.desc())
+        .limit(1)
+    )
+
+
+def _keep(job: PushJob | None) -> list[BindingRecord]:
+    """The objects a cleanup keeps: the last successful push's new and previous ones."""
+    if job is None or job.result is None:
+        return []
+    result = ResultMessage.model_validate(job.result)
+    return [r for r in (result.uploaded, result.previous) if r is not None]
+
+
+async def _message(
+    db: AsyncSession, deps: PushDeps, job: PushJob, faults: Sequence[Fault], secrets: _Secrets
+) -> AnyJob:
+    target = await db.get(Target, job.target_id)
+    if target is None:
+        raise _Refused(TARGET_GONE)
+    binding = await db.get(Binding, job.binding_id)
+    if binding is None or binding.target_id != target.id:
+        raise _Refused(BINDING_GONE)
+    version = await db.scalar(
+        select(CertVersion).where(
+            CertVersion.id == job.version_id, CertVersion.certificate_id == job.certificate_id
+        )
+    )
+    now = deps.clock()
+    try:
+        await svc.check_startable(
+            db,
+            deps.devices,
+            target,
+            binding,
+            version if job.job_type is PushJobType.PUSH else None,
+            now,
+        )
+    except svc.PushRefused as refused:
+        if refused.code != svc.IN_PROGRESS:
+            raise _Refused(refused.code) from None
+        # The active job is this one.
+    if version is None or binding.certificate_id != job.certificate_id:
+        # The binding now names another certificate.
+        raise _Refused(BINDING_CHANGED)
+    definition = deps.devices.get(target.kind)
+    if definition is None or target.credential_enc is None:  # checked above
+        raise _Refused(svc.KIND_UNKNOWN)
+    if deps.vault is None:
+        raise _Refused(VAULT_UNAVAILABLE)
+    try:
+        credential = secrets.keep(
+            open_target_credential(
+                deps.vault,
+                TargetCredentialRef(tenant_id=target.tenant_id, target_id=target.id),
+                target.credential_enc,
+            )
+        )
+    except VaultError:
+        raise _Refused(VAULT_UNAVAILABLE) from None
+    spec = TargetSpec(
+        kind=target.kind,
+        host=target.host,
+        port=target.port,
+        ip=None if target.ip is None else str(target.ip),
+        params=dict(target.params),
+        credential=Secret(credential),
+    )
+    deadline = now + JOB_DEADLINE
+    if job.job_type is PushJobType.CLEANUP:
+        keep = _keep(await _last_success(db, binding.id))
+        if not keep:
+            spec.credential.wipe()
+            raise _Refused(NOTHING_TO_KEEP)
+        return CleanupJobMessage(
+            job_id=job.id,
+            trace_id=job.trace_id,
+            issued_at=now,
+            deadline=deadline,
+            cleanup=CleanupPayload(
+                target=spec, service=binding.service, keep=[k.model_copy() for k in keep]
+            ),
+        )
+    return JobMessage(
+        job_id=job.id,
+        trace_id=job.trace_id,
+        issued_at=now,
+        deadline=deadline,
+        push=PushPayload(
+            target=spec,
+            service=binding.service,
+            confirm=binding.confirm,
+            material=await _material(db, deps.vault, version, secrets, spec),
+            postcheck=_postcheck(definition),
+            faults=list(faults),
+        ),
+    )
+
+
+async def _material(
+    db: AsyncSession, vault: Vault, version: CertVersion, secrets: _Secrets, spec: TargetSpec
+) -> Material:
+    name = await db.scalar(select(Certificate.name).where(Certificate.id == version.certificate_id))
+    try:
+        key = secrets.keep(
+            open_cert_key(
+                vault,
+                CertKeyRef(tenant_id=version.tenant_id, version_id=version.id),
+                version.private_key_enc,
+                KeyUse.PUSH,
+            )
+        )
+    except VaultError:
+        spec.credential.wipe()
+        raise _Refused(VAULT_UNAVAILABLE) from None
+
+    def pem(der: bytes) -> str:
+        return (
+            x509.load_der_x509_certificate(der)
+            .public_bytes(serialization.Encoding.PEM)
+            .decode("ascii")
+        )
+
+    return Material(
+        leaf_pem=pem(version.leaf_der),
+        chain_pem=[pem(der) for der in version.chain_der],
+        key=Secret(key),
+        fingerprint=version.fingerprint_sha256,
+        short_name=short_name(name or "cert"),
+        not_after=version.not_after,
+    )
+
+
+def _postcheck(definition: DeviceDefinition) -> PostcheckPlan:
+    return PostcheckPlan(
+        first_wait=definition.postcheck_first_wait,
+        intervals=list(definition.postcheck_intervals),
+    )
+
+
+# --- storing the result ---------------------------------------------------------------------
+
+
+def _leaf(record: CheckRecord | None) -> str | None:
+    if record is None or not record.attempts:
+        return None
+    return next((a.leaf for a in record.attempts[-1].addresses if a.leaf is not None), None)
+
+
+async def finish_job(
+    db: AsyncSession,
+    job: PushJob,
+    *,
+    now: datetime,
+    outcome: Outcome,
+    code: str | None,
+    result: ResultMessage | None,
+    trace_id: str | None,
+) -> None:
+    """Close ``job`` (locked by the caller): outcome, steps, binding, lock, retry, audit. The
+    caller commits."""
+    job.status = PushStatus.DONE
+    job.outcome = outcome
+    job.code = None if code is None else code[:CODE_MAX]
+    job.finished_at = now
+    if result is not None:
+        job.result = result.model_dump(mode="json")
+        job.pre_fingerprint = _leaf(result.precheck)
+        job.post_fingerprint = _leaf(result.rollback_check) or _leaf(result.postcheck)
+        for seq, step in enumerate(result.steps, start=1):
+            db.add(
+                PushJobStep(
+                    job_id=job.id,
+                    seq=seq,
+                    step=step.step.value,
+                    started_at=step.started_at,
+                    finished_at=step.finished_at,
+                    ok=step.ok,
+                    code=None if step.code is None else step.code[:CODE_MAX],
+                    detail=None if step.detail is None else step.detail[:DETAIL_MAX],
+                )
+            )
+    target = await db.get(Target, job.target_id, with_for_update=True)
+    binding = await db.get(Binding, job.binding_id, with_for_update=True)
+    if binding is not None and binding.target_id != job.target_id:
+        binding = None
+    if job.job_type is PushJobType.PUSH:
+        await _update_binding(binding, job, outcome, now)
+        if outcome is Outcome.ROLLBACK_FAILED and target is not None:
+            target.locked_at = now
+            target.lock_code = Outcome.ROLLBACK_FAILED.value
+            target.lock_job_id = job.id
+        if outcome is Outcome.FAILED_UNCHANGED and code in RETRY_CODES and job.attempt == 1:
+            minutes = (await load_settings(db)).push_retry_minutes
+            job.next_retry_at = now + timedelta(minutes=minutes)
+    succeeded = outcome in SUCCESSFUL or (
+        job.job_type is PushJobType.CLEANUP and outcome is Outcome.SUCCESS
+    )
+    details: dict[str, Any] = {
+        "outcome": outcome.value,
+        "target": job.target_name,
+        "target_id": str(job.target_id),
+        "service": job.service,
+        "binding_id": str(job.binding_id),
+        "certificate_id": str(job.certificate_id),
+        "version_id": str(job.version_id),
+        "trigger": job.trigger.value,
+        "attempt": job.attempt,
+        "pre_fingerprint": job.pre_fingerprint,
+        "post_fingerprint": job.post_fingerprint,
+    }
+    if result is not None:
+        if result.warnings:
+            details["warnings"] = list(result.warnings)
+        if result.faults:
+            details["faults"] = [f.value for f in result.faults]
+        if result.deleted:
+            details["deleted"] = list(result.deleted)
+    if job.next_retry_at is not None:
+        details["next_retry_at"] = job.next_retry_at.isoformat()
+    if outcome is Outcome.ROLLBACK_FAILED:
+        details["target_locked"] = True
+    await append(
+        db,
+        AuditEntry(
+            action=AUDIT_CLEANUP if job.job_type is PushJobType.CLEANUP else AUDIT_PUSH,
+            result=AuditResult.SUCCESS if succeeded else AuditResult.FAILURE,
+            actor_label=SYSTEM_ACTOR,
+            trace_id=trace_id or job.trace_id,
+            tenant_id=job.tenant_id,
+            site_id=job.site_id,
+            object_type=OBJECT_TYPE,
+            object_id=str(job.id),
+            reason=None if succeeded else (job.code or outcome.value),
+            details=details,
+        ),
+    )
+
+
+async def _update_binding(
+    binding: Binding | None, job: PushJob, outcome: Outcome, now: datetime
+) -> None:
+    if binding is None or binding.certificate_id != job.certificate_id:
+        return
+    if outcome in SUCCESSFUL:
+        binding.current_version_id = job.version_id
+        binding.observed_fingerprint = job.post_fingerprint or job.pre_fingerprint
+        binding.observed_at = now
+    elif outcome is Outcome.WRITTEN_UNCONFIRMED:
+        # Written and reloaded, nothing to measure (Linux without a confirmation address).
+        binding.current_version_id = job.version_id
+    elif job.post_fingerprint is not None:
+        binding.observed_fingerprint = job.post_fingerprint
+        binding.observed_at = now
+
+
+# --- the job --------------------------------------------------------------------------------
+
+
+async def run_push(
+    deps: PushDeps, payload: dict[str, Any], *, faults: Sequence[Fault] = ()
+) -> dict[str, Any]:
+    """Job entry point. Never raises for the push's own failures: they are stored in the job
+    (and audited)."""
+    try:
+        req = PushRequest.model_validate(payload)
+    except ValueError:
+        logger.warning("push job with an invalid payload ignored")
+        return {"status": "invalid"}
+
+    secrets = _Secrets()
+    message: AnyJob | None = None
+    async with deps.sessionmaker() as db:
+        job = await db.get(PushJob, req.id, with_for_update=True)
+        if job is None or job.status is not PushStatus.QUEUED:
+            return {"status": "skipped"}
+        job.status = PushStatus.RUNNING
+        job.started_at = deps.clock()
+        is_push = job.job_type is PushJobType.PUSH
+        try:
+            message = await _message(db, deps, job, faults, secrets)
+        except _Refused as refused:
+            await finish_job(
+                db,
+                job,
+                now=deps.clock(),
+                outcome=Outcome.REJECTED,
+                code=refused.code,
+                result=None,
+                trace_id=req.trace_id,
+            )
+            await db.commit()
+            return {"status": "done", "outcome": Outcome.REJECTED.value}
+        finally:
+            secrets.wipe()
+        await db.commit()
+
+    result: ResultMessage | None = None
+    try:
+        result = await deps.channel.submit(message)
+    except Exception as exc:
+        logger.error("push job %s: channel failed: %s", req.id, type(exc).__name__)
+    finally:
+        message.wipe()
+
+    if result is not None:
+        outcome, code = result.outcome, result.code
+    else:
+        # The agent may have changed the device: a person has to look (cleanup never changes
+        # what a service uses).
+        outcome = Outcome.UNCONFIRMED if is_push else Outcome.FAILED_UNCHANGED
+        code = CHANNEL_ERROR
+    async with deps.sessionmaker() as db:
+        job = await db.get(PushJob, req.id, with_for_update=True)
+        if job is None:
+            return {"status": "skipped"}
+        if job.status is not PushStatus.RUNNING:
+            # Marked lost by the sweep meanwhile: keep that record, store the real outcome too.
+            logger.warning("push job %s finished after it was marked lost", req.id)
+            await db.execute(delete(PushJobStep).where(PushJobStep.job_id == job.id))
+        await finish_job(
+            db,
+            job,
+            now=deps.clock(),
+            outcome=outcome,
+            code=code,
+            result=result,
+            trace_id=req.trace_id,
+        )
+        await db.commit()
+    return {"status": "done", "outcome": outcome.value}

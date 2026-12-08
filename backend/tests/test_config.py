@@ -57,3 +57,21 @@ def test_private_key_download_switch(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings().cert_key_download_enabled is False
     monkeypatch.setenv("CRX_CERT_KEY_DOWNLOAD_ENABLED", "true")
     assert Settings().cert_key_download_enabled is True
+
+
+def test_agent_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Defaults (M4 WP-2b): no device network (W2-f: nothing allowed), no fault injection.
+    defaults = Settings()
+    assert defaults.agent_device_networks == ()
+    assert defaults.agent_fault_injection is False
+    monkeypatch.setenv("CRX_AGENT_DEVICE_NETWORKS", "10.16.0.0/24, 172.16.0.0/24")
+    monkeypatch.setenv("CRX_AGENT_FAULT_INJECTION", "true")
+    configured = Settings()
+    assert [str(n) for n in configured.agent_device_networks] == [
+        "10.16.0.0/24",
+        "172.16.0.0/24",
+    ]
+    assert configured.agent_fault_injection is True
+    monkeypatch.setenv("CRX_AGENT_DEVICE_NETWORKS", "10.16.0.5/24")
+    with pytest.raises(ValueError, match="host bits"):
+        Settings()

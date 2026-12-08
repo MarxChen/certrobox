@@ -252,6 +252,30 @@ async def test_target_binding_migration_round_trip(pg_server: PgServer, database
         await engine.dispose()
 
 
+async def test_push_job_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0015 adds push_job and push_job_step (M4 WP-2b); downgrading to 0014 drops them."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    query = text(
+        "SELECT to_regclass('public.push_job') IS NOT NULL"
+        " AND to_regclass('public.push_job_step') IS NOT NULL"
+    )
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) is True
+        await asyncio.to_thread(command.downgrade, cfg, "0014")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) is False
+            assert await conn.scalar(text("SELECT to_regclass('public.target')")) is not None
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) is True
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

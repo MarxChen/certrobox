@@ -30,6 +30,7 @@ from app.models.idp import (
 )
 from app.models.inspection import ProbeResultRecord
 from app.models.password_policy import PasswordHistory, PasswordPolicy
+from app.models.push import PushJob, PushJobStep, PushJobType, PushStatus, PushTrigger
 from app.models.replacement_policy import ReplacementPolicy
 from app.models.setting import SystemSetting
 from app.models.target import Binding, Target
@@ -58,6 +59,11 @@ __all__ = [
     "PasswordPolicy",
     "ProbeResultRecord",
     "ProviderType",
+    "PushJob",
+    "PushJobStep",
+    "PushJobType",
+    "PushStatus",
+    "PushTrigger",
     "RateLimitCounter",
     "ReplacementPolicy",
     "Role",

@@ -27,6 +27,8 @@ from app.egress.errors import (
 )
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.models import TrustPlatform
+from app.push import queue as push_queue
+from app.push.run import PushDeps, run_push
 from app.truststore.refresh import run_truststore_refresh
 
 # Valkey unreachable or failing. redis-py's ConnectionError is not the built-in one, so the
@@ -67,6 +69,8 @@ class EgressClient(Protocol):
     async def enqueue_truststore_refresh(
         self, platform: TrustPlatform, requested_by: uuid.UUID, trace_id: str
     ) -> None: ...
+
+    async def enqueue_push(self, job_id: uuid.UUID, trace_id: str | None) -> None: ...
 
     async def close(self) -> None: ...
 
@@ -183,6 +187,15 @@ class ArqEgressClient:
         if job is None:
             raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
 
+    async def enqueue_push(self, job_id: uuid.UUID, trace_id: str | None) -> None:
+        """Queue one ``push_job`` row (M4 WP-2b): only its id and the trace id."""
+        try:
+            queued = await push_queue.enqueue_push(await self._redis(), job_id, trace_id)
+        except _QUEUE_ERRORS:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE) from None
+        if not queued:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
+
     async def close(self) -> None:
         if self._pool is not None:
             await self._pool.aclose()
@@ -204,6 +217,10 @@ class InlineEgressClient:
         self.queue_down = False
         # Tests turn this off to keep inspections queued.
         self.run_inspections = True
+        # Push jobs (M4 WP-2b): run at once when ``push_deps`` is set and ``run_pushes`` is on.
+        self.push_deps: PushDeps | None = None
+        self.run_pushes = True
+        self.push_calls: list[dict[str, Any]] = []
 
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.deps is None:
@@ -248,6 +265,14 @@ class InlineEgressClient:
         }
         self.truststore_calls.append(payload)
         await run_truststore_refresh(self.deps, payload)
+
+    async def enqueue_push(self, job_id: uuid.UUID, trace_id: str | None) -> None:
+        if self.queue_down:
+            raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
+        payload = push_queue.push_payload(job_id, trace_id)
+        self.push_calls.append(payload)
+        if self.run_pushes and self.push_deps is not None:
+            await run_push(self.push_deps, dict(payload))
 
     async def close(self) -> None:
         return None

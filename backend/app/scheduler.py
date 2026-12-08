@@ -8,6 +8,10 @@ Jobs:
   M3-Q03 S1). The worker skips platforms checked successfully within the last six days, and
   everything when the system setting ``truststore_auto_update`` is off, so the lists are
   refreshed weekly and a new installation is filled within a day.
+- ``push_sweep``: every 5 minutes, ask the worker to close lost push jobs and start due
+  retries (M4 WP-2b).
+- ``push_cleanup``: once a day, ask the worker to start the delayed cleanups that are due
+  (M4-Q09).
 """
 
 import asyncio
@@ -21,11 +25,16 @@ from redis.exceptions import RedisError
 from app.core.config import get_settings
 from app.egress.client import TRUSTSTORE_EXPIRES_SECONDS, TRUSTSTORE_JOB_NAME
 from app.models import TrustPlatform
+from app.push.queue import CLEANUP_JOB_NAME, SWEEP_JOB_NAME
 
 logger = logging.getLogger(__name__)
 
 # 19:00 UTC = 03:00 Asia/Taipei.
 TRUSTSTORE_HOUR_UTC = 19
+# Push housekeeping (M4 WP-2b): lost jobs and due retries every 5 minutes; delayed cleanups
+# once a day at 03:30 Asia/Taipei.
+PUSH_SWEEP_MINUTES = 5
+PUSH_CLEANUP_HOUR_UTC = 19
 
 
 async def heartbeat() -> None:
@@ -51,6 +60,15 @@ async def enqueue_truststore_updates(redis: ArqRedis) -> int:
     return queued
 
 
+async def enqueue_job(redis: ArqRedis, name: str, expires: int) -> bool:
+    """Queue a housekeeping job; False when the queue is down (the next run tries again)."""
+    try:
+        return await redis.enqueue_job(name, _expires=expires) is not None
+    except (OSError, ConnectionError, RedisError):
+        logger.warning("%s not queued: queue unavailable", name)
+        return False
+
+
 async def run() -> None:
     from app.worker import redis_settings
 
@@ -64,6 +82,21 @@ async def run() -> None:
         minute=0,
         args=[redis],
         id="truststore",
+    )
+    scheduler.add_job(
+        enqueue_job,
+        "interval",
+        minutes=PUSH_SWEEP_MINUTES,
+        args=[redis, SWEEP_JOB_NAME, PUSH_SWEEP_MINUTES * 60],
+        id="push_sweep",
+    )
+    scheduler.add_job(
+        enqueue_job,
+        "cron",
+        hour=PUSH_CLEANUP_HOUR_UTC,
+        minute=30,
+        args=[redis, CLEANUP_JOB_NAME, 3600],
+        id="push_cleanup",
     )
     scheduler.start()
     logger.info("scheduler started")

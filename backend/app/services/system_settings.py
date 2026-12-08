@@ -79,6 +79,12 @@ class SystemSettings:
     truststore_max_bytes: int = 8 * 1024 * 1024
     # Online inspection (M3 WP-4): one DNS label each, lower case, in the order given.
     inspection_wildcard_subdomains: tuple[str, ...] = DEFAULT_WILDCARD_SUBDOMAINS
+    # Push (M4 WP-2b, W2-d): a push that failed without changing the device because it could
+    # not be reached, timed out or its API failed is tried once more after this many minutes.
+    push_retry_minutes: int = 60
+    # Delayed cleanup (M4-Q09): this many days after a successful push, objects older than the
+    # current and the previous one are deleted from the device.
+    push_cleanup_days: int = 30
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready values (lists for list settings), as stored and as the API returns."""
