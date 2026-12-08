@@ -19,7 +19,7 @@ from app.audit.auditor import Auditor
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.expiry import default_urgent_days
-from app.models import Site, Tenant, User
+from app.models import Site, Target, Tenant, User
 
 router = APIRouter(prefix="/api", tags=["tenants"])
 P = Permission
@@ -235,4 +235,7 @@ async def delete_site(site_id: uuid.UUID, principal: CurrentPrincipal, db: DB, c
         if not principal.can_tenant(P.SITE_DELETE, site.tenant_id):
             raise forbidden()
         rec.details = {"name": site.name}
+        # Push targets belong to exactly one Site (M4 WP-2a): move or delete them first.
+        if await db.scalar(select(Target.id).where(Target.site_id == site.id).limit(1)):
+            raise conflict("site_has_targets")
         await db.delete(site)

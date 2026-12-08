@@ -26,6 +26,7 @@ from app.api.routes import (
     replacement_policies,
     settings,
     sso,
+    targets,
     tenants,
     trust_stores,
     users,
@@ -146,6 +147,7 @@ def create_app(
         trust_stores,
         inspections,
         replacement_policies,
+        targets,
     ):
         app.include_router(module.router)
 

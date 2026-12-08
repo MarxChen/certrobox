@@ -32,6 +32,7 @@ from app.models.inspection import ProbeResultRecord
 from app.models.password_policy import PasswordHistory, PasswordPolicy
 from app.models.replacement_policy import ReplacementPolicy
 from app.models.setting import SystemSetting
+from app.models.target import Binding, Target
 from app.models.tenant import Site, Tenant
 from app.models.truststore import TrustRoot, TrustStoreEntry, TrustStoreStatus, TrustStoreVersion
 from app.models.user import RoleAssignment, User, UserIdentity, UserTrustedIP
@@ -40,6 +41,7 @@ __all__ = [
     "AccountType",
     "AuditLog",
     "AuditResult",
+    "Binding",
     "CertSource",
     "CertVersion",
     "Certificate",
@@ -66,6 +68,7 @@ __all__ = [
     "SsoLoginState",
     "SsoTicket",
     "SystemSetting",
+    "Target",
     "Tenant",
     "TenantIdp",
     "TenantIdpDomain",

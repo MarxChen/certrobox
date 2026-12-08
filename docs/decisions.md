@@ -2415,3 +2415,75 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 - 沒有任何真的 Connector，也還沒接到 worker：WP-1 的程式只在測試中執行。
 - 模式 A 的本機通道在序列化時會產生一個含機密的 JSON 字串（Python 字串無法覆寫），只存在於同一程序的記憶體中，用完即釋放。
 
+### 合併與本機測試
+
+- PR #46 由專案負責人 2026-12-08 11:40 合併（main `0c85e2b`）。
+- crx-dev 本機同步測試（`crx-dev-m4-wp1-check.sh`）2026-12-08 11:49 通過 10 項、失敗 0 項。腳本結尾印的「預期 9 項」是撰寫時數錯，實際檢查項目是 10 項。
+
+## M4 WP-2a：推送目標與綁定（2026-12-08）
+
+範圍：M4 WP-2 的第一個 PR。專案負責人 2026-12-08 11:59 授權（AUTH-WP-2：資料表草案 M4-Q03、M4-Q08／Q09／Q11、W2-a～W2-h 全依建議）。分支 `feat/m4-wp2a-targets`，從 main `0c85e2b` 開。WP-2b（推送工作、worker、`.env` 設定）另一個 PR。
+
+### WP-2 的決定（AUTH-WP-2）
+
+| 編號 | 決定 |
+| --- | --- |
+| M4-Q03 資料表 | `target`、`binding`（WP-2a）與 `push_job`、`push_job_step`（WP-2b）依 WP-2 計畫第 2 節的欄位 |
+| M4-Q08 推送觸發 | M4 只做手動「立即推送」與 API 錯誤的自動重試；新版本自動推送、維護時段放 M7，所以不加自動推送欄位 |
+| M4-Q09 延後清理 | 系統設定 `push_cleanup_days` 預設 30；每天送「清理」工作（工作協定新增 `cleanup` 類型），永遠保留目前與前一版（WP-2b） |
+| M4-Q11 設備允許網段 | `.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）；crx-dev 設 `10.16.0.0/24,172.16.0.0/24`（WP-2b） |
+| W2-a 設備種類與參數 | 不改 Connector 介面；在 `app/connectors/devices.py` 登記「設備定義」：種類、參數格式、帳密格式、預設埠、可用服務、Postcheck 設定。API 只接受已登記的種類 |
+| W2-b 綁定的憑證範圍 | 憑證要屬於目標的客戶，且是全客戶共用（沒有連任何 Site）或已連到目標的 Site；否則 422 |
+| W2-c Site 管理員看自己 Site 的稽核 | WP-2b |
+| W2-d 自動重試 | 只對 `device_unreachable`、`device_timeout`、`device_api_error` 在 60 分鐘後重試一次（WP-2b） |
+| W2-e 卡住的工作 | `running` 超過 30 分鐘記 `unconfirmed`／`worker_lost`，不重試（WP-2b） |
+| W2-f `CRX_AGENT_DEVICE_NETWORKS` 空值 | 不允許連任何設備（WP-2b） |
+| W2-g 故障注入開關 | `.env` 的 `CRX_AGENT_FAULT_INJECTION` 預設 `false`；API 不接受故障注入參數（WP-2b） |
+| W2-h 刪除目標 | 有進行中的推送時拒絕；推送紀錄保留（WP-2b 加上進行中的檢查） |
+
+### 資料表（migration `0014`）
+
+- `target`：客戶、Site（複合外鍵 `(site_id, tenant_id)` → `site`，`RESTRICT`）、名稱（同客戶不重複）、種類（CHECK 只限格式）、管理主機與埠、登錄的 IP（`inet`）、參數（`jsonb` 物件）、帳密（vault 密文）與設定時間、管理介面憑證釘選（最多 10 個指紋）、SSH 主機金鑰、鎖定欄位（`locked_at`、`lock_code` 一起有或一起沒有，`lock_job_id`）、建立與更新時間。
+- `binding`：客戶、目標（複合外鍵，刪除目標時一起刪除）、服務（同目標不重複）、憑證（複合外鍵，同客戶，`RESTRICT`）、確認位址、目前版本、實測指紋與時間、`agent_id`（M5 才有 `agent` 資料表，沒有外鍵）、建立與更新時間。
+- 【判讀】`binding.current_version_id` 加了複合外鍵 `(current_version_id, certificate_id)` → `cert_version`，保證目前版本一定是綁定的憑證的版本（比照 `certificate.current_version_id`）。計畫的欄位表只寫「uuid NULL」，欄位本身沒變，只多一個約束。
+- 憑證沒有刪除功能，所以 `RESTRICT` 目前不會擋到任何操作。
+
+### 權限
+
+- 新權限 `target.manage`（`rbac.py`，核心程式）：系統管理員、客戶管理員、Site 管理員。新增／修改／刪除目標與綁定、寫入帳密（WP-2b 起還有解除鎖定）。
+- 讀取沿用 `cert.read`，依目標的 Site 過濾（`Principal.site_filter`）。範圍外 404；看得到但不能改 403。
+- 目標放在哪個 Site：要能讀該 Site（否則 404）且有 `target.manage`（否則 403）。移到另一個 Site 時兩個 Site 都要是自己的，稽核在兩個 Site 各寫一筆。目標不會換客戶。
+
+### API
+
+| 路徑 | 說明 |
+| --- | --- |
+| `GET /api/device-kinds` | 已登記的設備種類，含參數與帳密的格式（JSON Schema），給 WP-4 的表單用。【判讀】計畫沒列這支，是表單需要的唯讀資料 |
+| `GET /api/targets`（`tenant_id`、`site_id`、`kind` 篩選）、`GET /api/targets/{id}` | 回應不含帳密，只有 `credential_set`、`credential_set_at`；SSH 主機金鑰只回 `ssh_host_key_set`；含 `binding_count` |
+| `POST /api/targets` | 種類必須已登記（`target_kind_unknown`）；參數依設備定義驗證（`target_params_invalid`，只列欄位名）；主機名稱依 `app/probe` 的規則轉成小寫 ASCII（`target_host_invalid`）；埠未填用種類的預設埠 |
+| `PATCH /api/targets/{id}` | 名稱、Site、主機、埠、IP（`null` 清除）、參數（整組取代）。種類不能改。移 Site 時，已綁定的憑證都要能用在新 Site（`binding_certificate_out_of_scope`） |
+| `DELETE /api/targets/{id}` | 綁定一起刪除；稽核記名稱、種類與服務清單 |
+| `PUT /api/targets/{id}/credential` | 依設備定義驗證後經 `app/vault/target_credentials.py` 加密（purpose `target.credential:<客戶>:<目標>`）。不回傳；錯誤只列欄位名；稽核只記「是否取代舊的」 |
+| `GET/POST /api/targets/{id}/bindings`、`PATCH/DELETE /api/bindings/{id}` | 服務要在設備定義的清單中（`binding_service_unsupported`）；同服務重複 409；確認位址依 `app/probe` 的格式（`binding_confirm_invalid`）；憑證讀不到 404，範圍不符 422（W2-b）。換憑證時清除目前版本 |
+| `GET /api/certificates/{id}/bindings` | 憑證明細的綁定頁籤（WP-4）；只列出呼叫者讀得到的目標上的綁定 |
+
+- 刪除 Site 時若還有目標，回 409 `site_has_targets`（`routes/tenants.py`），不靠資料庫的 `RESTRICT` 錯誤。
+- 寫入都經 `Auditor.action()`：成功與失敗各寫一筆，修改記前後值；讀取不稽核（M1a）。
+
+### 帳密（只能寫，不能讀）
+
+- 帳密格式由設備定義的 pydantic 模型決定（機密欄位用 `SecretStr`）；存的是驗證後的 JSON，交給 Connector 時是 `Secret`。
+- `app/vault/target_credentials.py` 是唯一的加解密入口。解密函式 `open_target_credential` 目前沒有任何呼叫者，`tests/test_target_credentials.py` 檢查呼叫者清單；WP-2b 的推送服務加入時是需要審閱的變更。
+- 稽核的鍵名會遮蔽含 `credential` 等字的欄位；帳密 API 的稽核本來就不放任何帳密內容。
+
+### 測試
+
+- `tests/test_targets_api.py`：沒有登記設備時拒絕所有種類；設備種類清單；建立與各種驗證錯誤（不回傳輸入值）；跨客戶、跨 Site 的 404，唯讀、操作員的 403，稽核人員讀不到；修改、移 Site（兩筆稽核）；帳密只能寫（回應、清單、稽核都找不到 canary 值；vault 解密只認該目標）；綁定的憑證範圍（W2-b）、服務、確認位址、換憑證清除目前版本、憑證明細的綁定清單依讀取範圍過濾；刪除目標連同綁定；Site 有目標時不能刪。
+- `tests/test_device_definitions.py`、`tests/test_target_credentials.py`、`tests/test_rbac.py`（新權限）、`tests/test_cli_and_migrations.py`（`0014` 往返；資料表與模型一致）。
+
+### 已知限制
+
+- 沒有登記任何設備種類（WP-3 起才有 Connector），所以在 crx-dev 上還建不了目標；自動測試用測試專用的設備定義。
+- 憑證改連的 Site 之後，既有綁定可能不再符合 W2-b；憑證修改不會擋，WP-2b 的推送在送出前會再檢查一次。
+- 變更管理主機或 IP 不會清除釘選的指紋與 SSH 主機金鑰（換了設備時要另外重設，WP-3／WP-5 處理）。
+

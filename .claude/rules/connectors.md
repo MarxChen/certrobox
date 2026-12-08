@@ -20,6 +20,7 @@ paths:
 
 ## 介面（M4-Q01，2026-12-08 核准）
 - `services()`、`read_binding()`（Precheck 時讀回目前綁定的物件，回滾要用）、`upload()`、`bind()`、`commit()`、`rollback()`（綁回舊物件並 commit／reload）、`cleanup()`；沒有 `postcheck()`。定義在 `app/connectors/base.py`。**不得自行增減方法**，要改先提給專案負責人確認。
+- 每種設備另外在 `app/connectors/devices.py` 登記「設備定義」（W2-a）：參數與帳密的格式（pydantic，禁止多餘欄位、錯誤不帶輸入，機密欄位用 `SecretStr`）、預設埠、可用服務、Postcheck 設定。中控台只接受已登記的種類；新增設備不需要 migration。
 - 只連 `TargetInfo.address`（agent 已依政策檢查過的位址）。
 - 錯誤一律 `ConnectorError(code)`，代碼用 `base.py` 的固定清單；`detail` 由 Connector 自己寫，不放設備回應原文、帳密或私鑰。
 - 上傳不覆蓋既有物件，名稱用 `CertMaterial.object_name()`（`<憑證簡稱>-<到期日 yyyymmdd>`）。

@@ -1,6 +1,6 @@
 """Per-request context: shared app resources plus the resolved client IP and trace id."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fastapi import Request
@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.client_ip import IPAddress
 from app.auth.cookies import CookiePolicy
+from app.connectors.devices import DeviceRegistry, default_devices
 from app.core.config import Settings
 from app.vault import Vault
 
@@ -28,6 +29,8 @@ class AppResources:
     egress: "EgressClient"
     # Certificate parsing in resource-limited child processes (M2 WP-3).
     cert_parser: "CertParser"
+    # Registered kinds of device (M4 W2-a); the API accepts targets of these kinds only.
+    devices: DeviceRegistry = field(default_factory=default_devices)
 
 
 @dataclass(frozen=True)
