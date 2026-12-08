@@ -1,0 +1,607 @@
+<script setup lang="ts">
+/**
+ * One push target (M4 WP-4a): its settings, device credential (write-only), management
+ * certificate pins, lock, and bindings. Viewing needs `cert.read`; every change needs
+ * `target.manage` in the target's Site (W4-b). Pushing comes with WP-4b.
+ */
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NDataTable,
+  NDescriptions,
+  NDescriptionsItem,
+  NForm,
+  NFormItem,
+  NInput,
+  NModal,
+  NSpace,
+  NSpin,
+  NText,
+  useMessage,
+} from 'naive-ui'
+import { computed, h, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
+
+import { targetsApi, type Binding, type DeviceKind, type Target } from '@/api/targets'
+import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
+import ActionButton from '@/components/ActionButton.vue'
+import BindingDialog from '@/components/push/BindingDialog.vue'
+import CredentialDialog from '@/components/push/CredentialDialog.vue'
+import TargetDialog from '@/components/push/TargetDialog.vue'
+import TargetPinsCard from '@/components/push/TargetPinsCard.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
+import {
+  useTableColumns,
+  type TableColumnDef,
+} from '@/components/table-columns/useTableColumns'
+import { tableButton } from '@/components/tableButton'
+import { tableLink } from '@/components/TableLink'
+import { colonHex, shortHex } from '@/composables/certificateList'
+import { targetGaps } from '@/composables/targets'
+import { useApiError } from '@/composables/useApiError'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useLabels } from '@/composables/useLabels'
+import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
+
+const props = defineProps<{ id: string }>()
+
+const i18n = useI18n()
+const { t } = i18n
+const te = (key: string) => i18n.te(key)
+const router = useRouter()
+const auth = useAuthStore()
+const message = useMessage()
+const confirm = useConfirmDialog()
+const describe = useApiError()
+const labels = useLabels()
+
+const target = ref<Target | null>(null)
+const bindings = ref<Binding[]>([])
+const kinds = ref<DeviceKind[]>([])
+const tenants = ref<Tenant[]>([])
+const sites = ref<Site[]>([])
+const loading = ref(false)
+const error = ref<string | null>(null)
+
+useBreadcrumbLabel(() => target.value?.name)
+
+const kind = computed(() => kinds.value.find((k) => k.kind === target.value?.kind) ?? null)
+const canManage = computed(
+  () =>
+    target.value !== null &&
+    auth.can('target.manage', { tenantId: target.value.tenant_id, siteId: target.value.site_id }),
+)
+const tenantName = computed(() => new Map(tenants.value.map((x) => [x.id, x.name])))
+const manageableSites = computed(() =>
+  sites.value.filter(
+    (s) =>
+      s.tenant_id === target.value?.tenant_id &&
+      auth.can('target.manage', { tenantId: s.tenant_id, siteId: s.id }),
+  ),
+)
+const gaps = computed(() => (target.value ? targetGaps(target.value, kind.value) : []))
+
+const siteLabel = computed(() => {
+  if (!target.value) return ''
+  const site = sites.value.find((s) => s.id === target.value?.site_id)?.name ?? target.value.site_id
+  const tenant = tenantName.value.get(target.value.tenant_id)
+  return tenant ? `${tenant} / ${site}` : site
+})
+
+const serviceLabel = (name: string) =>
+  te(`targets.services.${name}`) ? t(`targets.services.${name}`) : name
+const paramLabel = (name: string) =>
+  te(`targets.fields.${name}`) ? t(`targets.fields.${name}`) : name
+const lockLabel = (code: string | null) =>
+  code && te(`targets.lockCodes.${code}`) ? t(`targets.lockCodes.${code}`) : (code ?? '')
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = null
+  try {
+    const [found, list] = await Promise.all([
+      targetsApi.get(props.id),
+      targetsApi.bindings(props.id),
+    ])
+    target.value = found
+    bindings.value = list
+  } catch (e) {
+    error.value = describe(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+function updated(next: Target): void {
+  target.value = next
+}
+
+// --- target --------------------------------------------------------------------------------
+
+const showEdit = ref(false)
+
+function onSaved(next: Target): void {
+  target.value = next
+  message.success(t('common.saved'))
+}
+
+function removeTarget(): void {
+  const current = target.value
+  if (!current) return
+  confirm({
+    danger: true,
+    title: t('targets.deleteTitle'),
+    content: t('targets.deleteConfirm', { name: current.name }),
+    positiveText: t('common.delete'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: async () => {
+      try {
+        await targetsApi.remove(current.id)
+        message.success(t('common.deleted'))
+        await router.replace({ name: 'targets' })
+      } catch (e) {
+        message.error(describe(e))
+      }
+    },
+  })
+}
+
+// --- credential ----------------------------------------------------------------------------
+
+const showCredential = ref(false)
+
+async function onCredentialSaved(): Promise<void> {
+  message.success(t('targets.credential.saved'))
+  target.value = await targetsApi.get(props.id)
+}
+
+// --- lock ----------------------------------------------------------------------------------
+
+const showUnlock = ref(false)
+const unlockReason = ref('')
+const unlocking = ref(false)
+const unlockError = ref<string | null>(null)
+
+function openUnlock(): void {
+  unlockReason.value = ''
+  unlockError.value = null
+  showUnlock.value = true
+}
+
+async function unlock(): Promise<void> {
+  const reason = unlockReason.value.trim()
+  if (!reason) return
+  unlocking.value = true
+  unlockError.value = null
+  try {
+    target.value = await targetsApi.unlock(props.id, reason)
+    showUnlock.value = false
+    message.success(t('targets.lock.unlocked'))
+  } catch (e) {
+    unlockError.value = describe(e)
+  } finally {
+    unlocking.value = false
+  }
+}
+
+// --- bindings ------------------------------------------------------------------------------
+
+const showBinding = ref(false)
+const editingBinding = ref<Binding | null>(null)
+const takenServices = computed(() => bindings.value.map((b) => b.service))
+const canAddBinding = computed(
+  () =>
+    canManage.value &&
+    (kind.value?.services ?? []).some((s) => !takenServices.value.includes(s)),
+)
+
+function openBinding(binding: Binding | null): void {
+  editingBinding.value = binding
+  showBinding.value = true
+}
+
+async function onBindingSaved(): Promise<void> {
+  message.success(t('common.saved'))
+  const [list, found] = await Promise.all([targetsApi.bindings(props.id), targetsApi.get(props.id)])
+  bindings.value = list
+  target.value = found
+}
+
+function removeBinding(binding: Binding): void {
+  confirm({
+    danger: true,
+    title: t('bindings.deleteTitle'),
+    content: t('bindings.deleteConfirm', {
+      service: serviceLabel(binding.service),
+      certificate: binding.certificate_name,
+    }),
+    positiveText: t('common.delete'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: async () => {
+      try {
+        await targetsApi.removeBinding(binding.id)
+        message.success(t('common.deleted'))
+        bindings.value = bindings.value.filter((b) => b.id !== binding.id)
+        if (target.value) {
+          target.value = { ...target.value, binding_count: bindings.value.length }
+        }
+      } catch (e) {
+        message.error(describe(e))
+      }
+    },
+  })
+}
+
+const bindingColumns = (): TableColumnDef<Binding>[] => [
+  {
+    key: 'service',
+    title: t('bindings.service'),
+    defaultVisible: true,
+    defaultWidth: 130,
+    pin: 'start',
+    ellipsis: true,
+    render: (row) => serviceLabel(row.service),
+  },
+  {
+    key: 'certificate',
+    title: t('bindings.certificate'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    ellipsis: true,
+    render: (row) =>
+      tableLink({ name: 'certificate-detail', params: { id: row.certificate_id } }, row.certificate_name),
+  },
+  {
+    key: 'confirm',
+    title: t('bindings.confirm'),
+    defaultVisible: true,
+    defaultWidth: 240,
+    ellipsis: true,
+    render: (row) => row.confirm ?? t('bindings.confirmDefault'),
+  },
+  {
+    key: 'observed',
+    title: t('bindings.observed'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    ellipsis: true,
+    render: (row) =>
+      row.observed_fingerprint
+        ? h('span', { title: colonHex(row.observed_fingerprint) }, shortHex(colonHex(row.observed_fingerprint), 23))
+        : t('common.none'),
+  },
+  {
+    key: 'observed_at',
+    title: t('bindings.observedAt'),
+    defaultVisible: true,
+    defaultWidth: 170,
+    ellipsis: true,
+    render: (row) => labels.dateTime(row.observed_at),
+  },
+  {
+    key: 'actions',
+    title: t('common.actions'),
+    defaultVisible: true,
+    defaultWidth: 130,
+    pin: 'end',
+    className: 'crx-nowrap',
+    render: (row) =>
+      canManage.value
+        ? h(NSpace, { size: 4, wrap: false }, () => [
+            tableButton(t('common.edit'), () => openBinding(row), {
+              ariaLabel: t('bindings.editLabel', { service: serviceLabel(row.service) }),
+            }),
+            tableButton(t('common.delete'), () => removeBinding(row), {
+              danger: true,
+              ariaLabel: t('bindings.deleteLabel', { service: serviceLabel(row.service) }),
+            }),
+          ])
+        : null,
+  },
+]
+
+const bindingsCtl = useTableColumns<Binding>('target_bindings', bindingColumns, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
+
+onMounted(async () => {
+  const [kindList, tenantList, siteList] = await Promise.all([
+    targetsApi.deviceKinds().catch(() => [] as DeviceKind[]),
+    tenantsApi.list().catch(() => [] as Tenant[]),
+    sitesApi.list().catch(() => [] as Site[]),
+  ])
+  kinds.value = kindList
+  tenants.value = tenantList
+  sites.value = siteList
+  await load()
+})
+</script>
+
+<template>
+  <div class="stack">
+    <n-alert
+      v-if="error"
+      key="error"
+      type="error"
+      :show-icon="false"
+    >
+      {{ error }}
+    </n-alert>
+    <n-spin
+      v-if="loading && !target"
+      key="loading"
+      size="small"
+    />
+
+    <n-alert
+      v-if="target?.locked_at"
+      key="locked"
+      type="error"
+      :title="t('targets.lock.title')"
+    >
+      <p class="lock-text">
+        {{
+          t('targets.lock.body', {
+            cause: lockLabel(target.lock_code),
+            at: labels.dateTime(target.locked_at),
+          })
+        }}
+      </p>
+      <n-space v-if="canManage">
+        <action-button
+          danger
+          @click="openUnlock"
+        >
+          {{ t('targets.lock.unlock') }}
+        </action-button>
+      </n-space>
+    </n-alert>
+
+    <n-card
+      v-if="target"
+      key="basics"
+      :title="target.name"
+    >
+      <template
+        v-if="canManage"
+        #header-extra
+      >
+        <n-space>
+          <action-button @click="showEdit = true">
+            {{ t('common.edit') }}
+          </action-button>
+          <action-button
+            danger
+            @click="removeTarget"
+          >
+            {{ t('common.delete') }}
+          </action-button>
+        </n-space>
+      </template>
+      <n-descriptions
+        :column="1"
+        label-placement="left"
+      >
+        <n-descriptions-item :label="t('targets.stateTitle')">
+          <status-badge
+            v-if="gaps.length === 0"
+            status="valid"
+            :label="t('targets.state.ready')"
+          />
+          <status-badge
+            v-else-if="gaps.includes('locked')"
+            status="critical"
+            :label="t('targets.state.locked')"
+          />
+          <status-badge
+            v-else
+            status="unknown"
+            :label="t('targets.state.incomplete')"
+            :value="gaps.map((g) => t(`targets.gaps.${g}`)).join(t('common.listSeparator'))"
+          />
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('targets.kind')">
+          {{ t(`targets.kinds.${target.kind}`) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('targets.site')">
+          {{ siteLabel }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('targets.address')">
+          {{ target.host }}:{{ target.port }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('targets.ip')">
+          {{ target.ip ?? t('targets.ipNone') }}
+        </n-descriptions-item>
+        <n-descriptions-item
+          v-for="(value, name) in target.params"
+          :key="name"
+          :label="paramLabel(String(name))"
+        >
+          {{ String(value) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('common.createdAt')">
+          {{ labels.dateTime(target.created_at) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('targets.updatedAt')">
+          {{ labels.dateTime(target.updated_at) }}
+        </n-descriptions-item>
+      </n-descriptions>
+    </n-card>
+
+    <n-card
+      v-if="target"
+      key="credential"
+      :title="t('targets.credential.title')"
+    >
+      <template
+        v-if="canManage && kind"
+        #header-extra
+      >
+        <action-button @click="showCredential = true">
+          {{ target.credential_set ? t('targets.credential.replace') : t('targets.credential.set') }}
+        </action-button>
+      </template>
+      <status-badge
+        v-if="target.credential_set"
+        status="valid"
+        :label="t('targets.credential.isSet')"
+        :value="labels.dateTime(target.credential_set_at)"
+      />
+      <status-badge
+        v-else
+        status="unknown"
+        :label="t('targets.credential.notSet')"
+      />
+      <n-text
+        depth="3"
+        class="crx-help note"
+      >
+        {{ t('targets.credential.writeOnly') }}
+      </n-text>
+    </n-card>
+
+    <target-pins-card
+      v-if="target && kind?.management_service"
+      key="pins"
+      :target="target"
+      :can-manage="canManage"
+      @updated="updated"
+    />
+
+    <n-card
+      v-if="target"
+      key="bindings"
+      :title="t('bindings.title')"
+    >
+      <template
+        v-if="canAddBinding"
+        #header-extra
+      >
+        <n-button
+          type="primary"
+          @click="openBinding(null)"
+        >
+          {{ t('bindings.create') }}
+        </n-button>
+      </template>
+      <div class="crx-table-tools">
+        <table-column-settings :controller="bindingsCtl" />
+      </div>
+      <n-data-table
+        size="small"
+        :single-line="true"
+        :columns="bindingsCtl.tableColumns.value"
+        :data="bindings"
+        :loading="loading"
+        :row-key="(row: Binding) => row.id"
+        :scroll-x="bindingsCtl.scrollX.value"
+        table-layout="fixed"
+        :data-table-key="bindingsCtl.tableKey"
+      >
+        <template #empty>
+          {{ t('bindings.empty') }}
+        </template>
+      </n-data-table>
+    </n-card>
+  </div>
+
+  <target-dialog
+    v-if="target"
+    v-model:show="showEdit"
+    :target="target"
+    :kinds="kinds"
+    :sites="manageableSites"
+    :tenant-names="tenantName"
+    @saved="onSaved"
+  />
+  <credential-dialog
+    v-if="target"
+    v-model:show="showCredential"
+    :target="target"
+    :kind="kind"
+    @saved="onCredentialSaved"
+  />
+  <binding-dialog
+    v-if="target"
+    v-model:show="showBinding"
+    :target="target"
+    :kind="kind"
+    :binding="editingBinding"
+    :taken="takenServices"
+    @saved="onBindingSaved"
+  />
+
+  <n-modal
+    v-model:show="showUnlock"
+    preset="card"
+    :title="t('targets.lock.unlockTitle')"
+    class="form-modal"
+  >
+    <n-form @submit.prevent="unlock">
+      <n-text
+        depth="3"
+        class="crx-help note"
+      >
+        {{ t('targets.lock.unlockIntro') }}
+      </n-text>
+      <n-alert
+        v-if="unlockError"
+        type="error"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ unlockError }}
+      </n-alert>
+      <n-form-item
+        :label="t('targets.lock.reason')"
+        required
+      >
+        <n-input
+          v-model:value="unlockReason"
+          type="textarea"
+          :maxlength="500"
+          :autosize="{ minRows: 2 }"
+        />
+      </n-form-item>
+      <n-space justify="end">
+        <action-button @click="showUnlock = false">
+          {{ t('common.cancel') }}
+        </action-button>
+        <n-button
+          type="primary"
+          attr-type="submit"
+          :loading="unlocking"
+          :disabled="!unlockReason.trim()"
+        >
+          {{ t('targets.lock.unlock') }}
+        </n-button>
+      </n-space>
+    </n-form>
+  </n-modal>
+</template>
+
+<style scoped>
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.note {
+  display: block;
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.gap {
+  margin-bottom: var(--space-3);
+}
+
+.lock-text {
+  margin: 0 0 var(--space-2);
+}
+</style>

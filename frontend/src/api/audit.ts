@@ -73,6 +73,9 @@ export const ACTION_CATEGORIES = [
   'site.',
   'certificate.',
   'truststore.',
+  'target.',
+  'binding.',
+  'push.',
   'settings.',
   'audit.',
 ] as const

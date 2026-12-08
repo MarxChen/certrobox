@@ -2685,3 +2685,57 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 - 私鑰以 PEM 經表單送出，HTTP 函式庫內部有無法覆寫的副本。
 - 畫面在 WP-4。
 
+### 合併與本機測試
+
+- PR #50 由專案負責人 2026-12-08 20:43 合併（main `b5ffccc`）。
+- CI 的 gitleaks 一度失敗：`private-key` 規則把 `tests/test_proxmox_connector.py` 手動組 PEM 的標頭字串當成私鑰（commit `b776fbd`，第 167 行；金鑰是測試執行時產生的，原始碼沒有金鑰內容）。修正：測試改用 cryptography 序列化金鑰；已推送的那個 commit 依專案負責人 2026-12-08 18:38 的核准，在 `.gitleaksignore` 加入這一筆精確指紋（與 PR #19 同樣做法）。
+- crx-dev 實測（`crx-dev-m4-wp5b-check.sh`）2026-12-08 20:53：10 項全部通過（pytest 52 passed；lab 測試可收集 7 個、未執行；`GET /api/device-kinds` 有 `proxmox`；節點名稱不合法回 422 且寫失敗稽核）。資訊項：worker 容器連得到 PVE249 `10.16.0.249:8006`，TLS 握手成功（只握手、不送請求）。實機 lab 測試尚未執行。
+
+## M4 WP-4：推送畫面（2026-12-08）
+
+範圍：依 AUTH-WP-4（專案負責人 2026-12-08 20:55「依建議核准」）。計畫 `WP-4-Plan.md`（專案檔案 `m4/`）。拆成 WP-4a 推送目標與綁定（分支 `feat/m4-wp4a-targets-ui`）、WP-4b 推送與紀錄（分支 `feat/m4-wp4b-push-ui`）。後端 API 在 WP-2、WP-5a 已完成，WP-4a 只改前端。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| M4-Q06（Q-05）「已回滾」的顏色 | 依 D-1 用 DS v1.3：已回滾 = 桃紅 `expired`。成功、已是新憑證、成功（推送前不可達）= 綠 `valid`；未確認、已寫入未確認 = 橘 `urgent`；推送失敗（未變更）、失敗未回滾、回滾失敗 = 紅 `critical`；排隊中、執行中 = `running`（WP-4b 實作） |
+| M4-Q07（Q-08）影響範圍圖 | 放 M4（WP-4b），只做「憑證 → 綁定 → 目標 → Site → 客戶」，在憑證明細；設備反查與換證用的圖留 M7 |
+| W4-a 選單 | 新群組「推送」放在「憑證」下方：推送目標（4a）、推送紀錄（4b） |
+| W4-b 權限 | 看目標、綁定、推送紀錄：`cert.read`（與 API 一致）；新增、修改、帳密、釘選、解除鎖定：`target.manage`；立即推送：`push.execute` |
+| W4-c 拆分 | 4a、4b 兩個 PR |
+| W4-d 釘選 | 不自動釘選：讀取後顯示指紋，由人與設備畫面比對後按「釘選這個指紋」；也可手動貼上 |
+| W4-e 參數與帳密表單 | 依 `GET /api/device-kinds` 回傳的 JSON Schema 產生；新增設備不必改前端 |
+| W4-f「接受無法回滾」 | 推送對話框一律顯示勾選框（預設不勾）；被 `rollback_unavailable` 拒絕時，工作明細提示可勾選後重推（WP-4b） |
+| W4-g 進行中的更新 | 工作明細每 3 秒輪詢，只在排隊中／執行中（WP-4b） |
+| W4-h 按鈕 | 「立即推送」用主要按鈕；表格內用 `tableButton()`；不新增 secondary／text／quaternary 按鈕（D5 過渡期） |
+
+### WP-4a 內容
+
+- 選單「推送 → 推送目標」（`/push/targets`）與目標明細（`/push/targets/:id`）。
+- 清單：名稱、種類、客戶／Site、管理位址、狀態（可推送／已鎖定／尚未設定完成：缺帳密或指紋）、綁定數；依 Site、種類篩選。
+- 新增／修改目標（`TargetDialog`）：種類建立後不能改；參數欄位依設備定義產生（`DeviceFormFields`、`composables/targets.ts`）。前端的格式檢查只是提示，以 API 的 422 為準，422 列出的欄位標在表單上。
+- 設備帳密（`CredentialDialog`）：只能寫入；每次開啟都是空白，送出或關閉後清空輸入；畫面只顯示「已設定（時間）」。
+- 管理介面指紋（`TargetPinsCard`，只在有管理 API 的種類顯示）：讀取目前指紋（`POST …/pins/fetch`，顯示主體、簽發者、到期日供比對）、釘選、手動加入、移除（最後一個指紋移除前特別提示）；最多 10 個，超過時去掉最舊的。
+- 鎖定：明細頁上方紅色提示（原因、時間）與「解除鎖定」（必填理由）。
+- 綁定：新增（服務、憑證、確認位址）、修改、刪除；憑證只列同客戶且全客戶共用或開放給該 Site 的（W2-b，API 會再檢查）。
+- 憑證明細新增「綁定」區塊（`CertificateBindingsCard`）：綁在哪些目標、目前版本、設備上的憑證與確認時間，可點到目標。
+- 稽核 Log 的分類加「推送目標」「綁定」「推送」，動作名稱有中文。
+- 前端權限加 `target.manage`（後端 WP-2a 已有）。
+
+### 與計畫的差異【判讀】
+
+- 計畫寫憑證明細「綁定」**頁籤**；憑證明細目前是上下排列的卡片、沒有頁籤，所以做成一個卡片，放在「版本」下面。
+- 參數表單元件命名為 `DeviceFormFields`：若叫 `SchemaFields`，會與同檔案匯入的函式 `schemaFields` 衝突（Vue 會先把 `<schema-fields>` 解析成函式），lint 也因此報錯。
+
+### 測試
+
+- `src/composables/targets.spec.ts`：JSON Schema 轉表單欄位（字串、整數、開關、選單、機密欄位）、帳密不回填、格式／長度／範圍檢查、送出時去空白與略過空值、送出後清空、指紋格式（冒號、大小寫、空白）、釘選去重與上限、目標狀態。
+- `src/views/pages.spec.ts`：新頁面加入每頁掛載測試（模擬 API 加目標、綁定、設備種類；目標設為已鎖定，鎖定提示與按鈕也會被檢查）；表格清單加 `targets`、`target_pins`、`target_bindings`、`certificate_bindings`；權限清單加 `target.manage`。按鈕規則未修改。
+
+### 已知限制
+
+- 綁定對話框一次最多列出該客戶 200 張憑證（API 的分頁上限），依名稱排序，可在選單中搜尋。
+- 「讀取目前指紋」在 `CRX_AGENT_DEVICE_NETWORKS` 未設定時會回「不允許連線」，畫面有說明。
+- 畫面未經實機操作驗證；PR 附手動檢查清單。
+

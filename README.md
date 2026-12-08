@@ -329,6 +329,13 @@ npm run tokens     # docs/ui 更新後，重新產生 tokens.css / tokens.ts / c
 
 UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 
+### 推送畫面（M4 WP-4a）
+
+- 選單「推送 → 推送目標」：新增目標（種類、Site、主機、埠、選填 IP；設備參數依種類自動產生欄位）→ 在目標頁設定帳密（只能寫入）→「讀取目前指紋」並與設備畫面比對後釘選 → 新增綁定（服務、憑證、確認位址）。
+- 目標被回滾失敗鎖定時，目標頁上方有紅色提示，有 `target.manage` 的人填理由後可解除。
+- 憑證明細的「綁定」區塊列出這張憑證綁在哪些目標。
+- 立即推送與推送紀錄在 WP-4b。
+
 ### 介面風格
 
 - 規範在 `docs/ui/`（設計規範的匯出副本，不直接修改）。`npm run tokens` 由 `docs/ui/tokens.json` 與 `components.css` 產生 `src/styles/tokens.css`（`[data-theme="dark"]` / `[data-theme="light"]` 兩組 CSS 變數）、`src/theme/tokens.ts`（給 Naive UI themeOverrides 用）與 `src/styles/components.css`。產物要 commit：Docker build 的 context 不含 `docs/`；測試會檢查產物與 `docs/ui` 一致。

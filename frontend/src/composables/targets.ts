@@ -1,0 +1,172 @@
+/**
+ * Push targets (M4 WP-4a): forms built from a device kind's format (W4-e) and pin helpers.
+ *
+ * The API publishes each kind's parameter and credential format as JSON Schema; the forms are
+ * built from it, so a new kind of device needs no front-end change. The checks here only help
+ * the person: the API validates every field again and is the only authority.
+ */
+
+import type { ObjectSchema, SchemaProperty, Target } from '@/api/targets'
+
+export type FieldType = 'string' | 'integer' | 'boolean' | 'select'
+
+export interface FormField {
+  name: string
+  /** The schema's own title; the page prefers a translated label (targets.fields.<name>). */
+  title: string
+  type: FieldType
+  required: boolean
+  /** Write-only secret (a password box; never filled from the server). */
+  secret: boolean
+  pattern: RegExp | null
+  minLength: number | null
+  maxLength: number | null
+  minimum: number | null
+  maximum: number | null
+  options: string[]
+}
+
+export type FieldValue = string | number | boolean | null
+
+export type FieldProblem = 'required' | 'pattern' | 'too_short' | 'too_long' | 'range'
+
+function regex(pattern: string | undefined): RegExp | null {
+  if (!pattern) return null
+  try {
+    // JSON Schema patterns are not anchored; the backend's (pydantic) are, with ^…$.
+    return new RegExp(pattern, 'u')
+  } catch {
+    return null
+  }
+}
+
+function fieldType(prop: SchemaProperty): FieldType {
+  if (Array.isArray(prop.enum) && prop.enum.length > 0) return 'select'
+  if (prop.type === 'integer' || prop.type === 'number') return 'integer'
+  if (prop.type === 'boolean') return 'boolean'
+  return 'string'
+}
+
+/** The fields of an object schema, in the schema's order. */
+export function schemaFields(schema: ObjectSchema | null | undefined): FormField[] {
+  const required = new Set(schema?.required ?? [])
+  return Object.entries(schema?.properties ?? {}).map(([name, prop]) => ({
+    name,
+    title: prop.title ?? name,
+    type: fieldType(prop),
+    required: required.has(name),
+    secret: prop.writeOnly === true || prop.format === 'password',
+    pattern: regex(prop.pattern),
+    minLength: prop.minLength ?? null,
+    maxLength: prop.maxLength ?? null,
+    minimum: prop.minimum ?? null,
+    maximum: prop.maximum ?? null,
+    options: (prop.enum ?? []).map((v) => String(v)),
+  }))
+}
+
+/** Empty form values: the target's own values when editing, never a secret. */
+export function initialValues(
+  fields: readonly FormField[],
+  current: Record<string, unknown> = {},
+): Record<string, FieldValue> {
+  const values: Record<string, FieldValue> = {}
+  for (const field of fields) {
+    const value = field.secret ? undefined : current[field.name]
+    if (field.type === 'boolean') values[field.name] = value === true
+    else if (field.type === 'integer') values[field.name] = typeof value === 'number' ? value : null
+    else values[field.name] = typeof value === 'string' ? value : ''
+  }
+  return values
+}
+
+function isEmpty(value: FieldValue | undefined): boolean {
+  return value === null || value === undefined || (typeof value === 'string' && value.trim() === '')
+}
+
+/** What is wrong with one value, or null. */
+export function fieldProblem(field: FormField, value: FieldValue | undefined): FieldProblem | null {
+  if (isEmpty(value)) return field.required && field.type !== 'boolean' ? 'required' : null
+  if (field.type === 'integer') {
+    if (typeof value !== 'number') return 'range'
+    if (field.minimum !== null && value < field.minimum) return 'range'
+    if (field.maximum !== null && value > field.maximum) return 'range'
+    return null
+  }
+  if (typeof value !== 'string') return null
+  // Secrets are sent as typed; other text is trimmed (the backend strips it too).
+  const text = field.secret ? value : value.trim()
+  if (field.minLength !== null && text.length < field.minLength) return 'too_short'
+  if (field.maxLength !== null && text.length > field.maxLength) return 'too_long'
+  if (field.pattern && !field.pattern.test(text)) return 'pattern'
+  return null
+}
+
+export function problems(
+  fields: readonly FormField[],
+  values: Record<string, FieldValue>,
+): Record<string, FieldProblem> {
+  const found: Record<string, FieldProblem> = {}
+  for (const field of fields) {
+    const problem = fieldProblem(field, values[field.name])
+    if (problem) found[field.name] = problem
+  }
+  return found
+}
+
+/** The body to send: empty optional fields left out, text trimmed (secrets as typed). */
+export function toBody(
+  fields: readonly FormField[],
+  values: Record<string, FieldValue>,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  for (const field of fields) {
+    const value = values[field.name]
+    if (isEmpty(value)) continue
+    body[field.name] = typeof value === 'string' && !field.secret ? value.trim() : value
+  }
+  return body
+}
+
+/** Blank every value (after a credential is sent, nothing of it stays in the page). */
+export function clearValues(values: Record<string, FieldValue>): void {
+  for (const key of Object.keys(values)) {
+    const value = values[key]
+    values[key] = typeof value === 'boolean' ? false : typeof value === 'number' ? null : ''
+  }
+}
+
+// --- pins ---------------------------------------------------------------------------------
+
+/**
+ * A SHA-256 fingerprint as people copy it (upper or lower case, with or without colons or
+ * spaces) to the API's form: 64 lower-case hex digits, or null when it is not one.
+ */
+export function normalizeFingerprint(text: string): string | null {
+  const hex = text.replace(/[\s:]/g, '').toLowerCase()
+  return /^[0-9a-f]{64}$/.test(hex) ? hex : null
+}
+
+/** The pins after adding one: no duplicates, at most `max` (the oldest dropped first). */
+export function withPin(pins: readonly string[], pin: string, max: number): string[] {
+  const next = [...pins.filter((p) => p !== pin), pin]
+  return next.slice(Math.max(0, next.length - max))
+}
+
+export function withoutPin(pins: readonly string[], pin: string): string[] {
+  return pins.filter((p) => p !== pin)
+}
+
+// --- target state -------------------------------------------------------------------------
+
+/** What still keeps a target from being pushed to, in the order to fix it. */
+export type TargetGap = 'locked' | 'credential' | 'pins'
+
+export function targetGaps(target: Target, kind: { management_service: string | null } | null): TargetGap[] {
+  const gaps: TargetGap[] = []
+  if (target.locked_at) gaps.push('locked')
+  if (!target.credential_set) gaps.push('credential')
+  // A kind with a management API over TLS needs a pinned fingerprint (M4-Q16).
+  if (kind?.management_service && target.tls_pins.length === 0) gaps.push('pins')
+  return gaps
+}
