@@ -68,6 +68,9 @@ class TargetSpec(_Message):
     ip: str | None = None
     params: Annotated[dict[str, ParamValue], Field(max_length=32)] = Field(default_factory=dict)
     credential: Secret
+    # Leaf fingerprints the management API may present (v5 pinning, M4-Q16). During a push to
+    # the management service the console adds the new certificate's fingerprint (WP-5a).
+    tls_pins: Annotated[list[Fingerprint], Field(max_length=11)] = Field(default_factory=list)
 
     @field_validator("ip")
     @classmethod
@@ -104,6 +107,12 @@ class PushPayload(_Message):
     material: Material
     postcheck: PostcheckPlan = Field(default_factory=PostcheckPlan)
     faults: Annotated[list[Fault], Field(max_length=2)] = Field(default_factory=list)
+    # Devices that cannot bind an older object again (Proxmox VE, M4-Q15): the version the
+    # service is believed to use now, re-uploaded to roll back. Used only when the device
+    # reports exactly this certificate before the push.
+    rollback_material: Material | None = None
+    # Push even when no rollback would be possible (the person ticked it; audited).
+    accept_no_rollback: bool = False
 
     @field_validator("confirm")
     @classmethod
@@ -139,6 +148,8 @@ class JobMessage(_Message):
         """Overwrite the secrets this message holds (the job is over)."""
         self.push.target.credential.wipe()
         self.push.material.key.wipe()
+        if self.push.rollback_material is not None:
+            self.push.rollback_material.key.wipe()
 
 
 # --- result ---------------------------------------------------------------------------------
