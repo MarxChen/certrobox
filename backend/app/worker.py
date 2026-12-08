@@ -31,12 +31,15 @@ from app.egress.client import (
     AUTH_QUEUE,
     INSPECT_JOB_NAME,
     JOB_NAME,
+    PINS_JOB_NAME,
+    PINS_WAIT_SECONDS,
     PROBE_JOB_NAME,
     PROBE_WAIT_SECONDS,
     TRUSTSTORE_JOB_NAME,
 )
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.probe import tls as probe_tls
+from app.push import pins as push_pins
 from app.push import queue as push_queue
 from app.push import run as push_run
 from app.push import sweep as push_sweep
@@ -67,6 +70,9 @@ INSPECT_KEEP_RESULT_SECONDS = 60
 # Pushes (M4 WP-2b): the job stores its result in push_job; nobody reads the arq result.
 PUSH_KEEP_RESULT_SECONDS = 60
 PUSH_HOUSEKEEPING_TIMEOUT_SECONDS = 120
+# Reading a management certificate for pinning (M4 WP-5a): the API waits PINS_WAIT_SECONDS.
+PINS_JOB_TIMEOUT_SECONDS = push_pins.DEADLINE_SECONDS + 5
+PINS_KEEP_RESULT_SECONDS = PINS_WAIT_SECONDS + 25
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -123,6 +129,11 @@ async def push_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, An
     payload is the job's id and trace id only; fault injection cannot come through here."""
     deps: PushDeps = ctx["push_deps"]
     return await run_push(deps, payload)
+
+
+async def pins_fetch_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``PINS_JOB_NAME``: what a target's management API presents (M4 WP-5a)."""
+    return await push_pins.run_pins_fetch(ctx["push_deps"], payload)
 
 
 async def push_sweep_job(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -190,6 +201,13 @@ def build_workers(
                 name=push_queue.PUSH_JOB_NAME,
                 timeout=push_run.JOB_TIMEOUT_SECONDS,
                 keep_result=PUSH_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                pins_fetch_job,
+                name=PINS_JOB_NAME,
+                timeout=PINS_JOB_TIMEOUT_SECONDS,
+                keep_result=PINS_KEEP_RESULT_SECONDS,
                 max_tries=1,
             ),
             func(

@@ -39,6 +39,8 @@ KIND_MAX = 32
 SERVICE_MAX = 32
 CONFIRM_MAX = 300
 LOCK_CODE_MAX = 64
+# Pinned management certificate fingerprints per target (the tls_pins_count check).
+PINS_MAX = 10
 
 
 class Target(Base):
