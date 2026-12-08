@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import pytest
 from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 from cryptography.x509 import verification
 from cryptography.x509.oid import NameOID
 
@@ -17,6 +18,7 @@ from app.checker.server import guess_server
 from app.checker.trust import PlatformStore, evaluate_platform, parse_date
 from app.models.enums import TrustPlatform
 from app.probe import AddressResult, HttpInfo, ProbeResult
+from tests import cert_fixtures as cf
 from tests import checker_fixtures as c
 from tests.checker_fixtures import CLIENT_AUTH, NOW
 
@@ -187,6 +189,50 @@ def test_wrong_intermediate_signature() -> None:
     found = {f.code for f in analysis.findings}
     assert {"wrong_issuer", "missing_intermediate"} <= found
     assert "extra_certificate" not in found
+
+
+def test_sent_certificate_whose_signature_fails() -> None:
+    # signature_invalid: the names and key identifiers link the leaf to the sent intermediate,
+    # but the leaf's signature (one bit flipped) does not verify with the intermediate's key.
+    p = c.pki()
+    good = run(p.leaf.cert, p.inter.cert, roots=(p.root.cert,))
+    assert "signature_invalid" not in codes(good)
+    der = bytearray(p.leaf.cert.public_bytes(serialization.Encoding.DER))
+    der[-1] ^= 0x01
+    tampered = x509.load_der_x509_certificate(bytes(der))
+    report = run(tampered, p.inter.cert, roots=(p.root.cert,))
+    findings = [f for a in report.addresses for f in a.findings if f.code == "signature_invalid"]
+    assert [(f.severity, f.sha256) for f in findings] == [("error", fingerprint(p.inter.cert))]
+    assert report.verdict == "error"
+
+
+def test_small_rsa_key_through_the_rule_engine() -> None:
+    # M2's rsa_key_too_small, reported by the inspection as an error (not a rejection).
+    p = c.pki()
+    for bits, expected in ((1024, True), (2048, False)):
+        key = cf.rsa_key(bits)
+        leaf = cf.make_cert(
+            HOST, key.public_key(), issuer=p.inter.cert, issuer_key=p.inter.key, san=(HOST,)
+        )
+        report = run(leaf, p.inter.cert, roots=(p.root.cert,))
+        assert ("rsa_key_too_small" in codes(report)) is expected, bits
+        assert report.verdict == ("error" if expected else "ok"), codes(report)
+
+
+def test_weak_signature_through_the_rule_engine() -> None:
+    # M2's weak_signature_algorithm: a leaf signed with SHA-1 by an RSA intermediate.
+    p = c.pki()
+    inter_key = cf.rsa_key(2048, 2)
+    inter = cf.make_cert(
+        "RSA Issuing CA", inter_key.public_key(), issuer=p.root.cert, issuer_key=p.root.key,
+        ca=True, san=None,
+    )  # fmt: skip
+    leaf = cf.make_cert(HOST, cf.ec_key().public_key(), issuer=inter, issuer_key=inter_key)
+    report = run(leaf, inter, roots=(p.root.cert,))
+    assert report.verdict == "ok", codes(report)
+    report = run(cf.weak_signed(leaf, inter_key, "sha1"), inter, roots=(p.root.cert,))
+    assert "weak_signature_algorithm" in codes(report)
+    assert report.verdict == "error"
 
 
 def test_cross_certificate_paths_per_platform() -> None:
