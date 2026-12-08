@@ -2265,3 +2265,47 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 - `rsa_key_too_small`（M2 的規則）：RSA 1024 的網站憑證判為錯誤；RSA 2048 正常。
 - `weak_signature_algorithm`（M2 的規則）：RSA 中繼用 SHA-1 簽的網站憑證判為錯誤；同一張用 SHA-256 簽時正常。
 
+合併：PR #43，2026-12-08 08:52（main `a2a6645`）。crx-dev 實測（08:54，`crx-dev-m3-rule-tests-check.sh`）5 項全部通過，`test_checker.py` 71 項通過。
+
+## M3 驗證與驗收（2026-12-08）
+
+時間為台北時間。
+
+### 驗證（`/verify-milestone`）
+
+範圍：M3 開始前的 main `b675036`（PR #29）到 `00102d3`（PR #42）。M3 已全部合併到 main，`origin/main...HEAD` 是空的，所以改用這個範圍：13 個 PR（#30～#42）。2026-12-08 01:40 在雲端開發容器執行。
+
+| 項目 | 結果 |
+| --- | --- |
+| 後端 | ruff、ruff format、mypy 通過；`pytest -m "not lab"` 1165 項通過、8 項 `lab` 未執行（依規則只在專案負責人要求時手動執行）。`lab` marker 已登記，不再出現 `PytestUnknownMarkWarning` |
+| 前端 | lint、typecheck、build 通過；測試 292 項通過 |
+| Compose | `config -q` 通過 |
+| 安全檢查 | 機密不在 diff；新查詢經 tenant／site 過濾並有跨租戶測試；檢測、政策、信任庫的成功與失敗都寫稽核；api 只在 internal 網路，對外只由 worker 經 `app/egress` 執行；SSRF 防護有測試；Docker 網段讀 `.env`；沒有 jt-ipam 程式碼；未修改 `docs/design.md`、`CHANGELOG.md`、`docs/ui/`；按鈕符合 `pages.spec.ts` |
+| 對外連線只連實驗室設備 | 通過（推送與寫入：沒有）。驗證時沒有文件記載實驗室網段；專案負責人 2026-12-08 09:01 提供 `10.16.0.0/24`、`172.16.0.0/24`，記入 `.claude/rules/security.md`。M3 沒有對設備推送、寫入或設備連線，程式與設定中也沒有寫死這兩段以外的設備位址（`tests/test_aia.py` 的 `172.16.0.9` 是模擬回應的位址過濾測試，不實際連線）。M3 的對外連線是唯讀的：信任庫來源（`ccadb.my.salesforce-sites.com`、`android.googlesource.com`，M3-Q03）、使用者輸入的檢測目標，以及憑證內的 OCSP／CRL／AIA 位址（M3-Q01、Q04、Q14），依核准的設計連到實驗室以外的站台，全部由 worker 經 `app/egress/guard.py` 過濾 |
+| Planned 標記 | 過期：`app/probe` 已存在、`lab` marker 已登記，CLAUDE.md、`.claude/rules/connectors.md`、`verify-milestone` Skill 仍寫 Planned 或未登記。已在本次收尾修正 |
+
+驗證後補了規則測試（PR #43，見上節）。收尾時在 main `a2a6645` 重跑後端：ruff、ruff format、mypy 通過，`pytest -m "not lab"` 1168 項通過。前端與 deploy 自 `00102d3` 起沒有變動，沿用驗證結果。
+
+### 完成判準（M3 開始計畫）
+
+| 判準 | 結果 |
+| --- | --- |
+| gis.moa.gov.tw 等實例的結果與 TWCA 工具一致 | 通過（有限制）：見上節 M3-Q09，只比對一個站台、一張截圖 |
+| 每一條規則都有正反案例 | 通過：`tests/test_checker.py`；驗證時缺的 `signature_invalid`、RSA 1024、SHA-1 由 PR #43 補上 |
+| 信任庫可更新並保留版本 | 通過：`tests/test_truststore_api.py`；crx-dev WP-1 39 項通過 |
+| SSRF：平台本機、Docker 網段、metadata 一律擋；客戶超出範圍被拒 | 通過：`tests/test_egress.py`、`tests/test_probe.py`、`tests/test_inspections_api.py` |
+| 跨租戶讀不到別人的檢測結果 | 通過：`tests/test_inspections_api.py`、`tests/test_inspection_file_version.py`、`tests/test_replacement_policies_api.py` |
+| 每次檢測寫稽核（成功與失敗） | 通過 |
+| 每個 WP 合併後在 crx-dev 實測 | 通過：各 WP 的結果記在各節「合併與實測」；未全數通過的項目都有原因（外部站台、已由後續 PR 修正） |
+
+### 驗收
+
+**專案負責人 2026-12-08 09:01 確認 M3 驗收通過。** 尚未回報的畫面檢查列為後續待辦，不影響驗收。
+
+### 待處理（不影響 M3 驗收，另案處理）
+
+- 畫面檢查尚未回報：crx-dev 重建 nginx 後新檢測頁的 `網域@IP:埠` 範例（PR #41）、深色橘色 `#fe5327`（PR #42）、結果頁列印／存成 PDF、客戶帳號只看得到自己客戶的檢測紀錄與政策（API 已有自動測試）、唯讀帳號沒有檢測與政策編輯按鈕。
+- 深色主題的綠、橘、紅與表格框線是程式內覆寫；DS 原稿更新並重新匯出後要移除（見 WP-6b「畫面」）。
+- 指定由哪個 worker／agent 檢測（Q-31）：M4 規劃時確認。
+- 實驗室網段已記入 `.claude/rules/security.md`；M4 推送開始時，Connector 與 crx-agent 的目標要對照這兩段。
+
