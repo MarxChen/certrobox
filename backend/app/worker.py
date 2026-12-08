@@ -13,12 +13,16 @@ import asyncio
 import contextlib
 import logging
 import signal
+import uuid
 from typing import Any
 
+from arq import ArqRedis
 from arq.connections import RedisSettings
 from arq.worker import Worker, func
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.agent.channel import LocalChannel
+from app.connectors.devices import default_devices
 from app.core.config import Settings, get_settings
 from app.egress import aia, inspection
 from app.egress.client import (
@@ -33,6 +37,11 @@ from app.egress.client import (
 )
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.probe import tls as probe_tls
+from app.push import queue as push_queue
+from app.push import run as push_run
+from app.push import sweep as push_sweep
+from app.push.queue import Enqueue
+from app.push.run import PushDeps, run_push
 from app.truststore import refresh as truststore_refresh
 from app.vault import Vault
 
@@ -55,6 +64,9 @@ PROBE_KEEP_RESULT_SECONDS = PROBE_WAIT_SECONDS + 25
 # nobody reads the arq result.
 INSPECT_JOB_TIMEOUT_SECONDS = inspection.DEADLINE_SECONDS + 5
 INSPECT_KEEP_RESULT_SECONDS = 60
+# Pushes (M4 WP-2b): the job stores its result in push_job; nobody reads the arq result.
+PUSH_KEEP_RESULT_SECONDS = 60
+PUSH_HOUSEKEEPING_TIMEOUT_SECONDS = 120
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -97,6 +109,39 @@ async def inspect_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str,
     return await inspection.run_stored(deps, payload)
 
 
+def _enqueue(ctx: dict[str, Any]) -> Enqueue:
+    redis: ArqRedis = ctx["redis"]
+
+    async def enqueue(job_id: uuid.UUID, trace_id: str | None) -> None:
+        await push_queue.enqueue_push(redis, job_id, trace_id)
+
+    return enqueue
+
+
+async def push_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``PUSH_JOB_NAME`` on the general queue: one push or cleanup job (M4 WP-2b). The
+    payload is the job's id and trace id only; fault injection cannot come through here."""
+    deps: PushDeps = ctx["push_deps"]
+    return await run_push(deps, payload)
+
+
+async def push_sweep_job(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Job ``SWEEP_JOB_NAME``: close lost jobs, start due retries (M4 WP-2b)."""
+    report = await push_sweep.sweep(ctx["push_deps"], _enqueue(ctx))
+    return {
+        "lost": report.lost,
+        "not_started": report.not_started,
+        "retried": len(report.retried),
+        "retry_dropped": report.retry_dropped,
+    }
+
+
+async def push_cleanup_job(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Job ``CLEANUP_JOB_NAME``: queue the delayed cleanups that are due (M4-Q09)."""
+    created = await push_sweep.schedule_cleanups(ctx["push_deps"], _enqueue(ctx))
+    return {"created": len(created)}
+
+
 class _HideLoginJobs(logging.Filter):
     """arq logs each job's arguments; login jobs carry authorization codes."""
 
@@ -104,7 +149,10 @@ class _HideLoginJobs(logging.Filter):
         return JOB_NAME not in record.getMessage()
 
 
-def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]:
+def build_workers(
+    settings: Settings, deps: EgressDeps, push_deps: PushDeps | None = None
+) -> tuple[Worker, Worker]:
+    """``push_deps`` is always given by ``main``; tests of other jobs leave it out."""
     redis = redis_settings(settings)
     general = Worker(
         functions=[
@@ -137,11 +185,32 @@ def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]
                 keep_result=INSPECT_KEEP_RESULT_SECONDS,
                 max_tries=1,
             ),
+            func(
+                push_job,
+                name=push_queue.PUSH_JOB_NAME,
+                timeout=push_run.JOB_TIMEOUT_SECONDS,
+                keep_result=PUSH_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                push_sweep_job,
+                name=push_queue.SWEEP_JOB_NAME,
+                timeout=PUSH_HOUSEKEEPING_TIMEOUT_SECONDS,
+                keep_result=PUSH_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                push_cleanup_job,
+                name=push_queue.CLEANUP_JOB_NAME,
+                timeout=PUSH_HOUSEKEEPING_TIMEOUT_SECONDS,
+                keep_result=PUSH_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
         ],
         redis_settings=redis,
         max_jobs=settings.worker_max_jobs,
         handle_signals=False,
-        ctx={"egress_deps": deps},
+        ctx={"egress_deps": deps, "push_deps": push_deps},
     )
     auth = Worker(
         functions=[egress_request],
@@ -159,14 +228,34 @@ def build_workers(settings: Settings, deps: EgressDeps) -> tuple[Worker, Worker]
     return general, auth
 
 
+def _log_agent_policy(settings: Settings) -> None:
+    """The built-in agent's device networks (no secrets in the settings logged here)."""
+    networks = ", ".join(str(n) for n in settings.agent_device_networks)
+    if networks:
+        logger.info("crx-agent (built in): device networks %s", networks)
+    else:
+        logger.info("crx-agent (built in): no device networks configured, pushes are refused")
+    if settings.agent_fault_injection:
+        logger.warning("crx-agent (built in): FAULT INJECTION IS ON (lab only)")
+
+
 async def main() -> None:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
     logging.getLogger("arq.worker").addFilter(_HideLoginJobs())
     vault = Vault.from_file(settings.master_key_file) if settings.master_key_file else None
     engine = create_async_engine(settings.database_url, pool_pre_ping=True)
-    deps = EgressDeps(async_sessionmaker(engine, expire_on_commit=False), vault, settings)
-    workers = build_workers(settings, deps)
+    sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+    deps = EgressDeps(sessionmaker, vault, settings)
+    push_deps = PushDeps(
+        sessionmaker=sessionmaker,
+        vault=vault,
+        settings=settings,
+        devices=default_devices(),
+        channel=LocalChannel(push_run.local_agent(settings)),
+    )
+    _log_agent_policy(settings)
+    workers = build_workers(settings, deps, push_deps)
     loop = asyncio.get_running_loop()
     runner = asyncio.gather(*(w.async_run() for w in workers))
     for sig in (signal.SIGINT, signal.SIGTERM):

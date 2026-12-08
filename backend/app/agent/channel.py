@@ -12,20 +12,20 @@ message. From M5 a WebSocket channel replaces this, with the message encrypted f
 
 from typing import Protocol
 
-from app.agent.protocol import JobMessage, ResultMessage
+from app.agent.protocol import AnyJob, ResultMessage
 from app.agent.runner import Agent
 from app.agent.secrets import REVEAL
 
 
 class Channel(Protocol):
-    async def submit(self, job: JobMessage) -> ResultMessage: ...
+    async def submit(self, job: AnyJob) -> ResultMessage: ...
 
 
 class LocalChannel:
     def __init__(self, agent: Agent) -> None:
         self._agent = agent
 
-    async def submit(self, job: JobMessage) -> ResultMessage:
+    async def submit(self, job: AnyJob) -> ResultMessage:
         raw = job.model_dump_json(context={REVEAL: True})
         try:
             answer = await self._agent.handle(raw)

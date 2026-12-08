@@ -7,8 +7,10 @@ machine with the console.
 
 - Unknown fields are refused (``extra="forbid"``), and so are unknown versions and job types.
 - Validation errors never contain the input (``hide_input_in_errors``): it may hold a secret.
-- Only ``push`` exists. M5 may add others, for example inspections run by a customer's agent
-  (M4-Q04); an agent refuses a type it does not know or its policy does not allow.
+- Job types: ``push`` (``JobMessage``) and ``cleanup`` (``CleanupJobMessage``, delayed cleanup
+  of old objects, M4-Q09, added in WP-2b). M5 may add others, for example inspections run by a
+  customer's agent (M4-Q04); an agent refuses a type it does not know or its policy does not
+  allow.
 - The result carries no secret: fingerprints, object names, step codes and short public
   details only.
 """
@@ -41,6 +43,7 @@ class _Message(BaseModel):
 
 class JobType(StrEnum):
     PUSH = "push"
+    CLEANUP = "cleanup"
 
 
 class Fault(StrEnum):
@@ -173,6 +176,7 @@ class Step(StrEnum):
     POSTCHECK = "postcheck"
     ROLLBACK = "rollback"
     ROLLBACK_CHECK = "rollback_check"
+    CLEANUP = "cleanup"
 
 
 class Verdict(StrEnum):
@@ -239,3 +243,33 @@ class ResultMessage(_Message):
     # For example ``chain_incomplete`` (W1-c).
     warnings: list[str] = Field(default_factory=list)
     faults: list[Fault] = Field(default_factory=list)
+    # Cleanup jobs: the names of the objects deleted.
+    deleted: Annotated[list[ShortText], Field(max_length=100)] = Field(default_factory=list)
+
+
+# --- cleanup (M4-Q09, WP-2b) ------------------------------------------------------------------
+
+
+class CleanupPayload(_Message):
+    """Delete the service's old objects, keeping ``keep`` (the current and the previous
+    version's objects). The agent first checks that the service still uses one of them."""
+
+    target: TargetSpec
+    service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
+    keep: Annotated[list[BindingRecord], Field(min_length=1, max_length=4)]
+
+
+class CleanupJobMessage(_Message):
+    protocol_version: Literal[1] = PROTOCOL_VERSION
+    job_id: uuid.UUID
+    trace_id: Annotated[str, Field(max_length=64)] | None = None
+    job_type: Literal[JobType.CLEANUP] = JobType.CLEANUP
+    issued_at: AwareDatetime
+    deadline: AwareDatetime
+    cleanup: CleanupPayload
+
+    def wipe(self) -> None:
+        self.cleanup.target.credential.wipe()
+
+
+AnyJob = JobMessage | CleanupJobMessage

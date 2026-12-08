@@ -51,6 +51,7 @@ from app.connectors.devices import (
 from app.core.context import AppResources
 from app.models import Binding, Certificate, CertificateSite, Site, Target
 from app.probe.target import TargetError, normalize_host, parse_target
+from app.push.service import IN_PROGRESS, active_job
 from app.vault import VaultError
 from app.vault.target_credentials import TargetCredentialRef, seal_target_credential
 
@@ -219,6 +220,12 @@ def _target_out(target: Target, binding_count: int) -> TargetOut:
         created_at=target.created_at,
         updated_at=target.updated_at,
     )
+
+
+async def target_out(db: AsyncSession, target: Target) -> TargetOut:
+    """One target's response (also used by the unlock route, app.api.routes.push)."""
+    counts = await _binding_counts(db, [target.id])
+    return _target_out(target, counts.get(target.id, 0))
 
 
 def _binding_out(binding: Binding, target: Target, certificate_name: str) -> BindingOut:
@@ -441,8 +448,8 @@ async def update_target(
 async def delete_target(
     target_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx
 ) -> Response:
-    """Deletes its bindings too. (From WP-2b: refused while a push job is queued or running;
-    push records keep a snapshot of the target's name, W2-h.)"""
+    """Deletes its bindings too. Refused while a push job is queued or running; push records
+    keep a snapshot of the target's name (W2-h)."""
     async with Auditor(ctx, principal).action(
         db, "target.delete", object_type=TARGET, object_id=target_id
     ) as rec:
@@ -458,6 +465,8 @@ async def delete_target(
             )
         )
         rec.details = {"name": target.name, "kind": target.kind, "bindings": services}
+        if await active_job(db, target.id) is not None:
+            raise conflict(IN_PROGRESS)
         await db.delete(target)
         await db.flush()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -641,6 +650,8 @@ async def delete_binding(
             "certificate_id": str(binding.certificate_id),
         }
         _check_manage(principal, target)
+        if await active_job(db, target.id) is not None:
+            raise conflict(IN_PROGRESS)
         await db.delete(binding)
         await db.flush()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

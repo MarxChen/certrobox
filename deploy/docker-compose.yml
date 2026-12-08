@@ -132,6 +132,10 @@ services:
     environment:
       <<: *backend-env
       CRX_MASTER_KEY_FILE: /run/secrets/crx_master_key
+      # Built-in crx-agent (M4): device networks it may push to; empty = none (W2-f).
+      CRX_AGENT_DEVICE_NETWORKS: ${CRX_AGENT_DEVICE_NETWORKS:-}
+      # Lab only (W1-e / W2-g).
+      CRX_AGENT_FAULT_INJECTION: ${CRX_AGENT_FAULT_INJECTION:-false}
     secrets: [crx_master_key]
     networks: [crx_internal, crx_egress]
     depends_on:

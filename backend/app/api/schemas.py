@@ -632,6 +632,8 @@ class SettingsOut(BaseModel):
     truststore_auto_update: bool
     truststore_max_bytes: int
     inspection_wildcard_subdomains: list[str]
+    push_retry_minutes: int
+    push_cleanup_days: int
 
 
 class SettingsUpdate(BaseModel):
@@ -663,6 +665,10 @@ class SettingsUpdate(BaseModel):
     inspection_wildcard_subdomains: list[DnsLabel] | None = Field(
         default=None, min_length=1, max_length=MAX_WILDCARD_SUBDOMAINS
     )
+    # Push (M4 W2-d): delay of the one automatic retry.
+    push_retry_minutes: int | None = Field(default=None, ge=5, le=1440)
+    # Delayed cleanup (M4-Q09): days after a successful push.
+    push_cleanup_days: int | None = Field(default=None, ge=1, le=365)
 
 
 # --- external account sources ----------------------------------------------------------

@@ -86,6 +86,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.TARGET_MANAGE,
             P.INSPECT_RUN,
             P.INSPECT_READ,
+            # M4 W2-c (AUTH-WP-2, 2026-12-08): only their Sites' records.
+            P.AUDIT_READ,
         }
     ),
     Role.OPERATOR: frozenset(

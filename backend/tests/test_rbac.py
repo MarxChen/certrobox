@@ -48,6 +48,7 @@ EXPECTED: dict[Role, set[Permission]] = {
         P.TARGET_MANAGE,
         P.INSPECT_RUN,
         P.INSPECT_READ,
+        P.AUDIT_READ,
     },
     # Operators can push and inspect but not download private keys.
     Role.OPERATOR: {
@@ -114,7 +115,8 @@ CASES = [
             "create_site": 403,
             "update_tenant": 403,
             "list_users": 0,
-            "audit": 403,
+            # M4 W2-c: their Sites' records only (tests/test_audit_query.py).
+            "audit": 200,
             "settings": 403,
             "create_tenant": 403,
         },
@@ -281,6 +283,8 @@ async def test_system_admin_manages_tenants_and_settings(
         "truststore_auto_update": True,
         "truststore_max_bytes": 8_388_608,
         "inspection_wildcard_subdomains": list(DEFAULT_WILDCARD_SUBDOMAINS),
+        "push_retry_minutes": 60,
+        "push_cleanup_days": 30,
     }
     (row,) = await factory.audit("settings.update")
     assert row.details == {"changes": {"require_admin_totp": {"old": False, "new": True}}}
