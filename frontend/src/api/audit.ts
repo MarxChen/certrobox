@@ -76,6 +76,7 @@ export const ACTION_CATEGORIES = [
   'target.',
   'binding.',
   'push.',
+  'cleanup.',
   'settings.',
   'audit.',
 ] as const

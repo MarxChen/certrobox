@@ -1,39 +1,60 @@
 <script setup lang="ts">
 /**
  * Where a certificate is bound (M4 WP-4a): target, service, the version last pushed there and
- * what the device was last seen presenting. Bindings are changed on the target's page.
+ * what the device was last seen presenting, with "push now" for each (WP-4b) and the impact
+ * tree above (M4-Q07). Bindings are changed on the target's page.
  */
-import { NAlert, NCard, NDataTable, NText, useMessage } from 'naive-ui'
-import { h, onMounted, ref } from 'vue'
+import { NAlert, NCard, NDataTable, NSpace, NText, useMessage } from 'naive-ui'
+import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { CertVersion } from '@/api/certificates'
 import { targetsApi, type Binding } from '@/api/targets'
+import ImpactTree from '@/components/push/ImpactTree.vue'
+import PushDialog from '@/components/push/PushDialog.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
+import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { colonHex, shortHex } from '@/composables/certificateList'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
+import { usePushLabels } from '@/composables/usePushLabels'
+import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{ certificateId: string; versions: readonly CertVersion[] }>()
+const props = defineProps<{
+  certificateId: string
+  certificateName: string
+  currentVersionId: string | null
+  versions: readonly CertVersion[]
+  tenantName: string | null
+  siteNames: ReadonlyMap<string, string>
+}>()
 
-const i18n = useI18n()
-const { t } = i18n
-const te = (key: string) => i18n.te(key)
+const { t } = useI18n()
+const auth = useAuthStore()
 const message = useMessage()
 const describe = useApiError()
 const labels = useLabels()
+const pushLabels = usePushLabels()
 
 const bindings = ref<Binding[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
+const pushing = ref<Binding | null>(null)
+const showPush = ref(false)
 
-const serviceLabel = (name: string) =>
-  te(`targets.services.${name}`) ? t(`targets.services.${name}`) : name
+const canPush = (row: Binding) =>
+  auth.can('push.execute', { tenantId: row.tenant_id, siteId: row.site_id })
+const anyPush = computed(() => bindings.value.some(canPush))
+
+function openPush(row: Binding): void {
+  pushing.value = row
+  showPush.value = true
+}
 
 function versionLabel(id: string | null): string {
   if (id === null) return t('bindings.notPushed')
@@ -57,8 +78,7 @@ const columns = (): TableColumnDef<Binding>[] => [
     defaultVisible: true,
     defaultWidth: 130,
     ellipsis: true,
-    render: (row) =>
-      te(`targets.kinds.${row.target_kind}`) ? t(`targets.kinds.${row.target_kind}`) : row.target_kind,
+    render: (row) => pushLabels.kind(row.target_kind),
   },
   {
     key: 'service',
@@ -66,7 +86,7 @@ const columns = (): TableColumnDef<Binding>[] => [
     defaultVisible: true,
     defaultWidth: 120,
     ellipsis: true,
-    render: (row) => serviceLabel(row.service),
+    render: (row) => pushLabels.service(row.service),
   },
   {
     key: 'version',
@@ -103,6 +123,25 @@ const columns = (): TableColumnDef<Binding>[] => [
     ellipsis: true,
     render: (row) => labels.dateTime(row.observed_at),
   },
+  {
+    key: 'actions',
+    title: t('common.actions'),
+    defaultVisible: true,
+    defaultWidth: 110,
+    pin: 'end',
+    className: 'crx-nowrap',
+    render: (row) =>
+      canPush(row)
+        ? h(NSpace, { size: 4, wrap: false }, () => [
+            tableButton(t('push.pushNow'), () => openPush(row), {
+              ariaLabel: t('push.pushNowLabel', {
+                target: row.target_name,
+                service: pushLabels.service(row.service),
+              }),
+            }),
+          ])
+        : null,
+  },
 ]
 
 const columnsCtl = useTableColumns<Binding>('certificate_bindings', columns, (e) =>
@@ -127,7 +166,7 @@ onMounted(async () => {
       depth="3"
       class="crx-help intro"
     >
-      {{ t('bindings.certificateIntro') }}
+      {{ anyPush ? t('bindings.certificateIntroPush') : t('bindings.certificateIntro') }}
     </n-text>
     <n-alert
       v-if="error"
@@ -137,6 +176,14 @@ onMounted(async () => {
     >
       {{ error }}
     </n-alert>
+    <impact-tree
+      v-if="bindings.length > 0"
+      :certificate-name="certificateName"
+      :current-version-id="currentVersionId"
+      :tenant-name="tenantName"
+      :site-names="siteNames"
+      :bindings="bindings"
+    />
     <div class="crx-table-tools">
       <table-column-settings :controller="columnsCtl" />
     </div>
@@ -155,6 +202,10 @@ onMounted(async () => {
         {{ t('bindings.certificateEmpty') }}
       </template>
     </n-data-table>
+    <push-dialog
+      v-model:show="showPush"
+      :binding="pushing"
+    />
   </n-card>
 </template>
 

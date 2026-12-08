@@ -29,6 +29,8 @@ import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
 import BindingDialog from '@/components/push/BindingDialog.vue'
 import CredentialDialog from '@/components/push/CredentialDialog.vue'
+import PushDialog from '@/components/push/PushDialog.vue'
+import PushJobsTable from '@/components/push/PushJobsTable.vue'
 import TargetDialog from '@/components/push/TargetDialog.vue'
 import TargetPinsCard from '@/components/push/TargetPinsCard.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -286,23 +288,53 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     key: 'actions',
     title: t('common.actions'),
     defaultVisible: true,
-    defaultWidth: 130,
+    defaultWidth: 210,
     pin: 'end',
     className: 'crx-nowrap',
     render: (row) =>
-      canManage.value
+      canManage.value || canPush.value
         ? h(NSpace, { size: 4, wrap: false }, () => [
-            tableButton(t('common.edit'), () => openBinding(row), {
-              ariaLabel: t('bindings.editLabel', { service: serviceLabel(row.service) }),
-            }),
-            tableButton(t('common.delete'), () => removeBinding(row), {
-              danger: true,
-              ariaLabel: t('bindings.deleteLabel', { service: serviceLabel(row.service) }),
-            }),
+            canPush.value && !target.value?.locked_at
+              ? tableButton(t('push.pushNow'), () => openPush(row), {
+                  ariaLabel: t('push.pushNowLabel', {
+                    target: row.target_name,
+                    service: serviceLabel(row.service),
+                  }),
+                })
+              : null,
+            ...(canManage.value ? manageButtons(row) : []),
           ])
         : null,
   },
 ]
+
+function manageButtons(row: Binding) {
+  return [
+    tableButton(t('common.edit'), () => openBinding(row), {
+      ariaLabel: t('bindings.editLabel', { service: serviceLabel(row.service) }),
+    }),
+    tableButton(t('common.delete'), () => removeBinding(row), {
+      danger: true,
+      ariaLabel: t('bindings.deleteLabel', { service: serviceLabel(row.service) }),
+    }),
+  ]
+}
+
+// --- push (WP-4b) -----------------------------------------------------------------------------
+
+const canPush = computed(
+  () =>
+    target.value !== null &&
+    auth.can('push.execute', { tenantId: target.value.tenant_id, siteId: target.value.site_id }),
+)
+const pushing = ref<Binding | null>(null)
+const showPush = ref(false)
+const historyError = ref<string | null>(null)
+
+function openPush(row: Binding): void {
+  pushing.value = row
+  showPush.value = true
+}
 
 const bindingsCtl = useTableColumns<Binding>('target_bindings', bindingColumns, (e) =>
   message.error(t('preferences.saveFailed', { error: describe(e) })),
@@ -507,7 +539,31 @@ onMounted(async () => {
         </template>
       </n-data-table>
     </n-card>
+
+    <n-card
+      v-if="target"
+      key="push-history"
+      :title="t('push.history')"
+    >
+      <n-alert
+        v-if="historyError"
+        type="error"
+        :show-icon="false"
+      >
+        {{ historyError }}
+      </n-alert>
+      <push-jobs-table
+        :filter="{ target_id: target.id }"
+        :page-size="10"
+        @error="(e) => (historyError = e)"
+      />
+    </n-card>
   </div>
+
+  <push-dialog
+    v-model:show="showPush"
+    :binding="pushing"
+  />
 
   <target-dialog
     v-if="target"

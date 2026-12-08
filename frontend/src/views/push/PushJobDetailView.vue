@@ -1,0 +1,316 @@
+<script setup lang="ts">
+/**
+ * One push or cleanup job (M4 WP-4b): its result (M4-Q06 colors), the fingerprints before and
+ * after, and the steps as a timeline. While the job is queued or running the page refreshes
+ * every 3 seconds and stops when it is done (W4-g). A job refused because the device cannot be
+ * rolled back offers to push again with "accept no rollback" (W4-f).
+ */
+import {
+  NAlert,
+  NCard,
+  NDescriptions,
+  NDescriptionsItem,
+  NSpace,
+  NSpin,
+  NText,
+  NTimeline,
+  NTimelineItem,
+} from 'naive-ui'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
+
+import { pushApi, type PushBinding, type PushJobDetail } from '@/api/pushJobs'
+import ActionButton from '@/components/ActionButton.vue'
+import PushDialog from '@/components/push/PushDialog.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { colonHex } from '@/composables/certificateList'
+import {
+  POLL_MS,
+  canRetryAcceptingNoRollback,
+  isActive,
+  jobLevel,
+  seconds,
+  warnings,
+} from '@/composables/pushJobs'
+import { useApiError } from '@/composables/useApiError'
+import { useLabels } from '@/composables/useLabels'
+import { usePushLabels } from '@/composables/usePushLabels'
+import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
+
+const props = defineProps<{ id: string }>()
+
+const { t } = useI18n()
+const auth = useAuthStore()
+const describe = useApiError()
+const labels = useLabels()
+const pushLabels = usePushLabels()
+
+const job = ref<PushJobDetail | null>(null)
+const error = ref<string | null>(null)
+let timer: ReturnType<typeof setTimeout> | null = null
+let stopped = false
+
+useBreadcrumbLabel(() => (job.value ? labels.dateTime(job.value.created_at) : null))
+
+const resultLabel = computed(() => {
+  const current = job.value
+  if (!current) return ''
+  return current.status === 'done' && current.outcome
+    ? pushLabels.outcome(current.outcome)
+    : pushLabels.status(current.status)
+})
+const jobWarnings = computed(() => warnings(job.value?.result ?? null))
+const canPush = computed(
+  () =>
+    job.value !== null &&
+    auth.can('push.execute', { tenantId: job.value.tenant_id, siteId: job.value.site_id }),
+)
+const offerAccept = computed(
+  () => job.value !== null && canPush.value && canRetryAcceptingNoRollback(job.value),
+)
+const binding = computed<PushBinding | null>(() =>
+  job.value
+    ? {
+        id: job.value.binding_id,
+        certificate_id: job.value.certificate_id,
+        certificate_name: job.value.certificate_name ?? '',
+        target_name: job.value.target_name,
+        service: job.value.service,
+      }
+    : null,
+)
+const showPush = ref(false)
+
+function schedule(): void {
+  if (timer !== null) clearTimeout(timer)
+  timer = null
+  if (!stopped && isActive(job.value)) timer = setTimeout(() => void load(), POLL_MS)
+}
+
+async function load(): Promise<void> {
+  try {
+    job.value = await pushApi.get(props.id)
+    error.value = null
+  } catch (e) {
+    error.value = describe(e)
+  }
+  schedule()
+}
+
+onMounted(load)
+onBeforeUnmount(() => {
+  stopped = true
+  if (timer !== null) clearTimeout(timer)
+})
+</script>
+
+<template>
+  <div class="stack">
+    <n-alert
+      v-if="error"
+      key="error"
+      type="error"
+      :show-icon="false"
+    >
+      {{ error }}
+    </n-alert>
+    <n-spin
+      v-if="!job && !error"
+      key="loading"
+      size="small"
+    />
+
+    <n-alert
+      v-if="job?.outcome === 'rollback_failed'"
+      key="locked"
+      type="error"
+      :title="t('push.detail.lockedTitle')"
+    >
+      {{ t('push.detail.lockedBody') }}
+      <router-link
+        class="crx-link"
+        :to="{ name: 'target-detail', params: { id: job.target_id } }"
+      >
+        {{ t('push.detail.toTarget') }}
+      </router-link>
+    </n-alert>
+
+    <n-alert
+      v-if="job && offerAccept"
+      key="accept"
+      type="warning"
+      :title="t('push.detail.rollbackUnavailableTitle')"
+    >
+      <p class="alert-text">
+        {{ t('push.detail.rollbackUnavailableBody') }}
+      </p>
+      <action-button @click="showPush = true">
+        {{ t('push.detail.retryAccepting') }}
+      </action-button>
+    </n-alert>
+
+    <n-card
+      v-if="job"
+      key="job"
+      :title="t('push.detail.title')"
+    >
+      <template #header-extra>
+        <n-space align="center">
+          <n-text
+            v-if="job.status !== 'done'"
+            depth="3"
+          >
+            {{ t('push.detail.refreshing') }}
+          </n-text>
+          <status-badge
+            :status="jobLevel(job)"
+            :label="resultLabel"
+          />
+        </n-space>
+      </template>
+      <n-descriptions
+        :column="1"
+        label-placement="left"
+      >
+        <n-descriptions-item
+          v-if="job.code"
+          :label="t('push.columns.code')"
+        >
+          {{ pushLabels.code(job.code) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.columns.target')">
+          <router-link
+            class="crx-link"
+            :to="{ name: 'target-detail', params: { id: job.target_id } }"
+          >
+            {{ job.target_name }}
+          </router-link>
+          {{
+            t('push.detail.targetSuffix', {
+              kind: pushLabels.kind(job.target_kind),
+              service: pushLabels.service(job.service),
+            })
+          }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('bindings.certificate')">
+          <router-link
+            class="crx-link"
+            :to="{ name: 'certificate-detail', params: { id: job.certificate_id } }"
+          >
+            {{ job.certificate_name ?? job.certificate_id }}
+          </router-link>
+          <template v-if="job.version_no !== null">
+            · {{ t('bindings.versionNo', { no: job.version_no }) }}
+          </template>
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.columns.type')">
+          {{ pushLabels.jobType(job.job_type) }} · {{ pushLabels.trigger(job.trigger) }}
+          <template v-if="job.attempt > 1">
+            · {{ t('push.detail.attempt', { n: job.attempt }) }}
+          </template>
+        </n-descriptions-item>
+        <n-descriptions-item
+          v-if="job.retry_of"
+          :label="t('push.detail.retryOf')"
+        >
+          <router-link
+            class="crx-link"
+            :to="{ name: 'push-job-detail', params: { id: job.retry_of } }"
+          >
+            {{ t('push.detail.previousJob') }}
+          </router-link>
+        </n-descriptions-item>
+        <n-descriptions-item
+          v-if="job.next_retry_at"
+          :label="t('push.detail.nextRetry')"
+        >
+          {{ labels.dateTime(job.next_retry_at) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.detail.acceptNoRollback')">
+          {{ job.accept_no_rollback ? t('common.yes') : t('common.no') }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.detail.pre')">
+          <span class="mono">{{ job.pre_fingerprint ? colonHex(job.pre_fingerprint) : t('common.none') }}</span>
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.detail.post')">
+          <span class="mono">{{ job.post_fingerprint ? colonHex(job.post_fingerprint) : t('common.none') }}</span>
+        </n-descriptions-item>
+        <n-descriptions-item
+          v-if="jobWarnings.length > 0"
+          :label="t('push.detail.warnings')"
+        >
+          {{ jobWarnings.map((w) => pushLabels.warning(w)).join(t('common.listSeparator')) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.columns.created')">
+          {{ labels.dateTime(job.created_at) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.detail.started')">
+          {{ labels.dateTime(job.started_at) }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('push.columns.finished')">
+          {{ labels.dateTime(job.finished_at) }}
+        </n-descriptions-item>
+      </n-descriptions>
+    </n-card>
+
+    <n-card
+      v-if="job"
+      key="steps"
+      :title="t('push.detail.steps')"
+    >
+      <n-text
+        v-if="job.steps.length === 0"
+        depth="3"
+      >
+        {{ job.status === 'done' ? t('push.detail.noSteps') : t('push.detail.waiting') }}
+      </n-text>
+      <n-timeline v-else>
+        <n-timeline-item
+          v-for="step in job.steps"
+          :key="step.seq"
+          :type="step.ok ? 'success' : 'error'"
+          :title="pushLabels.step(step.step)"
+          :time="`${labels.dateTime(step.started_at)} · ${t('push.detail.seconds', { s: seconds(step.started_at, step.finished_at) ?? 0 })}`"
+        >
+          <div class="step-body">
+            <span>{{ step.ok ? t('push.detail.stepOk') : t('push.detail.stepFailed') }}</span>
+            <span v-if="step.code"> · {{ pushLabels.code(step.code) }}</span>
+            <span
+              v-if="step.detail"
+              class="mono detail"
+            > · {{ step.detail }}</span>
+          </div>
+        </n-timeline-item>
+      </n-timeline>
+    </n-card>
+  </div>
+
+  <push-dialog
+    v-model:show="showPush"
+    :binding="binding"
+    :accept-no-rollback="true"
+  />
+</template>
+
+<style scoped>
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+.alert-text {
+  margin: 0 0 var(--space-2);
+}
+
+.detail {
+  color: var(--ink-muted, inherit);
+}
+</style>
