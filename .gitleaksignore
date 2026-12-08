@@ -5,3 +5,8 @@
 # "unsafe_skip_rsa_key_validation=True" after "self._password," (not a secret).
 # The code was reformatted in a later commit; this entry covers the already pushed commit.
 eca614c516e9778639738cad8d86a9d86de523eb:backend/app/certs/parse.py:generic-api-key:158
+
+# 2026-12-08, PR #50: private-key matched the PEM armor around a throwaway test key that
+# the test generates at run time (no key material in the source). The test now serializes
+# the key with the cryptography library; this entry covers the already pushed commit.
+b776fbd9f700100aadcd0cd9327d0de7ecce2d55:backend/tests/test_proxmox_connector.py:private-key:167
