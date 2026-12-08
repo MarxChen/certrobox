@@ -22,6 +22,8 @@ class PushIn(BaseModel):
 
     # Default: the certificate's current version.
     version_id: uuid.UUID | None = None
+    # M4-Q15: push even if the device could not be rolled back (audited).
+    accept_no_rollback: bool = False
 
 
 class UnlockIn(BaseModel):
@@ -51,6 +53,7 @@ class PushJobOut(BaseModel):
     requested_by: uuid.UUID | None
     retry_of: uuid.UUID | None
     attempt: int
+    accept_no_rollback: bool
     pre_fingerprint: str | None
     post_fingerprint: str | None
     next_retry_at: datetime | None

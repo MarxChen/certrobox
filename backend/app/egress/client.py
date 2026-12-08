@@ -27,6 +27,7 @@ from app.egress.errors import (
 )
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.models import TrustPlatform
+from app.push import pins
 from app.push import queue as push_queue
 from app.push.run import PushDeps, run_push
 from app.truststore.refresh import run_truststore_refresh
@@ -55,6 +56,9 @@ PROBE_WAIT_SECONDS = 70.0
 # (app.services.inspections.LOST_AFTER) is dropped.
 INSPECT_JOB_NAME = "inspect_run"
 INSPECT_EXPIRES_SECONDS = 600
+# Reading a target's management certificate for pinning (M4 WP-5a), general queue.
+PINS_JOB_NAME = "target_pins_fetch"
+PINS_WAIT_SECONDS = pins.DEADLINE_SECONDS + 10
 
 
 class EgressClient(Protocol):
@@ -71,6 +75,8 @@ class EgressClient(Protocol):
     ) -> None: ...
 
     async def enqueue_push(self, job_id: uuid.UUID, trace_id: str | None) -> None: ...
+
+    async def fetch_pins(self, target_id: uuid.UUID) -> dict[str, Any]: ...
 
     async def close(self) -> None: ...
 
@@ -196,6 +202,17 @@ class ArqEgressClient:
         if not queued:
             raise EgressError(EGRESS_QUEUE_UNAVAILABLE)
 
+    async def fetch_pins(self, target_id: uuid.UUID) -> dict[str, Any]:
+        """Read what a target's management API presents, in the worker (``PinsFetchResult``)."""
+        return await self._run(
+            PINS_JOB_NAME,
+            {"target_id": str(target_id)},
+            queue=None,
+            wait=PINS_WAIT_SECONDS,
+            unavailable=AIA_UNAVAILABLE,
+            timed_out=AIA_WAIT_TIMEOUT,
+        )
+
     async def close(self) -> None:
         if self._pool is not None:
             await self._pool.aclose()
@@ -221,6 +238,7 @@ class InlineEgressClient:
         self.push_deps: PushDeps | None = None
         self.run_pushes = True
         self.push_calls: list[dict[str, Any]] = []
+        self.pins_calls: list[dict[str, Any]] = []
 
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.deps is None:
@@ -273,6 +291,13 @@ class InlineEgressClient:
         self.push_calls.append(payload)
         if self.run_pushes and self.push_deps is not None:
             await run_push(self.push_deps, dict(payload))
+
+    async def fetch_pins(self, target_id: uuid.UUID) -> dict[str, Any]:
+        if self.push_deps is None or self.queue_down:
+            raise EgressError(AIA_UNAVAILABLE)
+        payload = {"target_id": str(target_id)}
+        self.pins_calls.append(payload)
+        return await pins.run_pins_fetch(self.push_deps, payload)
 
     async def close(self) -> None:
         return None

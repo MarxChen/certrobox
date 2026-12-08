@@ -89,7 +89,14 @@ async def _close_stale(deps: PushDeps, report: SweepReport) -> None:
                 report.not_started += 1
             logger.warning("push job %s closed by the sweep: %s", job.id, code)
             await finish_job(
-                db, job, now=now, outcome=outcome, code=code, result=None, trace_id=None
+                db,
+                job,
+                now=now,
+                outcome=outcome,
+                code=code,
+                result=None,
+                trace_id=None,
+                devices=deps.devices,
             )
         await db.commit()
 
@@ -122,6 +129,7 @@ async def _retry_one(db: AsyncSession, deps: PushDeps, failed: PushJob) -> PushJ
             trace_id=failed.trace_id,
             retry_of=failed.id,
             attempt=failed.attempt + 1,
+            accept_no_rollback=failed.accept_no_rollback,
         )
     except svc.PushRefused as refused:
         return refused.code

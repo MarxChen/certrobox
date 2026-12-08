@@ -27,6 +27,9 @@ from app.agent.runner import Agent, AgentDeps
 from app.agent.secrets import Secret
 from app.certs.parse import fingerprint
 from app.connectors.base import (
+    DEVICE_UNSUPPORTED,
+    ROLLBACK_DETAIL,
+    ROLLBACK_REUPLOAD,
     CertMaterial,
     ConnectorError,
     ConnectorRegistry,
@@ -103,6 +106,8 @@ class Device:
     def __init__(self, tmp: Path, versions: Versions) -> None:
         self._tmp = tmp
         self.objects: dict[str, ssl.SSLContext] = {}
+        # Leaf fingerprint of each object.
+        self.fingerprints: dict[str, str] = {}
         self.add("old-object", [versions.old, versions.pki.inter], versions.old_key)
         self.add("stranger", [versions.other, versions.pki.inter], versions.other_key)
         self.bound = "old-object"
@@ -129,6 +134,9 @@ class Device:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(cert_file, key_file)
         self.objects[name] = ctx
+        self.fingerprints[name] = fingerprint(
+            x509.load_pem_x509_certificates(chain_pem.encode("ascii"))[0]
+        )
 
     def _select(self, sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> int | None:
         if not self.up:
@@ -197,6 +205,10 @@ class FakeConnector:
     calls: list[str] = field(default_factory=list)
     seen_credential: list[str] = field(default_factory=list)
     read_count: int = 0
+    # Like Proxmox VE: one certificate, overwritten; ``rollback`` cannot bind the old one.
+    single_slot: bool = False
+    seen_pins: list[tuple[str, ...]] = field(default_factory=list)
+    _job_start: int = 0
 
     def _enter(self, name: str) -> None:
         self.calls.append(name)
@@ -204,6 +216,8 @@ class FakeConnector:
             raise self.fail[name]
 
     async def services(self, target: TargetInfo) -> list[str]:
+        # Each push starts here.
+        self._job_start = len(self.calls)
         self._enter("services")
         self.seen_credential.append(target.credential.reveal_text())
         return list(self.offered)
@@ -211,6 +225,14 @@ class FakeConnector:
     async def read_binding(self, target: TargetInfo, service: str) -> DeviceBinding:
         self.read_count += 1
         self._enter("read_binding" if self.read_count == 1 else "verify_binding")
+        self.seen_pins.append(target.tls_pins)
+        if self.single_slot:
+            return DeviceBinding(
+                service=service,
+                object_name=self.device.bound,
+                fingerprint=self.device.fingerprints[self.device.bound],
+                details={ROLLBACK_DETAIL: ROLLBACK_REUPLOAD},
+            )
         return DeviceBinding(service=service, object_name=self.device.bound)
 
     async def upload(
@@ -226,7 +248,9 @@ class FakeConnector:
 
     async def bind(self, target: TargetInfo, service: str, obj: UploadedObject) -> None:
         self._enter("bind")
-        if self.bind_wrong:
+        # Only a push's first bind goes wrong, so a rollback by re-upload can still bind.
+        first = self.calls[self._job_start :].count("bind") == 1
+        if self.bind_wrong and first:
             self.device.bound = "stranger"
         elif not self.bind_noop:
             self.device.bound = obj.object_name
@@ -240,6 +264,8 @@ class FakeConnector:
 
     async def rollback(self, target: TargetInfo, service: str, previous: DeviceBinding) -> None:
         self._enter("rollback")
+        if self.single_slot:
+            raise ConnectorError(DEVICE_UNSUPPORTED)
         if not self.rollback_noop and previous.object_name is not None:
             self.device.bound = previous.object_name
 
@@ -288,6 +314,9 @@ def make_job(
     kind: str = "fake",
     ip: str | None = "127.0.0.1",
     deadline: datetime | None = None,
+    rollback_material: Material | None = None,
+    accept_no_rollback: bool = False,
+    tls_pins: Sequence[str] = (),
 ) -> JobMessage:
     now = datetime.now(UTC)
     if confirm == "auto":
@@ -304,11 +333,14 @@ def make_job(
                 port=443,
                 ip=ip,
                 credential=Secret(CREDENTIAL_CANARY),
+                tls_pins=list(tls_pins),
             ),
             service=SERVICE,
             confirm=confirm,
             material=material or versions.material(),
             postcheck=PostcheckPlan(first_wait=0, intervals=[0, 0]),
             faults=list(faults),
+            rollback_material=rollback_material,
+            accept_no_rollback=accept_no_rollback,
         ),
     )

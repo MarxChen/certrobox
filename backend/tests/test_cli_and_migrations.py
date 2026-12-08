@@ -276,6 +276,29 @@ async def test_push_job_migration_round_trip(pg_server: PgServer, database: str)
         await engine.dispose()
 
 
+async def test_accept_no_rollback_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0016 adds push_job.accept_no_rollback (M4 WP-5a); downgrading to 0015 drops it."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    query = text(
+        "SELECT count(*) FROM information_schema.columns"
+        " WHERE table_name = 'push_job' AND column_name = 'accept_no_rollback'"
+    )
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == 1
+        await asyncio.to_thread(command.downgrade, cfg, "0015")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == 0
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == 1
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

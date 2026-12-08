@@ -136,6 +136,8 @@ async def push_now(
             raise forbidden()
         version = await _version(db, binding, body.version_id)
         rec.details["version_id"] = str(version.id)
+        if body.accept_no_rollback:
+            rec.details["accept_no_rollback"] = True
         try:
             await svc.check_startable(db, devices, target, binding, version, datetime.now(UTC))
             job = await svc.create_job(
@@ -147,6 +149,7 @@ async def push_now(
                 trigger=PushTrigger.MANUAL,
                 requested_by=principal.user.id,
                 trace_id=ctx.trace_id,
+                accept_no_rollback=body.accept_no_rollback,
             )
         except svc.PushRefused as refused:
             raise (conflict if refused.conflict else unprocessable)(refused.code) from None
@@ -167,6 +170,7 @@ async def push_now(
                     code=exc.code,
                     result=None,
                     trace_id=ctx.trace_id,
+                    devices=devices,
                 )
                 await s.commit()
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None

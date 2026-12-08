@@ -44,6 +44,13 @@ class DeviceDefinition:
     params: type[BaseModel] = NoParams
     postcheck_first_wait: float = DEFAULT_FIRST_WAIT
     postcheck_intervals: tuple[float, ...] = field(default=DEFAULT_INTERVALS)
+    # The service whose certificate the management API itself presents (Proxmox VE:
+    # "management"). Pushing to it changes the pinned fingerprint (M4-Q16, WP-5a): the job
+    # also accepts the new one, and the pins follow the outcome.
+    management_service: str | None = None
+    # The device keeps one certificate and cannot bind an older one again (M4-Q15): the
+    # console attaches its copy of the certificate in use, to roll back by re-uploading it.
+    rollback_by_reupload: bool = False
 
 
 class DefinitionError(ValueError):

@@ -62,7 +62,7 @@ from app.connectors.base import (
 from app.connectors.devices import DeviceDefinition, DeviceRegistry
 from app.core.config import Settings
 from app.egress.aia import address_blocked
-from app.egress.guard import system_resolver
+from app.egress.guard import Resolver, system_resolver
 from app.models import (
     AuditResult,
     Binding,
@@ -75,6 +75,7 @@ from app.models import (
     Target,
 )
 from app.models.push import CODE_MAX, DETAIL_MAX
+from app.models.target import PINS_MAX
 from app.push import service as svc
 from app.services.system_settings import load_settings
 from app.vault import Vault, VaultError
@@ -108,6 +109,15 @@ SUCCESSFUL = frozenset(
 # W2-d: failed without changing the device, for a reason that may pass. Wrong credentials,
 # refusals and policy rejections are not retried.
 RETRY_CODES = frozenset({DEVICE_UNREACHABLE, DEVICE_TIMEOUT, DEVICE_API_ERROR})
+# M4-Q16: the management API may present the old or the new certificate after these.
+PINS_BOTH = frozenset(
+    {
+        Outcome.ROLLBACK_FAILED,
+        Outcome.FAILED_NOT_ROLLED_BACK,
+        Outcome.UNCONFIRMED,
+        Outcome.WRITTEN_UNCONFIRMED,
+    }
+)
 
 _SHORT_NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -133,6 +143,10 @@ class PushDeps:
     devices: DeviceRegistry
     channel: Channel
     clock: Callable[[], datetime] = field(default=_now)
+    # Reading a management certificate for pinning (app.push.pins): None means the built-in
+    # agent's policy from ``.env``; tests pass their own.
+    policy: AgentPolicy | None = None
+    resolver: Resolver = system_resolver
 
 
 def agent_policy(settings: Settings) -> AgentPolicy:
@@ -265,6 +279,14 @@ async def _message(
         )
     except VaultError:
         raise _Refused(VAULT_UNAVAILABLE) from None
+    pins = list(target.tls_pins)
+    if (
+        job.job_type is PushJobType.PUSH
+        and definition.management_service == binding.service
+        and version.fingerprint_sha256 not in pins
+    ):
+        # M4-Q16: the management API presents the new certificate once it is bound.
+        pins.append(version.fingerprint_sha256)
     spec = TargetSpec(
         kind=target.kind,
         host=target.host,
@@ -272,6 +294,7 @@ async def _message(
         ip=None if target.ip is None else str(target.ip),
         params=dict(target.params),
         credential=Secret(credential),
+        tls_pins=pins,
     )
     deadline = now + JOB_DEADLINE
     if job.job_type is PushJobType.CLEANUP:
@@ -288,6 +311,12 @@ async def _message(
                 target=spec, service=binding.service, keep=[k.model_copy() for k in keep]
             ),
         )
+    material = await _material(db, deps.vault, version, secrets, spec)
+    spare = None
+    if definition.rollback_by_reupload:
+        previous = await _rollback_version(db, target, binding, version)
+        if previous is not None:
+            spare = await _material(db, deps.vault, previous, secrets, spec)
     return JobMessage(
         job_id=job.id,
         trace_id=job.trace_id,
@@ -297,11 +326,42 @@ async def _message(
             target=spec,
             service=binding.service,
             confirm=binding.confirm,
-            material=await _material(db, deps.vault, version, secrets, spec),
+            material=material,
             postcheck=_postcheck(definition),
             faults=list(faults),
+            rollback_material=spare,
+            accept_no_rollback=job.accept_no_rollback,
         ),
     )
+
+
+async def _rollback_version(
+    db: AsyncSession, target: Target, binding: Binding, pushing: CertVersion
+) -> CertVersion | None:
+    """M4-Q15: the version the service is believed to present now, to roll back to on a
+    device that keeps one certificate. Found by the fingerprint last measured on the binding,
+    among the tenant's versions whose certificate this Site may use (W2-b); the binding's own
+    certificate first. The agent uses it only if the device reports exactly that certificate
+    before the push."""
+    observed = binding.observed_fingerprint
+    if observed is None or observed == pushing.fingerprint_sha256:
+        return None
+    candidates = await db.scalars(
+        select(CertVersion)
+        .where(
+            CertVersion.tenant_id == target.tenant_id,
+            CertVersion.fingerprint_sha256 == observed,
+        )
+        .order_by(
+            (CertVersion.certificate_id == binding.certificate_id).desc(),
+            CertVersion.created_at.desc(),
+        )
+        .limit(5)
+    )
+    for candidate in list(candidates):
+        if await svc.certificate_fits_site(db, candidate.certificate_id, target.site_id):
+            return candidate
+    return None
 
 
 async def _material(
@@ -363,9 +423,10 @@ async def finish_job(
     code: str | None,
     result: ResultMessage | None,
     trace_id: str | None,
+    devices: DeviceRegistry,
 ) -> None:
-    """Close ``job`` (locked by the caller): outcome, steps, binding, lock, retry, audit. The
-    caller commits."""
+    """Close ``job`` (locked by the caller): outcome, steps, binding, pins, lock, retry,
+    audit. The caller commits."""
     job.status = PushStatus.DONE
     job.outcome = outcome
     job.code = None if code is None else code[:CODE_MAX]
@@ -391,8 +452,10 @@ async def finish_job(
     binding = await db.get(Binding, job.binding_id, with_for_update=True)
     if binding is not None and binding.target_id != job.target_id:
         binding = None
+    pins_change: dict[str, list[str]] | None = None
     if job.job_type is PushJobType.PUSH:
         await _update_binding(binding, job, outcome, now)
+        pins_change = await _update_pins(db, devices, target, job, outcome)
         if outcome is Outcome.ROLLBACK_FAILED and target is not None:
             target.locked_at = now
             target.lock_code = Outcome.ROLLBACK_FAILED.value
@@ -427,6 +490,10 @@ async def finish_job(
         details["next_retry_at"] = job.next_retry_at.isoformat()
     if outcome is Outcome.ROLLBACK_FAILED:
         details["target_locked"] = True
+    if job.accept_no_rollback:
+        details["accept_no_rollback"] = True
+    if pins_change is not None:
+        details["tls_pins"] = pins_change
     await append(
         db,
         AuditEntry(
@@ -442,6 +509,45 @@ async def finish_job(
             details=details,
         ),
     )
+
+
+async def _update_pins(
+    db: AsyncSession,
+    devices: DeviceRegistry,
+    target: Target | None,
+    job: PushJob,
+    outcome: Outcome,
+) -> dict[str, list[str]] | None:
+    """M4-Q16: after a push to the management service, pin what the API now presents.
+
+    Success: the new certificate only. Rolled back, refused or failed without a change: the
+    old pins stay. Outcomes after which the device may present either (rollback failed, not
+    rolled back, unconfirmed): both, so a person can still reach it. Returns the change for
+    the audit record, or None."""
+    if target is None or target.id != job.target_id:
+        return None
+    definition = devices.get(job.target_kind)
+    if definition is None or definition.management_service != job.service:
+        return None
+    new = await db.scalar(
+        select(CertVersion.fingerprint_sha256).where(
+            CertVersion.id == job.version_id, CertVersion.tenant_id == job.tenant_id
+        )
+    )
+    if new is None:
+        return None
+    old = list(target.tls_pins)
+    if outcome in SUCCESSFUL:
+        pins = [new]
+    elif outcome in PINS_BOTH and new not in old:
+        # The newest pins are kept when the list is full.
+        pins = [*old, new][-PINS_MAX:]
+    else:
+        return None
+    if pins == old:
+        return None
+    target.tls_pins = pins
+    return {"old": old, "new": pins}
 
 
 async def _update_binding(
@@ -495,6 +601,7 @@ async def run_push(
                 code=refused.code,
                 result=None,
                 trace_id=req.trace_id,
+                devices=deps.devices,
             )
             await db.commit()
             return {"status": "done", "outcome": Outcome.REJECTED.value}
@@ -533,6 +640,7 @@ async def run_push(
             code=code,
             result=result,
             trace_id=req.trace_id,
+            devices=deps.devices,
         )
         await db.commit()
     return {"status": "done", "outcome": outcome.value}

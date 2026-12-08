@@ -74,6 +74,10 @@ class TargetInfo:
     address: str
     params: Mapping[str, ParamValue]
     credential: Secret
+    # Leaf fingerprints (SHA-256, lowercase hex) the management API may present. A Connector
+    # that talks to a TLS API refuses any other certificate before sending the credential
+    # (``device_trust_failed``). Empty: nothing pinned, so nothing is trusted.
+    tls_pins: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,14 @@ class CertMaterial:
 
     def object_name(self) -> str:
         return f"{self.short_name}-{self.not_after:%Y%m%d}"
+
+
+# ``DeviceBinding.details[ROLLBACK_DETAIL] == ROLLBACK_REUPLOAD``: ``rollback`` cannot bind this
+# object again (the device keeps one certificate and overwrites it, Proxmox VE). The agent then
+# rolls back by uploading and binding the console's copy of it (``rollback_material``), and
+# refuses the push when it has none, unless the person accepted that (M4-Q15, WP-5a).
+ROLLBACK_DETAIL = "rollback"
+ROLLBACK_REUPLOAD = "reupload"
 
 
 @dataclass(frozen=True)

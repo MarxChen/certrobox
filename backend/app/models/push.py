@@ -128,6 +128,10 @@ class PushJob(Base):
     retry_of: Mapped[uuid.UUID | None] = mapped_column()
     attempt: Mapped[int] = mapped_column(Integer, server_default=text("1"), default=1)
     trace_id: Mapped[str | None] = mapped_column(String(TRACE_ID_MAX))
+    # The person accepted pushing although no rollback may be possible (M4-Q15, WP-5a).
+    accept_no_rollback: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), default=False
+    )
     # Leaf fingerprints measured before / after.
     pre_fingerprint: Mapped[str | None] = mapped_column(CHAR(64))
     post_fingerprint: Mapped[str | None] = mapped_column(CHAR(64))

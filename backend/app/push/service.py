@@ -96,6 +96,7 @@ async def create_job(
     trace_id: str | None,
     retry_of: uuid.UUID | None = None,
     attempt: int = 1,
+    accept_no_rollback: bool = False,
 ) -> PushJob:
     """Insert a queued job (flushed, not committed). A concurrent job for the same target
     trips the partial unique index: ``PushRefused(push_in_progress)``."""
@@ -116,6 +117,7 @@ async def create_job(
         retry_of=retry_of,
         attempt=attempt,
         trace_id=trace_id,
+        accept_no_rollback=accept_no_rollback,
     )
     try:
         async with db.begin_nested():

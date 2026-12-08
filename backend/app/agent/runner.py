@@ -13,6 +13,12 @@ Connector keeps its own time limits.
 
 Cleanup (deleting old objects, M4-Q09) is not part of a push: the console schedules a separate
 ``cleanup`` job (WP-2b, ``Agent.run_cleanup``).
+
+Devices that keep one certificate and overwrite it (Proxmox VE) mark the binding they read back
+with ``ROLLBACK_DETAIL = ROLLBACK_REUPLOAD`` (M4-Q15, WP-5a). The rollback then uploads and binds
+the console's copy of that certificate (``rollback_material``, used only when its fingerprint is
+the one the device reported). Without a matching copy the push is refused before anything
+changes (``rollback_unavailable``), unless the person accepted pushing without a rollback.
 """
 
 import ipaddress
@@ -37,6 +43,7 @@ from app.agent.protocol import (
     Fault,
     JobMessage,
     JobType,
+    Material,
     Outcome,
     PostcheckPlan,
     ResultMessage,
@@ -48,6 +55,8 @@ from app.certs.parse import fingerprint
 from app.checker.certs import is_self_signed
 from app.connectors.base import (
     DEVICE_UNREACHABLE,
+    ROLLBACK_DETAIL,
+    ROLLBACK_REUPLOAD,
     CertMaterial,
     Connector,
     ConnectorError,
@@ -74,6 +83,9 @@ FAULT_SKIP_ROLLBACK = "fault_skip_rollback"
 CHAIN_INCOMPLETE = "chain_incomplete"
 # Cleanup refused: the service no longer uses any of the objects to keep.
 CLEANUP_BINDING_CHANGED = "cleanup_binding_changed"
+# The device cannot bind its current object again and the console has no copy of it that
+# matches (M4-Q15): refused before the upload unless the person accepted it.
+ROLLBACK_UNAVAILABLE = "rollback_unavailable"
 
 Clock = Callable[[], datetime]
 
@@ -117,6 +129,10 @@ class _Run:
     rollback_check: CheckRecord | None = None
     # Set before the first call that may change the device (the upload).
     touched: bool = False
+    # The previous object cannot be bound again: roll back by re-uploading this copy (None:
+    # no rollback possible, accepted by the person).
+    reupload: bool = False
+    rollback_with: CertMaterial | None = None
 
     def record(
         self,
@@ -280,6 +296,7 @@ class Agent:
                 address=str(address),
                 params=dict(cleanup.target.params),
                 credential=cleanup.target.credential,
+                tls_pins=tuple(cleanup.target.tls_pins),
             )
             keep = [
                 DeviceBinding(
@@ -366,15 +383,9 @@ class Agent:
             address=str(address),
             params=dict(push.target.params),
             credential=push.target.credential,
+            tls_pins=tuple(push.target.tls_pins),
         )
-        material = CertMaterial(
-            leaf_pem=push.material.leaf_pem,
-            chain_pem=tuple(push.material.chain_pem),
-            key=push.material.key,
-            fingerprint=push.material.fingerprint,
-            short_name=push.material.short_name,
-            not_after=push.material.not_after,
-        )
+        material = _cert_material(push.material)
         new = {material.fingerprint}
 
         # Precheck: TLS, then the binding.
@@ -399,6 +410,17 @@ class Agent:
         except ConnectorError as error:
             run.record(Step.READ_BINDING, started, False, error.code, error.detail)
             return run.result(Outcome.FAILED_UNCHANGED, error.code)
+        if run.previous.details.get(ROLLBACK_DETAIL) == ROLLBACK_REUPLOAD:
+            # M4-Q15: only the console's copy of exactly this certificate can restore it.
+            run.reupload = True
+            spare = push.rollback_material
+            if spare is not None and spare.fingerprint == run.previous.fingerprint:
+                run.rollback_with = _cert_material(spare)
+            elif not push.accept_no_rollback:
+                run.record(Step.READ_BINDING, started, False, ROLLBACK_UNAVAILABLE)
+                raise _Rejected(ROLLBACK_UNAVAILABLE)
+            else:
+                run.warnings.append(ROLLBACK_UNAVAILABLE)
         run.record(Step.READ_BINDING, started, True)
 
         if deps.clock() >= run.job.deadline:
@@ -496,6 +518,8 @@ class Agent:
         started = self._deps.clock()
         if Fault.SKIP_ROLLBACK in push.faults:
             run.record(Step.ROLLBACK, started, False, FAULT_SKIP_ROLLBACK)
+        elif run.reupload:
+            await self._reupload(run, connector, target, started)
         else:
             try:
                 await connector.rollback(target, push.service, run.previous)
@@ -512,6 +536,25 @@ class Agent:
             Step.ROLLBACK_CHECK, started, ok, None if ok else run.rollback_check.verdict.value
         )
         return run.result(after_rollback(run.rollback_check.verdict), code)
+
+    async def _reupload(
+        self, run: _Run, connector: Connector, target: TargetInfo, started: datetime
+    ) -> None:
+        """Roll back a device that keeps one certificate: upload and bind the console's copy
+        of the previous one (M4-Q15). Without a copy (accepted by the person) nothing is done
+        and the rollback check reports what the device serves."""
+        if run.rollback_with is None:
+            run.record(Step.ROLLBACK, started, False, ROLLBACK_UNAVAILABLE)
+            return
+        service = run.job.push.service
+        try:
+            obj = await connector.upload(target, service, run.rollback_with)
+            await connector.bind(target, service, obj)
+            await connector.commit(target)
+        except ConnectorError as error:
+            run.record(Step.ROLLBACK, started, False, error.code, error.detail)
+            return
+        run.record(Step.ROLLBACK, started, True, detail=obj.object_name)
 
     # --- addresses --------------------------------------------------------------------------
 
@@ -548,6 +591,17 @@ class Agent:
                 return  # Not resolvable now: the precheck reports it unreachable.
         if not all(self._deps.policy.allows(a) for a in addresses):
             raise _Rejected(ADDRESS_NOT_ALLOWED)
+
+
+def _cert_material(material: Material) -> CertMaterial:
+    return CertMaterial(
+        leaf_pem=material.leaf_pem,
+        chain_pem=tuple(material.chain_pem),
+        key=material.key,
+        fingerprint=material.fingerprint,
+        short_name=material.short_name,
+        not_after=material.not_after,
+    )
 
 
 def _same_object(current: DeviceBinding, keep: DeviceBinding) -> bool:
