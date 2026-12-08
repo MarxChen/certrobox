@@ -124,6 +124,49 @@ async def test_scopes(make_client: ClientFactory, factory: Factory, root: AsyncC
     assert (await readonly.get("/api/audit-logs/scopes")).status_code == 403
 
 
+async def test_site_admin_sees_only_their_sites(
+    make_client: ClientFactory, factory: Factory
+) -> None:
+    """M4 W2-c: a Site administrator reads the audit log of their Sites only; records without
+    a Site and other tenants' records stay hidden. Export uses the same filter."""
+    a, b = await factory.tenant("A"), await factory.tenant("B")
+    dc1, dc2 = await factory.site(a, "DC1"), await factory.site(a, "DC2")
+    b_dc = await factory.site(b, "B-DC")
+    await _seed(
+        factory,
+        _entry("push.complete", tenant_id=a.id, site_id=dc1.id, object_id="mine"),
+        _entry("push.complete", tenant_id=a.id, site_id=dc2.id, object_id="other-site"),
+        _entry("user.create", tenant_id=a.id, object_id="tenant-level"),
+        _entry("push.complete", tenant_id=b.id, site_id=b_dc.id, object_id="other-tenant"),
+    )
+    await factory.user("dc1-admin", tenant=a, roles=[(Role.SITE_ADMIN, dc1)])
+    client = make_client()
+    await login(client, "dc1-admin")
+
+    response = await client.get("/api/audit-logs")
+    assert response.status_code == 200, response.text
+    assert [i["object_id"] for i in response.json()["items"]] == ["mine"]
+    # Asking for another Site or tenant finds nothing.
+    for query in (f"site_id={dc2.id}", f"tenant_id={b.id}"):
+        assert (await client.get(f"/api/audit-logs?{query}")).json()["items"] == []
+    assert (await client.get("/api/audit-logs/scopes")).json() == {
+        "platform": False,
+        "tenants": [{"id": str(a.id), "name": "A"}],
+        "sites": [{"id": str(dc1.id), "tenant_id": str(a.id), "name": "DC1"}],
+    }
+    export = await client.get("/api/audit-logs/export.csv?columns=action,object_id")
+    assert export.status_code == 200, export.text
+    assert export.text.lstrip("﻿").splitlines() == ["action,object_id", "push.complete,mine"]
+
+    # A tenant administrator still sees every record of the tenant.
+    await factory.user("a-admin", tenant=a, roles=[(Role.TENANT_ADMIN, None)])
+    admin = make_client()
+    await login(admin, "a-admin")
+    ids = {i["object_id"] for i in (await admin.get("/api/audit-logs")).json()["items"]}
+    assert {"mine", "other-site", "tenant-level"} <= ids
+    assert "other-tenant" not in ids
+
+
 async def test_items_carry_the_hash_chain(root: AsyncClient) -> None:
     await root.post("/api/tenants", json={"name": "Acme"})
     items = (await root.get("/api/audit-logs?action=tenant.create")).json()["items"]

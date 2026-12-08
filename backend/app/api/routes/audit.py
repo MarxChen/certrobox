@@ -1,6 +1,8 @@
 """Audit log query and CSV export.
 
-Tenant accounts see only their tenant's records; platform scope sees all. Reading the audit log
+Tenant accounts see only their tenant's records; Site administrators only their Sites' records
+(M4 W2-c: records without a Site, such as logins, are not shown to them); platform scope sees
+all. Reading the audit log
 is itself audited: exports always (``audit.export``), queries when the ``audit_log_read_access``
 setting is on (``audit.read``, see ``app/audit/access.py``). Those access records are hidden from
 results unless ``include_access_logs`` is set or ``action`` names one of them.
@@ -86,7 +88,11 @@ class AuditFilter:
         return out
 
     def conditions(self, principal: Principal) -> list[ColumnElement[bool]]:
-        conds: list[ColumnElement[bool]] = [principal.tenant_filter(PERM, AuditLog.tenant_id)]
+        # Site administrators (M4 W2-c) see only records of their Sites; tenant-wide and
+        # platform readers are unchanged.
+        conds: list[ColumnElement[bool]] = [
+            principal.site_filter(PERM, AuditLog.tenant_id, AuditLog.site_id)
+        ]
         if self.tenant_id is not None:
             conds.append(AuditLog.tenant_id == self.tenant_id)
         if self.site_id is not None:
@@ -189,7 +195,7 @@ async def audit_scopes(principal: CurrentPrincipal, db: DB) -> AuditScopes:
     )
     sites = await db.execute(
         select(Site.id, Site.tenant_id, Site.name)
-        .where(principal.tenant_filter(PERM, Site.tenant_id))
+        .where(principal.site_filter(PERM, Site.tenant_id, Site.id))
         .order_by(Site.name)
     )
     return AuditScopes(
