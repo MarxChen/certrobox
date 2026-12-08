@@ -1,0 +1,109 @@
+import { api } from './client'
+
+/** Push jobs (M4 WP-2b; the history and "push now" screens are WP-4b). */
+
+export type PushJobType = 'push' | 'cleanup'
+export type PushStatus = 'queued' | 'running' | 'done'
+export type PushTrigger = 'manual' | 'retry' | 'schedule'
+
+export const OUTCOMES = [
+  'already_current',
+  'success',
+  'success_unverified_before',
+  'rolled_back',
+  'rollback_failed',
+  'unconfirmed',
+  'failed_unchanged',
+  'failed_not_rolled_back',
+  'written_unconfirmed',
+  'rejected',
+] as const
+export type Outcome = (typeof OUTCOMES)[number]
+
+export interface PushJob {
+  id: string
+  tenant_id: string
+  site_id: string
+  job_type: PushJobType
+  status: PushStatus
+  outcome: Outcome | null
+  /** Why (refused, failed, rollback failed …): a fixed code, never a device's text. */
+  code: string | null
+  trigger: PushTrigger
+  target_id: string
+  target_name: string
+  target_kind: string
+  service: string
+  binding_id: string
+  certificate_id: string
+  certificate_name: string | null
+  version_id: string
+  version_no: number | null
+  requested_by: string | null
+  retry_of: string | null
+  attempt: number
+  accept_no_rollback: boolean
+  pre_fingerprint: string | null
+  post_fingerprint: string | null
+  next_retry_at: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface PushStep {
+  seq: number
+  step: string
+  started_at: string
+  finished_at: string
+  ok: boolean
+  code: string | null
+  detail: string | null
+}
+
+export interface PushJobDetail extends PushJob {
+  steps: PushStep[]
+  /** The agent's result message (no secrets): warnings, deleted objects and the checks. */
+  result: Record<string, unknown> | null
+}
+
+export interface PushJobPage {
+  items: PushJob[]
+  total: number
+}
+
+export interface PushJobFilter {
+  target_id?: string | null
+  binding_id?: string | null
+  certificate_id?: string | null
+  outcome?: Outcome | null
+  status?: PushStatus | null
+  job_type?: PushJobType | null
+}
+
+/** What "push now" needs of a binding (a push job carries the same fields). */
+export interface PushBinding {
+  id: string
+  certificate_id: string
+  certificate_name: string
+  target_name: string
+  service: string
+}
+
+export interface PushRequest {
+  /** Default: the certificate's current version. */
+  version_id?: string | null
+  /** M4-Q15: push even if the device could not be rolled back (audited). */
+  accept_no_rollback?: boolean
+}
+
+export const pushApi = {
+  push: (bindingId: string, body: PushRequest) =>
+    api<PushJob>(`/api/bindings/${encodeURIComponent(bindingId)}/push`, {
+      method: 'POST',
+      body,
+    }),
+  list: (filter: PushJobFilter, limit: number, offset: number) =>
+    api<PushJobPage>('/api/push-jobs', { query: { ...filter, limit, offset } }),
+  get: (jobId: string) => api<PushJobDetail>(`/api/push-jobs/${encodeURIComponent(jobId)}`),
+}

@@ -109,6 +109,19 @@ export const routes: RouteRecordRaw[] = [
     meta: { permission: 'cert.read', title: 'targets.detail', parent: 'targets' },
   },
   {
+    path: '/push/jobs',
+    name: 'push-jobs',
+    component: () => import('@/views/push/PushJobsView.vue'),
+    meta: { permission: 'cert.read', title: 'nav.pushJobs' },
+  },
+  {
+    path: '/push/jobs/:id',
+    name: 'push-job-detail',
+    component: () => import('@/views/push/PushJobDetailView.vue'),
+    props: true,
+    meta: { permission: 'cert.read', title: 'push.detail.title', parent: 'push-jobs' },
+  },
+  {
     path: '/admin/tenants',
     name: 'tenants',
     component: () => import('@/views/admin/TenantsView.vue'),

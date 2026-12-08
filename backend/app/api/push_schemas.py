@@ -49,7 +49,10 @@ class PushJobOut(BaseModel):
     service: str
     binding_id: uuid.UUID
     certificate_id: uuid.UUID
+    # For the push history (WP-4b); null only if the row could not be read.
+    certificate_name: str | None = None
     version_id: uuid.UUID
+    version_no: int | None = None
     requested_by: uuid.UUID | None
     retry_of: uuid.UUID | None
     attempt: int

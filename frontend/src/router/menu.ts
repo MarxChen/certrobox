@@ -54,12 +54,15 @@ export function isGroup(entry: MenuEntry): entry is MenuGroup {
 export const MENU: readonly MenuEntry[] = [
   { name: 'home', icon: Home },
   { name: 'certificates', icon: Certificate, permission: 'cert.read' },
-  // Push (M4 W4-a): the targets certificates go to; the push history joins in WP-4b.
+  // Push (M4 W4-a): the targets certificates go to, and the push records.
   {
     key: 'push-group',
     title: 'nav.push',
     icon: Send,
-    children: [{ name: 'targets', permission: 'cert.read' }],
+    children: [
+      { name: 'targets', permission: 'cert.read' },
+      { name: 'push-jobs', permission: 'cert.read' },
+    ],
   },
   // Inspection (M3-Q24): the trust stores sit here because only the inspection uses them.
   {

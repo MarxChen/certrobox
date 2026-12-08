@@ -540,6 +540,54 @@ const BINDING = {
   updated_at: NOW,
 }
 
+// Finished with rollback_failed, so the detail page shows its lock banner too.
+const PUSH_JOB = {
+  id: 'j1',
+  tenant_id: 't1',
+  site_id: 's1',
+  job_type: 'push',
+  status: 'done',
+  outcome: 'rollback_failed',
+  code: 'device_rejected',
+  trigger: 'manual',
+  target_id: 'tg1',
+  target_name: 'PVE249',
+  target_kind: 'proxmox',
+  service: 'management',
+  binding_id: 'b1',
+  certificate_id: 'c1',
+  certificate_name: 'www',
+  version_id: 'v1',
+  version_no: 1,
+  requested_by: 'u1',
+  retry_of: null,
+  attempt: 1,
+  accept_no_rollback: false,
+  pre_fingerprint: 'a'.repeat(64),
+  post_fingerprint: null,
+  next_retry_at: null,
+  created_at: NOW,
+  started_at: NOW,
+  finished_at: NOW,
+}
+
+const PUSH_JOB_DETAIL = {
+  ...PUSH_JOB,
+  steps: [
+    { seq: 1, step: 'precheck', started_at: NOW, finished_at: NOW, ok: true, code: null, detail: null },
+    {
+      seq: 2,
+      step: 'bind',
+      started_at: NOW,
+      finished_at: NOW,
+      ok: false,
+      code: 'device_rejected',
+      detail: null,
+    },
+  ],
+  result: { warnings: ['chain_incomplete'] },
+}
+
 function me(overrides: Partial<Me> = {}): Me {
   return {
     id: 'u1',
@@ -616,6 +664,8 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
     ['GET', /^\/api\/targets$/, [TARGET]],
     ['GET', /^\/api\/targets\/[^/]+$/, TARGET],
     ['GET', /^\/api\/targets\/[^/]+\/bindings$/, [BINDING]],
+    ['GET', /^\/api\/push-jobs$/, { items: [PUSH_JOB], total: 1 }],
+    ['GET', /^\/api\/push-jobs\/[^/]+$/, PUSH_JOB_DETAIL],
     ['GET', /^\/api\/certificates\/[^/]+\/versions\/[^/]+\/chain$/, [CHAIN_ENTRY]],
     [
       'GET',
@@ -829,6 +879,7 @@ describe('every table has column settings', () => {
         'inspection_sent',
         'inspections',
         'password_policies',
+        'push_jobs',
         'replacement_policies',
         'target_bindings',
         'target_pins',

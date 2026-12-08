@@ -47,6 +47,7 @@ import CertChainDialog from '@/components/certs/CertChainDialog.vue'
 import CertDownloadDialog from '@/components/certs/CertDownloadDialog.vue'
 import CertVersionDialog from '@/components/certs/CertVersionDialog.vue'
 import CertificateBindingsCard from '@/components/push/CertificateBindingsCard.vue'
+import PushJobsTable from '@/components/push/PushJobsTable.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { StatusLevel } from '@/components/status'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -80,7 +81,9 @@ const csrs = ref<Csr[]>([])
 const importOptions = ref<ImportOptions | null>(null)
 const downloadOptions = ref<DownloadOptions | null>(null)
 const sites = ref<Site[]>([])
+const siteNames = computed(() => new Map(sites.value.map((s) => [s.id, s.name])))
 const tenantName = ref<string | null>(null)
+const pushHistoryError = ref<string | null>(null)
 const audit = ref<AuditLog[]>([])
 const auditMore = ref(false)
 const error = ref<string | null>(null)
@@ -713,8 +716,31 @@ onMounted(load)
       v-if="cert"
       key="bindings"
       :certificate-id="cert.id"
+      :certificate-name="cert.name"
+      :current-version-id="cert.current_version?.id ?? null"
       :versions="versions"
+      :tenant-name="tenantName"
+      :site-names="siteNames"
     />
+
+    <n-card
+      v-if="cert"
+      key="push-history"
+      :title="t('push.history')"
+    >
+      <n-alert
+        v-if="pushHistoryError"
+        type="error"
+        :show-icon="false"
+      >
+        {{ pushHistoryError }}
+      </n-alert>
+      <push-jobs-table
+        :filter="{ certificate_id: cert.id }"
+        :page-size="10"
+        @error="(e) => (pushHistoryError = e)"
+      />
+    </n-card>
 
     <n-card
       v-if="cert"
