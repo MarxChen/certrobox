@@ -271,6 +271,16 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **檢測畫面（M3 WP-6a）**：側欄「檢測」群組的「新檢測」（線上或檔案）、「檢測紀錄」與結果頁。結果頁有各平台信任結果、每個 IP 的 TLS 版本、實際送出的鏈與順序、憑證鏈圖、問題與修正建議（含伺服器類型的設定位置）、更換政策結果，可下載 fullchain、匯出 JSON、列印或存成 PDF。報告的每個位址記錄協商的 TLS 版本與各版本是否支援（`tls_version`、`protocols`，WP-6a 前的結果沒有）。規則見 decisions.md「M3 WP-6a：檢測畫面」。
 - 結果目前不會自動刪除（保留期限在 M7）。
 
+### 推送目標與綁定（M4 WP-2a）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M4 WP-2a：推送目標與綁定」章節。
+
+- **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。WP-3 之前沒有登記任何設備，所以還建不了目標。
+- **帳密**：`PUT /api/targets/{id}/credential`，經 vault 加密，**只能寫不能讀**；API 只回「已設定／未設定」與時間。
+- **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全客戶共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。
+- **權限**：`target.manage`（系統管理員、客戶管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
+- 推送工作（立即推送、推送紀錄、worker）在 WP-2b，畫面在 WP-4。
+
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
 資料庫遷移：`uv run alembic revision --autogenerate -m "..."` 建立，`uv run alembic upgrade head` 套用。Compose 啟動時由一次性的 `migrate` 容器自動套用。
