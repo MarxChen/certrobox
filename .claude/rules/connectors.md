@@ -9,18 +9,21 @@ paths:
 
 # Connector、crx-agent、TLS Probe 規則
 
-讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/connectors`、`app/agent` 目前不存在（**Planned**），從 M4 起才會建立。
+讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/agent` 與 `app/connectors/base.py` 在 M4 WP-1 建立；各設備的 Connector 從 M4 WP-3 起加入（**Planned**）。
 
 ## 分工（治理決策 D2、D3）
 - crx-agent 協調推送、Precheck、Postcheck。Postcheck 是 crx-agent 工作流程的步驟，不要求每個 Connector 實作 `postcheck()`。
 - Connector：每種設備一個，負責與設備溝通，以及必要的設備狀態讀回。
 - TLS Probe（`app/probe`）：負責實際的 TLS 檢測。推送前後確認、檢測頁、定期掃描共用同一套。
-- crx-agent 放在 `backend/app/agent`，不直接 import API 路由與資料庫，並與 `app/connectors`、`app/probe` 維持模組邊界；M5 再評估是否抽成獨立 package。
-- 檢測頁與 Drift Scanner 由 worker 還是 crx-agent 執行，尚未決定（Q-31）。
+- crx-agent 放在 `backend/app/agent`，不直接 import API 路由與資料庫，並與 `app/connectors`、`app/probe` 維持模組邊界；M5 再評估是否抽成獨立 package。`tests/test_agent_boundary.py` 檢查 `app/agent`、`app/connectors` 沒有載入 API、資料庫、`app.core`、`app.vault` 等模組；需要平台設定的東西（例如位址防護）由呼叫端注入。
+- 檢測由 worker 執行（M3-Q01）；指定由哪個 agent 檢測放 M5（M4-Q04）。Drift Scanner 的執行位置尚未決定（Q-31）。
 
-## 介面尚未定案（Q-01）
-- 原始設計 v5 列出的方法：precheck / upload / bind / commit / rollback / cleanup。
-- Precheck 的具體介面、設備狀態讀回的方法都還沒決定。**不得自行補齊或定案介面**；實作 M4 前，先把介面草案提給專案負責人確認。
+## 介面（M4-Q01，2026-12-08 核准）
+- `services()`、`read_binding()`（Precheck 時讀回目前綁定的物件，回滾要用）、`upload()`、`bind()`、`commit()`、`rollback()`（綁回舊物件並 commit／reload）、`cleanup()`；沒有 `postcheck()`。定義在 `app/connectors/base.py`。**不得自行增減方法**，要改先提給專案負責人確認。
+- 只連 `TargetInfo.address`（agent 已依政策檢查過的位址）。
+- 錯誤一律 `ConnectorError(code)`，代碼用 `base.py` 的固定清單；`detail` 由 Connector 自己寫，不放設備回應原文、帳密或私鑰。
+- 上傳不覆蓋既有物件，名稱用 `CertMaterial.object_name()`（`<憑證簡稱>-<到期日 yyyymmdd>`）。
+- 帳密與私鑰是 `app.agent.secrets.Secret`，只在需要時 `reveal()`，不放進 log、例外或回傳值。
 
 ## 測試
 - 每個 Connector 都要有 respx 或其他模擬測試，涵蓋：
@@ -31,7 +34,8 @@ paths:
 - 實機驗收要跑三種還是四種情境，尚未決定（Q-03）。
 - 模擬資料：錄下實驗室設備的真實回應，去敏後存成 `tests/fixtures/<設備>/`（Planned）。
 - 實驗室整合測試加 `@pytest.mark.lab`（marker 已在 `pyproject.toml` 登記），只在手動執行時跑，例如 `uv run pytest -m lab -k fortigate`。
-- 故障注入開關（例如推完故意綁回舊憑證）只能在測試環境生效。
+- 故障注入開關在 agent 層（`postcheck_mismatch`、`skip_rollback`，W1-e），只有 agent 政策開啟時才接受；各 Connector 不另外實作。
+- 狀態機的流程測試用 `tests/agent_fixtures.py` 的本機 TLS「設備」與假 Connector。
 
 ## 設備與帳密
 - 只對實驗室設備開發與測試，不連正式環境。

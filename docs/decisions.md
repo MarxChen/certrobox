@@ -2306,6 +2306,112 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 
 - 畫面檢查尚未回報：crx-dev 重建 nginx 後新檢測頁的 `網域@IP:埠` 範例（PR #41）、深色橘色 `#fe5327`（PR #42）、結果頁列印／存成 PDF、客戶帳號只看得到自己客戶的檢測紀錄與政策（API 已有自動測試）、唯讀帳號沒有檢測與政策編輯按鈕。
 - 深色主題的綠、橘、紅與表格框線是程式內覆寫；DS 原稿更新並重新匯出後要移除（見 WP-6b「畫面」）。
-- 指定由哪個 worker／agent 檢測（Q-31）：M4 規劃時確認。
+- 指定由哪個 worker／agent 檢測（Q-31）：M4 規劃時確認。**M4 規劃已確認**：放 M5（見下節 M4-Q04）。
 - 實驗室網段已記入 `.claude/rules/security.md`；M4 推送開始時，Connector 與 crx-agent 的目標要對照這兩段。
+
+## M4 推送框架（2026-12-08）
+
+時間為台北時間。專案負責人 2026-12-08 10:52 核准 M4 開工計畫（AUTH-M4：範圍、工作包拆分與流程，以及 WP-1 的三個前置決定）。M4 拆成 WP-1 工作協定與 crx-agent 骨架、WP-2 資料表與推送工作、WP-3 Ubuntu／AlmaLinux Connector、WP-4 畫面、WP-5 Proxmox VE Connector、WP-6 FortiGate management Connector；每個 WP 開始前另外授權（AUTH-WP-n），合併後在 crx-dev 做本機同步測試。
+
+### 前置決策
+
+| 編號 | 決定 |
+| --- | --- |
+| M4-Q01（Q-01）Connector 介面 | `services()`、`read_binding()`（Precheck 時讀回目前綁定的物件，回滾要用）、`upload()`、`bind()`、`commit()`、`rollback()`、`cleanup()`；**沒有 `postcheck()`**（D2），TLS 確認由 crx-agent 呼叫 `app/probe`。沒有確認位址的 Linux 目標，結果為「已寫入、未確認」（v5「各設備推送方式」），列為結果判定表的一列 |
+| M4-Q02 本機通道與機密 | arq 會把工作參數存在 Valkey，所以推送的 arq 工作只帶推送工作編號。worker 讀資料庫、經 `app/vault` 解密，組成工作訊息，經本機通道在同一程序內交給 crx-agent；通道仍先序列化成 JSON 再還原，訊息不落地、不進 log。M5 換成 WebSocket 時改用 agent 公鑰加密 |
+| M4-Q04（Q-31）由哪個 worker／agent 檢測（專案負責人 2026-12-07 22:50 的需求） | 放 M5，跟客戶端 crx-agent 一起做。M4 只有 worker 內建的 agent，現在指定沒有差別；檢測照 M3-Q01 W1 由 worker 執行。工作協定的工作類型可擴充（目前只有 `push`） |
+
+其餘待決事項（M4-Q03、Q05～Q16）在各 WP 開始前決定，見 M4 開工計畫。
+
+## M4 WP-1：工作協定與 crx-agent 骨架（2026-12-08）
+
+範圍：M4 的第一個工作包。專案負責人 2026-12-08 10:59 授權（AUTH-WP-1，含 W1-a～W1-g 的建議）。分支 `feat/m4-wp1-agent-protocol`，從 main `21669f2` 開。只有程式庫與測試：沒有 migration、API、畫面、worker 工作與新的相依套件。
+
+### 程式位置與邊界（D3）
+
+| 模組 | 內容 |
+| --- | --- |
+| `app/connectors/base.py` | Connector 介面（M4-Q01）、共用型別、`ConnectorError` 與固定的錯誤代碼、依設備種類登記的 `ConnectorRegistry`（WP-1 沒有登記任何設備） |
+| `app/agent/protocol.py` | 工作協定 v1：`JobMessage`、`ResultMessage` |
+| `app/agent/secrets.py` | 機密欄位型別 `Secret` |
+| `app/agent/channel.py` | `Channel` 介面與模式 A 的 `LocalChannel` |
+| `app/agent/policy.py` | agent 本地政策 |
+| `app/agent/confirm.py` | Precheck／Postcheck 的 TLS 確認 |
+| `app/agent/decision.py` | 結果判定（純函式） |
+| `app/agent/runner.py` | 推送狀態機 `Agent` |
+
+- `app/agent`、`app/connectors` 不載入 `app.api`、`app.db`、`app.models`、`app.core`、`app.auth`、`app.audit`、`app.vault`，也不載入 SQLAlchemy、asyncpg、FastAPI、Alembic、arq；`tests/test_agent_boundary.py` 在獨立的 Python 程序中檢查。
+- `app.egress.guard` 會經 `app.core.config` 載入 SQLAlchemy，所以 agent 不 import 它：位址防護由呼叫端注入（`AgentPolicy.blocked`），模式 A 由 worker 傳入 `app.egress.aia.address_blocked`（WP-2）。
+
+### 工作協定 v1
+
+- 中控台送 `JobMessage`、crx-agent 回 `ResultMessage`，都是 JSON。不認得的欄位、版本與工作類型一律拒絕；驗證錯誤不帶輸入內容（可能是機密）。時間一律要帶時區。
+- `JobMessage`：`protocol_version`、`job_id`、`trace_id`、`job_type`（目前只有 `push`）、`issued_at`、`deadline`，以及 `push`：設備（種類、管理主機與埠、登錄的 IP、參數、帳密）、服務、確認位址（`app/probe` 的目標格式，可以沒有）、新版本（葉憑證、鏈、私鑰、指紋、憑證簡稱、到期日）、Postcheck 的等待與重試、故障注入。
+- `ResultMessage`：結果、原因代碼、Precheck／Postcheck／回滾確認的每次嘗試（每個位址的結果與指紋）、推送前綁定的物件、這次上傳的物件、每一步的時間與結果、警告、用了哪些故障注入。不含任何機密與設備回應原文。
+- agent 先只讀 `protocol_version`、`job_id`、`job_type`，因此版本或類型不對時也能回一個「已拒絕」的結果。
+
+### 機密（M4-Q02）
+
+- 私鑰與帳密包在 `Secret` 中：`repr`、`str`、格式化字串、log、一般的 `model_dump` 都只顯示遮蔽值；不能 pickle（arq 用 pickle 傳參數，誤放進佇列會直接失敗）。只有通道序列化時加上 `context={REVEAL: True}` 才帶出原文（base64）；遮蔽值無法被解析回機密，所以沒有帶出原文的訊息送不出去。
+- 工作結束時，agent 與中控台兩邊的 `Secret` 都覆寫清除（`bytearray`）。限制：Python 無法保證清除所有副本（例如 TLS、SSH 套件內部的複本、序列化時的 JSON 字串），做法是縮短存活時間、不留在結果、例外與 log 中。
+- 非預期的例外只記型別，不記訊息（訊息可能來自看過機密的套件）。
+
+### 結果判定（02 §2.2 與 W1-a）
+
+| Precheck | 經過 | Postcheck | 結果 |
+| --- | --- | --- | --- |
+| 已是目標版本 | 不動設備 | — | `already_current` 已是最新 |
+| 連得到 | 上傳、綁定、commit 成功 | 是新憑證 | `success` 成功 |
+| 連得到 | 同上 | 不是新憑證或連不到 | 回滾 → 回滾確認是舊指紋 `rolled_back` 已回滾，否則 `rollback_failed` 回滾失敗 |
+| 連不到 | 同上 | 是新憑證 | `success_unverified_before` 成功（推送前不可達） |
+| 連不到 | 同上 | 連不到 | `unconfirmed` 未確認 |
+| 連不到 | 同上 | 仍是舊憑證 | `failed_not_rolled_back` 失敗、未回滾（**W1-a 1**，不鎖定） |
+| 沒有確認位址 | 同上 | — | `written_unconfirmed` 已寫入、未確認（M4-Q01） |
+| 任意 | 上傳或綁定失敗，讀回的綁定與推送前相同 | — | `failed_unchanged` 失敗（未變更） |
+| 連得到 | 綁定後才失敗（commit／reload）、讀回的綁定已改變或讀不到 | — | 回滾（**W1-a 2**） |
+| 連不到或沒有確認位址 | 同上 | — | `unconfirmed` 未確認 |
+| — | agent 政策拒絕 | — | `rejected` 已拒絕（沒有連設備） |
+
+- 回滾的 Connector 呼叫失敗時仍做回滾確認，以實測結果判定（舊憑證回來了就是已回滾）。
+- **W1-a 3**：確認位址解析到多個 IP 時，至少一個連得到，且每個連得到的位址都是預期的指紋，才算「是」。
+- **W1-c**：Postcheck 指紋對了就是成功；送出的鏈缺少版本中的中繼憑證時記警告 `chain_incomplete`，不回滾。比對只用版本自己的鏈，不需要信任庫；自簽的根憑證不要求送出。
+- **W1-d**：Precheck 讀回設備綁定失敗（例如帳密錯）時記 `failed_unchanged`，不上傳。
+- 期限：只在上傳（第一個會改設備的步驟）之前檢查；設備可能已改變後就做完（回滾不會因為時間到而略過），各 Connector 自己控制每次呼叫的時間。
+- 非預期的錯誤：上傳之前記 `failed_unchanged`，之後記 `unconfirmed`，代碼 `agent_error`。
+
+### TLS 確認（D2）
+
+- 用 `app/probe`，只做主要的握手與取鏈（本 WP 新增 `probe(..., details=False)`：不送 `GET /`、不逐一探測 TLS 版本），每次確認上限 30 秒。M3 的檢測照舊用完整模式。
+- 葉憑證用 `app.checker.order.pick_leaf` 從送出的鏈中選出（伺服器順序錯了也能比對）。
+- **W1-f**：推送後先等 5 秒，之後間隔 5、10、20、40、60 秒，共 6 次（約 2 分 20 秒），對上就停；中控台可依設備種類調整，各 Connector 的 WP 再依實機調整。回滾確認用同一組設定。Precheck 只做一次。
+
+### agent 本地政策（M4-Q11 的程式部分）
+
+- 只接受 agent 認得、且政策允許的工作類型。
+- 管理位址：有登錄 IP 就只連它；沒有時，主機解析出的每個位址都要通過。確認位址解析出的位址也要通過，否則在連設備之前就拒絕。「通過」= 不被平台位址防護擋（loopback、link-local／metadata、Docker 網段等），且設定了允許網段時要在網段內。Connector 只能連 agent 檢查過的位址（`TargetInfo.address`）。
+- 允許網段的 `.env` 設定與 worker 的接線在 WP-2。
+
+### 故障注入（W1-e）
+
+- 在 agent 層實作，各 Connector 不必另外做：`postcheck_mismatch` 把推送後的確認當成不符，真的執行回滾並確認舊憑證回來；`skip_rollback` 不呼叫回滾，用來在實機驗證「回滾失敗 → 鎖定」。
+- 只有 agent 政策開啟時才接受，否則整個工作 `rejected`（沒有連設備）；結果中記錄用了哪些故障注入。開關的 `.env` 設定在 WP-2，預設關閉。
+
+### 測試
+
+- `tests/test_agent_runner.py`（24 項）：本機 TLS「設備」（綁定時換憑證）與假 Connector，涵蓋 `connectors.md` 的四種情況與判定表每一列、讀回失敗、服務不支援、期限、非預期錯誤、機密清除、兩種故障注入。
+- `tests/test_agent_decision.py`：判定函式每一列、多位址的判定。
+- `tests/test_agent_protocol.py`：`Secret` 不外露、不能 pickle、清除；訊息 JSON 往返；不合法的欄位被拒且錯誤不帶輸入；版本、類型、格式錯誤的訊息回「已拒絕」；本機通道。
+- `tests/test_agent_policy.py`：允許網段、IPv4-mapped、平台位址防護、工作類型、管理位址與確認位址不允許時不連設備、未登記的設備種類、故障注入未開啟。
+- `tests/test_agent_boundary.py`：模組邊界。
+- `tests/test_probe.py`：新增 `details=False`。
+
+### 與計畫的差異【判讀】
+
+- `app/probe/tls.py` 新增 `details` 參數（計畫寫「呼叫 `app/probe`」，沒寫要改它）。推送後要重複確認多次，每次都送 `GET /` 並探測四個 TLS 版本，等於對剛重啟服務的設備多連五次，沒有必要。預設值不變，M3 的行為不變。
+- `Secret` 放在 `app/agent/secrets.py`，`app/connectors/base.py` 引用它（Connector 需要拿到帳密與私鑰）。所以 `app/agent/__init__.py` 不 import 任何子模組，避免循環引用。
+
+### 已知限制
+
+- 沒有任何真的 Connector，也還沒接到 worker：WP-1 的程式只在測試中執行。
+- 模式 A 的本機通道在序列化時會產生一個含機密的 JSON 字串（Python 字串無法覆寫），只存在於同一程序的記憶體中，用完即釋放。
 
