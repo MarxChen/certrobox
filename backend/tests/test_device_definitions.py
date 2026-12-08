@@ -86,5 +86,5 @@ def test_defaults_and_registry() -> None:
     assert registry.kinds() == {"example"}
     with pytest.raises(ValueError, match="already registered"):
         registry.register(DEVICE)
-    # No kind of device is registered before the first Connector (M4 WP-3).
-    assert default_devices().kinds() == frozenset()
+    # This build's devices: Proxmox VE from M4 WP-5b.
+    assert default_devices().kinds() == {"proxmox"}

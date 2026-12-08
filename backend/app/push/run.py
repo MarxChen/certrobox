@@ -59,7 +59,7 @@ from app.connectors.base import (
     DEVICE_UNREACHABLE,
     ConnectorRegistry,
 )
-from app.connectors.devices import DeviceDefinition, DeviceRegistry
+from app.connectors.devices import DeviceDefinition, DeviceRegistry, default_connectors
 from app.core.config import Settings
 from app.egress.aia import address_blocked
 from app.egress.guard import Resolver, system_resolver
@@ -167,10 +167,10 @@ def agent_policy(settings: Settings) -> AgentPolicy:
 
 
 def local_agent(settings: Settings, connectors: ConnectorRegistry | None = None) -> Agent:
-    """Mode A: the crx-agent inside the worker. Connectors are registered from WP-3 on."""
+    """Mode A: the crx-agent inside the worker, with this build's Connectors."""
     return Agent(
         AgentDeps(
-            connectors=connectors or ConnectorRegistry(),
+            connectors=connectors or default_connectors(),
             policy=agent_policy(settings),
             resolver=system_resolver,
             connect_timeout=AGENT_CONNECT_TIMEOUT,
