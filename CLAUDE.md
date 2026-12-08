@@ -23,8 +23,8 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 - 文件或規則提到的路徑若還不存在，一律標 **Planned**，不寫成已實作。
 
 ## 常用指令
-- 後端（`cd backend`）：`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy app`、`uv run pytest -m "not lab"`（一般驗證排除實驗室測試；pytest 設定本身沒有排除 `lab`，所以要明確加上 `-m "not lab"`）
-- 實驗室測試（`@pytest.mark.lab`，Planned）只在使用者明確要求時手動執行。
+- 後端（`cd backend`）：`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy app`、`uv run pytest -m "not lab"`（一般驗證排除實驗室測試；`lab` marker 已在 `pyproject.toml` 登記，但預設不排除，所以要明確加上 `-m "not lab"`）
+- 實驗室測試（`@pytest.mark.lab`，例如 `tests/test_probe_lab.py`、`tests/test_truststore_lab.py`）只在使用者明確要求時手動執行。
 - 前端（`cd frontend`）：`npm run lint`、`npm run typecheck`、`npm run test`、`npm run build`
 - Compose 驗證：`docker compose -f deploy/docker-compose.yml --env-file deploy/.env.example config -q`
 - 本機啟動：`docker compose -f deploy/docker-compose.yml up -d`
@@ -34,7 +34,7 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 - 檢測頁、Drift Scanner 的執行位置（worker 或 crx-agent）尚未決定（Q-31）；涉及時先問。
 - crx-agent 程式放在 `backend/app/agent`（**Planned，M4**），不直接依賴 API 路由與資料庫（D3）。
 - 每種設備一個 Connector，介面在 `app/connectors/base.py`（**Planned，M4**）。Postcheck 是 crx-agent 工作流程的步驟，不要求 Connector 實作 `postcheck()`（D2）。Precheck 介面與設備狀態讀回方法尚未決定（Q-01），**不得自行補齊介面**。細節見 `.claude/rules/connectors.md`。
-- 推送前後的 TLS 確認一律用 `app/probe`（**Planned，M3**）。
+- 推送前後的 TLS 確認一律用 `app/probe`（M3 已建立）。
 - 私鑰只能經 `app/vault` 加解密。
 - 多租戶：所有查詢必須在後端以 tenant 過濾，並有測試證明跨租戶讀不到。
 - 所有動作（含系統操作與推送）不論成功失敗都寫 audit_log。已核准的例外只有一般讀取與介面個人偏好（`docs/decisions.md` M1a「讀取不稽核」、M1e「個人偏好」），不得自行新增例外。
