@@ -46,6 +46,7 @@ import ActionButton from '@/components/ActionButton.vue'
 import CertChainDialog from '@/components/certs/CertChainDialog.vue'
 import CertDownloadDialog from '@/components/certs/CertDownloadDialog.vue'
 import CertVersionDialog from '@/components/certs/CertVersionDialog.vue'
+import CertificateBindingsCard from '@/components/push/CertificateBindingsCard.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { StatusLevel } from '@/components/status'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -707,6 +708,13 @@ onMounted(load)
         </template>
       </n-data-table>
     </n-card>
+
+    <certificate-bindings-card
+      v-if="cert"
+      key="bindings"
+      :certificate-id="cert.id"
+      :versions="versions"
+    />
 
     <n-card
       v-if="cert"

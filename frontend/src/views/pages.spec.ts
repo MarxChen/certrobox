@@ -46,6 +46,7 @@ const ALL_PERMISSIONS: Permission[] = [
   'cert.write',
   'cert.key_download',
   'push.execute',
+  'target.manage',
   'inspect.run',
   'inspect.read',
   'policy.manage',
@@ -479,6 +480,66 @@ const INSPECTION_DETAIL = {
   },
 }
 
+const DEVICE_KIND = {
+  kind: 'proxmox',
+  default_port: 8006,
+  services: ['management'],
+  params: {
+    properties: { node: { type: 'string', title: 'Node', pattern: '^[A-Za-z0-9-]+$' } },
+    required: ['node'],
+  },
+  credential: {
+    properties: {
+      token_id: { type: 'string', title: 'Token Id' },
+      token_secret: { type: 'string', title: 'Token Secret', format: 'password', writeOnly: true },
+    },
+    required: ['token_id', 'token_secret'],
+  },
+  management_service: 'management',
+}
+
+// Locked, so the lock banner and its button render too.
+const TARGET = {
+  id: 'tg1',
+  tenant_id: 't1',
+  site_id: 's1',
+  name: 'PVE249',
+  kind: 'proxmox',
+  host: 'pve249.example',
+  port: 8006,
+  ip: '10.16.0.249',
+  params: { node: 'PVE249' },
+  credential_set: true,
+  credential_set_at: NOW,
+  tls_pins: ['a'.repeat(64)],
+  ssh_host_key_set: false,
+  locked_at: NOW,
+  lock_code: 'rollback_failed',
+  lock_job_id: 'j1',
+  binding_count: 1,
+  created_at: NOW,
+  updated_at: NOW,
+}
+
+const BINDING = {
+  id: 'b1',
+  tenant_id: 't1',
+  target_id: 'tg1',
+  target_name: 'PVE249',
+  target_kind: 'proxmox',
+  site_id: 's1',
+  service: 'management',
+  certificate_id: 'c1',
+  certificate_name: 'www',
+  confirm: null,
+  current_version_id: 'v1',
+  observed_fingerprint: 'a'.repeat(64),
+  observed_at: NOW,
+  agent_id: null,
+  created_at: NOW,
+  updated_at: NOW,
+}
+
 function me(overrides: Partial<Me> = {}): Me {
   return {
     id: 'u1',
@@ -550,6 +611,11 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
     ['GET', /^\/api\/certificates\/[^/]+$/, CERTIFICATE],
     ['GET', /^\/api\/certificates\/[^/]+\/csrs$/, [CSR]],
     ['GET', /^\/api\/certificates\/[^/]+\/versions$/, [CERT_VERSION]],
+    ['GET', /^\/api\/certificates\/[^/]+\/bindings$/, [BINDING]],
+    ['GET', /^\/api\/device-kinds$/, [DEVICE_KIND]],
+    ['GET', /^\/api\/targets$/, [TARGET]],
+    ['GET', /^\/api\/targets\/[^/]+$/, TARGET],
+    ['GET', /^\/api\/targets\/[^/]+\/bindings$/, [BINDING]],
     ['GET', /^\/api\/certificates\/[^/]+\/versions\/[^/]+\/chain$/, [CHAIN_ENTRY]],
     [
       'GET',
@@ -755,6 +821,7 @@ describe('every table has column settings', () => {
         'audit_log',
         'cert_versions',
         'certificate_audit',
+        'certificate_bindings',
         'certificate_csrs',
         'certificates',
         'identity_providers',
@@ -763,6 +830,9 @@ describe('every table has column settings', () => {
         'inspections',
         'password_policies',
         'replacement_policies',
+        'target_bindings',
+        'target_pins',
+        'targets',
         'tenant_sites',
         'tenants',
         'trust_roots',
