@@ -1,0 +1,76 @@
+# Proxmox VE Connector
+
+程式：`backend/app/connectors/proxmox.py`（M4 WP-5b）。設計與決定見 `docs/decisions.md`「M4 實驗室設備與順序」「M4 WP-5a」「M4 WP-5b」。
+
+> **實機驗證狀態：尚未驗證。** 下面的 API 路徑與行為依 Proxmox VE 文件與原始碼寫成，自動測試用的是程式內的假節點（`backend/tests/proxmox_fake.py`）。依 `.claude/rules/connectors.md`，要在實驗室 PVE249（Proxmox VE 9.1.5）跑過 `pytest -m lab tests/test_proxmox_lab.py` 才算數；跑過後在本檔記錄結果。
+
+## 範圍
+
+- 換一個節點管理介面（pveproxy，預設埠 8006）的憑證。一個目標＝一個節點（W5-f）；叢集的每個節點各建一個目標。
+- 服務只有 `management`，也就是管理介面本身（設備定義的 `management_service`），所以推送會改變釘選的指紋（M4-Q16）。
+- 不含 ACME、不含叢集 CA（`pve-root-ca.pem`）。
+
+## 目標設定
+
+| 欄位 | 值 |
+| --- | --- |
+| 種類 | `proxmox` |
+| 主機 | 節點的 DNS 名稱或 IP（SNI 與 Host 用這個） |
+| IP | 管理位址（建議填，agent 只連這個位址） |
+| 埠 | 8006 |
+| 參數 | `node`：節點在叢集中的名稱（網頁介面左側的名稱），例如 `PVE249` |
+| 帳密 | `token_id`（`使用者@realm!Token名稱`）、`token_secret`（建立 Token 時顯示一次的 UUID） |
+| 綁定 | 服務 `management`；確認位址填 `主機@IP:8006` |
+
+建好目標後先釘選管理介面的指紋：`POST /api/targets/{id}/pins/fetch` 讀出目前的指紋，與節點上的指紋比對（網頁介面「系統 → 憑證」或 `pvenode cert info`），一致再 `PUT /api/targets/{id}/pins`。沒有釘選的目標，Connector 不會送出 Token（結果 `device_trust_failed`）。
+
+## 使用的 API（`/api2/json`）
+
+| 步驟 | 呼叫 | 說明 |
+| --- | --- | --- |
+| `read_binding` | `GET /nodes/{node}/certificates/info` | 有 `pveproxy-ssl.pem`（自訂憑證）就是它，否則是節點自己的 `pve-ssl.pem`。指紋由回應裡的 PEM 計算 |
+| `upload` | `POST /nodes/{node}/certificates/custom` | 表單：`certificates`（葉憑證＋中繼，不含自簽根）、`key`（PEM，無密碼）、`force=1`、`restart=0`。只寫檔，pveproxy 還在送舊憑證（W5-g） |
+| `bind` | `POST /nodes/{node}/services/pveproxy/reload` | pveproxy 重新載入，新憑證生效。重新載入是背景工作，不等它結束；由 agent 的推送後確認判斷（第一次等 5 秒，之後 5／10／20／40 秒） |
+| `commit` | — | 不用做事 |
+| `rollback` | `DELETE /nodes/{node}/certificates/custom`＋重新載入 | 只在推送前是 `pve-ssl.pem` 時（W5-c）。推送前是自訂憑證時，舊檔已被覆蓋，由 agent 重傳憑證庫的舊版本（M4-Q15） |
+| `cleanup` | — | 只有一個位置，沒有舊物件可刪 |
+
+認證：`Authorization: PVEAPIToken=<token_id>=<token_secret>`。不寫 log、例外與結果。
+
+錯誤對照：連不上 `device_unreachable`、逾時 `device_timeout`、指紋不符或沒有釘選 `device_trust_failed`、401 `device_auth_failed`、403 `device_rejected`（Token 缺權限）、400 `device_rejected`、404／501 `device_unsupported`、其他 `device_api_error`（例如節點名稱不在叢集裡時 PVE 回 500）。錯誤說明只有方法與路徑，不含 PVE 的回應內容。
+
+## 權限與 Token（W5-a）
+
+用專用帳號，不用 `root@pam`。在節點上（root 的 shell）：
+
+```sh
+pveum user add crx@pve --comment "CertRoboX"
+pveum role add CertRoboXCert --privs "Sys.Audit Sys.Modify"
+pveum acl modify /nodes/PVE249 --users crx@pve --roles CertRoboXCert
+pveum user token add crx@pve certrobox --privsep 1
+pveum acl modify /nodes/PVE249 --tokens 'crx@pve!certrobox' --roles CertRoboXCert
+```
+
+- Token 開權限分離（`--privsep 1`）：Token 的權限是使用者與 Token 兩者 ACL 的交集，所以兩個都要授權。
+- `Sys.Modify` 是上傳、刪除自訂憑證與重新載入 pveproxy 需要的；`Sys.Audit` 讀節點資訊。權限路徑 `/nodes/<節點>`。上游 2026-11-02 合併的修正讓憑證 API 的權限可以縮到 `/nodes/<節點>/certificates`，但重新載入服務仍要 `/nodes/<節點>`；9.1.5 的實際行為在實機測試時確認。
+- `pveum user token add` 只顯示一次 secret。實驗室：寫進 `lab/inventory.yaml`（格式見 `lab/inventory.example.yaml`）；中控台：`PUT /api/targets/{id}/credential`。不要貼進對話、commit 或 issue。
+
+## 實驗室測試
+
+```sh
+cd backend
+uv run pytest -m lab tests/test_proxmox_lab.py -s
+```
+
+前提：crx-dev 連得到節點的 8006 埠；`lab/inventory.yaml` 已填。測試會換掉節點管理介面的憑證（測試用的臨時 CA 與憑證），最後回到節點自己的 `pve-ssl.pem`。中途失敗時，在節點上執行 `pvenode cert delete --restart 1` 回到預設憑證。
+
+步驟：回到節點憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，重傳 A）→ 回滾失敗（B，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 從節點憑證推送並以刪除自訂憑證回滾 → 回到節點憑證。
+
+中控台實際推送前，另外要在 `deploy/.env` 設 `CRX_AGENT_DEVICE_NETWORKS=10.16.0.0/24,172.16.0.0/24` 並重建 worker（空值＝不連任何設備）。
+
+## 已知限制
+
+- 尚未實機驗證（見最上面）。
+- 重新載入不等待 PVE 的背景工作結束，靠推送後確認判斷結果。
+- 私鑰以 PEM 經表單送出，HTTP 函式庫內部會有無法覆寫的副本（與模式 A 本機通道的限制相同）。
+- 推送前是自訂憑證、而憑證庫找不到同一張時，要勾「接受無法回滾」才能推送（M4-Q15）。

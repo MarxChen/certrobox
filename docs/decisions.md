@@ -2648,3 +2648,40 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 - 變更管理主機或 IP 仍不會清除釘選的指紋（WP-2a 已記錄）；換了設備時用上面兩個 API 重設。
 - 畫面（讀取並確認指紋、立即推送的「接受無法回滾」）在 WP-4。
 
+### 合併與本機測試
+
+- PR #49 由專案負責人 2026-12-08 18:01 合併（main `56cfaa1`）。
+- crx-dev 本機同步測試（`crx-dev-m4-wp5a-check.sh`）2026-12-08 18:05 通過 14 項、失敗 0 項（migration `0015 -> 0016`、WP-5a 相關測試 93 項、worker 登記 `target_pins_fetch`、釘選 API 的 404／422 與失敗稽核）。worker 仍顯示尚未設定設備網段。
+
+## M4 WP-5b：Proxmox VE Connector（2026-12-08）
+
+範圍：WP-5 的第二個 PR，依 AUTH-WP-5（2026-12-08 15:24，W5-a～W5-g 全依建議）。分支 `feat/m4-wp5b-proxmox`，從 main `56cfaa1` 開。實驗室節點 PVE249 的節點名稱是 `PVE249`（專案負責人 2026-12-08 18:05 提供）。說明檔：`docs/connectors/proxmox.md`。
+
+### 程式
+
+- `app/connectors/proxmox.py`：設備定義 `proxmox`（參數 `node`；帳密 `token_id`、`token_secret`；預設埠 8006；服務 `management`；Postcheck 第一次等 5 秒、之後 5／10／20／40 秒；`management_service = management`；`rollback_by_reupload`）與 `ProxmoxConnector`。方法對照照 WP-5 計畫 3.2（讀回 `certificates/info`、上傳 `certificates/custom` `force=1 restart=0`、綁定＝重新載入 pveproxy、回滾＝刪除自訂憑證＋重新載入、清理不做事）。
+- 指紋釘選（W5-h）：`PinnedTransport`。httpx 在 TLS 握手與送出請求之間沒有掛鉤，所以把它的連線池換成網路層會檢查的版本：握手完成、**送出任何 HTTP 內容之前**比對葉憑證的 SHA-256，不在 `tls_pins` 就關閉連線（`device_trust_failed`）；沒有釘選時不連線。連線只連 `TargetInfo.address`，URL 保留主機名稱給 SNI 與 Host。不驗證憑證鏈（釘選取代驗證；管理介面多半是自簽或私有 CA）。
+- 登記：`default_devices()` 回 `proxmox`；新的 `default_connectors()` 給 worker 內建的 agent。`GET /api/device-kinds` 從此有 `proxmox`。
+
+### 與計畫的差異【判讀】
+
+- `upload` 回傳的物件名稱是 `pveproxy-ssl.pem`，不是 `<憑證簡稱>-<到期日>`：PVE 只有一個位置，與 `read_binding` 讀回的名稱一致，延後清理的「服務仍在用保留的物件」檢查才會通過（清理本身不刪任何東西）。版本名稱放在物件的 `details.version`。這是 Connector 規則「上傳不覆蓋既有物件」在單一憑證設備上的例外，回滾由 M4-Q15 的重傳處理。
+- `bind` 送出重新載入後不等 PVE 的背景工作結束：pveproxy 重新載入時 API 本身也在換憑證，輪詢工作狀態反而容易連線失敗；結果由推送後確認判斷（第一次等 5 秒）。
+- `services()` 不連設備，固定回 `management`。
+- 重新載入服務需要 `/nodes/<節點>` 的 `Sys.Modify`，所以權限路徑維持 `/nodes/<節點>`，不縮到 `/nodes/<節點>/certificates`（W5-a 寫的「若已支援就縮」只適用憑證 API）。
+- 自動測試的假節點是依 PVE 文件與原始碼寫的（`tests/proxmox_fake.py`），不是錄下的實機回應；`.claude/rules/connectors.md` 要求的錄製資料在實機測試後補（**Planned**）。
+
+### 測試
+
+- `tests/test_proxmox_connector.py`（假節點，HTTPS、Token 驗證、換檔後要重新載入才換憑證）：登記與設備定義；參數與帳密格式（Token secret 只允許英數與 `-`，避免標頭注入）；讀回節點憑證與自訂憑證（後者標記重傳回滾）；上傳只寫檔、綁定才換、不送自簽根；刪除自訂憑證回滾；指紋不符或沒有釘選時節點收不到任何請求；錯誤對照（Token 錯、帳密格式、節點名稱、節點不在叢集、連不上、403）且錯誤不含 Token；經 agent 的四種情境（成功、已回滾、回滾失敗、推送前連不到）、重新載入沒生效時回滾、以重傳回滾、沒有舊版本時拒絕與接受無法回滾。
+- `tests/test_push_proxmox.py`：經 API 建 `proxmox` 目標、Token 存進 vault、沒有釘選時 `device_trust_failed` 且節點收不到請求、讀取並釘選指紋、worker 推送成功後釘選改成新指紋、再推送為 `already_current`、稽核不含 Token。
+- `tests/test_proxmox_lab.py`（`@pytest.mark.lab`，只在專案負責人要求時執行）：讀 `lab/inventory.yaml`（格式 `lab/inventory.example.yaml`），位址必須在實驗室網段；7 個步驟見 `docs/connectors/proxmox.md`。
+- `tests/test_device_definitions.py`、`tests/test_targets_api.py`：預設登記從「沒有設備」改為 `proxmox`。
+
+### 已知限制
+
+- 尚未實機驗證；API 路徑在 PVE249 跑過 lab 測試才算數（connectors.md）。
+- `PinnedTransport` 依賴 httpx 0.28／httpcore 1.x 的內部結構（取代 `_pool`）；升級 httpx 時釘選測試會先失敗。
+- 私鑰以 PEM 經表單送出，HTTP 函式庫內部有無法覆寫的副本。
+- 畫面在 WP-4。
+
