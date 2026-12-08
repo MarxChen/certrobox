@@ -277,7 +277,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 規則見 [docs/decisions.md](docs/decisions.md) 的「M4 WP-2a：推送目標與綁定」章節。
 
-- **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。WP-3 之前沒有登記任何設備，所以還建不了目標。
+- **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前只有 `proxmox`（M4 WP-5b）。
 - **帳密**：`PUT /api/targets/{id}/credential`，經 vault 加密，**只能寫不能讀**；API 只回「已設定／未設定」與時間。
 - **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全客戶共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。
 - **權限**：`target.manage`（系統管理員、客戶管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
@@ -293,7 +293,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`）自動清理更舊的物件，永遠保留目前與前一版。
 - **設備網段**：`deploy/.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）。**空值＝不連任何設備**。開發與實驗室設 `10.16.0.0/24,172.16.0.0/24`，改完重建 worker。
 - **稽核**：Site 管理員可以看自己 Site 的稽核 Log。
-- 第一個 Connector（Proxmox VE，WP-5b）合併之前，crx-dev 上還不能實際推送。
+- 支援的設備：Proxmox VE（見下一節）。其他設備在後續 WP。
 
 ### 管理介面指紋釘選與重傳回滾（M4 WP-5a）
 
@@ -301,6 +301,14 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **釘選**：`POST /api/targets/{id}/pins/fetch` 由 worker 讀出管理介面目前的憑證指紋（只做 TLS 握手，不送帳密；位址要在 `CRX_AGENT_DEVICE_NETWORKS` 內），確認後用 `PUT /api/targets/{id}/pins` 寫入（權限 `target.manage`，最多 10 個）。沒有釘選的目標，Connector 不會連它的管理 API。推送管理介面本身的憑證時，工作中同時接受新舊指紋；成功後自動改釘新的，回滾後維持舊的。
 - **單一憑證設備的回滾**（Proxmox VE）：回滾時重傳憑證庫裡與推送前相同的版本。憑證庫沒有這張時拒絕推送，除非立即推送時帶 `"accept_no_rollback": true`（寫稽核）。
+
+### Proxmox VE（M4 WP-5b）
+
+說明、權限與 Token 建立步驟見 [docs/connectors/proxmox.md](docs/connectors/proxmox.md)（**尚未實機驗證**）。
+
+- 種類 `proxmox`，一個節點一個目標：參數 `node`（節點名稱）、帳密 `token_id`／`token_secret`（API Token，專用帳號，角色只有 `Sys.Audit`、`Sys.Modify`），埠 8006，服務 `management`。
+- 建好目標後先讀取並釘選管理介面指紋，再推送。推送 = 寫入自訂憑證 → 重新載入 pveproxy → TLS 確認；失敗時回滾（推送前是節點自己的憑證就刪除自訂憑證，否則重傳憑證庫的舊版本）。
+- 實驗室測試：`cd backend && uv run pytest -m lab tests/test_proxmox_lab.py -s`（只在需要時手動執行；讀 `lab/inventory.yaml`，格式見 `lab/inventory.example.yaml`）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 

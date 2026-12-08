@@ -1,0 +1,16 @@
+# Lab devices for `pytest -m lab` (format only). Copy to lab/inventory.yaml and fill in by hand.
+# lab/inventory.yaml is git-ignored and holds secrets: never commit it, never paste it anywhere.
+# Every address must be inside the lab networks (10.16.0.0/24, 172.16.0.0/24); the tests refuse
+# anything else.
+
+proxmox:
+  - name: PVE249
+    # Host name sent as SNI / Host. Use the address itself if the node has no DNS name.
+    host: 10.16.0.249
+    address: 10.16.0.249
+    port: 8006
+    # The node's name in the cluster (web interface, or `hostname` on the node).
+    node: PVE249
+    # API token of the dedicated user (docs/connectors/proxmox.md), privilege separated.
+    token_id: crx@pve!certrobox
+    token_secret: "<fill in by hand>"

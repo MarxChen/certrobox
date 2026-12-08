@@ -5,8 +5,8 @@ target of that kind takes, the format of its credential, the default management 
 services a binding may name and the postcheck timing. It lives beside the Connector registry
 instead of in the Connector interface, which stays as approved (M4-Q01).
 
-The API only accepts kinds registered here, so adding a device never needs a migration. No
-kind is registered until the first Connector (M4 WP-3).
+The API only accepts kinds registered here, so adding a device never needs a migration.
+Registered: ``proxmox`` (M4 WP-5b).
 
 Like the rest of ``app.connectors``, this module depends on neither the API nor the database
 (D3).
@@ -20,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from app.agent.protocol import DEFAULT_FIRST_WAIT, DEFAULT_INTERVALS
+from app.connectors.base import ConnectorRegistry
 
 KIND_PATTERN = r"^[a-z0-9_-]{1,32}$"
 SERVICE_PATTERN = r"^[a-z0-9_-]{1,32}$"
@@ -118,5 +119,14 @@ class DeviceRegistry:
 
 
 def default_devices() -> DeviceRegistry:
-    """The devices this build supports. Empty until the first Connector (M4 WP-3)."""
-    return DeviceRegistry()
+    """The devices this build supports (Proxmox VE from M4 WP-5b)."""
+    from app.connectors import proxmox
+
+    return DeviceRegistry([proxmox.DEFINITION])
+
+
+def default_connectors() -> ConnectorRegistry:
+    """The Connectors of the built-in agent, one per kind in ``default_devices``."""
+    from app.connectors import proxmox
+
+    return ConnectorRegistry([proxmox.ProxmoxConnector()])

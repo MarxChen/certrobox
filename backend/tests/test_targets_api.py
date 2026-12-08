@@ -109,12 +109,10 @@ async def new_target(client: AsyncClient, site: Site, name: str = "fw1", **extra
     return target_id
 
 
-async def test_no_device_registered_rejects_every_kind(
-    make_client: ClientFactory, world: World
-) -> None:
-    """Until WP-3 registers a Connector, no target can be created."""
+async def test_only_registered_kinds_are_accepted(make_client: ClientFactory, world: World) -> None:
+    """The build's own registry (Proxmox VE from WP-5b): other kinds are refused."""
     root = await as_user(make_client, "root")
-    assert (await root.get("/api/device-kinds")).json() == []
+    assert [k["kind"] for k in (await root.get("/api/device-kinds")).json()] == ["proxmox"]
     response = await root.post(TARGETS, json=target_body(world.site1))
     assert response.status_code == 422
     assert response.json()["detail"] == "target_kind_unknown"
