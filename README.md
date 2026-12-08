@@ -293,7 +293,14 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`）自動清理更舊的物件，永遠保留目前與前一版。
 - **設備網段**：`deploy/.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）。**空值＝不連任何設備**。開發與實驗室設 `10.16.0.0/24,172.16.0.0/24`，改完重建 worker。
 - **稽核**：Site 管理員可以看自己 Site 的稽核 Log。
-- WP-3 之前沒有任何 Connector，crx-dev 上還不能實際推送。
+- 第一個 Connector（Proxmox VE，WP-5b）合併之前，crx-dev 上還不能實際推送。
+
+### 管理介面指紋釘選與重傳回滾（M4 WP-5a）
+
+規則見 [docs/decisions.md](docs/decisions.md) 的「M4 WP-5a：管理介面指紋釘選與重傳回滾」章節。
+
+- **釘選**：`POST /api/targets/{id}/pins/fetch` 由 worker 讀出管理介面目前的憑證指紋（只做 TLS 握手，不送帳密；位址要在 `CRX_AGENT_DEVICE_NETWORKS` 內），確認後用 `PUT /api/targets/{id}/pins` 寫入（權限 `target.manage`，最多 10 個）。沒有釘選的目標，Connector 不會連它的管理 API。推送管理介面本身的憑證時，工作中同時接受新舊指紋；成功後自動改釘新的，回滾後維持舊的。
+- **單一憑證設備的回滾**（Proxmox VE）：回滾時重傳憑證庫裡與推送前相同的版本。憑證庫沒有這張時拒絕推送，除非立即推送時帶 `"accept_no_rollback": true`（寫稽核）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 

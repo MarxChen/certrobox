@@ -2577,3 +2577,74 @@ scheduler 每 5 分鐘送 `push_sweep`，每天 03:30（台北）送 `push_clean
 - 推送設定（重試分鐘數、清理天數）目前只能經 `PATCH /api/settings` 修改，畫面在 WP-4。
 - 推送紀錄沒有刪除與保留期限（M7）。
 
+### 合併與本機測試
+
+- PR #48 由專案負責人 2026-12-08 14:31 合併（main `9ae93d5`）。
+- crx-dev 本機同步測試（`crx-dev-m4-wp2b-check.sh`）2026-12-08 14:36 通過 15 項、失敗 0 項。worker 啟動 log 顯示尚未設定設備網段（推送一律拒絕），符合 W2-f；實驗室推送前要在 `deploy/.env` 設 `CRX_AGENT_DEVICE_NETWORKS` 並重建 worker。
+
+## M4 實驗室設備與順序（2026-12-08）
+
+- 實驗室設備（M4-Q10，專案負責人 2026-12-08 15:06 提供）：FG100F `172.16.0.254`（FortiOS v7.2.13，管理埠 9443）、PA-440 `172.16.0.9`（PAN-OS 11.1.10-h1，管理埠 9443；Palo Alto 屬 M5，不在 M4）、PVE249 `10.16.0.249`（Proxmox VE 9.1.5，埠 8006）。沒有 Ubuntu／AlmaLinux 主機。
+- 順序（專案負責人 2026-12-08 15:13、15:24 決定）：先 WP-5 Proxmox VE，再 WP-4 畫面；WP-3 Linux 延後到有實驗室主機時。
+- M4-Q15 單一憑證設備的回滾（2026-12-08 15:14 決定，依建議）：Proxmox VE 只有一個自訂憑證位置，換上新的就沒有舊物件可以綁回。回滾 = 重傳憑證庫裡與推送前實測指紋相同的版本；對不上任何版本時拒絕推送，除非使用者勾「接受無法回滾」（寫稽核）。推送前是 PVE 預設的 `pve-ssl.pem` 時，回滾 = 刪除自訂憑證（WP-5b 的 Connector）。
+- M4-Q16 管理介面指紋釘選（2026-12-08 15:14 決定，依建議）：推送管理介面憑證的工作中，同時接受舊的釘選指紋與這次的新指紋；成功後改釘新指紋，回滾後維持舊的。
+- AUTH-WP-5（2026-12-08 15:24，W5-a～W5-g 全依建議）：計畫見外部檔案 `WP-5-Plan.md`；拆成 WP-5a（本節下一章）與 WP-5b（PVE Connector）。
+
+## M4 WP-5a：管理介面指紋釘選與重傳回滾（2026-12-08）
+
+範圍：WP-5 的第一個 PR，依 AUTH-WP-5。分支 `feat/m4-wp5a-pins-rollback`，從 main `9ae93d5` 開。沒有任何設備也能完整測試；PVE Connector 在 WP-5b。
+
+### 工作協定 v1 擴充（核心程式，舊欄位不變，相容）
+
+| 位置 | 欄位 | 說明 |
+| --- | --- | --- |
+| `TargetSpec` | `tls_pins`（最多 11 個） | 管理介面可接受的葉憑證指紋（M4-Q16）。推送到管理介面服務時，中控台加上這次的新指紋 |
+| `PushPayload` | `rollback_material`（可選） | 單一憑證設備回滾用的舊版本（含私鑰，`Secret`，工作結束時清除） |
+| `PushPayload` | `accept_no_rollback`（預設 false） | 使用者接受無法回滾 |
+| `TargetInfo`（`app/connectors/base.py`） | `tls_pins` | 交給 Connector 的釘選指紋。連 TLS API 的 Connector 要在送出帳密之前比對，不符時 `device_trust_failed`；空的＝什麼都不信任 |
+
+Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另加常數 `ROLLBACK_DETAIL`／`ROLLBACK_REUPLOAD`：Connector 讀回綁定時，在 `DeviceBinding.details` 標記「這個物件無法再綁回」。
+
+### crx-agent（核心程式：回滾邏輯）
+
+- 讀回的綁定有 `ROLLBACK_REUPLOAD` 標記時：`rollback_material` 的指紋等於推送前讀回的指紋，才當成回滾用的版本；否則在上傳之前拒絕（`rejected`／`rollback_unavailable`），除非 `accept_no_rollback`（結果加警告 `rollback_unavailable`）。
+- 回滾時不呼叫 Connector 的 `rollback()`，改用 `upload()`＋`bind()`＋`commit()` 重傳舊版本，再做回滾確認。接受無法回滾而推送後確認失敗時，回滾步驟記 `rollback_unavailable`，結果依回滾確認判定（通常是 `rollback_failed`，目標鎖定）。
+- 【判讀】計畫寫的觸發方式是「Connector 的 `rollback()` 回 `device_unsupported` 時改重傳」。實作改成由 `read_binding()` 的標記觸發：要在**推送之前**就知道能不能回滾，才能做到「對不上時拒絕推送」；等到 `rollback()` 失敗才知道已經太晚。
+
+### 設備定義（`app/connectors/devices.py`）
+
+- `management_service`：管理介面本身使用的服務（PVE 是 `management`）。推送到這個服務時套用 M4-Q16。`GET /api/device-kinds` 一併回傳。
+- `rollback_by_reupload`：單一憑證設備。只有這種設備 worker 才會解密第二把私鑰（回滾用的版本），其他設備不多解密。
+
+### worker
+
+- 工作訊息的 `tls_pins` = 目標目前的釘選；推送到管理介面服務時加上新版本的指紋。
+- 回滾用的版本：依綁定上次實測的指紋（`binding.observed_fingerprint`），在同一客戶、這個 Site 可用的憑證（W2-b）中找相同指紋的版本，綁定的憑證優先；私鑰以 `KeyUse.PUSH` 解密。上次實測的就是這次要推的版本時不附。agent 會再比對推送前實際讀回的指紋。
+- 推送結束後的釘選（只在管理介面服務）：`success`、`success_unverified_before`、`already_current` → 只釘新指紋；`rolled_back`、`failed_unchanged`、`rejected` → 不變；【判讀】`rollback_failed`、`failed_not_rolled_back`、`unconfirmed`、`written_unconfirmed` → 舊的加上新的（設備可能送其中任一張，保留兩個才連得回去；計畫只寫了 `rollback_failed`），超過 10 個時保留最新的 10 個。有變更時寫在 `push.complete` 稽核的 `tls_pins`（舊、新）。
+- `push_job.accept_no_rollback`（migration `0016`）：自動重試沿用原工作的選擇。`push.request` 與 `push.complete` 稽核在勾選時記 `accept_no_rollback: true`。
+
+### API
+
+| 路徑 | 說明 |
+| --- | --- |
+| `POST /api/bindings/{id}/push` | 多一個參數 `accept_no_rollback`（預設 false）。回應的工作內容多 `accept_no_rollback` |
+| `POST /api/targets/{id}/pins/fetch` | 由 worker 讀出管理介面目前的憑證（`app/probe` 一次 TLS 握手，不送 HTTP 與帳密），回每個位址的指紋、主旨、簽發者、到期日。位址要通過內建 agent 的政策（`CRX_AGENT_DEVICE_NETWORKS` 與位址防護），不通過的位址結果是 `egress_not_allowed`。不寫入釘選。權限 `target.manage`；會連到設備，所以寫稽核 `target.pins_fetch`（讀到的指紋） |
+| `PUT /api/targets/{id}/pins` | `{"pins": [...]}` 最多 10 個，接受大寫與冒號分隔，重複的去掉；空清單＝全部移除。權限 `target.manage`；有排隊或執行中的工作時 409 `push_in_progress`（工作結束時會改釘選）。稽核 `target.pins_update`（舊、新） |
+
+讀不到的目標 404，看得到但沒有 `target.manage` 403，兩者都寫失敗稽核。
+
+【判讀】讀取指紋放在 worker（計畫 3.3 的寫法），不經工作協定：只是一次唯讀握手，與檢測相同；M5 有遠端 agent 時，要再決定這一步是否改由負責該設備的 agent 執行。
+
+### 測試
+
+- `tests/test_agent_reupload.py`：沒有對得上的舊版本時拒絕且沒有上傳；成功時舊版本不使用、私鑰清除；推送後確認失敗時以重傳回滾成功、不呼叫 Connector 的 `rollback()`；接受無法回滾的成功（警告）與失敗（`rollback_failed`）；釘選指紋交給 Connector。
+- `tests/test_push_pins_rollback.py`（內建 agent ＋假 Connector 的單一憑證模式）：沒有舊版本時拒絕、勾選後成功（稽核）；第二次推送失敗時重傳第一次的版本回滾；不需要舊版本的設備不解密第二把私鑰；釘選依結果更新（成功、已回滾、各種結果的對照）；其他服務不動釘選；讀取與設定釘選（格式、去重、上限、稽核）；讀取指紋遵守 agent 政策、佇列連不上 503；權限與範圍（403／404 與失敗稽核）；工作進行中 409。
+- `tests/agent_fixtures.py`：假 Connector 加單一憑證模式；`bind_wrong` 改成每個推送只有第一次綁定出錯（重傳回滾的綁定要成功）。
+- `tests/test_cli_and_migrations.py`：`0016` 往返；資料表與模型一致。
+
+### 已知限制
+
+- 沒有 Connector 真的比對 `tls_pins`：WP-5b 的 PVE Connector 起才用到。
+- 變更管理主機或 IP 仍不會清除釘選的指紋（WP-2a 已記錄）；換了設備時用上面兩個 API 重設。
+- 畫面（讀取並確認指紋、立即推送的「接受無法回滾」）在 WP-4。
+
