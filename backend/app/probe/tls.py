@@ -242,7 +242,11 @@ def _chain(writer: asyncio.StreamWriter) -> tuple[list[SentCert], bool]:
 
 
 async def _main(
-    ip: IPAddress, target: Target, connect_timeout: float, limit: asyncio.Semaphore
+    ip: IPAddress,
+    target: Target,
+    connect_timeout: float,
+    limit: asyncio.Semaphore,
+    details: bool = True,
 ) -> AddressResult:
     async with limit:
         try:
@@ -254,7 +258,7 @@ async def _main(
             version = sslobj.version() if sslobj is not None else None
             cipher = sslobj.cipher()[0] if sslobj is not None and sslobj.cipher() else None
             chain, truncated = _chain(writer)
-            http = await _http(reader, writer, target)
+            http = await _http(reader, writer, target) if details else None
         finally:
             await _close(writer)
     return AddressResult(
@@ -301,13 +305,14 @@ async def _address(
     connect_timeout: float,
     limit: asyncio.Semaphore,
     deadline: float,
+    details: bool = True,
 ) -> AddressResult:
     try:
         async with asyncio.timeout_at(deadline):
-            main = await _main(ip, target, connect_timeout, limit)
+            main = await _main(ip, target, connect_timeout, limit, details)
     except TimeoutError:
         return AddressResult(ip=str(ip), result=TIMEOUT)
-    if main.result != OK:
+    if main.result != OK or not details:
         return main
     support = await asyncio.gather(
         *(_protocol(ip, target, name, connect_timeout, limit, deadline) for name in PROTOCOLS)
@@ -328,9 +333,14 @@ async def probe(
     blocked: Blocked,
     connect_timeout: float,
     deadline_seconds: float = DEADLINE_SECONDS,
+    details: bool = True,
 ) -> ProbeResult:
     """Probe every address of ``target``. Never raises for network problems: each address
-    carries its own result, and ``error`` says why there was nothing to connect to."""
+    carries its own result, and ``error`` says why there was nothing to connect to.
+
+    ``details=False`` (the crx-agent's checks before and after a push, M4): only the main
+    handshake and the chain; no ``GET /`` and no per-version handshakes. A device restarting
+    its service after a push is checked several times, and needs nothing else."""
     started = datetime.now(UTC)
 
     def done(
@@ -369,7 +379,7 @@ async def probe(
     async def one(ip: IPAddress) -> AddressResult:
         if blocked(ip):
             return AddressResult(ip=str(ip), result=NOT_ALLOWED)
-        return await _address(ip, target, connect_timeout, limit, deadline)
+        return await _address(ip, target, connect_timeout, limit, deadline, details)
 
     results = await asyncio.gather(*(one(ip) for ip in tried))
     return done(list(results), [str(ip) for ip in skipped])
