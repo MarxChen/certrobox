@@ -11,7 +11,8 @@ Deadline: checked before the upload, the first step that changes the device. Onc
 may have changed, the job runs to the end (a rollback is never skipped for time); each
 Connector keeps its own time limits.
 
-Cleanup (deleting old objects, M4-Q09) is not part of a push: the console schedules it (WP-2).
+Cleanup (deleting old objects, M4-Q09) is not part of a push: the console schedules a separate
+``cleanup`` job (WP-2b, ``Agent.run_cleanup``).
 """
 
 import ipaddress
@@ -28,11 +29,14 @@ from app.agent.decision import Next, after_error, after_push, after_rollback
 from app.agent.policy import AgentPolicy, IPAddress, Resolver, normalize
 from app.agent.protocol import (
     PROTOCOL_VERSION,
+    AnyJob,
     BindingRecord,
     CheckRecord,
+    CleanupJobMessage,
     Envelope,
     Fault,
     JobMessage,
+    JobType,
     Outcome,
     PostcheckPlan,
     ResultMessage,
@@ -68,6 +72,8 @@ SERVICE_UNSUPPORTED = "service_unsupported"
 AGENT_ERROR = "agent_error"
 FAULT_SKIP_ROLLBACK = "fault_skip_rollback"
 CHAIN_INCOMPLETE = "chain_incomplete"
+# Cleanup refused: the service no longer uses any of the objects to keep.
+CLEANUP_BINDING_CHANGED = "cleanup_binding_changed"
 
 Clock = Callable[[], datetime]
 
@@ -196,11 +202,117 @@ class Agent:
         if not self._deps.policy.accepts_job_type(envelope.job_type):
             return refused(JOB_TYPE_NOT_ALLOWED)
         try:
-            job = JobMessage.model_validate_json(raw)
+            job: AnyJob = (
+                CleanupJobMessage.model_validate_json(raw)
+                if envelope.job_type == JobType.CLEANUP
+                else JobMessage.model_validate_json(raw)
+            )
         except ValidationError:
             return refused(JOB_INVALID)
-        result = await self.run(job)
+        if isinstance(job, CleanupJobMessage):
+            result = await self.run_cleanup(job)
+        else:
+            result = await self.run(job)
         return result.model_dump_json()
+
+    async def run_cleanup(self, job: CleanupJobMessage) -> ResultMessage:
+        """Delayed cleanup (M4-Q09): delete the service's objects older than ``keep``.
+
+        Refused when the service no longer uses one of the objects to keep (someone changed
+        the device since the push). Cleanup never changes what a service uses, so a failure is
+        ``failed_unchanged`` with the Connector's code."""
+        deps = self._deps
+        cleanup = job.cleanup
+        started_at = deps.clock()
+        steps: list[StepRecord] = []
+        current: DeviceBinding | None = None
+        deleted: list[str] = []
+
+        def record(step: Step, started: datetime, ok: bool, code: str | None = None) -> None:
+            steps.append(
+                StepRecord(
+                    step=step, started_at=started, finished_at=deps.clock(), ok=ok, code=code
+                )
+            )
+
+        def result(outcome: Outcome, code: str | None = None) -> ResultMessage:
+            return ResultMessage(
+                job_id=job.job_id,
+                outcome=outcome,
+                code=code,
+                started_at=started_at,
+                finished_at=deps.clock(),
+                previous=None
+                if current is None
+                else BindingRecord(
+                    service=current.service,
+                    object_name=current.object_name,
+                    fingerprint=current.fingerprint,
+                    details=dict(current.details),
+                ),
+                steps=steps,
+                deleted=deleted[:100],
+            )
+
+        try:
+            started = deps.clock()
+            connector = deps.connectors.get(cleanup.target.kind)
+            if connector is None:
+                record(Step.POLICY, started, False, CONNECTOR_UNKNOWN)
+                return result(Outcome.REJECTED, CONNECTOR_UNKNOWN)
+            try:
+                address = await self._management_address(
+                    cleanup.target.host, cleanup.target.port, cleanup.target.ip
+                )
+            except ConnectorError as error:
+                record(Step.POLICY, started, False, error.code)
+                return result(Outcome.FAILED_UNCHANGED, error.code)
+            except _Rejected as rejected:
+                record(Step.POLICY, started, False, rejected.code)
+                return result(Outcome.REJECTED, rejected.code)
+            record(Step.POLICY, started, True)
+            if deps.clock() >= job.deadline:
+                return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
+            target = TargetInfo(
+                kind=cleanup.target.kind,
+                host=cleanup.target.host,
+                port=cleanup.target.port,
+                address=str(address),
+                params=dict(cleanup.target.params),
+                credential=cleanup.target.credential,
+            )
+            keep = [
+                DeviceBinding(
+                    service=k.service,
+                    object_name=k.object_name,
+                    fingerprint=k.fingerprint,
+                    details=dict(k.details),
+                )
+                for k in cleanup.keep
+            ]
+            started = deps.clock()
+            try:
+                current = await connector.read_binding(target, cleanup.service)
+            except ConnectorError as error:
+                record(Step.READ_BINDING, started, False, error.code)
+                return result(Outcome.FAILED_UNCHANGED, error.code)
+            if not any(_same_object(current, k) for k in keep):
+                record(Step.READ_BINDING, started, False, CLEANUP_BINDING_CHANGED)
+                return result(Outcome.REJECTED, CLEANUP_BINDING_CHANGED)
+            record(Step.READ_BINDING, started, True)
+            started = deps.clock()
+            try:
+                deleted = list(await connector.cleanup(target, cleanup.service, keep))
+            except ConnectorError as error:
+                record(Step.CLEANUP, started, False, error.code)
+                return result(Outcome.FAILED_UNCHANGED, error.code)
+            record(Step.CLEANUP, started, True)
+            return result(Outcome.SUCCESS)
+        except Exception as exc:
+            logger.error("cleanup job %s failed: %s", job.job_id, type(exc).__name__)
+            return result(Outcome.FAILED_UNCHANGED, AGENT_ERROR)
+        finally:
+            job.wipe()
 
     async def run(self, job: JobMessage) -> ResultMessage:
         run = _Run(job=job, deps=self._deps, started_at=self._deps.clock())
@@ -436,6 +548,14 @@ class Agent:
                 return  # Not resolvable now: the precheck reports it unreachable.
         if not all(self._deps.policy.allows(a) for a in addresses):
             raise _Rejected(ADDRESS_NOT_ALLOWED)
+
+
+def _same_object(current: DeviceBinding, keep: DeviceBinding) -> bool:
+    """The service uses ``keep``: same object name, or the same certificate when the device
+    names no objects."""
+    if current.object_name is not None and keep.object_name is not None:
+        return current.object_name == keep.object_name
+    return current.fingerprint is not None and current.fingerprint == keep.fingerprint
 
 
 def _intermediates(material: CertMaterial) -> set[str]:

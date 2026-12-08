@@ -247,7 +247,11 @@ class FakeConnector:
         self, target: TargetInfo, service: str, keep: Sequence[DeviceBinding]
     ) -> list[str]:
         self._enter("cleanup")
-        return []
+        kept = {k.object_name for k in keep} | {self.device.bound, "stranger"}
+        deleted = sorted(name for name in self.device.objects if name not in kept)
+        for name in deleted:
+            del self.device.objects[name]
+        return deleted
 
 
 def allow_all(ip: IPAddress) -> bool:
