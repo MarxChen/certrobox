@@ -40,6 +40,7 @@ export type Permission =
   | 'cert.write'
   | 'cert.key_download'
   | 'push.execute'
+  | 'target.manage'
   | 'inspect.run'
   | 'inspect.read'
   | 'policy.manage'

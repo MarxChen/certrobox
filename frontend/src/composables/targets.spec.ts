@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest'
+
+import type { ObjectSchema, Target } from '@/api/targets'
+
+import {
+  clearValues,
+  fieldProblem,
+  initialValues,
+  normalizeFingerprint,
+  problems,
+  schemaFields,
+  targetGaps,
+  toBody,
+  withPin,
+  withoutPin,
+} from './targets'
+
+// The formats the API publishes for Proxmox VE (GET /api/device-kinds).
+const PARAMS: ObjectSchema = {
+  additionalProperties: false,
+  properties: {
+    node: {
+      pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
+      title: 'Node',
+      type: 'string',
+    },
+  },
+  required: ['node'],
+  type: 'object',
+} as ObjectSchema
+
+const CREDENTIAL: ObjectSchema = {
+  properties: {
+    token_id: {
+      pattern: '^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,32}![A-Za-z][A-Za-z0-9._-]{0,63}$',
+      title: 'Token Id',
+      type: 'string',
+    },
+    token_secret: {
+      format: 'password',
+      maxLength: 128,
+      minLength: 8,
+      title: 'Token Secret',
+      type: 'string',
+      writeOnly: true,
+    },
+  },
+  required: ['token_id', 'token_secret'],
+  type: 'object',
+}
+
+const MIXED: ObjectSchema = {
+  properties: {
+    vdom: { type: 'string', enum: ['root', 'dmz'] },
+    port: { type: 'integer', minimum: 1, maximum: 65535 },
+    reload: { type: 'boolean' },
+    note: { type: 'string', maxLength: 4 },
+  },
+  required: ['vdom'],
+}
+
+function target(overrides: Partial<Target> = {}): Target {
+  return {
+    id: 'x',
+    tenant_id: 't1',
+    site_id: 's1',
+    name: 'pve',
+    kind: 'proxmox',
+    host: 'pve.example',
+    port: 8006,
+    ip: null,
+    params: { node: 'PVE249' },
+    credential_set: true,
+    credential_set_at: null,
+    tls_pins: ['a'.repeat(64)],
+    ssh_host_key_set: false,
+    locked_at: null,
+    lock_code: null,
+    lock_job_id: null,
+    binding_count: 0,
+    created_at: '',
+    updated_at: '',
+    ...overrides,
+  }
+}
+
+describe('schemaFields', () => {
+  it('reads names, types, required and secrets in schema order', () => {
+    const fields = schemaFields(CREDENTIAL)
+    expect(fields.map((f) => [f.name, f.type, f.required, f.secret])).toEqual([
+      ['token_id', 'string', true, false],
+      ['token_secret', 'string', true, true],
+    ])
+    expect(fields[1]?.minLength).toBe(8)
+    expect(fields[1]?.maxLength).toBe(128)
+  })
+
+  it('maps enum to a select, integer and boolean', () => {
+    const fields = schemaFields(MIXED)
+    expect(fields.map((f) => f.type)).toEqual(['select', 'integer', 'boolean', 'string'])
+    expect(fields[0]?.options).toEqual(['root', 'dmz'])
+  })
+
+  it('has no fields for a missing or empty schema', () => {
+    expect(schemaFields(null)).toEqual([])
+    expect(schemaFields({})).toEqual([])
+  })
+
+  it('ignores a pattern the browser cannot compile', () => {
+    const [field] = schemaFields({ properties: { x: { type: 'string', pattern: '(' } } })
+    expect(field?.pattern).toBeNull()
+  })
+})
+
+describe('values and checks', () => {
+  it('fills editable values from the target, never a secret', () => {
+    const fields = schemaFields(CREDENTIAL)
+    expect(initialValues(fields, { token_id: 'a@pve!b', token_secret: 'leak' })).toEqual({
+      token_id: 'a@pve!b',
+      token_secret: '',
+    })
+    expect(initialValues(schemaFields(MIXED))).toEqual({
+      vdom: '',
+      port: null,
+      reload: false,
+      note: '',
+    })
+  })
+
+  it('checks required, pattern and length like the API', () => {
+    const [node] = schemaFields(PARAMS)
+    if (!node) throw new Error('no field')
+    expect(fieldProblem(node, '')).toBe('required')
+    expect(fieldProblem(node, 'PVE249')).toBeNull()
+    expect(fieldProblem(node, ' PVE249 ')).toBeNull()
+    expect(fieldProblem(node, 'bad node')).toBe('pattern')
+    const [tokenId, secret] = schemaFields(CREDENTIAL)
+    if (!tokenId || !secret) throw new Error('no field')
+    expect(fieldProblem(tokenId, 'crx@pve!certrobox')).toBeNull()
+    expect(fieldProblem(tokenId, 'crx@pve')).toBe('pattern')
+    expect(fieldProblem(secret, 'short')).toBe('too_short')
+    expect(fieldProblem(secret, 'x'.repeat(129))).toBe('too_long')
+  })
+
+  it('checks number ranges, and optional empty values pass', () => {
+    const fields = schemaFields(MIXED)
+    const values = { vdom: 'root', port: 70000, reload: false, note: '' }
+    expect(problems(fields, values)).toEqual({ port: 'range' })
+    expect(problems(fields, { ...values, port: null })).toEqual({})
+    expect(problems(fields, { ...values, vdom: '' })).toEqual({ vdom: 'required', port: 'range' })
+  })
+
+  it('sends trimmed text, secrets as typed, and leaves empty optional fields out', () => {
+    const fields = schemaFields(MIXED)
+    expect(toBody(fields, { vdom: ' root ', port: null, reload: true, note: '' })).toEqual({
+      vdom: 'root',
+      reload: true,
+    })
+    const cred = schemaFields(CREDENTIAL)
+    expect(toBody(cred, { token_id: ' a@pve!b ', token_secret: ' s3cret-x ' })).toEqual({
+      token_id: 'a@pve!b',
+      token_secret: ' s3cret-x ',
+    })
+  })
+
+  it('blanks every value after sending', () => {
+    const values = { token_id: 'a@pve!b', token_secret: 'secret-1', port: 1, flag: true }
+    clearValues(values)
+    expect(values).toEqual({ token_id: '', token_secret: '', port: null, flag: false })
+  })
+})
+
+describe('pins', () => {
+  const HEX = '31:4A:DA:C8:87:9C:37:16:2D:C0:A1:5B:ED:5F:98:44:14:C7:83:26:08:27:7C:4E:87:52:23:33:58:F9:06:A9'
+
+  it('accepts the forms people copy', () => {
+    const want = HEX.replaceAll(':', '').toLowerCase()
+    expect(normalizeFingerprint(HEX)).toBe(want)
+    expect(normalizeFingerprint(want.toUpperCase())).toBe(want)
+    expect(normalizeFingerprint(` ${HEX.replaceAll(':', ' ')} `)).toBe(want)
+    expect(normalizeFingerprint('31:4A')).toBeNull()
+    expect(normalizeFingerprint('z'.repeat(64))).toBeNull()
+  })
+
+  it('adds without duplicates and keeps at most max, dropping the oldest', () => {
+    expect(withPin(['a', 'b'], 'a', 10)).toEqual(['b', 'a'])
+    expect(withPin(['a', 'b', 'c'], 'd', 3)).toEqual(['b', 'c', 'd'])
+    expect(withoutPin(['a', 'b'], 'a')).toEqual(['b'])
+  })
+})
+
+describe('targetGaps', () => {
+  const pve = { management_service: 'management' }
+
+  it('is empty for a ready target', () => {
+    expect(targetGaps(target(), pve)).toEqual([])
+  })
+
+  it('lists the lock, a missing credential and missing pins in that order', () => {
+    expect(
+      targetGaps(
+        target({ locked_at: '2026-12-08T00:00:00Z', credential_set: false, tls_pins: [] }),
+        pve,
+      ),
+    ).toEqual(['locked', 'credential', 'pins'])
+  })
+
+  it('needs no pins for a kind without a management API', () => {
+    expect(targetGaps(target({ tls_pins: [] }), { management_service: null })).toEqual([])
+  })
+})
