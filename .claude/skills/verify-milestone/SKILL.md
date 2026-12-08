@@ -26,10 +26,9 @@ argument-hint: "[Milestone，例如 M2；省略時依分支判斷]"
 指令要照上面的寫法執行：不加 `--fix` 之類會修改檔案的選項，也不改用其他寫法。
 
 **實驗室測試一律不由本 Skill 執行。**
-- 依據：`backend/pyproject.toml` 的 `[tool.pytest.ini_options]` 只有 `addopts = "-ra"`，沒有登記 `lab` marker，也沒有排除它（2026-12-02 檢查）。所以光跑 `uv run pytest` 不會排除實驗室測試，一定要加 `-m "not lab"`。
-- 因為 `lab` marker 尚未登記，pytest 會出現 `PytestUnknownMarkWarning`。這是已知問題，不算本次檢查失敗，但要在結果中註記。根本解法是在 `[tool.pytest.ini_options]` 的 `markers` 登記 `lab`，這屬於另外的小任務，本 Skill 不處理。
+- 依據：`backend/pyproject.toml` 的 `[tool.pytest.ini_options]` 已在 `markers` 登記 `lab`（M3），但沒有預設排除它（2026-12-08 檢查）。所以光跑 `uv run pytest` 會跑到實驗室測試，一定要加 `-m "not lab"`。
 - `@pytest.mark.lab` 的測試只有在使用者明確要求時，才由使用者手動執行。
-- pytest 設定之後若登記 `lab` marker 或改成預設排除 `lab`，要同時更新這裡與 CLAUDE.md 的常用指令。
+- pytest 設定之後若改成預設排除 `lab`，要同時更新這裡與 CLAUDE.md 的常用指令。
 
 ## 3. 安全檢查（看 `git diff origin/main...HEAD`）
 - 沒有機密檔、金鑰、密碼、token 進入 diff。

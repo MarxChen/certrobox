@@ -9,7 +9,7 @@ paths:
 
 # Connector、crx-agent、TLS Probe 規則
 
-讀寫上列路徑時載入。**這些路徑目前都不存在（Planned）**：`app/probe` 從 M3 起，`app/connectors`、`app/agent` 從 M4 起才會建立。
+讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/connectors`、`app/agent` 目前不存在（**Planned**），從 M4 起才會建立。
 
 ## 分工（治理決策 D2、D3）
 - crx-agent 協調推送、Precheck、Postcheck。Postcheck 是 crx-agent 工作流程的步驟，不要求每個 Connector 實作 `postcheck()`。
@@ -30,7 +30,7 @@ paths:
   4. 推送前連不到。
 - 實機驗收要跑三種還是四種情境，尚未決定（Q-03）。
 - 模擬資料：錄下實驗室設備的真實回應，去敏後存成 `tests/fixtures/<設備>/`（Planned）。
-- 實驗室整合測試加 `@pytest.mark.lab`（marker 為 Planned），只在手動執行時跑，例如 `uv run pytest -m lab -k fortigate`。
+- 實驗室整合測試加 `@pytest.mark.lab`（marker 已在 `pyproject.toml` 登記），只在手動執行時跑，例如 `uv run pytest -m lab -k fortigate`。
 - 故障注入開關（例如推完故意綁回舊憑證）只能在測試環境生效。
 
 ## 設備與帳密
