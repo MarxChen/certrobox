@@ -7,9 +7,16 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
-from app.models.target import CONFIRM_MAX, HOST_MAX, KIND_MAX, NAME_MAX, SERVICE_MAX
+from app.models.target import (
+    CONFIRM_MAX,
+    HOST_MAX,
+    KIND_MAX,
+    NAME_MAX,
+    PINS_MAX,
+    SERVICE_MAX,
+)
 
 TargetName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX)
@@ -59,6 +66,27 @@ class CredentialIn(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     credential: Annotated[dict[str, Any], Field(max_length=16)]
+
+
+def _fingerprint(value: Any) -> Any:
+    # Accept the forms people copy: upper case, colon separated.
+    if isinstance(value, str):
+        return value.strip().replace(":", "").lower()
+    return value
+
+
+Fingerprint = Annotated[
+    str, BeforeValidator(_fingerprint), StringConstraints(pattern=r"^[0-9a-f]{64}$")
+]
+
+
+class PinsIn(BaseModel):
+    """The management certificate fingerprints to pin (SHA-256 of the leaf, M4-Q16). An empty
+    list removes every pin: the target can then not be reached until pins are set again."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pins: Annotated[list[Fingerprint], Field(max_length=PINS_MAX)]
 
 
 class TargetOut(BaseModel):
@@ -128,3 +156,5 @@ class DeviceKindOut(BaseModel):
     services: list[str]
     params: dict[str, Any]
     credential: dict[str, Any]
+    # The service whose certificate the management API presents (pins follow it, M4-Q16).
+    management_service: str | None = None

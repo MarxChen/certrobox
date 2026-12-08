@@ -32,6 +32,7 @@ from app.api.target_schemas import (
     BindingUpdate,
     CredentialIn,
     DeviceKindOut,
+    PinsIn,
     TargetCreate,
     TargetOut,
     TargetUpdate,
@@ -49,8 +50,10 @@ from app.connectors.devices import (
     validate_params,
 )
 from app.core.context import AppResources
+from app.egress.errors import EgressError
 from app.models import Binding, Certificate, CertificateSite, Site, Target
 from app.probe.target import TargetError, normalize_host, parse_target
+from app.push.pins import PinsFetchResult
 from app.push.service import IN_PROGRESS, active_job
 from app.vault import VaultError
 from app.vault.target_credentials import TargetCredentialRef, seal_target_credential
@@ -312,6 +315,7 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             services=list(d.services),
             params=d.params.model_json_schema(),
             credential=d.credential.model_json_schema(),
+            management_service=d.management_service,
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
         if d is not None
@@ -508,6 +512,61 @@ async def set_credential(
         target.credential_set_at = datetime.now(UTC)
         await db.flush()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- management certificate pins (M4-Q16, WP-5a) ----------------------------------------
+
+
+@router.post("/api/targets/{target_id}/pins/fetch", response_model=PinsFetchResult)
+async def fetch_pins(
+    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> PinsFetchResult:
+    """What the management API presents now, read by the worker (one TLS handshake, no
+    credential sent). Nothing is pinned: the person confirms with ``PUT .../pins``. Audited,
+    because it connects to the device."""
+    async with Auditor(ctx, principal).action(
+        db, "target.pins_fetch", object_type=TARGET, object_id=target_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        target = await _load_target(db, principal, target_id)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"name": target.name, "host": target.host, "port": target.port}
+        _check_manage(principal, target)
+        try:
+            result = PinsFetchResult.model_validate(await ctx.egress.fetch_pins(target.id))
+        except EgressError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None
+        rec.details["fingerprints"] = sorted(
+            {a.fingerprint for a in result.addresses if a.fingerprint is not None}
+        )
+        if result.error is not None:
+            rec.details["error"] = result.error
+    return result
+
+
+@router.put("/api/targets/{target_id}/pins", response_model=TargetOut)
+async def set_pins(
+    target_id: uuid.UUID, body: PinsIn, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> TargetOut:
+    """Replace the pinned management certificate fingerprints. Refused while a push job is
+    queued or running: that job's outcome sets the pins (M4-Q16)."""
+    async with Auditor(ctx, principal).action(
+        db, "target.pins_update", object_type=TARGET, object_id=target_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        target = await _load_target(db, principal, target_id, lock=True)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"name": target.name}
+        _check_manage(principal, target)
+        if await active_job(db, target.id) is not None:
+            raise conflict(IN_PROGRESS)
+        pins = list(dict.fromkeys(body.pins))
+        rec.details["tls_pins"] = {"old": list(target.tls_pins), "new": pins}
+        target.tls_pins = pins
+        await db.flush()
+        await db.refresh(target)
+    counts = await _binding_counts(db, [target.id])
+    return _target_out(target, counts.get(target.id, 0))
 
 
 # --- bindings --------------------------------------------------------------------------
