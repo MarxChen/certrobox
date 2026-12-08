@@ -2487,3 +2487,93 @@ WP-3a 實測時 badssl.com 與 untrusted-root.badssl.com 握手失敗（`probe_h
 - 憑證改連的 Site 之後，既有綁定可能不再符合 W2-b；憑證修改不會擋，WP-2b 的推送在送出前會再檢查一次。
 - 變更管理主機或 IP 不會清除釘選的指紋與 SSH 主機金鑰（換了設備時要另外重設，WP-3／WP-5 處理）。
 
+### 合併與本機測試
+
+- PR #47 由專案負責人 2026-12-08 13:29 合併（main `34551ef`）。
+- crx-dev 本機同步測試（`crx-dev-m4-wp2a-check.sh`）2026-12-08 13:36：12 項中 11 項通過。未通過的一項是「稽核 target.create 失敗紀錄」，原因是腳本本身的錯（Python f-string 裡的反斜線跳脫，讀取稽核的那一行直接語法錯誤），不是產品問題；腳本已修正，TOTP 改為不顯示輸入。產品端的同一個行為由 `tests/test_targets_api.py` 驗證（失敗的建立有稽核、原因 `target_kind_unknown`）。
+
+## M4 WP-2b：推送工作（2026-12-08）
+
+範圍：M4 WP-2 的第二個 PR，依 AUTH-WP-2（2026-12-08 11:59）。分支 `feat/m4-wp2b-push-jobs`，從 main `34551ef` 開。
+
+### 延後清理的紀錄（專案負責人 2026-12-08 13:39 決定）
+
+核准的資料表沒有記錄「清理」工作的地方。專案負責人決定 `push_job` 加 `job_type` 欄位（`push`／`cleanup`）：清理也是一筆 `push_job`，與推送共用「同一目標同時只跑一個工作」的互斥、步驟紀錄與稽核。到期條件：這個綁定最後一次成功推送已超過 `push_cleanup_days` 天，而且之後沒有清理工作。
+
+- 【判讀】`trigger` 多一個值 `schedule`（平台排程啟動，目前只有延後清理用）。計畫的欄位表只寫 `manual`／`retry`。
+- 【判讀】「之後沒有清理工作」不看清理的結果：清理失敗或被拒絕，不會每天重試，要等下一次成功推送後才會再排。失敗會寫稽核 `cleanup.complete`（失敗）並留在推送紀錄。
+- 清理工作的 `version_id` 是最後一次成功推送的版本；要保留的物件（新物件與前一版的物件）取自那次推送的結果。那次推送的結果裡兩個都沒有時拒絕（`cleanup_nothing_to_keep`）。
+
+### 資料表（migration `0015`）
+
+- `push_job`：依 WP-2 計畫第 2 節，加上 `job_type`（上一節）。`target_id`、`binding_id` 沒有外鍵，另存目標名稱、種類與服務的快照（W2-h）；`(certificate_id, tenant_id)` 與 `(version_id, certificate_id)` 是複合外鍵。同一目標 `queued`／`running` 的工作只能有一筆（partial unique index）。`status = 'done'` 時一定有 `outcome`（CHECK）。
+- `push_job_step`：`job_id`、`seq`、步驟、開始與結束時間、`ok`、代碼、說明（最多 200 字）。刪除工作時一起刪除（目前沒有刪除功能）。
+- 系統設定（`system_setting`，沒有新的 migration）：`push_retry_minutes`（預設 60，5～1440）、`push_cleanup_days`（預設 30，1～365）。
+
+### `.env`
+
+| 變數 | 預設 | 說明 |
+| --- | --- | --- |
+| `CRX_AGENT_DEVICE_NETWORKS` | 空 | 內建 crx-agent 可以連的設備網段（CIDR，逗號分隔）。**空值＝不允許連任何設備**（W2-f）。crx-dev 與實驗室設 `10.16.0.0/24,172.16.0.0/24`。網段內的位址仍然要通過平台的位址防護（loopback、link-local、平台的 Docker 網段等一律拒絕） |
+| `CRX_AGENT_FAULT_INJECTION` | `false` | 故障注入（W1-e、W2-g）。開啟時 worker 啟動會寫 warning log。API 沒有故障注入的參數，只有 `lab` 測試直接呼叫 worker 的函式時能帶 |
+
+worker 啟動時把設備網段寫進 log（沒有設定時寫「pushes are refused」），不寫任何機密。
+
+### API
+
+| 路徑 | 說明 |
+| --- | --- |
+| `POST /api/bindings/{id}/push` | 立即推送。`{"version_id": 可選}`，預設是憑證的目前版本（沒有時 422 `push_version_missing`；不是這張憑證的版本 422 `push_version_not_found`）。權限 `push.execute`（依目標的 Site）；讀不到 404，看得到但沒有權限 403。目標鎖定中 409 `target_locked`；已有排隊或執行中的工作 409 `push_in_progress`；其他不能開始的原因 422（`target_kind_unknown`、`target_credential_missing`、`binding_certificate_out_of_scope`、`push_version_expired`）。建立 `push_job`（`queued`）與稽核 `push.request` 在同一個交易，提交後才送進佇列；佇列連不上時把工作關閉（`rejected`，原因是佇列錯誤代碼）並回 503。回 202 與工作內容 |
+| `GET /api/push-jobs` | 推送紀錄，依目標、綁定、憑證、結果、狀態（`status`）、工作類型篩選，新的在前，`limit`／`offset`。權限 `cert.read`，依工作的 Site 過濾 |
+| `GET /api/push-jobs/{id}` | 單一工作，含步驟（`push_job_step`）與 agent 的結果（`ResultMessage`，不含機密） |
+| `POST /api/targets/{id}/unlock` | `{"reason": 必填，最多 500 字}`。權限 `target.manage`（依目標的 Site）。沒有鎖定時 409 `target_not_locked`。稽核 `target.unlock` 記理由、鎖定原因（鍵名 `lock_cause`，因為含 `code` 的鍵名會被遮蔽）、造成鎖定的工作與時間 |
+
+- W2-h：目標或綁定有排隊或執行中的工作時，刪除回 409 `push_in_progress`。推送紀錄在目標刪除後仍保留名稱快照。
+- 讀取不稽核（M1a）。
+
+### worker `push_run`
+
+佇列裡只有工作編號與 trace id（M4-Q02，`app/push/queue.py`；`_job_id` 為 `push:<編號>`，30 分鐘沒被執行就丟棄）。worker（`app/push/run.py`）：
+
+1. 鎖定工作列；不是 `queued` 就略過（不會重複執行）。改為 `running`。
+2. 讀目標、綁定、版本，**再檢查一次**能不能開始（鎖定、設備種類、帳密、W2-b 憑證範圍、版本到期）；不行就記 `rejected` 與原因。經 `app/vault/target_credentials.py` 解密帳密，推送時再以 `open_cert_key(..., KeyUse.PUSH)` 解密私鑰，包成 `Secret` 放進工作訊息；解密用的暫存內容在訊息建好後清除。vault 無法使用時 `rejected`／`vault_unavailable`。
+3. 經本機通道交給內建的 crx-agent（模式 A：同一個程序內，JSON，不經 Valkey）。agent 結束後清除訊息裡的機密。通道本身出錯時：推送記 `unconfirmed`／`agent_channel_error`（agent 可能已經改了設備，要人工確認），清理記 `failed_unchanged`（清理不會動到服務正在用的物件）。
+4. 寫回：狀態 `done`、結果、原因代碼、推送前後實測的葉憑證指紋、agent 的結果與每個步驟；稽核 `push.complete`／`cleanup.complete`（系統執行者，成功或失敗都寫；原因代碼放在 `reason`）。
+5. 綁定：`success`、`success_unverified_before`、`already_current` 時更新目前版本與實測指紋。【判讀】`written_unconfirmed`（已寫入並重新載入、但沒有確認位址可量測）只更新目前版本，不寫實測指紋。其他結果只在有推送後的實測值時更新實測指紋，目前版本不變。
+6. `rollback_failed` 時鎖定目標（G-16）：`lock_code = rollback_failed`、`lock_job_id`。解除鎖定之前不能再推送。
+7. 自動重試（W2-d）：第一次推送 `failed_unchanged`，原因是 `device_unreachable`、`device_timeout`、`device_api_error` 時，排定 `push_retry_minutes` 分鐘後重試一次（`next_retry_at`）。帳密錯、被拒絕、政策拒絕不重試；重試的那次失敗不再排。
+
+內建 agent 的政策（`agent_policy`）：設備網段來自 `.env`，空值時所有位址都拒絕（W2-f）；網段內仍套用 `app.egress.aia.address_blocked`；允許的工作類型 `push`、`cleanup`；故障注入依 `.env`。尚未登記任何 Connector（WP-3 起），所以 crx-dev 上的推送目前都會在第 2 步被拒絕（`target_kind_unknown`）。
+
+### 定期整理（`app/push/sweep.py`）
+
+scheduler 每 5 分鐘送 `push_sweep`，每天 03:30（台北）送 `push_cleanup`，由 worker 執行：
+
+- `running` 超過 30 分鐘：worker 遺失（W2-e）。推送記 `unconfirmed`／`worker_lost`，清理記 `failed_unchanged`／`worker_lost`，不重試；稽核 `push.complete`（失敗）。worker 之後若仍送回結果，會以實際結果覆寫並再寫一筆稽核。
+- `queued` 超過 30 分鐘：沒有被執行（佇列已丟棄），記 `rejected`／`job_not_started`。
+- 到期的重試：建立新工作（`trigger = retry`、`retry_of`、`attempt = 2`），稽核 `push.retry`。目標鎖定、已有工作、綁定或憑證已改等不能開始時，放棄這次重試並寫失敗稽核（原因代碼）。
+- 延後清理：上面「延後清理的紀錄」的條件；建立工作（`trigger = schedule`），稽核 `cleanup.schedule`。目標鎖定或忙碌時當天略過，隔天再找。
+- 每次最多處理 100 筆，鎖定時用 `SKIP LOCKED`，多個 worker 不會處理同一筆。
+
+### Site 管理員看自己 Site 的稽核（W2-c，核心程式）
+
+- `rbac.py`：Site 管理員加 `audit.read`。
+- `routes/audit.py`：查詢與匯出的條件由 `tenant_filter` 改成 `site_filter(audit.read, tenant_id, site_id)`。客戶層級與平台層級的讀者結果不變；Site 管理員只看到自己 Site 的紀錄，沒有 Site 的紀錄（登入、帳號、客戶設定等）看不到。篩選選項（`/scopes`）的 Site 清單同樣過濾。
+- 前端的稽核頁依 `audit.read` 顯示，Site 管理員登入後側欄會出現「稽核 Log」。
+
+### 私鑰與帳密的解密呼叫者
+
+`tests/test_cert_keys.py` 與 `tests/test_target_credentials.py` 的允許清單加上 `push/run.py`（需要人工審閱）。私鑰只在推送時以 `KeyUse.PUSH` 解密。
+
+### 測試
+
+- `tests/test_push_jobs.py`（內建 agent ＋ WP-1 的假 Connector ＋ 127.0.0.1 的 TLS「設備」）：成功（綁定的目前版本與實測指紋、步驟、`push.request` 與 `push.complete` 稽核用同一個 trace id、佇列只有工作編號與 trace id、帳密與私鑰不出現在結果／步驟／API 回應／稽核）；已回滾不更新綁定；回滾失敗鎖定目標、解除鎖定的權限（403／404／422）與稽核、解除後可再推送；通道錯誤記 `unconfirmed`；API 不接受故障注入參數、直接呼叫 worker 時故障注入被 agent 拒絕、不重複執行；版本不屬於這張憑證、互斥 409、W2-h 刪除 409、刪除後紀錄保留名稱；佇列連不上 503 並關閉工作；沒有帳密、設備種類未登記；推送紀錄的 Site 範圍（跨 Site、跨客戶 404，稽核人員 403，唯讀可讀不可推）；暫時性錯誤重試一次、永久性錯誤不重試、目標鎖定時放棄重試；遺失與沒有被執行的工作；延後清理（排程、只排一次、刪除更舊的物件、保留前一版）。
+- `tests/test_push_units.py`：內建 agent 的政策（空值全拒、網段與位址防護、故障注入開關）、worker 啟動 log、物件短名稱、佇列內容、scheduler 佇列中斷、worker 登記的工作與時間。
+- `tests/test_agent_cleanup.py`：agent 的清理工作。`tests/test_audit_query.py`：Site 管理員的稽核範圍（含匯出）。`tests/test_rbac.py`、`tests/test_config.py`、`tests/test_cli_and_migrations.py`（`0015` 往返；資料表與模型一致）。
+
+### 已知限制
+
+- 沒有任何 Connector（WP-3 起），crx-dev 上無法實際推送；端到端只在自動測試以假 Connector 驗證。
+- 推送設定（重試分鐘數、清理天數）目前只能經 `PATCH /api/settings` 修改，畫面在 WP-4。
+- 推送紀錄沒有刪除與保留期限（M7）。
+
