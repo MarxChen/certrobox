@@ -1,0 +1,130 @@
+"""Request / response models for push targets and bindings (M4 WP-2a).
+
+Credentials are write-only: no response model has a field that could carry one.
+"""
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.models.target import CONFIRM_MAX, HOST_MAX, KIND_MAX, NAME_MAX, SERVICE_MAX
+
+TargetName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX)
+]
+Kind = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_-]{1,32}$", max_length=KIND_MAX)]
+Service = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_-]{1,32}$", max_length=SERVICE_MAX)]
+Host = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=HOST_MAX)]
+Port = Annotated[int, Field(ge=1, le=65535)]
+# Address text is parsed by the route (app.probe.target rules).
+Address = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+Confirm = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=CONFIRM_MAX)
+]
+Params = Annotated[dict[str, Any], Field(max_length=32)]
+
+
+class TargetCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    site_id: uuid.UUID
+    name: TargetName
+    kind: Kind
+    host: Host
+    # Omitted: the kind's default management port.
+    port: Port | None = None
+    ip: Address | None = None
+    params: Params = Field(default_factory=dict)
+
+
+class TargetUpdate(BaseModel):
+    """Absent fields stay. ``ip: null`` removes the registered address. ``params`` replaces
+    all parameters. The kind cannot change (its parameters and credential differ)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    site_id: uuid.UUID | None = None
+    name: TargetName | None = None
+    host: Host | None = None
+    port: Port | None = None
+    ip: Address | None = None
+    params: Params | None = None
+
+
+class CredentialIn(BaseModel):
+    """The device credential, in the format of the target's kind. Never returned or logged."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    credential: Annotated[dict[str, Any], Field(max_length=16)]
+
+
+class TargetOut(BaseModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    site_id: uuid.UUID
+    name: str
+    kind: str
+    host: str
+    port: int
+    ip: str | None
+    params: dict[str, Any]
+    credential_set: bool
+    credential_set_at: datetime | None
+    tls_pins: list[str]
+    ssh_host_key_set: bool
+    locked_at: datetime | None
+    lock_code: str | None
+    lock_job_id: uuid.UUID | None
+    binding_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class BindingCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    service: Service
+    certificate_id: uuid.UUID
+    confirm: Confirm | None = None
+
+
+class BindingUpdate(BaseModel):
+    """Absent fields stay; ``confirm: null`` removes the confirmation address. Changing the
+    certificate clears the current version (it was a version of the old certificate)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    certificate_id: uuid.UUID | None = None
+    confirm: Confirm | None = None
+
+
+class BindingOut(BaseModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    target_id: uuid.UUID
+    target_name: str
+    target_kind: str
+    site_id: uuid.UUID
+    service: str
+    certificate_id: uuid.UUID
+    certificate_name: str
+    confirm: str | None
+    current_version_id: uuid.UUID | None
+    observed_fingerprint: str | None
+    observed_at: datetime | None
+    agent_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DeviceKindOut(BaseModel):
+    """A registered kind of device, for the target form (WP-4)."""
+
+    kind: str
+    default_port: int
+    services: list[str]
+    params: dict[str, Any]
+    credential: dict[str, Any]

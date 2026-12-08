@@ -1,0 +1,646 @@
+"""Push targets and bindings (M4 WP-2a, approved with AUTH-WP-2 on 2026-12-08).
+
+A target is one device or host in one Site; a binding is one service of a target and the
+certificate it should present. Scope follows the target's Site: reading needs ``cert.read``
+for that Site, changes need ``target.manage`` (system, tenant and Site administrators).
+Targets outside the caller's read scope are 404; readable but not changeable are 403.
+
+Only kinds registered in ``app.connectors.devices`` are accepted (W2-a); their definitions
+validate the parameters and the credential. Credentials are write-only: sealed in the vault
+(``app.vault.target_credentials``), reported only as set / not set, audited as "updated"
+without any value.
+
+A binding's certificate must belong to the target's tenant and be shared by the whole tenant
+or linked to the target's Site (W2-b). Writes are audited with before / after values; reads are
+not (M1a).
+"""
+
+import ipaddress
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
+from app.api.target_schemas import (
+    BindingCreate,
+    BindingOut,
+    BindingUpdate,
+    CredentialIn,
+    DeviceKindOut,
+    TargetCreate,
+    TargetOut,
+    TargetUpdate,
+)
+from app.audit.auditor import Auditor
+from app.auth.client_ip import IPAddress
+from app.auth.principal import Principal
+from app.auth.rbac import Permission
+from app.certs.scope import read_filter
+from app.connectors.devices import (
+    DefinitionError,
+    DeviceDefinition,
+    DeviceRegistry,
+    credential_bytes,
+    validate_params,
+)
+from app.core.context import AppResources
+from app.models import Binding, Certificate, CertificateSite, Site, Target
+from app.probe.target import TargetError, normalize_host, parse_target
+from app.vault import VaultError
+from app.vault.target_credentials import TargetCredentialRef, seal_target_credential
+
+router = APIRouter(tags=["targets"])
+
+P = Permission
+TARGET = "target"
+BINDING = "binding"
+
+
+def _devices(request: Request) -> DeviceRegistry:
+    resources: AppResources = request.app.state.resources
+    return resources.devices
+
+
+Devices = Annotated[DeviceRegistry, Depends(_devices)]
+
+
+# --- helpers ---------------------------------------------------------------------------
+
+
+def _require(principal: Principal, perm: Permission) -> None:
+    if perm not in principal.permissions():
+        raise forbidden()
+
+
+def _readable(principal: Principal) -> ColumnElement[bool]:
+    return principal.site_filter(P.CERT_READ, Target.tenant_id, Target.site_id)
+
+
+def _check_manage(principal: Principal, target: Target) -> None:
+    if not principal.can_site(P.TARGET_MANAGE, target.tenant_id, target.site_id):
+        raise forbidden()
+
+
+def _invalid(code: str, fields: Sequence[str]) -> HTTPException:
+    """422 naming the offending fields only; submitted values are never echoed."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": code, "fields": list(fields)}
+    )
+
+
+async def _load_target(
+    db: AsyncSession, principal: Principal, target_id: uuid.UUID, *, lock: bool = False
+) -> Target:
+    query = select(Target).where(Target.id == target_id, _readable(principal))
+    if lock:
+        query = query.with_for_update()
+    target = await db.scalar(query)
+    if target is None:
+        raise not_found()
+    return target
+
+
+async def _load_binding(
+    db: AsyncSession, principal: Principal, binding_id: uuid.UUID
+) -> tuple[Binding, Target]:
+    row = (
+        await db.execute(
+            select(Binding, Target)
+            .join(Target, Target.id == Binding.target_id)
+            .where(Binding.id == binding_id, _readable(principal))
+            .with_for_update(of=Binding)
+        )
+    ).first()
+    if row is None:
+        raise not_found()
+    return row[0], row[1]
+
+
+async def _site_for_manage(db: AsyncSession, principal: Principal, site_id: uuid.UUID) -> Site:
+    """The Site a target is placed in: 404 outside the read scope, 403 without manage."""
+    site = await db.get(Site, site_id)
+    if site is None or not principal.can_site(P.CERT_READ, site.tenant_id, site.id):
+        raise not_found()
+    if not principal.can_site(P.TARGET_MANAGE, site.tenant_id, site.id):
+        raise forbidden()
+    return site
+
+
+def _definition(devices: DeviceRegistry, kind: str) -> DeviceDefinition:
+    definition = devices.get(kind)
+    if definition is None:
+        raise unprocessable("target_kind_unknown")
+    return definition
+
+
+def _params(definition: DeviceDefinition, data: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return validate_params(definition, data)
+    except DefinitionError as exc:
+        raise _invalid("target_params_invalid", exc.fields) from None
+
+
+def _host(text: str) -> str:
+    """An IP literal (canonical form) or an ASCII host name (app.probe rules)."""
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        pass
+    try:
+        return normalize_host(text)
+    except TargetError:
+        raise unprocessable("target_host_invalid") from None
+
+
+def _ip(text: str) -> IPAddress:
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        raise unprocessable("target_ip_invalid") from None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.scope_id:
+        raise unprocessable("target_ip_invalid")
+    return ip
+
+
+def _confirm(text: str) -> str:
+    try:
+        parse_target(text)
+    except TargetError:
+        raise unprocessable("binding_confirm_invalid") from None
+    return text
+
+
+async def _name_taken(
+    db: AsyncSession, tenant_id: uuid.UUID, name: str, exclude: uuid.UUID | None = None
+) -> bool:
+    query = select(Target.id).where(Target.tenant_id == tenant_id, Target.name == name)
+    if exclude is not None:
+        query = query.where(Target.id != exclude)
+    return await db.scalar(query) is not None
+
+
+async def _binding_counts(
+    db: AsyncSession, target_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, int]:
+    if not target_ids:
+        return {}
+    rows = await db.execute(
+        select(Binding.target_id, func.count())
+        .where(Binding.target_id.in_(target_ids))
+        .group_by(Binding.target_id)
+    )
+    return {target_id: count for target_id, count in rows}
+
+
+def _target_out(target: Target, binding_count: int) -> TargetOut:
+    return TargetOut(
+        id=target.id,
+        tenant_id=target.tenant_id,
+        site_id=target.site_id,
+        name=target.name,
+        kind=target.kind,
+        host=target.host,
+        port=target.port,
+        ip=None if target.ip is None else str(target.ip),
+        params=dict(target.params),
+        credential_set=target.credential_enc is not None,
+        credential_set_at=target.credential_set_at,
+        tls_pins=list(target.tls_pins),
+        ssh_host_key_set=target.ssh_host_key is not None,
+        locked_at=target.locked_at,
+        lock_code=target.lock_code,
+        lock_job_id=target.lock_job_id,
+        binding_count=binding_count,
+        created_at=target.created_at,
+        updated_at=target.updated_at,
+    )
+
+
+def _binding_out(binding: Binding, target: Target, certificate_name: str) -> BindingOut:
+    return BindingOut(
+        id=binding.id,
+        tenant_id=binding.tenant_id,
+        target_id=target.id,
+        target_name=target.name,
+        target_kind=target.kind,
+        site_id=target.site_id,
+        service=binding.service,
+        certificate_id=binding.certificate_id,
+        certificate_name=certificate_name,
+        confirm=binding.confirm,
+        current_version_id=binding.current_version_id,
+        observed_fingerprint=binding.observed_fingerprint,
+        observed_at=binding.observed_at,
+        agent_id=binding.agent_id,
+        created_at=binding.created_at,
+        updated_at=binding.updated_at,
+    )
+
+
+async def _certificate_for(
+    db: AsyncSession, principal: Principal, target: Target, certificate_id: uuid.UUID
+) -> Certificate:
+    """W2-b: the certificate must be readable, in the target's tenant, and shared by the whole
+    tenant or linked to the target's Site."""
+    cert = await db.scalar(
+        select(Certificate).where(Certificate.id == certificate_id, read_filter(principal))
+    )
+    if cert is None:
+        raise not_found()
+    if cert.tenant_id != target.tenant_id:
+        raise unprocessable("binding_certificate_out_of_scope")
+    sites = set(
+        await db.scalars(
+            select(CertificateSite.site_id).where(CertificateSite.certificate_id == cert.id)
+        )
+    )
+    if sites and target.site_id not in sites:
+        raise unprocessable("binding_certificate_out_of_scope")
+    return cert
+
+
+async def _certificates_fit_site(db: AsyncSession, target: Target, site_id: uuid.UUID) -> bool:
+    """Whether every certificate bound on ``target`` may be used in ``site_id`` (W2-b)."""
+    linked_elsewhere = await db.scalar(
+        select(Binding.id)
+        .where(
+            Binding.target_id == target.id,
+            select(CertificateSite.site_id)
+            .where(CertificateSite.certificate_id == Binding.certificate_id)
+            .exists(),
+            ~select(CertificateSite.site_id)
+            .where(
+                CertificateSite.certificate_id == Binding.certificate_id,
+                CertificateSite.site_id == site_id,
+            )
+            .exists(),
+        )
+        .limit(1)
+    )
+    return linked_elsewhere is None
+
+
+def _audit_value(value: Any) -> Any:
+    if isinstance(value, uuid.UUID | ipaddress.IPv4Address | ipaddress.IPv6Address):
+        return str(value)
+    return value
+
+
+# --- device kinds ----------------------------------------------------------------------
+
+
+@router.get("/api/device-kinds", response_model=list[DeviceKindOut])
+async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> list[DeviceKindOut]:
+    """Registered kinds of device with their parameter and credential formats (JSON Schema)."""
+    _require(principal, P.CERT_READ)
+    return [
+        DeviceKindOut(
+            kind=d.kind,
+            default_port=d.default_port,
+            services=list(d.services),
+            params=d.params.model_json_schema(),
+            credential=d.credential.model_json_schema(),
+        )
+        for d in (devices.get(k) for k in sorted(devices.kinds()))
+        if d is not None
+    ]
+
+
+# --- targets ---------------------------------------------------------------------------
+
+
+@router.get("/api/targets", response_model=list[TargetOut])
+async def list_targets(
+    principal: CurrentPrincipal,
+    db: DB,
+    tenant_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    kind: Annotated[str | None, Query(max_length=32)] = None,
+) -> list[TargetOut]:
+    _require(principal, P.CERT_READ)
+    query = select(Target).where(_readable(principal))
+    if tenant_id is not None:
+        query = query.where(Target.tenant_id == tenant_id)
+    if site_id is not None:
+        query = query.where(Target.site_id == site_id)
+    if kind is not None:
+        query = query.where(Target.kind == kind)
+    targets = list(await db.scalars(query.order_by(Target.tenant_id, Target.name)))
+    counts = await _binding_counts(db, [t.id for t in targets])
+    return [_target_out(t, counts.get(t.id, 0)) for t in targets]
+
+
+@router.get("/api/targets/{target_id}", response_model=TargetOut)
+async def get_target(target_id: uuid.UUID, principal: CurrentPrincipal, db: DB) -> TargetOut:
+    _require(principal, P.CERT_READ)
+    target = await _load_target(db, principal, target_id)
+    counts = await _binding_counts(db, [target.id])
+    return _target_out(target, counts.get(target.id, 0))
+
+
+@router.post("/api/targets", response_model=TargetOut, status_code=status.HTTP_201_CREATED)
+async def create_target(
+    body: TargetCreate, principal: CurrentPrincipal, db: DB, ctx: Ctx, devices: Devices
+) -> TargetOut:
+    async with Auditor(ctx, principal).action(db, "target.create", object_type=TARGET) as rec:
+        rec.details = {"name": body.name, "kind": body.kind}
+        _require(principal, P.TARGET_MANAGE)
+        site = await _site_for_manage(db, principal, body.site_id)
+        rec.tenant_id, rec.site_id = site.tenant_id, site.id
+        definition = _definition(devices, body.kind)
+        params = _params(definition, body.params)
+        host = _host(body.host)
+        ip = None if body.ip is None else _ip(body.ip)
+        if await _name_taken(db, site.tenant_id, body.name):
+            raise conflict("target_name_taken")
+        target = Target(
+            tenant_id=site.tenant_id,
+            site_id=site.id,
+            name=body.name,
+            kind=definition.kind,
+            host=host,
+            port=body.port or definition.default_port,
+            ip=ip,
+            params=params,
+        )
+        db.add(target)
+        await db.flush()
+        await db.refresh(target)
+        rec.object_id = target.id
+        rec.details.update(
+            {
+                "host": target.host,
+                "port": target.port,
+                "ip": _audit_value(target.ip),
+                "params": params,
+            }
+        )
+    return _target_out(target, 0)
+
+
+@router.patch("/api/targets/{target_id}", response_model=TargetOut)
+async def update_target(
+    target_id: uuid.UUID,
+    body: TargetUpdate,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    devices: Devices,
+) -> TargetOut:
+    async with Auditor(ctx, principal).action(
+        db, "target.update", object_type=TARGET, object_id=target_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        target = await _load_target(db, principal, target_id, lock=True)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"name": target.name}
+        _check_manage(principal, target)
+        fields = body.model_fields_set
+        updates: dict[str, Any] = {}
+        if body.site_id is not None and body.site_id != target.site_id:
+            site = await _site_for_manage(db, principal, body.site_id)
+            if site.tenant_id != target.tenant_id:
+                # A target never moves to another tenant.
+                raise not_found()
+            # Records for both Sites, so each Site's administrators see the move.
+            rec.site_ids = [target.site_id, site.id]
+            if not await _certificates_fit_site(db, target, site.id):
+                raise unprocessable("binding_certificate_out_of_scope")
+            updates["site_id"] = site.id
+        if body.name is not None and body.name != target.name:
+            if await _name_taken(db, target.tenant_id, body.name, exclude=target.id):
+                raise conflict("target_name_taken")
+            updates["name"] = body.name
+        if body.host is not None:
+            updates["host"] = _host(body.host)
+        if body.port is not None:
+            updates["port"] = body.port
+        if "ip" in fields:
+            updates["ip"] = None if body.ip is None else _ip(body.ip)
+        if body.params is not None:
+            updates["params"] = _params(_definition(devices, target.kind), body.params)
+        changes: dict[str, dict[str, Any]] = {}
+        for key, value in updates.items():
+            old = getattr(target, key)
+            if old != value:
+                changes[key] = {"old": _audit_value(old), "new": _audit_value(value)}
+                setattr(target, key, value)
+        rec.details["changes"] = changes
+        await db.flush()
+        await db.refresh(target)
+    counts = await _binding_counts(db, [target.id])
+    return _target_out(target, counts.get(target.id, 0))
+
+
+@router.delete("/api/targets/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_target(
+    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> Response:
+    """Deletes its bindings too. (From WP-2b: refused while a push job is queued or running;
+    push records keep a snapshot of the target's name, W2-h.)"""
+    async with Auditor(ctx, principal).action(
+        db, "target.delete", object_type=TARGET, object_id=target_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        target = await _load_target(db, principal, target_id, lock=True)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        _check_manage(principal, target)
+        services = list(
+            await db.scalars(
+                select(Binding.service)
+                .where(Binding.target_id == target.id)
+                .order_by(Binding.service)
+            )
+        )
+        rec.details = {"name": target.name, "kind": target.kind, "bindings": services}
+        await db.delete(target)
+        await db.flush()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/api/targets/{target_id}/credential", status_code=status.HTTP_204_NO_CONTENT)
+async def set_credential(
+    target_id: uuid.UUID,
+    body: CredentialIn,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    devices: Devices,
+) -> Response:
+    """Write the device credential. It is never returned; the audit records only that it was
+    replaced (no value, no field names)."""
+    async with Auditor(ctx, principal).action(
+        db, "target.credential_update", object_type=TARGET, object_id=target_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        target = await _load_target(db, principal, target_id, lock=True)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"name": target.name, "replaced": target.credential_enc is not None}
+        _check_manage(principal, target)
+        definition = _definition(devices, target.kind)
+        if ctx.vault is None:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "vault_unavailable")
+        try:
+            plain = credential_bytes(definition, body.credential)
+        except DefinitionError as exc:
+            raise _invalid("target_credential_invalid", exc.fields) from None
+        try:
+            ref = TargetCredentialRef(tenant_id=target.tenant_id, target_id=target.id)
+            target.credential_enc = seal_target_credential(ctx.vault, ref, plain)
+        except VaultError:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "vault_unavailable") from None
+        finally:
+            plain[:] = bytes(len(plain))
+        target.credential_set_at = datetime.now(UTC)
+        await db.flush()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- bindings --------------------------------------------------------------------------
+
+
+async def _bindings(
+    db: AsyncSession, principal: Principal, *conditions: ColumnElement[bool]
+) -> list[BindingOut]:
+    rows = await db.execute(
+        select(Binding, Target, Certificate.name)
+        .join(Target, Target.id == Binding.target_id)
+        .join(Certificate, Certificate.id == Binding.certificate_id)
+        .where(_readable(principal), *conditions)
+        .order_by(Target.name, Binding.service)
+    )
+    return [_binding_out(b, t, name) for b, t, name in rows]
+
+
+@router.get("/api/targets/{target_id}/bindings", response_model=list[BindingOut])
+async def list_target_bindings(
+    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> list[BindingOut]:
+    _require(principal, P.CERT_READ)
+    target = await _load_target(db, principal, target_id)
+    return await _bindings(db, principal, Binding.target_id == target.id)
+
+
+@router.get("/api/certificates/{certificate_id}/bindings", response_model=list[BindingOut])
+async def list_certificate_bindings(
+    certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+) -> list[BindingOut]:
+    """Where a certificate is bound, limited to the targets the caller can read."""
+    _require(principal, P.CERT_READ)
+    cert = await db.scalar(
+        select(Certificate.id).where(Certificate.id == certificate_id, read_filter(principal))
+    )
+    if cert is None:
+        raise not_found()
+    return await _bindings(db, principal, Binding.certificate_id == cert)
+
+
+@router.post(
+    "/api/targets/{target_id}/bindings",
+    response_model=BindingOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_binding(
+    target_id: uuid.UUID,
+    body: BindingCreate,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    devices: Devices,
+) -> BindingOut:
+    async with Auditor(ctx, principal).action(db, "binding.create", object_type=BINDING) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        target = await _load_target(db, principal, target_id, lock=True)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"target_id": str(target.id), "target": target.name, "service": body.service}
+        _check_manage(principal, target)
+        definition = _definition(devices, target.kind)
+        if body.service not in definition.services:
+            raise unprocessable("binding_service_unsupported")
+        cert = await _certificate_for(db, principal, target, body.certificate_id)
+        confirm = None if body.confirm is None else _confirm(body.confirm)
+        taken = await db.scalar(
+            select(Binding.id).where(
+                Binding.target_id == target.id, Binding.service == body.service
+            )
+        )
+        if taken is not None:
+            raise conflict("binding_service_taken")
+        binding = Binding(
+            tenant_id=target.tenant_id,
+            target_id=target.id,
+            service=body.service,
+            certificate_id=cert.id,
+            confirm=confirm,
+        )
+        db.add(binding)
+        await db.flush()
+        await db.refresh(binding)
+        rec.object_id = binding.id
+        rec.details.update(
+            {"certificate_id": str(cert.id), "certificate": cert.name, "confirm": confirm}
+        )
+    return _binding_out(binding, target, cert.name)
+
+
+@router.patch("/api/bindings/{binding_id}", response_model=BindingOut)
+async def update_binding(
+    binding_id: uuid.UUID,
+    body: BindingUpdate,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+) -> BindingOut:
+    async with Auditor(ctx, principal).action(
+        db, "binding.update", object_type=BINDING, object_id=binding_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        binding, target = await _load_binding(db, principal, binding_id)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"target": target.name, "service": binding.service}
+        _check_manage(principal, target)
+        changes: dict[str, dict[str, Any]] = {}
+        if body.certificate_id is not None and body.certificate_id != binding.certificate_id:
+            cert = await _certificate_for(db, principal, target, body.certificate_id)
+            changes["certificate_id"] = {"old": str(binding.certificate_id), "new": str(cert.id)}
+            binding.certificate_id = cert.id
+            # The current version was one of the previous certificate's versions.
+            binding.current_version_id = None
+        if "confirm" in body.model_fields_set:
+            confirm = None if body.confirm is None else _confirm(body.confirm)
+            if confirm != binding.confirm:
+                changes["confirm"] = {"old": binding.confirm, "new": confirm}
+                binding.confirm = confirm
+        rec.details["changes"] = changes
+        await db.flush()
+        await db.refresh(binding)
+        name = await db.scalar(
+            select(Certificate.name).where(Certificate.id == binding.certificate_id)
+        )
+    return _binding_out(binding, target, name or "")
+
+
+@router.delete("/api/bindings/{binding_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_binding(
+    binding_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx
+) -> Response:
+    async with Auditor(ctx, principal).action(
+        db, "binding.delete", object_type=BINDING, object_id=binding_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        binding, target = await _load_binding(db, principal, binding_id)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {
+            "target": target.name,
+            "service": binding.service,
+            "certificate_id": str(binding.certificate_id),
+        }
+        _check_manage(principal, target)
+        await db.delete(binding)
+        await db.flush()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
