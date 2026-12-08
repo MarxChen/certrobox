@@ -1,0 +1,156 @@
+"""Push targets and bindings (M4 WP-2a).
+
+Fields approved by the project owner with AUTH-WP-2 on 2026-12-08 (M4-Q03, ``docs/decisions.md``
+"M4 WP-2a"). A target is one device or host in one Site; a binding is the smallest unit that is
+pushed and checked: one service of a target and the certificate it should present.
+
+Tenant consistency is enforced by composite foreign keys, as in the certificate library: a
+target's Site belongs to its tenant, and a binding's target and certificate belong to the
+binding's tenant.
+"""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    CHAR,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.auth.client_ip import IPAddress
+from app.db.base import Base, created_at, uuid_pk
+
+NAME_MAX = 200
+HOST_MAX = 253
+KIND_MAX = 32
+SERVICE_MAX = 32
+CONFIRM_MAX = 300
+LOCK_CODE_MAX = 64
+
+
+class Target(Base):
+    """A device or host certificates are pushed to (v5 "資料模型")."""
+
+    __tablename__ = "target"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_target_tenant_id_name"),
+        # Target of the composite foreign key from binding.
+        UniqueConstraint("id", "tenant_id", name="uq_target_id_tenant_id"),
+        ForeignKeyConstraint(
+            ["site_id", "tenant_id"],
+            ["site.id", "site.tenant_id"],
+            name="fk_target_site_tenant",
+            ondelete="RESTRICT",
+        ),
+        # Valid kinds are the registered device definitions (W2-a); the database only checks
+        # the format, so a new kind of device needs no migration.
+        CheckConstraint("kind ~ '^[a-z0-9_-]{1,32}$'", name="kind_format"),
+        CheckConstraint("port BETWEEN 1 AND 65535", name="port_range"),
+        CheckConstraint("jsonb_typeof(params) = 'object'", name="params_object"),
+        CheckConstraint(
+            "(credential_enc IS NULL) = (credential_set_at IS NULL)", name="credential_set_at"
+        ),
+        CheckConstraint("cardinality(tls_pins) <= 10", name="tls_pins_count"),
+        CheckConstraint("(locked_at IS NULL) = (lock_code IS NULL)", name="lock_fields_together"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenant.id", ondelete="RESTRICT"), index=True
+    )
+    site_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    name: Mapped[str] = mapped_column(String(NAME_MAX))
+    kind: Mapped[str] = mapped_column(String(KIND_MAX))
+    # Management host name or address, and port.
+    host: Mapped[str] = mapped_column(String(HOST_MAX))
+    port: Mapped[int] = mapped_column(Integer)
+    # Registered management address: when set, the agent connects to it only (M4-Q11).
+    ip: Mapped[IPAddress | None] = mapped_column(INET)
+    # Per-kind parameters (VDOM, node, destination path ...), validated by the definition.
+    params: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), default=dict
+    )
+    # vault.encrypt(credential JSON, purpose "target.credential:<tenant>:<id>"). Write-only:
+    # never returned by the API.
+    credential_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    credential_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Pinned management certificate fingerprints (G-15; used from WP-5 / WP-6, M4-Q16).
+    tls_pins: Mapped[list[str]] = mapped_column(
+        ARRAY(CHAR(64)), server_default=text("'{}'"), default=list
+    )
+    # Remembered SSH host key (G-15; used from WP-3, M4-Q13).
+    ssh_host_key: Mapped[str | None] = mapped_column(Text)
+    # Locked after a failed rollback (G-16): every push is refused until unlocked.
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lock_code: Mapped[str | None] = mapped_column(String(LOCK_CODE_MAX))
+    lock_job_id: Mapped[uuid.UUID | None] = mapped_column()
+    created_at: Mapped[datetime] = created_at()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class Binding(Base):
+    """One service of a target and the certificate it should present (v5 Binding)."""
+
+    __tablename__ = "binding"
+    __table_args__ = (
+        UniqueConstraint("target_id", "service", name="uq_binding_target_id_service"),
+        ForeignKeyConstraint(
+            ["target_id", "tenant_id"],
+            ["target.id", "target.tenant_id"],
+            name="fk_binding_target_tenant",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["certificate_id", "tenant_id"],
+            ["certificate.id", "certificate.tenant_id"],
+            name="fk_binding_certificate_tenant",
+            ondelete="RESTRICT",
+        ),
+        # The current version is one of the bound certificate's versions.
+        ForeignKeyConstraint(
+            ["current_version_id", "certificate_id"],
+            ["cert_version.id", "cert_version.certificate_id"],
+            name="fk_binding_current_version",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("service ~ '^[a-z0-9_-]{1,32}$'", name="service_format"),
+        CheckConstraint(
+            "observed_fingerprint IS NULL OR observed_fingerprint ~ '^[0-9a-f]{64}$'",
+            name="observed_fingerprint_hex",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    service: Mapped[str] = mapped_column(String(SERVICE_MAX))
+    certificate_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    # Confirmation address in app.probe's format; Linux targets may have none.
+    confirm: Mapped[str | None] = mapped_column(String(CONFIRM_MAX))
+    # The version last pushed and confirmed (v5 "目前版本").
+    current_version_id: Mapped[uuid.UUID | None] = mapped_column()
+    # Last measured leaf fingerprint (v5 "實測指紋"; also the drift scanner's, M7).
+    observed_fingerprint: Mapped[str | None] = mapped_column(CHAR(64))
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The agent that runs this binding's jobs; NULL = the built-in agent. The agent table
+    # arrives with M5, so there is no foreign key yet.
+    agent_id: Mapped[uuid.UUID | None] = mapped_column()
+    created_at: Mapped[datetime] = created_at()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

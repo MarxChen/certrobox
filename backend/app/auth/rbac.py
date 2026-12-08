@@ -35,6 +35,9 @@ class Permission(StrEnum):
     CERT_WRITE = "cert.write"
     CERT_KEY_DOWNLOAD = "cert.key_download"
     PUSH_EXECUTE = "push.execute"
+    # Push targets and bindings (M4 WP-2a, 2026-12-08): create / edit / delete them, set device
+    # credentials, unlock a target. Reading them needs cert.read, scoped by Site.
+    TARGET_MANAGE = "target.manage"
     # Certificate inspection (M3-Q05, 2026-12-07): run inspections, and read their results.
     INSPECT_RUN = "inspect.run"
     INSPECT_READ = "inspect.read"
@@ -65,6 +68,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.CERT_WRITE,
             P.CERT_KEY_DOWNLOAD,
             P.PUSH_EXECUTE,
+            P.TARGET_MANAGE,
             P.INSPECT_RUN,
             P.INSPECT_READ,
             P.POLICY_MANAGE,
@@ -79,6 +83,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             P.CERT_WRITE,
             P.CERT_KEY_DOWNLOAD,
             P.PUSH_EXECUTE,
+            P.TARGET_MANAGE,
             P.INSPECT_RUN,
             P.INSPECT_READ,
         }

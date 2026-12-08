@@ -30,6 +30,8 @@ EXPECTED: dict[Role, set[Permission]] = {
         P.CERT_WRITE,
         P.CERT_KEY_DOWNLOAD,
         P.PUSH_EXECUTE,
+        # Push targets and bindings (M4 WP-2a).
+        P.TARGET_MANAGE,
         P.INSPECT_RUN,
         P.INSPECT_READ,
         # Replacement policies of the own tenant (M3-Q22).
@@ -43,6 +45,7 @@ EXPECTED: dict[Role, set[Permission]] = {
         P.CERT_WRITE,
         P.CERT_KEY_DOWNLOAD,
         P.PUSH_EXECUTE,
+        P.TARGET_MANAGE,
         P.INSPECT_RUN,
         P.INSPECT_READ,
     },
