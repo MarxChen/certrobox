@@ -1,0 +1,451 @@
+"""The crx-agent: runs a push job (02 section 2.1) and reports the result (M4 WP-1).
+
+Precheck (TLS + read back the binding) -> Upload -> Bind -> Commit / reload -> Postcheck ->
+decision (``app.agent.decision``) -> if needed Rollback -> check the old certificate is back.
+
+``Agent.handle`` is the protocol boundary: JSON in, JSON out. It never puts a secret, a
+device's response text or an exception message in the result; unexpected errors are logged by
+type only. The secrets in the job are wiped when it ends.
+
+Deadline: checked before the upload, the first step that changes the device. Once the device
+may have changed, the job runs to the end (a rollback is never skipped for time); each
+Connector keeps its own time limits.
+
+Cleanup (deleting old objects, M4-Q09) is not part of a push: the console schedules it (WP-2).
+"""
+
+import ipaddress
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from cryptography import x509
+from pydantic import ValidationError
+
+from app.agent.confirm import CheckTools, chain_complete, check_once, check_until_match
+from app.agent.decision import Next, after_error, after_push, after_rollback
+from app.agent.policy import AgentPolicy, IPAddress, Resolver, normalize
+from app.agent.protocol import (
+    PROTOCOL_VERSION,
+    BindingRecord,
+    CheckRecord,
+    Envelope,
+    Fault,
+    JobMessage,
+    Outcome,
+    PostcheckPlan,
+    ResultMessage,
+    Step,
+    StepRecord,
+    Verdict,
+)
+from app.certs.parse import fingerprint
+from app.checker.certs import is_self_signed
+from app.connectors.base import (
+    DEVICE_UNREACHABLE,
+    CertMaterial,
+    Connector,
+    ConnectorError,
+    ConnectorRegistry,
+    DeviceBinding,
+    TargetInfo,
+    UploadedObject,
+)
+from app.probe import Target, parse_target
+
+logger = logging.getLogger(__name__)
+
+# Result codes of the agent itself (Connector codes are in app.connectors.base).
+PROTOCOL_UNSUPPORTED = "protocol_unsupported"
+JOB_INVALID = "job_invalid"
+JOB_TYPE_NOT_ALLOWED = "job_type_not_allowed"
+CONNECTOR_UNKNOWN = "connector_unknown"
+ADDRESS_NOT_ALLOWED = "address_not_allowed"
+FAULT_INJECTION_DISABLED = "fault_injection_disabled"
+JOB_DEADLINE = "job_deadline"
+SERVICE_UNSUPPORTED = "service_unsupported"
+AGENT_ERROR = "agent_error"
+FAULT_SKIP_ROLLBACK = "fault_skip_rollback"
+CHAIN_INCOMPLETE = "chain_incomplete"
+
+Clock = Callable[[], datetime]
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass
+class AgentDeps:
+    connectors: ConnectorRegistry
+    policy: AgentPolicy
+    resolver: Resolver
+    connect_timeout: float
+    clock: Clock = _now
+    check_tools: CheckTools | None = None
+
+    def tools(self) -> CheckTools:
+        return self.check_tools or CheckTools(self.policy, self.resolver, self.connect_timeout)
+
+
+class _Rejected(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass
+class _Run:
+    """The state of one job while it runs."""
+
+    job: JobMessage
+    deps: AgentDeps
+    started_at: datetime
+    steps: list[StepRecord] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    precheck: CheckRecord | None = None
+    previous: DeviceBinding | None = None
+    uploaded: UploadedObject | None = None
+    postcheck: CheckRecord | None = None
+    rollback_check: CheckRecord | None = None
+    # Set before the first call that may change the device (the upload).
+    touched: bool = False
+
+    def record(
+        self,
+        step: Step,
+        started: datetime,
+        ok: bool,
+        code: str | None = None,
+        detail: str | None = None,
+    ) -> None:
+        self.steps.append(
+            StepRecord(
+                step=step,
+                started_at=started,
+                finished_at=self.deps.clock(),
+                ok=ok,
+                code=code,
+                detail=detail,
+            )
+        )
+
+    def result(self, outcome: Outcome, code: str | None = None) -> ResultMessage:
+        def binding(b: DeviceBinding | None) -> BindingRecord | None:
+            if b is None:
+                return None
+            return BindingRecord(
+                service=b.service,
+                object_name=b.object_name,
+                fingerprint=b.fingerprint,
+                details=dict(b.details),
+            )
+
+        return ResultMessage(
+            job_id=self.job.job_id,
+            outcome=outcome,
+            code=code,
+            started_at=self.started_at,
+            finished_at=self.deps.clock(),
+            precheck=self.precheck,
+            previous=binding(self.previous),
+            uploaded=None
+            if self.uploaded is None
+            else BindingRecord(
+                service=self.job.push.service,
+                object_name=self.uploaded.object_name,
+                fingerprint=self.job.push.material.fingerprint,
+                details=dict(self.uploaded.details),
+            ),
+            postcheck=self.postcheck,
+            rollback_check=self.rollback_check,
+            steps=self.steps,
+            warnings=self.warnings,
+            faults=list(self.job.push.faults),
+        )
+
+
+class Agent:
+    def __init__(self, deps: AgentDeps) -> None:
+        self._deps = deps
+
+    async def handle(self, raw: str) -> str:
+        """One job message (JSON) in, one result message (JSON) out.
+
+        Raises ``ValueError(JOB_INVALID)`` only when the message has no readable id to answer
+        to; the channel reports that failure itself."""
+        started = self._deps.clock()
+        try:
+            envelope = Envelope.model_validate_json(raw)
+        except ValidationError:
+            # Not even an id to answer to: the channel reports the failure.
+            raise ValueError(JOB_INVALID) from None
+
+        def refused(code: str) -> str:
+            return ResultMessage(
+                job_id=envelope.job_id,
+                outcome=Outcome.REJECTED,
+                code=code,
+                started_at=started,
+                finished_at=self._deps.clock(),
+            ).model_dump_json()
+
+        if envelope.protocol_version != PROTOCOL_VERSION:
+            return refused(PROTOCOL_UNSUPPORTED)
+        if not self._deps.policy.accepts_job_type(envelope.job_type):
+            return refused(JOB_TYPE_NOT_ALLOWED)
+        try:
+            job = JobMessage.model_validate_json(raw)
+        except ValidationError:
+            return refused(JOB_INVALID)
+        result = await self.run(job)
+        return result.model_dump_json()
+
+    async def run(self, job: JobMessage) -> ResultMessage:
+        run = _Run(job=job, deps=self._deps, started_at=self._deps.clock())
+        try:
+            return await self._run(run)
+        except _Rejected as rejected:
+            return run.result(Outcome.REJECTED, rejected.code)
+        except Exception as exc:
+            # Never the message: it may come from a library that saw a secret.
+            logger.error("push job %s failed: %s", job.job_id, type(exc).__name__)
+            # The device may have changed: a person has to look.
+            outcome = Outcome.UNCONFIRMED if run.touched else Outcome.FAILED_UNCHANGED
+            return run.result(outcome, AGENT_ERROR)
+        finally:
+            job.wipe()
+
+    # --- steps ------------------------------------------------------------------------------
+
+    async def _run(self, run: _Run) -> ResultMessage:
+        push = run.job.push
+        deps = self._deps
+        policy = deps.policy
+
+        started = deps.clock()
+        if push.faults and not policy.fault_injection:
+            run.record(Step.POLICY, started, False, FAULT_INJECTION_DISABLED)
+            raise _Rejected(FAULT_INJECTION_DISABLED)
+        connector = deps.connectors.get(push.target.kind)
+        if connector is None:
+            run.record(Step.POLICY, started, False, CONNECTOR_UNKNOWN)
+            raise _Rejected(CONNECTOR_UNKNOWN)
+        try:
+            address = await self._management_address(
+                push.target.host, push.target.port, push.target.ip
+            )
+            confirm = None if push.confirm is None else parse_target(push.confirm)
+            if confirm is not None:
+                await self._check_confirm_addresses(confirm)
+        except ConnectorError as error:
+            run.record(Step.POLICY, started, False, error.code)
+            return run.result(Outcome.FAILED_UNCHANGED, error.code)
+        except _Rejected as rejected:
+            run.record(Step.POLICY, started, False, rejected.code)
+            raise
+        run.record(Step.POLICY, started, True)
+
+        target = TargetInfo(
+            kind=push.target.kind,
+            host=push.target.host,
+            port=push.target.port,
+            address=str(address),
+            params=dict(push.target.params),
+            credential=push.target.credential,
+        )
+        material = CertMaterial(
+            leaf_pem=push.material.leaf_pem,
+            chain_pem=tuple(push.material.chain_pem),
+            key=push.material.key,
+            fingerprint=push.material.fingerprint,
+            short_name=push.material.short_name,
+            not_after=push.material.not_after,
+        )
+        new = {material.fingerprint}
+
+        # Precheck: TLS, then the binding.
+        pre: Verdict | None = None
+        if confirm is not None:
+            started = deps.clock()
+            attempt = await check_once(confirm, new, deps.tools())
+            run.precheck = CheckRecord(
+                expected=sorted(new), verdict=attempt.verdict, attempts=[attempt]
+            )
+            pre = attempt.verdict
+            run.record(Step.PRECHECK, started, True, None if pre is Verdict.MISMATCH else pre.value)
+            if pre is Verdict.MATCH:
+                return run.result(Outcome.ALREADY_CURRENT)
+
+        started = deps.clock()
+        try:
+            if push.service not in await connector.services(target):
+                run.record(Step.READ_BINDING, started, False, SERVICE_UNSUPPORTED)
+                return run.result(Outcome.FAILED_UNCHANGED, SERVICE_UNSUPPORTED)
+            run.previous = await connector.read_binding(target, push.service)
+        except ConnectorError as error:
+            run.record(Step.READ_BINDING, started, False, error.code, error.detail)
+            return run.result(Outcome.FAILED_UNCHANGED, error.code)
+        run.record(Step.READ_BINDING, started, True)
+
+        if deps.clock() >= run.job.deadline:
+            return run.result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
+
+        # Upload, bind, commit.
+        failed = await self._change(run, connector, target, material)
+        if failed is not None:
+            failed_step, change_error = failed
+            unchanged = False
+            if failed_step in (Step.UPLOAD, Step.BIND):
+                unchanged = await self._binding_unchanged(run, connector, target)
+            decision = after_error(pre, unchanged)
+            if decision is Next.ROLLBACK:
+                return await self._rollback(run, connector, target, confirm, change_error.code)
+            return run.result(decision, change_error.code)
+
+        # Postcheck.
+        post: Verdict | None = None
+        if confirm is not None:
+            started = deps.clock()
+            run.postcheck = await check_until_match(confirm, new, push.postcheck, deps.tools())
+            post = run.postcheck.verdict
+            if post is Verdict.MATCH and not chain_complete(
+                run.postcheck, _intermediates(material)
+            ):
+                run.warnings.append(CHAIN_INCOMPLETE)
+            if Fault.POSTCHECK_MISMATCH in push.faults:
+                post = Verdict.MISMATCH
+            run.record(
+                Step.POSTCHECK,
+                started,
+                post is Verdict.MATCH,
+                None if post is Verdict.MATCH else post.value,
+            )
+        decision = after_push(pre, post)
+        if decision is Next.ROLLBACK:
+            return await self._rollback(run, connector, target, confirm, None)
+        return run.result(decision)
+
+    async def _change(
+        self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
+    ) -> tuple[Step, ConnectorError] | None:
+        service = run.job.push.service
+        clock = self._deps.clock
+        started = clock()
+        run.touched = True
+        try:
+            run.uploaded = await connector.upload(target, service, material)
+        except ConnectorError as error:
+            run.record(Step.UPLOAD, started, False, error.code, error.detail)
+            return Step.UPLOAD, error
+        run.record(Step.UPLOAD, started, True, detail=run.uploaded.object_name)
+        started = clock()
+        try:
+            await connector.bind(target, service, run.uploaded)
+        except ConnectorError as error:
+            run.record(Step.BIND, started, False, error.code, error.detail)
+            return Step.BIND, error
+        run.record(Step.BIND, started, True)
+        started = clock()
+        try:
+            await connector.commit(target)
+        except ConnectorError as error:
+            run.record(Step.COMMIT, started, False, error.code, error.detail)
+            return Step.COMMIT, error
+        run.record(Step.COMMIT, started, True)
+        return None
+
+    async def _binding_unchanged(self, run: _Run, connector: Connector, target: TargetInfo) -> bool:
+        started = self._deps.clock()
+        try:
+            now = await connector.read_binding(target, run.job.push.service)
+        except ConnectorError as error:
+            run.record(Step.VERIFY_BINDING, started, False, error.code, error.detail)
+            return False
+        unchanged = now == run.previous
+        run.record(
+            Step.VERIFY_BINDING, started, unchanged, None if unchanged else "binding_changed"
+        )
+        return unchanged
+
+    async def _rollback(
+        self,
+        run: _Run,
+        connector: Connector,
+        target: TargetInfo,
+        confirm: Target | None,
+        code: str | None,
+    ) -> ResultMessage:
+        push = run.job.push
+        if run.previous is None or run.precheck is None or confirm is None:
+            # Unreachable: decision only rolls back after a precheck that saw the service.
+            return run.result(Outcome.UNCONFIRMED, code)
+        started = self._deps.clock()
+        if Fault.SKIP_ROLLBACK in push.faults:
+            run.record(Step.ROLLBACK, started, False, FAULT_SKIP_ROLLBACK)
+        else:
+            try:
+                await connector.rollback(target, push.service, run.previous)
+                run.record(Step.ROLLBACK, started, True)
+            except ConnectorError as error:
+                run.record(Step.ROLLBACK, started, False, error.code, error.detail)
+        old = {a.leaf for a in run.precheck.attempts[-1].addresses if a.leaf is not None}
+        started = self._deps.clock()
+        run.rollback_check = await check_until_match(
+            confirm, old, push.postcheck, self._deps.tools()
+        )
+        ok = run.rollback_check.verdict is Verdict.MATCH
+        run.record(
+            Step.ROLLBACK_CHECK, started, ok, None if ok else run.rollback_check.verdict.value
+        )
+        return run.result(after_rollback(run.rollback_check.verdict), code)
+
+    # --- addresses --------------------------------------------------------------------------
+
+    async def _management_address(self, host: str, port: int, ip: str | None) -> IPAddress:
+        """The registered address, or every address the host resolves to, must be allowed."""
+        policy = self._deps.policy
+        if ip is not None:
+            addresses: list[IPAddress] = [ipaddress.ip_address(ip)]
+        else:
+            try:
+                addresses = [ipaddress.ip_address(host)]
+            except ValueError:
+                try:
+                    addresses = await self._deps.resolver(host, port)
+                except Exception:
+                    raise ConnectorError(DEVICE_UNREACHABLE) from None
+        if not addresses:
+            raise ConnectorError(DEVICE_UNREACHABLE)
+        if not all(policy.allows(a) for a in addresses):
+            raise _Rejected(ADDRESS_NOT_ALLOWED)
+        return normalize(addresses[0])
+
+    async def _check_confirm_addresses(self, confirm: Target) -> None:
+        """Refuse before touching the device if the confirmation address is not allowed (the
+        probe would skip such an address, and a push then could never be confirmed)."""
+        if confirm.ip is not None:
+            addresses: list[IPAddress] = [confirm.ip]
+        elif confirm.host_ip is not None:
+            addresses = [confirm.host_ip]
+        else:
+            try:
+                addresses = await self._deps.resolver(confirm.host, confirm.port)
+            except Exception:
+                return  # Not resolvable now: the precheck reports it unreachable.
+        if not all(self._deps.policy.allows(a) for a in addresses):
+            raise _Rejected(ADDRESS_NOT_ALLOWED)
+
+
+def _intermediates(material: CertMaterial) -> set[str]:
+    """Fingerprints of the version's chain that a server must send (no self-signed root)."""
+    out: set[str] = set()
+    for text in material.chain_pem:
+        cert = x509.load_pem_x509_certificate(text.encode("ascii"))
+        if not is_self_signed(cert):
+            out.add(fingerprint(cert))
+    return out
+
+
+__all__ = ["Agent", "AgentDeps", "PostcheckPlan"]
