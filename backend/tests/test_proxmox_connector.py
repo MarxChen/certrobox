@@ -6,13 +6,18 @@ own certificate (delete the custom one, W5-c), the rollback by re-upload (M4-Q15
 (M4-Q16). The token never shows up in results, errors or details.
 """
 
-import base64
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    load_der_private_key,
+)
 
 from app.agent.confirm import CheckTools
 from app.agent.policy import AgentPolicy
@@ -163,10 +168,11 @@ def no_token(result: ResultMessage) -> None:
 def install_old(pve: FakePve, versions: Versions) -> Material:
     """The node already serves a custom certificate: the "old" version."""
     old = versions.material(cert=versions.old)
+    # Serialized by the library, so no PEM armor literal sits in the source (gitleaks).
     key_pem = (
-        "-----BEGIN PRIVATE KEY-----\n"
-        + base64.encodebytes(old.key.reveal()).decode("ascii")
-        + "-----END PRIVATE KEY-----\n"
+        load_der_private_key(old.key.reveal(), password=None)
+        .private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+        .decode("ascii")
     )
     pve.set_custom(old.leaf_pem + old.chain_pem[0], key_pem)
     # A fresh copy: the job wipes the keys of the materials it carries.
