@@ -1,0 +1,241 @@
+"""Work protocol v1 between the console and a crx-agent (M4 WP-1).
+
+The console sends a ``JobMessage``; the agent answers with a ``ResultMessage``. Both are JSON,
+whatever carries them: in mode A the local channel inside the worker (``app.agent.channel``),
+from M5 a WebSocket with HTTPS polling as fallback. Nothing here depends on sharing memory or a
+machine with the console.
+
+- Unknown fields are refused (``extra="forbid"``), and so are unknown versions and job types.
+- Validation errors never contain the input (``hide_input_in_errors``): it may hold a secret.
+- Only ``push`` exists. M5 may add others, for example inspections run by a customer's agent
+  (M4-Q04); an agent refuses a type it does not know or its policy does not allow.
+- The result carries no secret: fingerprints, object names, step codes and short public
+  details only.
+"""
+
+import ipaddress
+import uuid
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+from app.agent.secrets import Secret
+from app.probe.target import TargetError, parse_target
+
+PROTOCOL_VERSION: Literal[1] = 1
+
+ParamValue = str | int | bool
+Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+ShortText = Annotated[str, Field(max_length=200)]
+# Default wait before the first check after a push, then between checks (W1-f): six checks
+# over about 2 minutes 20 seconds.
+DEFAULT_FIRST_WAIT = 5.0
+DEFAULT_INTERVALS = (5.0, 10.0, 20.0, 40.0, 60.0)
+
+
+class _Message(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class JobType(StrEnum):
+    PUSH = "push"
+
+
+class Fault(StrEnum):
+    """Fault injection (W1-e), honoured only when the agent's policy allows it.
+
+    ``postcheck_mismatch``: treat the check after the push as "not the new certificate", so the
+    rollback really runs and its check proves the old certificate is back.
+    ``skip_rollback``: do not call the Connector's rollback, so the "rollback failed" path
+    (alert and lock) is exercised on a real device.
+    """
+
+    POSTCHECK_MISMATCH = "postcheck_mismatch"
+    SKIP_ROLLBACK = "skip_rollback"
+
+
+class TargetSpec(_Message):
+    kind: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
+    # Management host name or address.
+    host: Annotated[str, Field(min_length=1, max_length=253)]
+    port: Annotated[int, Field(ge=1, le=65535)]
+    # Registered management address; when set, the agent connects to it and nothing else.
+    ip: str | None = None
+    params: Annotated[dict[str, ParamValue], Field(max_length=32)] = Field(default_factory=dict)
+    credential: Secret
+
+    @field_validator("ip")
+    @classmethod
+    def _ip(cls, value: str | None) -> str | None:
+        return None if value is None else str(ipaddress.ip_address(value))
+
+
+class Material(_Message):
+    leaf_pem: Annotated[str, Field(max_length=64 * 1024)]
+    chain_pem: Annotated[list[Annotated[str, Field(max_length=64 * 1024)]], Field(max_length=10)]
+    # PKCS#8 DER.
+    key: Secret
+    fingerprint: Fingerprint
+    short_name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$")]
+    not_after: AwareDatetime
+
+
+class PostcheckPlan(_Message):
+    first_wait: Annotated[float, Field(ge=0, le=600)] = DEFAULT_FIRST_WAIT
+    intervals: Annotated[list[Annotated[float, Field(ge=0, le=600)]], Field(max_length=20)] = Field(
+        default_factory=lambda: list(DEFAULT_INTERVALS)
+    )
+
+    @property
+    def attempts(self) -> int:
+        return 1 + len(self.intervals)
+
+
+class PushPayload(_Message):
+    target: TargetSpec
+    service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
+    # Confirmation address (``host:port``, ``host@ip:port`` ...); Linux targets may have none.
+    confirm: str | None = None
+    material: Material
+    postcheck: PostcheckPlan = Field(default_factory=PostcheckPlan)
+    faults: Annotated[list[Fault], Field(max_length=2)] = Field(default_factory=list)
+
+    @field_validator("confirm")
+    @classmethod
+    def _confirm(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                parse_target(value)
+            except TargetError:
+                raise ValueError("invalid confirmation address") from None
+        return value
+
+
+class Envelope(BaseModel):
+    """What the agent reads first, to answer even a message it cannot accept."""
+
+    model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
+
+    protocol_version: int
+    job_id: uuid.UUID
+    job_type: str
+
+
+class JobMessage(_Message):
+    protocol_version: Literal[1] = PROTOCOL_VERSION
+    job_id: uuid.UUID
+    trace_id: Annotated[str, Field(max_length=64)] | None = None
+    job_type: Literal[JobType.PUSH] = JobType.PUSH
+    issued_at: AwareDatetime
+    deadline: AwareDatetime
+    push: PushPayload
+
+    def wipe(self) -> None:
+        """Overwrite the secrets this message holds (the job is over)."""
+        self.push.target.credential.wipe()
+        self.push.material.key.wipe()
+
+
+# --- result ---------------------------------------------------------------------------------
+
+
+class Outcome(StrEnum):
+    """02 section 2.2, plus the cases WP-1 added (W1-a) and the Linux case of M4-Q01."""
+
+    ALREADY_CURRENT = "already_current"
+    SUCCESS = "success"
+    # Not reachable before the push, the new certificate after it.
+    SUCCESS_UNVERIFIED_BEFORE = "success_unverified_before"
+    ROLLED_BACK = "rolled_back"
+    ROLLBACK_FAILED = "rollback_failed"
+    # Not reachable before or after: no rollback, needs a person.
+    UNCONFIRMED = "unconfirmed"
+    # Upload or bind failed and the binding read back unchanged.
+    FAILED_UNCHANGED = "failed_unchanged"
+    # Not reachable before, the old certificate after: no rollback (W1-a 1).
+    FAILED_NOT_ROLLED_BACK = "failed_not_rolled_back"
+    # No confirmation address (Linux): written and reloaded, not checked.
+    WRITTEN_UNCONFIRMED = "written_unconfirmed"
+    # Refused by the agent before touching the device.
+    REJECTED = "rejected"
+
+
+class Step(StrEnum):
+    POLICY = "policy"
+    PRECHECK = "precheck"
+    READ_BINDING = "read_binding"
+    UPLOAD = "upload"
+    BIND = "bind"
+    COMMIT = "commit"
+    VERIFY_BINDING = "verify_binding"
+    POSTCHECK = "postcheck"
+    ROLLBACK = "rollback"
+    ROLLBACK_CHECK = "rollback_check"
+
+
+class Verdict(StrEnum):
+    MATCH = "match"
+    MISMATCH = "mismatch"
+    UNREACHABLE = "unreachable"
+
+
+class StepRecord(_Message):
+    step: Step
+    started_at: datetime
+    finished_at: datetime
+    ok: bool
+    code: str | None = None
+    detail: ShortText | None = None
+
+
+class AddressCheck(_Message):
+    ip: str
+    # The probe's result code (``ok``, ``egress_unreachable``, ``probe_handshake_failed`` ...).
+    result: str
+    leaf: Fingerprint | None = None
+    # Every certificate sent, in the order sent.
+    chain: list[Fingerprint] = Field(default_factory=list)
+
+
+class CheckAttempt(_Message):
+    at: datetime
+    verdict: Verdict
+    addresses: list[AddressCheck] = Field(default_factory=list)
+    error: str | None = None
+
+
+class CheckRecord(_Message):
+    # The fingerprints that count as a match (new version, or the old ones after a rollback).
+    expected: list[Fingerprint]
+    verdict: Verdict
+    attempts: list[CheckAttempt]
+
+
+class BindingRecord(_Message):
+    service: str
+    object_name: ShortText | None = None
+    fingerprint: Fingerprint | None = None
+    details: dict[str, ShortText] = Field(default_factory=dict)
+
+
+class ResultMessage(_Message):
+    protocol_version: Literal[1] = PROTOCOL_VERSION
+    job_id: uuid.UUID
+    outcome: Outcome
+    # Why (rejected, failed, rollback failed ...): a fixed code, never a device's text.
+    code: str | None = None
+    started_at: datetime
+    finished_at: datetime
+    precheck: CheckRecord | None = None
+    # What the service used before the push (rollback target).
+    previous: BindingRecord | None = None
+    # The object this push uploaded (cleanup needs it).
+    uploaded: BindingRecord | None = None
+    postcheck: CheckRecord | None = None
+    rollback_check: CheckRecord | None = None
+    steps: list[StepRecord] = Field(default_factory=list)
+    # For example ``chain_incomplete`` (W1-c).
+    warnings: list[str] = Field(default_factory=list)
+    faults: list[Fault] = Field(default_factory=list)

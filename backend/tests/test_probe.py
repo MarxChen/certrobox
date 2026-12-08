@@ -198,6 +198,19 @@ async def test_chain_in_sent_order_with_http(tmp_path: Path, pki: cf.Hierarchy) 
     assert address.protocols["tls1_3"] == "supported"
     assert address.protocols["tls1_1"] in ("unsupported", "unknown")
     assert set(server.seen_sni) == {"www.example.com"}
+
+
+async def test_without_details_only_the_chain(tmp_path: Path, pki: cf.Hierarchy) -> None:
+    """The crx-agent's checks (M4 WP-1): one handshake, no GET and no per-version handshakes."""
+    ctx = server_context(tmp_path, [pki.leaf, pki.inter], pki.leaf_key)
+    async with tls_server(ctx) as server:
+        result = await run(f"www.example.com:{server.port}", details=False)
+    address = only(result)
+    assert address.result == "ok"
+    assert [c.sha256 for c in address.chain] == [sha(pki.leaf), sha(pki.inter)]
+    assert address.http is None
+    assert address.protocols == {}
+    assert server.seen_sni == ["www.example.com"]
     assert (result.host, result.port) == ("www.example.com", server.port)
     assert result.sni == "www.example.com"
 

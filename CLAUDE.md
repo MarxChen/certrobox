@@ -31,9 +31,9 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 
 ## 架構規則
 - API 不直接連設備。推送與推送前後確認只在派送代理 crx-agent 執行（全合一模式時 crx-agent 內建於 worker）。中控台與 crx-agent 只透過定義好的工作協定溝通，不得寫成只能在同一台機器運作的寫法。
-- 檢測頁、Drift Scanner 的執行位置（worker 或 crx-agent）尚未決定（Q-31）；涉及時先問。
-- crx-agent 程式放在 `backend/app/agent`（**Planned，M4**），不直接依賴 API 路由與資料庫（D3）。
-- 每種設備一個 Connector，介面在 `app/connectors/base.py`（**Planned，M4**）。Postcheck 是 crx-agent 工作流程的步驟，不要求 Connector 實作 `postcheck()`（D2）。Precheck 介面與設備狀態讀回方法尚未決定（Q-01），**不得自行補齊介面**。細節見 `.claude/rules/connectors.md`。
+- 檢測由 worker 執行（M3-Q01）；指定由哪個 agent 檢測放 M5（M4-Q04）。Drift Scanner 的執行位置尚未決定（Q-31）；涉及時先問。
+- crx-agent 程式放在 `backend/app/agent`（M4 WP-1 建立），不直接依賴 API 路由與資料庫（D3）。
+- 每種設備一個 Connector，介面在 `app/connectors/base.py`（M4-Q01 已核准，M4 WP-1 建立）。Postcheck 是 crx-agent 工作流程的步驟，不要求 Connector 實作 `postcheck()`（D2）。**不得自行增減介面方法**，要改先提出。細節見 `.claude/rules/connectors.md`。
 - 推送前後的 TLS 確認一律用 `app/probe`（M3 已建立）。
 - 私鑰只能經 `app/vault` 加解密。
 - 多租戶：所有查詢必須在後端以 tenant 過濾，並有測試證明跨租戶讀不到。
