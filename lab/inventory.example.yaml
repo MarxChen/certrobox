@@ -14,3 +14,13 @@ proxmox:
     # API token of the dedicated user (docs/connectors/proxmox.md), privilege separated.
     token_id: crx@pve!certrobox
     token_secret: "<fill in by hand>"
+
+fortigate:
+  - name: FG100F
+    # Host name sent as SNI / Host. Use the address itself if the FortiGate has no DNS name.
+    host: 172.16.0.254
+    address: 172.16.0.254
+    # HTTPS administrative access port (config system global / admin-sport).
+    port: 9443
+    # REST API administrator's token (docs/connectors/fortigate.md); trusted hosts = crx-dev.
+    api_token: "<fill in by hand>"

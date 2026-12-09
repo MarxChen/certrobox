@@ -1549,6 +1549,7 @@ export default {
     deleteConfirm: '確定要刪除「{name}」？它的綁定與帳密會一起刪除，設備上的憑證不受影響。推送紀錄會保留。',
     kinds: {
       proxmox: 'Proxmox VE',
+      fortigate: 'FortiGate',
     },
     services: {
       management: '管理介面',
@@ -1557,11 +1558,13 @@ export default {
       node: '節點名稱',
       token_id: 'API Token ID',
       token_secret: 'API Token Secret',
+      api_token: 'REST API Token',
     },
     fieldHints: {
       node: 'PVE 網頁左側「資料中心」下的節點名稱，大小寫要相同，例如 PVE249。',
       token_id: '格式：使用者{\'@\'}領域!Token 名稱，例如 crx{\'@\'}pve!certrobox。',
       token_secret: '建立 Token 時只顯示一次的 Secret。',
+      api_token: 'FortiGate「系統管理員 → REST API 管理員」產生 API 金鑰時只顯示一次的 Token。',
     },
     problems: {
       required: '必填',
