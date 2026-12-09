@@ -1569,6 +1569,7 @@ const en: typeof zhTW = {
       'Delete "{name}"? Its bindings and credential are deleted too; the certificate on the device stays. Push records are kept.',
     kinds: {
       proxmox: 'Proxmox VE',
+      fortigate: 'FortiGate',
     },
     services: {
       management: 'Management',
@@ -1577,11 +1578,13 @@ const en: typeof zhTW = {
       node: 'Node name',
       token_id: 'API token ID',
       token_secret: 'API token secret',
+      api_token: 'REST API token',
     },
     fieldHints: {
       node: 'The node name under "Datacenter" in the PVE web UI, same case, e.g. PVE249.',
       token_id: 'Format: user{\'@\'}realm!token name, e.g. crx{\'@\'}pve!certrobox.',
       token_secret: 'The secret shown once when the token was created.',
+      api_token: 'The token FortiGate shows once when you generate the key of a REST API admin.',
     },
     problems: {
       required: 'Required',
