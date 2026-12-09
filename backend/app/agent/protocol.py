@@ -7,10 +7,11 @@ machine with the console.
 
 - Unknown fields are refused (``extra="forbid"``), and so are unknown versions and job types.
 - Validation errors never contain the input (``hide_input_in_errors``): it may hold a secret.
-- Job types: ``push`` (``JobMessage``) and ``cleanup`` (``CleanupJobMessage``, delayed cleanup
-  of old objects, M4-Q09, added in WP-2b). M5 may add others, for example inspections run by a
-  customer's agent (M4-Q04); an agent refuses a type it does not know or its policy does not
-  allow.
+- Job types: ``push`` (``JobMessage``), ``cleanup`` (``CleanupJobMessage``, delayed cleanup
+  of old objects, M4-Q09, added in WP-2b) and ``remove`` (``RemoveJobMessage``, take the
+  certificate off a service when its binding is deleted, WP-7). M5 may add others, for
+  example inspections run by a customer's agent (M4-Q04); an agent refuses a type it does not
+  know or its policy does not allow.
 - The result carries no secret: fingerprints, object names, step codes and short public
   details only.
 """
@@ -44,6 +45,8 @@ class _Message(BaseModel):
 class JobType(StrEnum):
     PUSH = "push"
     CLEANUP = "cleanup"
+    # Take the certificate off a service: bind the device's factory default again (WP-7).
+    REMOVE = "remove"
 
 
 class Fault(StrEnum):
@@ -188,6 +191,8 @@ class Step(StrEnum):
     ROLLBACK = "rollback"
     ROLLBACK_CHECK = "rollback_check"
     CLEANUP = "cleanup"
+    # Remove jobs: bind the factory default object (WP-7).
+    REMOVE = "remove"
 
 
 class Verdict(StrEnum):
@@ -225,6 +230,9 @@ class CheckRecord(_Message):
     # The fingerprints that count as a match (new version, or the old ones after a rollback).
     expected: list[Fingerprint]
     verdict: Verdict
+    # Remove jobs (WP-7): the fingerprints that must no longer be served; a match is then
+    # "answered, and none of these" (``expected`` is empty).
+    absent: list[Fingerprint] = Field(default_factory=list)
     attempts: list[CheckAttempt]
 
 
@@ -283,4 +291,55 @@ class CleanupJobMessage(_Message):
         self.cleanup.target.credential.wipe()
 
 
-AnyJob = JobMessage | CleanupJobMessage
+# --- remove (WP-7, approved with AUTH-WP-7 on 2026-12-09) -----------------------------------
+
+
+class RemovePayload(_Message):
+    """Take the certificate off ``service``: bind ``default`` (the device's factory default
+    object for the service) through the Connector's ``rollback``, check that the service no
+    longer serves any of ``fingerprints``, then let the Connector delete its old objects
+    (``cleanup`` keeping ``default``).
+
+    The agent refuses when the device shows a certificate that is not one of
+    ``fingerprints`` (someone else's): it only removes what the console pushed."""
+
+    target: TargetSpec
+    service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
+    confirm: str | None = None
+    # Every version of the binding's certificate.
+    fingerprints: Annotated[list[Fingerprint], Field(min_length=1, max_length=100)]
+    default: BindingRecord
+    postcheck: PostcheckPlan = Field(default_factory=PostcheckPlan)
+
+    @field_validator("confirm")
+    @classmethod
+    def _confirm(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                parse_target(value)
+            except TargetError:
+                raise ValueError("invalid confirmation address") from None
+        return value
+
+    @field_validator("default")
+    @classmethod
+    def _default(cls, value: BindingRecord) -> BindingRecord:
+        if not value.object_name:
+            raise ValueError("the default object needs a name")
+        return value
+
+
+class RemoveJobMessage(_Message):
+    protocol_version: Literal[1] = PROTOCOL_VERSION
+    job_id: uuid.UUID
+    trace_id: Annotated[str, Field(max_length=64)] | None = None
+    job_type: Literal[JobType.REMOVE] = JobType.REMOVE
+    issued_at: AwareDatetime
+    deadline: AwareDatetime
+    remove: RemovePayload
+
+    def wipe(self) -> None:
+        self.remove.target.credential.wipe()
+
+
+AnyJob = JobMessage | CleanupJobMessage | RemoveJobMessage

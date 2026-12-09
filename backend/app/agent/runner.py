@@ -30,7 +30,13 @@ from datetime import UTC, datetime
 from cryptography import x509
 from pydantic import ValidationError
 
-from app.agent.confirm import CheckTools, chain_complete, check_once, check_until_match
+from app.agent.confirm import (
+    CheckTools,
+    chain_complete,
+    check_once,
+    check_until_gone,
+    check_until_match,
+)
 from app.agent.decision import Next, after_error, after_push, after_rollback
 from app.agent.policy import AgentPolicy, IPAddress, Resolver, normalize
 from app.agent.protocol import (
@@ -46,6 +52,7 @@ from app.agent.protocol import (
     Material,
     Outcome,
     PostcheckPlan,
+    RemoveJobMessage,
     ResultMessage,
     Step,
     StepRecord,
@@ -66,6 +73,7 @@ from app.connectors.base import (
     UploadedObject,
 )
 from app.probe import Target, parse_target
+from app.probe.result import OK
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +94,13 @@ CLEANUP_BINDING_CHANGED = "cleanup_binding_changed"
 # The device cannot bind its current object again and the console has no copy of it that
 # matches (M4-Q15): refused before the upload unless the person accepted it.
 ROLLBACK_UNAVAILABLE = "rollback_unavailable"
+# Remove jobs (WP-7).
+REMOVE_ALREADY_DEFAULT = "remove_already_default"
+REMOVE_NOT_OURS = "remove_not_ours"
+REMOVE_STILL_SERVED = "remove_still_served"
+REMOVE_NOT_CONFIRMED = "remove_not_confirmed"
+REMOVE_UNVERIFIED_BEFORE = "remove_unverified_before"
+CLEANUP_FAILED = "cleanup_failed"
 
 Clock = Callable[[], datetime]
 
@@ -218,18 +233,187 @@ class Agent:
         if not self._deps.policy.accepts_job_type(envelope.job_type):
             return refused(JOB_TYPE_NOT_ALLOWED)
         try:
-            job: AnyJob = (
-                CleanupJobMessage.model_validate_json(raw)
-                if envelope.job_type == JobType.CLEANUP
-                else JobMessage.model_validate_json(raw)
-            )
+            job: AnyJob
+            if envelope.job_type == JobType.CLEANUP:
+                job = CleanupJobMessage.model_validate_json(raw)
+            elif envelope.job_type == JobType.REMOVE:
+                job = RemoveJobMessage.model_validate_json(raw)
+            else:
+                job = JobMessage.model_validate_json(raw)
         except ValidationError:
             return refused(JOB_INVALID)
         if isinstance(job, CleanupJobMessage):
             result = await self.run_cleanup(job)
+        elif isinstance(job, RemoveJobMessage):
+            result = await self.run_remove(job)
         else:
             result = await self.run(job)
         return result.model_dump_json()
+
+    async def run_remove(self, job: RemoveJobMessage) -> ResultMessage:
+        """Take the certificate off a service (WP-7, R-a..R-d).
+
+        Policy -> precheck (TLS, when there is an address) -> read back the binding -> bind the
+        factory default object (``Connector.rollback``) -> check that none of the certificate's
+        versions is served any more -> ``Connector.cleanup`` keeping the default.
+
+        Refused before any change when the device shows a certificate that is not one of the
+        job's (``remove_not_ours``). Nothing is rolled back: putting the certificate back would
+        undo what the person asked for, so a removal that cannot be confirmed is ``unconfirmed``
+        for a person to look at (R-c). A cleanup failure is only a warning."""
+        deps = self._deps
+        remove = job.remove
+        started_at = deps.clock()
+        steps: list[StepRecord] = []
+        warnings: list[str] = []
+        current: DeviceBinding | None = None
+        precheck: CheckRecord | None = None
+        postcheck: CheckRecord | None = None
+        deleted: list[str] = []
+        touched = False
+        absent = set(remove.fingerprints)
+
+        def record(step: Step, started: datetime, ok: bool, code: str | None = None) -> None:
+            steps.append(
+                StepRecord(
+                    step=step, started_at=started, finished_at=deps.clock(), ok=ok, code=code
+                )
+            )
+
+        def result(outcome: Outcome, code: str | None = None) -> ResultMessage:
+            return ResultMessage(
+                job_id=job.job_id,
+                outcome=outcome,
+                code=code,
+                started_at=started_at,
+                finished_at=deps.clock(),
+                precheck=precheck,
+                previous=None
+                if current is None
+                else BindingRecord(
+                    service=current.service,
+                    object_name=current.object_name,
+                    fingerprint=current.fingerprint,
+                    details=dict(current.details),
+                ),
+                postcheck=postcheck,
+                steps=steps,
+                warnings=warnings,
+                deleted=deleted[:100],
+            )
+
+        try:
+            started = deps.clock()
+            connector = deps.connectors.get(remove.target.kind)
+            if connector is None:
+                record(Step.POLICY, started, False, CONNECTOR_UNKNOWN)
+                return result(Outcome.REJECTED, CONNECTOR_UNKNOWN)
+            try:
+                address = await self._management_address(
+                    remove.target.host, remove.target.port, remove.target.ip
+                )
+                confirm = None if remove.confirm is None else parse_target(remove.confirm)
+                if confirm is not None:
+                    await self._check_confirm_addresses(confirm)
+            except ConnectorError as error:
+                record(Step.POLICY, started, False, error.code)
+                return result(Outcome.FAILED_UNCHANGED, error.code)
+            except _Rejected as rejected:
+                record(Step.POLICY, started, False, rejected.code)
+                return result(Outcome.REJECTED, rejected.code)
+            record(Step.POLICY, started, True)
+            if deps.clock() >= job.deadline:
+                return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
+            target = TargetInfo(
+                kind=remove.target.kind,
+                host=remove.target.host,
+                port=remove.target.port,
+                address=str(address),
+                params=dict(remove.target.params),
+                credential=remove.target.credential,
+                tls_pins=tuple(remove.target.tls_pins),
+            )
+            default = DeviceBinding(
+                service=remove.service,
+                object_name=remove.default.object_name,
+                fingerprint=remove.default.fingerprint,
+                details=dict(remove.default.details),
+            )
+
+            served: set[str] = set()
+            if confirm is not None:
+                started = deps.clock()
+                attempt = await check_once(confirm, (), deps.tools(), absent=absent)
+                precheck = CheckRecord(
+                    expected=[], verdict=attempt.verdict, attempts=[attempt], absent=sorted(absent)
+                )
+                served = {
+                    a.leaf for a in attempt.addresses if a.result == OK and a.leaf is not None
+                }
+                record(Step.PRECHECK, started, bool(served))
+
+            started = deps.clock()
+            try:
+                current = await connector.read_binding(target, remove.service)
+            except ConnectorError as error:
+                record(Step.READ_BINDING, started, False, error.code)
+                return result(Outcome.FAILED_UNCHANGED, error.code)
+            if _same_object(current, default):
+                record(Step.READ_BINDING, started, True, REMOVE_ALREADY_DEFAULT)
+                return result(Outcome.SUCCESS, REMOVE_ALREADY_DEFAULT)
+            known = {current.fingerprint} if current.fingerprint is not None else served
+            if known and not known <= absent:
+                record(Step.READ_BINDING, started, False, REMOVE_NOT_OURS)
+                return result(Outcome.REJECTED, REMOVE_NOT_OURS)
+            if not known:
+                warnings.append(REMOVE_UNVERIFIED_BEFORE)
+            record(Step.READ_BINDING, started, True)
+
+            started = deps.clock()
+            touched = True
+            try:
+                await connector.rollback(target, remove.service, default)
+            except ConnectorError as error:
+                record(Step.REMOVE, started, False, error.code)
+                try:
+                    again = await connector.read_binding(target, remove.service)
+                except ConnectorError:
+                    return result(Outcome.UNCONFIRMED, error.code)
+                unchanged = (
+                    _same_object(again, current) and again.fingerprint == current.fingerprint
+                )
+                return result(
+                    Outcome.FAILED_UNCHANGED if unchanged else Outcome.UNCONFIRMED, error.code
+                )
+            record(Step.REMOVE, started, True)
+
+            if confirm is not None:
+                started = deps.clock()
+                postcheck = await check_until_gone(confirm, absent, remove.postcheck, deps.tools())
+                if postcheck.verdict is not Verdict.MATCH:
+                    code = (
+                        REMOVE_STILL_SERVED
+                        if postcheck.verdict is Verdict.MISMATCH
+                        else REMOVE_NOT_CONFIRMED
+                    )
+                    record(Step.POSTCHECK, started, False, code)
+                    return result(Outcome.UNCONFIRMED, code)
+                record(Step.POSTCHECK, started, True)
+
+            started = deps.clock()
+            try:
+                deleted = list(await connector.cleanup(target, remove.service, [default]))
+                record(Step.CLEANUP, started, True)
+            except ConnectorError as error:
+                # The certificate is off the service; leftover objects are only untidy.
+                record(Step.CLEANUP, started, False, error.code)
+                warnings.append(CLEANUP_FAILED)
+            return result(Outcome.SUCCESS if confirm is not None else Outcome.WRITTEN_UNCONFIRMED)
+        except Exception as exc:
+            logger.error("remove job %s failed: %s", job.job_id, type(exc).__name__)
+            return result(Outcome.UNCONFIRMED if touched else Outcome.FAILED_UNCHANGED, AGENT_ERROR)
+        finally:
+            job.wipe()
 
     async def run_cleanup(self, job: CleanupJobMessage) -> ResultMessage:
         """Delayed cleanup (M4-Q09): delete the service's objects older than ``keep``.
