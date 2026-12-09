@@ -6,7 +6,7 @@ services a binding may name and the postcheck timing. It lives beside the Connec
 instead of in the Connector interface, which stays as approved (M4-Q01).
 
 The API only accepts kinds registered here, so adding a device never needs a migration.
-Registered: ``proxmox`` (M4 WP-5b).
+Registered: ``proxmox`` (M4 WP-5b), ``fortigate`` (M4 WP-6).
 
 Like the rest of ``app.connectors``, this module depends on neither the API nor the database
 (D3).
@@ -137,14 +137,14 @@ class DeviceRegistry:
 
 
 def default_devices() -> DeviceRegistry:
-    """The devices this build supports (Proxmox VE from M4 WP-5b)."""
-    from app.connectors import proxmox
+    """The devices this build supports (Proxmox VE from M4 WP-5b, FortiGate from WP-6)."""
+    from app.connectors import fortigate, proxmox
 
-    return DeviceRegistry([proxmox.DEFINITION])
+    return DeviceRegistry([proxmox.DEFINITION, fortigate.DEFINITION])
 
 
 def default_connectors() -> ConnectorRegistry:
     """The Connectors of the built-in agent, one per kind in ``default_devices``."""
-    from app.connectors import proxmox
+    from app.connectors import fortigate, proxmox
 
-    return ConnectorRegistry([proxmox.ProxmoxConnector()])
+    return ConnectorRegistry([proxmox.ProxmoxConnector(), fortigate.FortiGateConnector()])
