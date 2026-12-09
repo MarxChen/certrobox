@@ -2843,7 +2843,7 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 ### WP-4c 合併與本機測試
 
 - PR #53 由專案負責人 2026-12-09 11:27 合併（main `7346489`）。
-- crx-dev 實測（`crx-dev-m4-wp4c-check.sh`）：尚未回報。
+- crx-dev 實測（`crx-dev-m4-wp4c-check.sh`）2026-12-09 16:26：9 項全部通過（migration 0016 → 0017、pytest 34 項、vitest 332 項、前端新版、`credential_public`、檢查不存在的綁定回 404）。crx-dev 當時沒有綁定，所以「立即 SSL Check」的選用步驟略過；腳本顯示的「預期 10」是計數寫錯（基本 8 項、有 npm 加 1）。
 
 ## M4 WP-7：刪除綁定時從設備移除憑證（2026-12-09）
 
