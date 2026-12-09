@@ -51,6 +51,9 @@ export interface Target {
   params: Record<string, unknown>
   credential_set: boolean
   credential_set_at: string | null
+  /** The credential's fields that are not secret (e.g. the Proxmox VE token ID), WP-4c. Empty
+   * for a credential set before WP-4c until it is entered again. */
+  credential_public: Record<string, unknown>
   /** SHA-256 of the management certificate's leaf, lower-case hex. */
   tls_pins: string[]
   ssh_host_key_set: boolean
@@ -104,6 +107,17 @@ export interface PinsFetchResult {
   error: string | null
 }
 
+/** The binding's SSL Check state (WP-4c, F-5). */
+export const CHECK_STATES = [
+  'match',
+  'older',
+  'mismatch',
+  'unreachable',
+  'not_checked',
+  'not_set',
+] as const
+export type CheckState = (typeof CHECK_STATES)[number]
+
 export interface Binding {
   id: string
   tenant_id: string
@@ -114,8 +128,15 @@ export interface Binding {
   service: string
   certificate_id: string
   certificate_name: string
-  /** `host:port@ip`, the address the check after a push connects to. */
+  /** The SSL Check address as entered (`host`, `host:port`, `host@ip:port`); null = empty. */
   confirm: string | null
+  /** The address actually checked: empty on the management service = the target's own
+   * address (WP-4c); null = not set. */
+  check_address: string | null
+  check_state: CheckState
+  /** `ok` or why the last check measured nothing (probe result codes). */
+  check_result: string | null
+  checked_at: string | null
   current_version_id: string | null
   observed_fingerprint: string | null
   observed_at: string | null
@@ -169,4 +190,7 @@ export const targetsApi = {
     api<Binding>(`/api/bindings/${id(bindingId)}`, { method: 'PATCH', body }),
   removeBinding: (bindingId: string) =>
     api<void>(`/api/bindings/${id(bindingId)}`, { method: 'DELETE' }),
+  /** "SSL Check now" (WP-4c): one read-only TLS handshake; returns the updated binding. */
+  checkBinding: (bindingId: string) =>
+    api<Binding>(`/api/bindings/${id(bindingId)}/check`, { method: 'POST' }),
 }

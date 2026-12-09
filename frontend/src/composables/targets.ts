@@ -136,6 +136,17 @@ export function clearValues(values: Record<string, FieldValue>): void {
   }
 }
 
+/**
+ * Whether a target's host is an IP literal (IPv4 dotted quad, or IPv6 with colons, optionally
+ * in brackets). Such a host needs no registered IP (WP-4c): it is already the address.
+ */
+export function isIpLiteral(text: string): boolean {
+  const host = text.trim().replace(/^\[(.*)\]$/, '$1')
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (v4) return v4.slice(1).every((part) => Number(part) <= 255)
+  return host.includes(':') && /^[0-9a-fA-F:.]+$/.test(host)
+}
+
 // --- pins ---------------------------------------------------------------------------------
 
 /**
