@@ -1,4 +1,5 @@
-"""The worker's ``push_run`` job (M4 WP-2b): one push or cleanup job, start to end.
+"""The worker's ``push_run`` job (M4 WP-2b): one push, cleanup or remove (WP-7) job, start to
+end.
 
 The queue carries only the job's id and the request's trace id (M4-Q02). The worker:
 
@@ -11,7 +12,9 @@ The queue carries only the job's id and the request's trace id (M4-Q02). The wor
 4. stores the outcome, the agent's result (no secrets) and its steps; on success updates the
    binding's current version and measured fingerprint; on ``rollback_failed`` locks the target
    (G-16); schedules the one automatic retry (W2-d); writes ``push.complete`` /
-   ``cleanup.complete`` to the audit log (system actor, success or failure).
+   ``cleanup.complete`` to the audit log (system actor, success or failure). A remove job that
+   took the certificate off the device deletes the binding (``binding.delete``, system actor)
+   and unpins its fingerprints from the management API (WP-7).
 
 Fault injection (W1-e / W2-g) can only be passed by a caller of ``run_push`` itself (lab
 tests); the queued payload has no field for it, and the agent refuses faults unless
@@ -47,6 +50,8 @@ from app.agent.protocol import (
     Outcome,
     PostcheckPlan,
     PushPayload,
+    RemoveJobMessage,
+    RemovePayload,
     ResultMessage,
     TargetSpec,
 )
@@ -91,6 +96,7 @@ JOB_DEADLINE = timedelta(minutes=15)
 JOB_TIMEOUT_SECONDS = 20 * 60
 AUDIT_PUSH = "push.complete"
 AUDIT_CLEANUP = "cleanup.complete"
+AUDIT_BINDING_DELETE = "binding.delete"
 OBJECT_TYPE = "push_job"
 TRACE_ID_MAX = 64
 AGENT_CONNECT_TIMEOUT = 10.0
@@ -107,6 +113,9 @@ CHANNEL_ERROR = "agent_channel_error"
 SUCCESSFUL = frozenset(
     {Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE, Outcome.ALREADY_CURRENT}
 )
+# Remove jobs after which the certificate is off the service and the binding is deleted (R-b):
+# confirmed gone, or taken off a service with no SSL Check address to confirm it.
+REMOVED = frozenset({Outcome.SUCCESS, Outcome.WRITTEN_UNCONFIRMED})
 # W2-d: failed without changing the device, for a reason that may pass. Wrong credentials,
 # refusals and policy rejections are not retried.
 RETRY_CODES = frozenset({DEVICE_UNREACHABLE, DEVICE_TIMEOUT, DEVICE_API_ERROR})
@@ -162,7 +171,7 @@ def agent_policy(settings: Settings) -> AgentPolicy:
     return AgentPolicy(
         blocked=blocked,
         device_networks=networks,
-        job_types=frozenset({JobType.PUSH.value, JobType.CLEANUP.value}),
+        job_types=frozenset({JobType.PUSH.value, JobType.CLEANUP.value, JobType.REMOVE.value}),
         fault_injection=settings.agent_fault_injection,
     )
 
@@ -257,6 +266,7 @@ async def _message(
             binding,
             version if job.job_type is PushJobType.PUSH else None,
             now,
+            job_type=job.job_type,
         )
     except svc.PushRefused as refused:
         if refused.code != svc.IN_PROGRESS:
@@ -312,6 +322,24 @@ async def _message(
                 target=spec, service=binding.service, keep=[k.model_copy() for k in keep]
             ),
         )
+    if job.job_type is PushJobType.REMOVE:
+        return RemoveJobMessage(
+            job_id=job.id,
+            trace_id=job.trace_id,
+            issued_at=now,
+            deadline=deadline,
+            remove=RemovePayload(
+                target=spec,
+                service=binding.service,
+                confirm=check_address(binding, target, definition),
+                fingerprints=await certificate_fingerprints(db, job.tenant_id, job.certificate_id),
+                default=BindingRecord(
+                    service=binding.service,
+                    object_name=definition.factory_objects[binding.service],
+                ),
+                postcheck=_postcheck(definition),
+            ),
+        )
     material = await _material(db, deps.vault, version, secrets, spec)
     spare = None
     if definition.rollback_by_reupload:
@@ -335,6 +363,19 @@ async def _message(
             accept_no_rollback=job.accept_no_rollback,
         ),
     )
+
+
+async def certificate_fingerprints(
+    db: AsyncSession, tenant_id: uuid.UUID, certificate_id: uuid.UUID
+) -> list[str]:
+    """Every version's fingerprint of a certificate (a removal takes them all off, WP-7)."""
+    rows = await db.scalars(
+        select(CertVersion.fingerprint_sha256)
+        .where(CertVersion.tenant_id == tenant_id, CertVersion.certificate_id == certificate_id)
+        .order_by(CertVersion.created_at.desc())
+        .limit(100)
+    )
+    return sorted(set(rows))
 
 
 async def _rollback_version(
@@ -465,8 +506,17 @@ async def finish_job(
         if outcome is Outcome.FAILED_UNCHANGED and code in RETRY_CODES and job.attempt == 1:
             minutes = (await load_settings(db)).push_retry_minutes
             job.next_retry_at = now + timedelta(minutes=minutes)
-    succeeded = outcome in SUCCESSFUL or (
-        job.job_type is PushJobType.CLEANUP and outcome is Outcome.SUCCESS
+    removed = job.job_type is PushJobType.REMOVE and outcome in REMOVED
+    if job.job_type is PushJobType.REMOVE:
+        pins_change = await _unpin_removed(db, devices, target, job, outcome)
+        if removed and binding is not None:
+            await _delete_removed_binding(db, binding, job, trace_id)
+        elif binding is not None and binding.certificate_id == job.certificate_id:
+            _observe(binding, job.post_fingerprint, now)
+    succeeded = (
+        outcome in SUCCESSFUL
+        if job.job_type is PushJobType.PUSH
+        else removed or outcome is Outcome.SUCCESS
     )
     details: dict[str, Any] = {
         "outcome": outcome.value,
@@ -481,6 +531,9 @@ async def finish_job(
         "pre_fingerprint": job.pre_fingerprint,
         "post_fingerprint": job.post_fingerprint,
     }
+    if job.job_type is PushJobType.REMOVE:
+        details["job_type"] = job.job_type.value
+        details["binding_deleted"] = removed
     if result is not None:
         if result.warnings:
             details["warnings"] = list(result.warnings)
@@ -566,12 +619,68 @@ async def _update_binding(
         binding.current_version_id = job.version_id
     elif job.post_fingerprint is not None:
         measured = job.post_fingerprint
+    _observe(binding, measured, now)
+
+
+def _observe(binding: Binding, measured: str | None, now: datetime) -> None:
     if measured is not None:
         binding.observed_fingerprint = measured
         binding.observed_at = now
-        # The push measured it: also the binding's last SSL Check (WP-4c).
+        # The job measured it: also the binding's last SSL Check (WP-4c).
         binding.check_result = CHECK_OK
         binding.checked_at = now
+
+
+async def _unpin_removed(
+    db: AsyncSession,
+    devices: DeviceRegistry,
+    target: Target | None,
+    job: PushJob,
+    outcome: Outcome,
+) -> dict[str, list[str]] | None:
+    """WP-7 (R-d): after the certificate came off the management service, its fingerprints are
+    no longer pinned. The device's own certificate is not pinned automatically: with no pin
+    left the target needs a person to read and compare it again (W4-d)."""
+    if outcome is not Outcome.SUCCESS or target is None or target.id != job.target_id:
+        return None
+    definition = devices.get(job.target_kind)
+    if definition is None or definition.management_service != job.service:
+        return None
+    gone = set(await certificate_fingerprints(db, job.tenant_id, job.certificate_id))
+    old = list(target.tls_pins)
+    pins = [pin for pin in old if pin not in gone]
+    if pins == old:
+        return None
+    target.tls_pins = pins
+    return {"old": old, "new": pins}
+
+
+async def _delete_removed_binding(
+    db: AsyncSession, binding: Binding, job: PushJob, trace_id: str | None
+) -> None:
+    """R-b: the binding is deleted once its certificate is off the device; R-f: audited as
+    ``binding.delete`` with ``remove_from_device`` (system actor, same transaction)."""
+    await append(
+        db,
+        AuditEntry(
+            action=AUDIT_BINDING_DELETE,
+            result=AuditResult.SUCCESS,
+            actor_label=SYSTEM_ACTOR,
+            trace_id=trace_id or job.trace_id,
+            tenant_id=job.tenant_id,
+            site_id=job.site_id,
+            object_type="binding",
+            object_id=str(binding.id),
+            details={
+                "target": job.target_name,
+                "service": binding.service,
+                "certificate_id": str(binding.certificate_id),
+                "remove_from_device": True,
+                "job_id": str(job.id),
+            },
+        ),
+    )
+    await db.delete(binding)
 
 
 # --- the job --------------------------------------------------------------------------------
@@ -596,7 +705,8 @@ async def run_push(
             return {"status": "skipped"}
         job.status = PushStatus.RUNNING
         job.started_at = deps.clock()
-        is_push = job.job_type is PushJobType.PUSH
+        # Pushes and removals change what a service uses; a cleanup never does.
+        changes_device = job.job_type is not PushJobType.CLEANUP
         try:
             message = await _message(db, deps, job, faults, secrets)
         except _Refused as refused:
@@ -629,7 +739,7 @@ async def run_push(
     else:
         # The agent may have changed the device: a person has to look (cleanup never changes
         # what a service uses).
-        outcome = Outcome.UNCONFIRMED if is_push else Outcome.FAILED_UNCHANGED
+        outcome = Outcome.UNCONFIRMED if changes_device else Outcome.FAILED_UNCHANGED
         code = CHANNEL_ERROR
     async with deps.sessionmaker() as db:
         job = await db.get(PushJob, req.id, with_for_update=True)

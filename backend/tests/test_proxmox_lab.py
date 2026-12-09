@@ -15,7 +15,8 @@ Order (one module, shared state):
 4. rollback failed: B with ``postcheck_mismatch`` + ``skip_rollback`` (B stays);
 5. unreachable before the push: a closed port;
 6. from the node's own certificate, rolled back by deleting the custom one (W5-c);
-7. clean up: the node's own certificate again.
+7. remove from the device (WP-7): push E, then a remove job brings back the node's own one;
+8. clean up: the node's own certificate again.
 
 Pins (M4-Q16) are read from the node over TLS at each step (what a person confirms with
 ``pins/fetch``), and the job adds the new fingerprint as the worker does.
@@ -35,12 +36,15 @@ from cryptography.hazmat.primitives import serialization
 from app.agent.confirm import CheckTools
 from app.agent.policy import AgentPolicy
 from app.agent.protocol import (
+    BindingRecord,
     Fault,
     JobMessage,
     Material,
     Outcome,
     PostcheckPlan,
     PushPayload,
+    RemoveJobMessage,
+    RemovePayload,
     ResultMessage,
     TargetSpec,
 )
@@ -257,5 +261,45 @@ async def test_6_rolled_back_by_deleting_the_custom_certificate(
     assert await _serving(node) == own
 
 
-async def test_7_clean_up(node: dict[str, Any]) -> None:
+async def test_7_remove_from_device(node: dict[str, Any], pki: cf.Hierarchy) -> None:
+    """WP-7 (R-g): push E, then remove it: the node serves its own pve-ssl.pem again."""
+    await _back_to_node_certificate(node)
+    own = await _serving(node)
+    e = _material(pki, node, "e")
+    assert (await _run(node, e)).outcome is Outcome.SUCCESS
+    now = datetime.now(UTC)
+    job = RemoveJobMessage(
+        job_id=uuid.uuid4(),
+        trace_id="lab-proxmox",
+        issued_at=now,
+        deadline=now + timedelta(minutes=10),
+        remove=RemovePayload(
+            target=TargetSpec(
+                kind="proxmox",
+                host=node["host"],
+                port=node["port"],
+                ip=node["address"],
+                params={"node": node["node"]},
+                credential=_credential(node),
+                tls_pins=[e.fingerprint],
+            ),
+            service="management",
+            confirm=f"{node['host']}@{node['address']}:{node['port']}",
+            fingerprints=[e.fingerprint],
+            default=BindingRecord(service="management", object_name="pve-ssl.pem"),
+            postcheck=PostcheckPlan(
+                first_wait=DEFINITION.postcheck_first_wait,
+                intervals=list(DEFINITION.postcheck_intervals),
+            ),
+        ),
+    )
+    result = await _agent().run_remove(job)
+    print(f"\n{result.outcome.value} {result.code} warnings={result.warnings}")
+    for step in result.steps:
+        print(f"  {step.step.value}: ok={step.ok} code={step.code}")
+    assert result.outcome is Outcome.SUCCESS
+    assert await _serving(node) == own
+
+
+async def test_8_clean_up(node: dict[str, Any]) -> None:
     await _back_to_node_certificate(node)

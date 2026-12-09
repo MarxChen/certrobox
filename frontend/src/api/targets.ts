@@ -37,6 +37,9 @@ export interface DeviceKind {
   credential: ObjectSchema
   /** The service whose certificate the management API presents (pins follow it). */
   management_service: string | null
+  /** Services whose certificate can be taken off the device when the binding is deleted
+   * (a factory default is registered, WP-7). */
+  removable_services: string[]
 }
 
 export interface Target {

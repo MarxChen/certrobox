@@ -1,7 +1,8 @@
-"""Checks before a push or cleanup job may start, and creating its ``push_job`` row.
+"""Checks before a push, cleanup or remove job may start, and creating its ``push_job`` row.
 
-The API ("push now"), the worker's automatic retry (W2-d) and the scheduled cleanup (M4-Q09)
-all go through ``create_job``; the worker checks again when it takes the job (the target may
+The API ("push now", "delete the binding and remove the certificate from the device"), the
+worker's automatic retry (W2-d) and the scheduled cleanup (M4-Q09) all go through
+``create_job``; the worker checks again when it takes the job (the target may
 have been locked or changed meanwhile).
 """
 
@@ -31,6 +32,8 @@ CREDENTIAL_MISSING = "target_credential_missing"
 OUT_OF_SCOPE = "binding_certificate_out_of_scope"
 VERSION_EXPIRED = "push_version_expired"
 IN_PROGRESS = "push_in_progress"
+# WP-7: the device has no factory default registered for this service.
+REMOVE_UNSUPPORTED = "remove_unsupported"
 
 
 class PushRefused(Exception):
@@ -67,16 +70,24 @@ async def check_startable(
     binding: Binding,
     version: CertVersion | None,
     now: datetime,
+    *,
+    job_type: PushJobType = PushJobType.PUSH,
 ) -> None:
     """Raise ``PushRefused`` unless a job for ``binding`` may start now. ``version`` is the
-    version to push (None for a cleanup)."""
+    version to push (None for a cleanup or a removal)."""
     if target.locked_at is not None:
         raise PushRefused(TARGET_LOCKED, conflict=True)
-    if devices.get(target.kind) is None:
+    definition = devices.get(target.kind)
+    if definition is None:
         raise PushRefused(KIND_UNKNOWN)
     if target.credential_enc is None:
         raise PushRefused(CREDENTIAL_MISSING)
-    if not await certificate_fits_site(db, binding.certificate_id, target.site_id):
+    if job_type is PushJobType.REMOVE:
+        # Taking a certificate off a device is allowed even when it is no longer shared with
+        # the target's Site (W2-b only limits what may be pushed).
+        if binding.service not in definition.factory_objects:
+            raise PushRefused(REMOVE_UNSUPPORTED)
+    elif not await certificate_fits_site(db, binding.certificate_id, target.site_id):
         raise PushRefused(OUT_OF_SCOPE)
     if version is not None and version.not_after <= now:
         raise PushRefused(VERSION_EXPIRED)

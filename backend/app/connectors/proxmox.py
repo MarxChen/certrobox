@@ -110,6 +110,9 @@ DEFINITION = DeviceDefinition(
     postcheck_intervals=DEFAULT_INTERVALS,
     management_service=SERVICE,
     rollback_by_reupload=True,
+    # WP-7: removing the certificate = ``rollback`` to the node's own pve-ssl.pem (DELETE the
+    # custom certificate and reload).
+    factory_objects={SERVICE: DEFAULT_FILE},
 )
 
 

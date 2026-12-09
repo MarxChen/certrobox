@@ -80,8 +80,10 @@ async def _close_stale(deps: PushDeps, report: SweepReport) -> None:
         )
         for job in rows:
             if job.status is PushStatus.RUNNING:
-                is_push = job.job_type is PushJobType.PUSH
-                outcome = Outcome.UNCONFIRMED if is_push else Outcome.FAILED_UNCHANGED
+                # Pushes and removals may have changed the device; a cleanup never changes
+                # what a service uses.
+                changes_device = job.job_type is not PushJobType.CLEANUP
+                outcome = Outcome.UNCONFIRMED if changes_device else Outcome.FAILED_UNCHANGED
                 code = WORKER_LOST
                 report.lost += 1
             else:

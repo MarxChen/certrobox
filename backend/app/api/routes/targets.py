@@ -379,6 +379,7 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             params=d.params.model_json_schema(),
             credential=d.credential.model_json_schema(),
             management_service=d.management_service,
+            removable_services=sorted(d.factory_objects),
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
         if d is not None

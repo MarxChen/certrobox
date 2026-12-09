@@ -1713,6 +1713,12 @@ const en: typeof zhTW = {
     deleteTitle: 'Delete binding',
     deleteConfirm:
       'Delete the binding of "{service}" to certificate "{certificate}"? The certificate on the device stays.',
+    deleteConfirmRemove:
+      'Remove certificate "{certificate}" from the device and delete the binding of "{service}"?',
+    removeFromDevice: 'Also remove this certificate from the device (restore the device\'s own)',
+    removeFromDeviceHint:
+      'A remove job checks that the device uses this certificate, restores the device\'s own and checks it. The binding is deleted only when it succeeds; otherwise it stays and the push records show why. Nothing is rolled back. For the management interface the fingerprint changes: read and pin it again afterwards.',
+    removeQueued: 'Remove job queued',
     certificateIntro:
       'Devices this certificate is bound to, and what each device was last seen presenting. Bindings are added and changed on the push target\'s page.',
     certificateIntroPush:
@@ -1765,6 +1771,7 @@ const en: typeof zhTW = {
     jobTypes: {
       push: 'Push',
       cleanup: 'Old certificate cleanup',
+      remove: 'Remove from device',
     },
     steps: {
       policy: 'Check push conditions',
@@ -1778,6 +1785,7 @@ const en: typeof zhTW = {
       rollback: 'Roll back',
       rollback_check: 'Check after rollback',
       cleanup: 'Clean up old certificates',
+      remove: 'Restore the device\'s own certificate',
     },
     codes: {
       target_locked: 'Target locked',
@@ -1791,6 +1799,11 @@ const en: typeof zhTW = {
       binding_changed: 'Binding changed while queued',
       vault_unavailable: 'Could not decrypt the certificate or credentials',
       cleanup_nothing_to_keep: 'No old certificates to clean up',
+      remove_unsupported: 'This service of this kind of device cannot be removed from',
+      remove_not_ours: 'The device presents another certificate; nothing removed',
+      remove_already_default: 'The device already uses its own certificate; nothing to remove',
+      remove_still_served: 'The device still presents this certificate after the removal',
+      remove_not_confirmed: 'SSL Check address unreachable after the removal; not confirmed',
       agent_channel_error: 'Lost the connection to the push agent',
       worker_lost: 'The running job was interrupted',
       job_not_started: 'The job never started',
@@ -1828,6 +1841,9 @@ const en: typeof zhTW = {
     warnings: {
       chain_incomplete: 'The device sends an incomplete chain',
       rollback_unavailable: 'The device\'s previous certificate is not in the vault; it cannot be restored on failure',
+      remove_unverified_before:
+        'Could not confirm before the removal that the device used this certificate (no fingerprint reported, no SSL Check address)',
+      cleanup_failed: 'Removed, but cleaning up old objects on the device failed',
     },
     dialog: {
       title: 'Push now',
@@ -2060,6 +2076,8 @@ const en: typeof zhTW = {
     push_version_missing: 'This certificate has no current version; choose a version to push',
     push_version_not_found: 'Version not found, or it does not belong to the bound certificate',
     site_has_targets: 'This site still has push targets; delete them or move them first',
+    remove_unsupported:
+      'No factory certificate is registered for this service of this kind of device, so it cannot be removed from the device; delete only the binding',
   },
 }
 

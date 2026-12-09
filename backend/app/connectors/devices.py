@@ -13,7 +13,7 @@ Like the rest of ``app.connectors``, this module depends on neither the API nor 
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,6 +52,10 @@ class DeviceDefinition:
     # The device keeps one certificate and cannot bind an older one again (M4-Q15): the
     # console attaches its copy of the certificate in use, to roll back by re-uploading it.
     rollback_by_reupload: bool = False
+    # The object each service uses out of the box (Proxmox VE management: the node's own
+    # ``pve-ssl.pem``). Taking a certificate off a service binds it again through the
+    # Connector's ``rollback`` (WP-7, R-a); services not listed here cannot be removed from.
+    factory_objects: Mapping[str, str] = field(default_factory=dict)
 
 
 class DefinitionError(ValueError):

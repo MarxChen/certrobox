@@ -35,7 +35,10 @@ from tests.test_push_jobs import World, as_user, push_url
 settings = jobs.settings
 world = jobs.world
 
-POLICY = AgentPolicy(blocked=allow_all, job_types=frozenset({JobType.PUSH, JobType.CLEANUP}))
+POLICY = AgentPolicy(
+    blocked=allow_all,
+    job_types=frozenset({JobType.PUSH, JobType.CLEANUP, JobType.REMOVE}),
+)
 
 
 @pytest.fixture
@@ -154,6 +157,19 @@ async def test_proxmox_push_end_to_end(
     assert response.json()["outcome"] == "already_current", response.text
 
     # The token went only into the Authorization header of the fake node.
+    # WP-7: delete the binding and take the certificate off: back to the node's pve-ssl.pem,
+    # the removed certificate unpinned, nothing new pinned (R-d).
+    assert kinds[0]["removable_services"] == ["management"]
+    response = await admin.post(f"/api/bindings/{binding_id}/remove")
+    assert response.status_code == 202, response.text
+    assert (response.json()["outcome"], response.json()["code"]) == ("success", None)
+    assert pve.serving.fingerprint == pve.default.fingerprint
+    async with sessionmaker() as db:
+        target = await db.get(Target, target_id)
+        assert await db.get(Binding, binding_id) is None
+    assert target is not None
+    assert target.tls_pins == []
+
     for entry in await factory.audit():
         assert TOKEN_SECRET not in str(entry.details)
     assert all(authorized for _, _, authorized in pve.requests)

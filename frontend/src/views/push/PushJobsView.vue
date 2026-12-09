@@ -7,7 +7,13 @@ import { NAlert, NCard, NSelect, NSpace, NText } from 'naive-ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { OUTCOMES, type Outcome, type PushJobType, type PushStatus } from '@/api/pushJobs'
+import {
+  JOB_TYPES,
+  OUTCOMES,
+  type Outcome,
+  type PushJobType,
+  type PushStatus,
+} from '@/api/pushJobs'
 import PushJobsTable from '@/components/push/PushJobsTable.vue'
 import { usePushLabels } from '@/composables/usePushLabels'
 
@@ -32,7 +38,7 @@ const statusOptions = computed(() =>
   (['queued', 'running', 'done'] as const).map((s) => ({ label: pushLabels.status(s), value: s })),
 )
 const typeOptions = computed(() =>
-  (['push', 'cleanup'] as const).map((s) => ({ label: pushLabels.jobType(s), value: s })),
+  JOB_TYPES.map((s) => ({ label: pushLabels.jobType(s), value: s })),
 )
 </script>
 

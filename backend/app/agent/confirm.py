@@ -62,7 +62,25 @@ def verdict(addresses: Sequence[AddressCheck], expected: Collection[str]) -> Ver
     return Verdict.MISMATCH
 
 
-async def check_once(target: Target, expected: Collection[str], tools: CheckTools) -> CheckAttempt:
+def verdict_gone(addresses: Sequence[AddressCheck], absent: Collection[str]) -> Verdict:
+    """Remove jobs (WP-7): ``match`` when every address that answered serves none of
+    ``absent``."""
+    answered = [a for a in addresses if a.result == OK and a.leaf is not None]
+    if not answered:
+        return Verdict.UNREACHABLE
+    if all(a.leaf not in absent for a in answered):
+        return Verdict.MATCH
+    return Verdict.MISMATCH
+
+
+async def check_once(
+    target: Target,
+    expected: Collection[str],
+    tools: CheckTools,
+    *,
+    absent: Collection[str] | None = None,
+) -> CheckAttempt:
+    """One check; with ``absent`` the verdict is ``verdict_gone`` instead."""
     at = datetime.now(UTC)
     result = await probe(
         target,
@@ -81,9 +99,8 @@ async def check_once(target: Target, expected: Collection[str], tools: CheckTool
         )
         for a in result.addresses
     ]
-    return CheckAttempt(
-        at=at, verdict=verdict(addresses, expected), addresses=addresses, error=result.error
-    )
+    judged = verdict(addresses, expected) if absent is None else verdict_gone(addresses, absent)
+    return CheckAttempt(at=at, verdict=judged, addresses=addresses, error=result.error)
 
 
 async def check_until_match(
@@ -99,6 +116,23 @@ async def check_until_match(
         if attempt.verdict is Verdict.MATCH:
             break
     return CheckRecord(expected=sorted(expected), verdict=attempts[-1].verdict, attempts=attempts)
+
+
+async def check_until_gone(
+    target: Target, absent: Collection[str], plan: PostcheckPlan, tools: CheckTools
+) -> CheckRecord:
+    """After a removal: repeat with back-off until no address serves any of ``absent``."""
+    attempts: list[CheckAttempt] = []
+    for wait in [plan.first_wait, *plan.intervals]:
+        if wait > 0:
+            await tools.sleep(wait)
+        attempt = await check_once(target, (), tools, absent=absent)
+        attempts.append(attempt)
+        if attempt.verdict is Verdict.MATCH:
+            break
+    return CheckRecord(
+        expected=[], verdict=attempts[-1].verdict, attempts=attempts, absent=sorted(absent)
+    )
 
 
 def chain_complete(record: CheckRecord, expected_chain: Collection[str]) -> bool:

@@ -173,6 +173,16 @@ export function withoutPin(pins: readonly string[], pin: string): string[] {
 /** What still keeps a target from being pushed to, in the order to fix it. */
 export type TargetGap = 'locked' | 'credential' | 'pins'
 
+/** WP-7: deleting this binding may also take its certificate off the device — the kind has a
+ * factory default for the service, and the person may both manage targets and push. */
+export function canRemoveFromDevice(
+  kind: { removable_services: readonly string[] } | null | undefined,
+  service: string,
+  allowed: { manage: boolean; push: boolean },
+): boolean {
+  return allowed.manage && allowed.push && (kind?.removable_services ?? []).includes(service)
+}
+
 export function targetGaps(target: Target, kind: { management_service: string | null } | null): TargetGap[] {
   const gaps: TargetGap[] = []
   if (target.locked_at) gaps.push('locked')

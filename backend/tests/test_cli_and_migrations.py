@@ -324,6 +324,31 @@ async def test_binding_check_migration_round_trip(pg_server: PgServer, database:
         await engine.dispose()
 
 
+async def test_push_job_type_remove_migration_round_trip(
+    pg_server: PgServer, database: str
+) -> None:
+    """0018 lets push_job.job_type be 'remove' (M4 WP-7); downgrading to 0017 takes it back."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    query = text(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+        " WHERE conname = 'ck_push_job_push_job_type'"
+    )
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert "'remove'" in await conn.scalar(query)
+        await asyncio.to_thread(command.downgrade, cfg, "0017")
+        async with engine.connect() as conn:
+            assert "'remove'" not in await conn.scalar(query)
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert "'remove'" in await conn.scalar(query)
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

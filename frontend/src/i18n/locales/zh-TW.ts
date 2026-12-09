@@ -1680,6 +1680,10 @@ export default {
     deleteLabel: '刪除「{service}」的綁定',
     deleteTitle: '刪除綁定',
     deleteConfirm: '確定要刪除「{service}」與憑證「{certificate}」的綁定？設備上的憑證不受影響。',
+    deleteConfirmRemove: '確定要從設備移除憑證「{certificate}」，並刪除「{service}」的綁定？',
+    removeFromDevice: '也從設備移除這張憑證（換回設備原本的憑證）',
+    removeFromDeviceHint: '會排一個移除工作：先確認設備上的是這張憑證，再換回設備原本的憑證並確認。成功後才刪除綁定；失敗時綁定保留，可以在推送紀錄看原因。不會回滾。若這是管理介面，移除後指紋會改變，需要重新讀取並釘選。',
+    removeQueued: '已排入移除工作',
     certificateIntro: '這張憑證綁在哪些設備上，以及設備上最近一次確認到的憑證。要新增或修改綁定，請到推送目標頁。',
     certificateIntroPush: '這張憑證綁在哪些設備上，以及設備上最近一次確認到的憑證。可以在這裡立即推送；要新增或修改綁定，請到推送目標頁。',
     certificateEmpty: '這張憑證還沒有綁到任何推送目標',
@@ -1729,6 +1733,7 @@ export default {
     jobTypes: {
       push: '推送',
       cleanup: '清理舊憑證',
+      remove: '從設備移除',
     },
     steps: {
       policy: '檢查推送條件',
@@ -1742,6 +1747,7 @@ export default {
       rollback: '回滾',
       rollback_check: '回滾後確認',
       cleanup: '清理舊憑證',
+      remove: '換回設備原本的憑證',
     },
     codes: {
       target_locked: '目標已鎖定',
@@ -1755,6 +1761,11 @@ export default {
       binding_changed: '排隊期間綁定被修改',
       vault_unavailable: '無法解密憑證或帳密',
       cleanup_nothing_to_keep: '沒有需要清理的舊憑證',
+      remove_unsupported: '這種設備的這個服務不支援從設備移除',
+      remove_not_ours: '設備上的不是這張憑證，沒有移除',
+      remove_already_default: '設備已經是原本的憑證，不需要移除',
+      remove_still_served: '移除後設備仍出示這張憑證',
+      remove_not_confirmed: '移除後連不到 SSL Check 位址，無法確認',
       agent_channel_error: '與派送代理的連線中斷',
       worker_lost: '執行中的工作中斷',
       job_not_started: '工作沒有開始執行',
@@ -1792,6 +1803,8 @@ export default {
     warnings: {
       chain_incomplete: '設備送出的憑證鏈不完整',
       rollback_unavailable: '設備上原本的憑證不在憑證庫中，失敗時無法換回',
+      remove_unverified_before: '移除前無法確認設備上的是這張憑證（設備沒有回報指紋，也沒有 SSL Check 位址）',
+      cleanup_failed: '已移除，但清理設備上的舊物件失敗',
     },
     dialog: {
       title: '立即推送',
@@ -2014,5 +2027,6 @@ export default {
     push_version_missing: '這張憑證沒有目前版本，請選擇要推送的版本',
     push_version_not_found: '找不到這個版本，或它不屬於綁定的憑證',
     site_has_targets: '這個 Site 還有推送目標，請先刪除或移到其他 Site',
+    remove_unsupported: '這種設備的這個服務沒有登記原本的憑證，不能從設備移除；請只刪除綁定',
   },
 }

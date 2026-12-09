@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ObjectSchema, Target } from '@/api/targets'
 
 import {
+  canRemoveFromDevice,
   clearValues,
   fieldProblem,
   initialValues,
@@ -208,5 +209,24 @@ describe('targetGaps', () => {
 
   it('needs no pins for a kind without a management API', () => {
     expect(targetGaps(target({ tls_pins: [] }), { management_service: null })).toEqual([])
+  })
+})
+
+describe('WP-7 canRemoveFromDevice', () => {
+  const pve = { removable_services: ['management'] }
+  const both = { manage: true, push: true }
+
+  it('offers removal for a service with a factory default, to someone who may manage and push', () => {
+    expect(canRemoveFromDevice(pve, 'management', both)).toBe(true)
+  })
+
+  it('needs both target.manage and push.execute', () => {
+    expect(canRemoveFromDevice(pve, 'management', { manage: true, push: false })).toBe(false)
+    expect(canRemoveFromDevice(pve, 'management', { manage: false, push: true })).toBe(false)
+  })
+
+  it('does not offer it for other services or an unknown kind', () => {
+    expect(canRemoveFromDevice(pve, 'web', both)).toBe(false)
+    expect(canRemoveFromDevice(null, 'management', both)).toBe(false)
   })
 })

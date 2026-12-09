@@ -42,6 +42,8 @@ TRACE_ID_MAX = 64
 class PushJobType(StrEnum):
     PUSH = "push"
     CLEANUP = "cleanup"
+    # Take the certificate off the device when its binding is deleted (WP-7, migration 0018).
+    REMOVE = "remove"
 
 
 class PushStatus(StrEnum):
