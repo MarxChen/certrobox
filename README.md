@@ -74,7 +74,7 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 側欄的「使用者」是可展開的子選單，依序為「本機帳號」「外部帳號來源」「密碼規則」（各自依權限顯示）。
 
-查詢稽核 Log 預設會寫入 `audit.read`（同一人同一組條件 5 分鐘內只記一筆，可在系統設定關閉）；匯出一律寫入 `audit.export`。單次匯出上限由 `CRX_AUDIT_EXPORT_MAX_ROWS` 設定（預設 100000 筆）。CSV 預設含全部 18 欄（含 `prev_hash`、`hash`，可離線驗證）；在「欄位」取消任何驗證所需的欄位時，畫面會提示該檔案無法離線驗證。詳見 [docs/decisions.md](docs/decisions.md) 的 M1b、M1d 章節。
+查詢稽核 Log 預設會寫入 `audit.read`（同一人同一組條件 5 分鐘內只記一筆，可在系統設定關閉）；匯出一律寫入 `audit.export`。單次匯出上限由 `CRX_AUDIT_EXPORT_MAX_ROWS` 設定（預設 100000 筆）。CSV 預設含全部 20 欄（含 `prev_hash`、`hash`，可離線驗證；「推送目標」「憑證」兩欄是讀取時衍生的，不在雜湊範圍內）；在「欄位」取消任何驗證所需的欄位時，畫面會提示該檔案無法離線驗證。詳見 [docs/decisions.md](docs/decisions.md) 的 M1b、M1d 章節。
 
 ### 密碼規則
 

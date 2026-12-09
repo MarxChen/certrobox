@@ -564,6 +564,9 @@ class AuditLogOut(ORMModel):
     # Current names (None once the tenant / site is deleted); not part of the hashed record.
     tenant_name: str | None = None
     site_name: str | None = None
+    # Push target and certificate the record is about (``app.audit.related``); not hashed.
+    target_name: str | None = None
+    certificate_name: str | None = None
 
 
 class AuditLogPage(BaseModel):

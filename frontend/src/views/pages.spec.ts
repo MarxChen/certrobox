@@ -151,6 +151,8 @@ const AUDIT = {
   hash: 'f'.repeat(64),
   tenant_name: 'Acme',
   site_name: null,
+  target_name: 'PVE249',
+  certificate_name: 'www.example.com',
 }
 const TRUSTED_IPS = { entries: [], max_entries: 10, can_edit: true, client_ip: '198.51.100.1' }
 const CERT_VERSION = {

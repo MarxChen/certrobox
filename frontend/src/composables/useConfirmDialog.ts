@@ -5,7 +5,7 @@
  * through here; pages.spec.ts checks that nothing else calls the dialog API directly.
  */
 
-import { useDialog, type ButtonProps, type DialogOptions } from 'naive-ui'
+import { useDialog, type ButtonProps, type DialogOptions, type DialogReactive } from 'naive-ui'
 
 import { usePreferencesStore } from '@/stores/preferences'
 import { themeTokens } from '@/theme/tokens'
@@ -18,7 +18,11 @@ export interface ConfirmOptions extends Omit<
   danger?: boolean
 }
 
-export function useConfirmDialog(): (options: ConfirmOptions) => void {
+/**
+ * Returns the open dialog, so a caller can change its title or button text while it is open
+ * (the delete-binding dialog when "also remove from device" is ticked).
+ */
+export function useConfirmDialog(): (options: ConfirmOptions) => DialogReactive {
   const dialog = useDialog()
   const prefs = usePreferencesStore()
   return ({ danger = false, ...options }) => {
@@ -30,7 +34,7 @@ export function useConfirmDialog(): (options: ConfirmOptions) => void {
       color: accent,
       class: 'crx-action-button',
     }
-    dialog.warning({
+    return dialog.warning({
       ...options,
       positiveButtonProps: { type: danger ? 'error' : 'primary' },
       negativeButtonProps: cancel,

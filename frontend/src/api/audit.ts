@@ -21,6 +21,9 @@ export interface AuditLog {
   hash: string
   tenant_name: string | null
   site_name: string | null
+  /** Push target and certificate the record is about (derived when reading, not hashed). */
+  target_name: string | null
+  certificate_name: string | null
 }
 
 export interface AuditPage {

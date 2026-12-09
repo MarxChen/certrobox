@@ -39,6 +39,9 @@ CSV_COLUMNS = (
     "actor_label",
     "source_ip",
     "action",
+    # Derived when reading (``app.audit.related``), like the tenant and Site names (2026-12-09).
+    "target_name",
+    "certificate_name",
     "object_type",
     "object_id",
     "result",
@@ -128,10 +131,15 @@ def csv_row(
     tenant_name: str | None,
     site_name: str | None,
     columns: tuple[str, ...] = CSV_COLUMNS,
+    *,
+    target_name: str | None = None,
+    certificate_name: str | None = None,
 ) -> list[str]:
     values: dict[str, object] = {c: getattr(row, c, None) for c in CSV_COLUMNS}
     values["tenant_name"] = tenant_name
     values["site_name"] = site_name
+    values["target_name"] = target_name
+    values["certificate_name"] = certificate_name
     return [_cell(values[c]) for c in columns]
 
 

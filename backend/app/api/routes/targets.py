@@ -754,13 +754,18 @@ async def update_binding(
         _require(principal, P.TARGET_MANAGE)
         binding, target = await _load_binding(db, principal, binding_id)
         rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
-        rec.details = {"target": target.name, "service": binding.service}
+        rec.details = {
+            "target": target.name,
+            "service": binding.service,
+            "certificate_id": str(binding.certificate_id),
+        }
         _check_manage(principal, target)
         changes: dict[str, dict[str, Any]] = {}
         if body.certificate_id is not None and body.certificate_id != binding.certificate_id:
             cert = await _certificate_for(db, principal, target, body.certificate_id)
             changes["certificate_id"] = {"old": str(binding.certificate_id), "new": str(cert.id)}
             binding.certificate_id = cert.id
+            rec.details["certificate_id"] = str(cert.id)
             # The current version was one of the previous certificate's versions.
             binding.current_version_id = None
         if "confirm" in body.model_fields_set:
@@ -820,7 +825,11 @@ async def check_binding(
             raise not_found()
         binding, target = row[0], row[1]
         rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
-        rec.details = {"target": target.name, "service": binding.service}
+        rec.details = {
+            "target": target.name,
+            "service": binding.service,
+            "certificate_id": str(binding.certificate_id),
+        }
         if not principal.can_site(P.PUSH_EXECUTE, target.tenant_id, target.site_id):
             raise forbidden()
         address = check_address(binding, target, devices.get(target.kind))
