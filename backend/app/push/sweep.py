@@ -157,6 +157,7 @@ async def _retry_due(deps: PushDeps, report: SweepReport) -> None:
                 "target_id": str(failed.target_id),
                 "service": failed.service,
                 "binding_id": str(failed.binding_id),
+                "certificate_id": str(failed.certificate_id),
                 "version_id": str(failed.version_id),
                 "retry_of": str(failed.id),
             }
@@ -281,6 +282,7 @@ async def schedule_cleanups(deps: PushDeps, enqueue: Enqueue) -> list[uuid.UUID]
                         "target_id": str(job.target_id),
                         "service": job.service,
                         "binding_id": str(job.binding_id),
+                        "certificate_id": str(job.certificate_id),
                         "version_id": str(job.version_id),
                         "last_push_id": str(last.id),
                     },

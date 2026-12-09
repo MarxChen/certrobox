@@ -39,6 +39,7 @@ from app.audit.access import (
     record_audit_read,
 )
 from app.audit.auditor import Auditor, failure_reason
+from app.audit.related import certificate_name, certificate_names, target_name
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.models import AuditLog, AuditResult, Site, Tenant
@@ -172,10 +173,16 @@ async def list_audit_logs(
     rows = (await db.execute(query)).all()
     more = len(rows) > limit
     page = rows[:limit]
+    certs = await certificate_names(db, (row for row, _, _ in page))
     return AuditLogPage(
         items=[
             AuditLogOut.model_validate(row).model_copy(
-                update={"tenant_name": tenant_name, "site_name": site_name}
+                update={
+                    "tenant_name": tenant_name,
+                    "site_name": site_name,
+                    "target_name": target_name(row),
+                    "certificate_name": certificate_name(row, certs),
+                }
             )
             for row, tenant_name, site_name in page
         ],
@@ -214,14 +221,29 @@ async def _stream_csv(
     out.write([list(columns)])
     # BOM so spreadsheet applications detect UTF-8.
     yield "﻿" + out.take()
-    async with sessionmaker() as db:
+    async with sessionmaker() as db, sessionmaker() as lookup:
         result = await db.stream(
             _with_names(conds).order_by(AuditLog.id).execution_options(yield_per=_STREAM_BATCH)
         )
-        async for row, tenant_name, site_name in result:
-            out.write([csv_row(row, tenant_name, site_name, columns)])
-            if out.size() >= _CHUNK_BYTES:
-                yield out.take()
+        # Certificate names are looked up per batch, on a second session: the first one is busy
+        # with the streaming cursor.
+        async for batch in result.partitions(_STREAM_BATCH):
+            certs = await certificate_names(lookup, (row for row, _, _ in batch))
+            for row, tenant_name, site_name in batch:
+                out.write(
+                    [
+                        csv_row(
+                            row,
+                            tenant_name,
+                            site_name,
+                            columns,
+                            target_name=target_name(row),
+                            certificate_name=certificate_name(row, certs),
+                        )
+                    ]
+                )
+                if out.size() >= _CHUNK_BYTES:
+                    yield out.take()
     rest = out.take()
     if rest:
         yield rest
