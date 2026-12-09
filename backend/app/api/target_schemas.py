@@ -167,3 +167,6 @@ class DeviceKindOut(BaseModel):
     credential: dict[str, Any]
     # The service whose certificate the management API presents (pins follow it, M4-Q16).
     management_service: str | None = None
+    # Services whose certificate can be taken off the device (factory default registered,
+    # WP-7): deleting their binding offers "also remove from the device".
+    removable_services: list[str] = []

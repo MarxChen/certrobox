@@ -5,6 +5,9 @@
   ``push.request`` and queues only the job's id (M4-Q02); answers 202 with the job. A target
   that is locked or already has a queued or running job is 409; a job that cannot start for
   another reason is 422. No fault injection here (W2-g).
+- ``POST /api/bindings/{id}/remove``: delete the binding and take its certificate off the
+  device (WP-7): a ``remove`` job, needing ``target.manage`` and ``push.execute``; the binding
+  is deleted when the job succeeds. Same 202 / 409 / 422 answers.
 - ``GET /api/push-jobs`` and ``GET /api/push-jobs/{id}`` (with its steps and the agent's
   result): ``cert.read`` for the job's Site. Reads are not audited (M1a).
 - ``POST /api/targets/{id}/unlock``: a target locked after ``rollback_failed`` (G-16) is
@@ -185,6 +188,11 @@ async def push_now(
         rec.details["job_id"] = str(job.id)
         job_id = job.id
     # Committed with the audit record: the worker always finds the row.
+    return await _queue(ctx, devices, job_id)
+
+
+async def _queue(ctx: Ctx, devices: Devices, job_id: uuid.UUID) -> PushJobOut:
+    """Queue a committed job's id; when the queue is down, close the job as rejected (503)."""
     try:
         await ctx.egress.enqueue_push(job_id, ctx.trace_id)
     except EgressError as exc:
@@ -208,6 +216,111 @@ async def push_now(
         if stored is None:  # pragma: no cover - jobs are never deleted
             raise not_found()
         return await _out(s, stored)
+
+
+async def _remove_version(db: AsyncSession, binding: Binding) -> uuid.UUID:
+    """The version a remove job records (``push_job.version_id`` is required): the one on the
+    device, else the certificate's current one, else its newest."""
+    if binding.current_version_id is not None:
+        return binding.current_version_id
+    version_id = await db.scalar(
+        select(Certificate.current_version_id).where(
+            Certificate.id == binding.certificate_id,
+            Certificate.tenant_id == binding.tenant_id,
+        )
+    )
+    if version_id is None:
+        version_id = await db.scalar(
+            select(CertVersion.id)
+            .where(
+                CertVersion.certificate_id == binding.certificate_id,
+                CertVersion.tenant_id == binding.tenant_id,
+            )
+            .order_by(CertVersion.created_at.desc())
+            .limit(1)
+        )
+    if version_id is None:
+        raise unprocessable(VERSION_MISSING)
+    return version_id
+
+
+@router.post(
+    "/api/bindings/{binding_id}/remove",
+    response_model=PushJobOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def remove_from_device(
+    binding_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    devices: Devices,
+) -> PushJobOut:
+    """Delete a binding and take its certificate off the device (WP-7, decided 2026-12-09).
+
+    Needs both ``target.manage`` (deleting the binding) and ``push.execute`` (changing the
+    device) for the target's Site (R-e). Queues a ``remove`` job; the binding is deleted when
+    the job has taken the certificate off (R-b), and stays otherwise."""
+    async with Auditor(ctx, principal).action(
+        db, "push.request", object_type="binding", object_id=binding_id
+    ) as rec:
+        granted = principal.permissions()
+        if P.PUSH_EXECUTE not in granted or P.TARGET_MANAGE not in granted:
+            raise forbidden()
+        row = (
+            await db.execute(
+                select(Binding, Target)
+                .join(Target, Target.id == Binding.target_id)
+                .where(
+                    Binding.id == binding_id,
+                    principal.site_filter(P.CERT_READ, Target.tenant_id, Target.site_id),
+                )
+                .with_for_update()
+            )
+        ).first()
+        if row is None:
+            raise not_found()
+        binding, target = row[0], row[1]
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {
+            "job_type": PushJobType.REMOVE.value,
+            "remove_from_device": True,
+            "target": target.name,
+            "target_id": str(target.id),
+            "service": binding.service,
+            "certificate_id": str(binding.certificate_id),
+        }
+        if not (
+            principal.can_site(P.PUSH_EXECUTE, target.tenant_id, target.site_id)
+            and principal.can_site(P.TARGET_MANAGE, target.tenant_id, target.site_id)
+        ):
+            raise forbidden()
+        version_id = await _remove_version(db, binding)
+        try:
+            await svc.check_startable(
+                db,
+                devices,
+                target,
+                binding,
+                None,
+                datetime.now(UTC),
+                job_type=PushJobType.REMOVE,
+            )
+            job = await svc.create_job(
+                db,
+                target=target,
+                binding=binding,
+                version_id=version_id,
+                job_type=PushJobType.REMOVE,
+                trigger=PushTrigger.MANUAL,
+                requested_by=principal.user.id,
+                trace_id=ctx.trace_id,
+            )
+        except svc.PushRefused as refused:
+            raise (conflict if refused.conflict else unprocessable)(refused.code) from None
+        rec.details["job_id"] = str(job.id)
+        job_id = job.id
+    return await _queue(ctx, devices, job_id)
 
 
 @router.get("/api/push-jobs", response_model=PushJobPage)
