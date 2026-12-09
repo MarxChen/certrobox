@@ -20,7 +20,7 @@
 | 埠 | 8006 |
 | 參數 | `node`：節點在叢集中的名稱（網頁介面左側的名稱），例如 `PVE249` |
 | 帳密 | `token_id`（`使用者@realm!Token名稱`）、`token_secret`（建立 Token 時顯示一次的 UUID） |
-| 綁定 | 服務 `management`；確認位址填 `主機@IP:8006` |
+| 綁定 | 服務 `management`；SSL Check 位址可留空（自動用目標的 `主機@登錄IP:8006`），或填 `主機@IP:8006` |
 
 建好目標後先釘選管理介面的指紋：`POST /api/targets/{id}/pins/fetch` 讀出目前的指紋，與節點上的指紋比對（網頁介面「系統 → 憑證」或 `pvenode cert info`），一致再 `PUT /api/targets/{id}/pins`。沒有釘選的目標，Connector 不會送出 Token（結果 `device_trust_failed`）。
 
