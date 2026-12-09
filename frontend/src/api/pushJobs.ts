@@ -2,7 +2,9 @@ import { api } from './client'
 
 /** Push jobs (M4 WP-2b; the history and "push now" screens are WP-4b). */
 
-export type PushJobType = 'push' | 'cleanup'
+/** `remove`: take the certificate off the device when its binding is deleted (WP-7). */
+export const JOB_TYPES = ['push', 'cleanup', 'remove'] as const
+export type PushJobType = (typeof JOB_TYPES)[number]
 export type PushStatus = 'queued' | 'running' | 'done'
 export type PushTrigger = 'manual' | 'retry' | 'schedule'
 
@@ -103,6 +105,10 @@ export const pushApi = {
       method: 'POST',
       body,
     }),
+  /** WP-7: delete the binding and take its certificate off the device (a `remove` job; the
+   * binding is deleted when the job succeeds). */
+  removeFromDevice: (bindingId: string) =>
+    api<PushJob>(`/api/bindings/${encodeURIComponent(bindingId)}/remove`, { method: 'POST' }),
   list: (filter: PushJobFilter, limit: number, offset: number) =>
     api<PushJobPage>('/api/push-jobs', { query: { ...filter, limit, offset } }),
   get: (jobId: string) => api<PushJobDetail>(`/api/push-jobs/${encodeURIComponent(jobId)}`),

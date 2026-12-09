@@ -496,6 +496,7 @@ const DEVICE_KIND = {
     required: ['token_id', 'token_secret'],
   },
   management_service: 'management',
+  removable_services: ['management'],
 }
 
 // Locked, so the lock banner and its button render too.

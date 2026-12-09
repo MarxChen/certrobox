@@ -2,12 +2,14 @@
 /**
  * One push target (M4 WP-4a): its settings, device credential (write-only), management
  * certificate pins, lock, and bindings. Viewing needs `cert.read`; every change needs
- * `target.manage` in the target's Site (W4-b). Pushing comes with WP-4b.
+ * `target.manage` in the target's Site (W4-b). Pushing comes with WP-4b. Deleting a binding
+ * may also take its certificate off the device (WP-7; `target.manage` and `push.execute`).
  */
 import {
   NAlert,
   NButton,
   NCard,
+  NCheckbox,
   NDataTable,
   NDescriptions,
   NDescriptionsItem,
@@ -24,6 +26,7 @@ import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
+import { pushApi } from '@/api/pushJobs'
 import { targetsApi, type Binding, type DeviceKind, type Target } from '@/api/targets'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
@@ -44,7 +47,7 @@ import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { canCheck } from '@/composables/bindingCheck'
 import { colonHex, shortHex } from '@/composables/certificateList'
-import { targetGaps } from '@/composables/targets'
+import { canRemoveFromDevice, targetGaps } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
@@ -229,16 +232,50 @@ async function onBindingSaved(): Promise<void> {
 }
 
 function removeBinding(binding: Binding): void {
+  const offerRemove = canRemoveFromDevice(kind.value, binding.service, {
+    manage: canManage.value,
+    push: canPush.value,
+  })
+  // WP-7: unticked by default; ticked = a remove job, the binding goes once it succeeds.
+  const fromDevice = ref(false)
+  const text = () =>
+    t(fromDevice.value ? 'bindings.deleteConfirmRemove' : 'bindings.deleteConfirm', {
+      service: serviceLabel(binding.service),
+      certificate: binding.certificate_name,
+    })
   confirm({
     danger: true,
     title: t('bindings.deleteTitle'),
-    content: t('bindings.deleteConfirm', {
-      service: serviceLabel(binding.service),
-      certificate: binding.certificate_name,
-    }),
+    content: offerRemove
+      ? () =>
+          h(NSpace, { vertical: true, size: 'small' }, () => [
+            h('div', text()),
+            h(
+              NCheckbox,
+              {
+                checked: fromDevice.value,
+                'onUpdate:checked': (value: boolean) => (fromDevice.value = value),
+              },
+              () => t('bindings.removeFromDevice'),
+            ),
+            fromDevice.value
+              ? h(NText, { depth: 3 }, () => t('bindings.removeFromDeviceHint'))
+              : null,
+          ])
+      : text(),
     positiveText: t('common.delete'),
     negativeText: t('common.cancel'),
     onPositiveClick: async () => {
+      if (offerRemove && fromDevice.value) {
+        try {
+          const job = await pushApi.removeFromDevice(binding.id)
+          message.info(t('bindings.removeQueued'))
+          await router.push({ name: 'push-job-detail', params: { id: job.id } })
+        } catch (e) {
+          message.error(describe(e))
+        }
+        return
+      }
       try {
         await targetsApi.removeBinding(binding.id)
         message.success(t('common.deleted'))
