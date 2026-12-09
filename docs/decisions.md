@@ -2840,3 +2840,62 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 - 非管理服務的「未設定」綁定推送後仍是 `written_unconfirmed`，請在綁定填 SSL Check 位址。
 - 畫面未經實機操作驗證；PR 附手動檢查清單。
 
+### WP-4c 合併與本機測試
+
+- PR #53 由專案負責人 2026-12-09 11:27 合併（main `7346489`）。
+- crx-dev 實測（`crx-dev-m4-wp4c-check.sh`）：尚未回報。
+
+## M4 WP-7：刪除綁定時從設備移除憑證（2026-12-09）
+
+專案負責人 2026-12-09 10:32 決定「M4 就加勾選框」（F-2；原建議留到 M7，未採用）。計畫 `WP-4c-Plan.md` 的 PR 2；AUTH-WP-7 2026-12-09 11:05 核准（R-a～R-g 依建議）。
+
+### 決定（AUTH-WP-7）
+
+| 編號 | 決定 |
+| --- | --- |
+| R-a | 不改 Connector 介面。設備定義為每個服務登記「出廠預設物件」（`DeviceDefinition.factory_objects`；PVE 管理介面 = `pve-ssl.pem`）。移除 = 呼叫既有的 `rollback()` 綁回出廠預設，再 `cleanup()`。沒有登記的服務不提供勾選框 |
+| R-b | 勾選時排一個新類型的工作 `remove`（與推送共用同一目標一次一個工作、步驟、稽核）；設備移除成功後才刪除綁定，失敗時綁定保留 |
+| R-c | 有 SSL Check 位址（或管理服務的預設）時，確認站台已不出示這張憑證才算成功；失敗不回滾，結果「無法確認」由人判斷 |
+| R-d | PVE 管理介面移除後指紋改變：不自動釘選新指紋，目標變成「缺指紋」，由人重新讀取比對後釘選 |
+| R-e | 需要 `target.manage` 與 `push.execute` |
+| R-f | 稽核：工作記 `push.request`／`push.complete`（`job_type=remove`）；刪除綁定記 `binding.delete` 與 `remove_from_device` |
+| R-g | PVE lab 步驟（推送 → 移除 → 確認回到 pve-ssl）只在專案負責人要求時執行 |
+
+### 內容
+
+- 工作協定（版本仍為 1，舊欄位不變）：`JobType.REMOVE`、`RemovePayload`（目標、服務、SSL Check 位址、這張憑證所有版本的指紋、出廠預設物件、推送後確認的等待設定）、`RemoveJobMessage`；`Step.REMOVE`；`CheckRecord.absent`（移除時「不應再出示」的指紋）。
+- crx-agent `Agent.run_remove`（**核心程式：設備變更流程**）：
+  1. 政策檢查（工作類型、管理位址、SSL Check 位址都在允許的網段）。
+  2. 推送前確認（有位址時）：TLS 握手，記下目前出示的憑證。
+  3. 讀取設備目前的設定：已經是出廠預設 → 成功（`remove_already_default`），不動設備；設備回報（或 SSL Check 量到）的憑證不是這張憑證的任何版本 → 拒絕（`remove_not_ours`），不動設備；兩者都量不到 → 繼續，加警告 `remove_unverified_before`。
+  4. 以 `rollback()` 綁回出廠預設。失敗時再讀一次設定：沒變 → `failed_unchanged`，變了或讀不到 → `unconfirmed`。
+  5. 推送後確認（有位址時）：重複檢查到沒有任何位址出示這張憑證的版本；仍出示 → `unconfirmed`（`remove_still_served`），連不到 → `unconfirmed`（`remove_not_confirmed`）。不回滾。
+  6. `cleanup()`（保留出廠預設）；失敗只加警告 `cleanup_failed`，結果仍是成功。
+  7. 沒有位址時結果 `written_unconfirmed`。
+- 主控台：
+  - migration `0018`：`push_job.job_type` 的 CHECK 加 `remove`（降級時若已有移除工作則拒絕，不改寫紀錄）。
+  - `POST /api/bindings/{id}/remove`：202 回工作；範圍外 404；權限不足 403（成功與失敗都寫 `push.request`，`job_type=remove`、`remove_from_device`）；目標鎖定或已有工作 409；服務沒有出廠預設 422 `remove_unsupported`。工作的 `version_id` 記設備上的版本（綁定的目前版本，沒有則憑證的目前版本或最新版本）。移除不檢查憑證是否仍開放給這個 Site（W2-b 只限制推送什麼）。
+  - worker：`success`／`written_unconfirmed` → 刪除綁定並寫 `binding.delete`（系統、`remove_from_device`、`job_id`）；`success` 且是管理服務 → 從釘選中移除這張憑證所有版本的指紋（**核心程式：釘選**），不加任何新指紋。其他結果綁定保留，量到的指紋照常記在綁定。移除不自動重試。worker 中斷時的遺失工作與推送相同視為 `unconfirmed`。
+  - `GET /api/device-kinds` 加 `removable_services`。
+- 畫面：目標頁刪除綁定的確認對話框，對可移除的服務（且同時有兩種權限）多一個勾選框「也從設備移除這張憑證」，預設不勾；勾選時文字改為移除，並說明流程與管理介面要重新釘選。送出後前往該工作的明細頁。推送紀錄的類型篩選加「從設備移除」，步驟、原因與警告有中文。
+
+### 與計畫的差異【判讀】
+
+- R-d 原文是「工作期間接受舊指紋與任何新指紋」。實作**沒有**加入「接受任何指紋」：PVE 綁回 `pve-ssl.pem` 後的 `cleanup()` 不連線，移除流程在指紋改變後不再呼叫管理 API，不需要放寬釘選。之後的設備若需要在指紋改變後再連線，`cleanup()` 會因指紋不符失敗，只記警告 `cleanup_failed`，到時再提出。
+- 計畫寫「失敗時可以重試或只刪綁定」：畫面沒有另外的重試按鈕，再刪一次綁定、勾或不勾即可。
+- 「設備上的不是這張憑證」時拒絕（`remove_not_ours`）是計畫沒寫的保護：只移除平台推上去的憑證，避免把別人換上的憑證拿掉。
+
+### 測試
+
+- `tests/test_push_remove.py`（9 項）：成功時綁回出廠預設、清理、刪綁定、取消釘選、三筆稽核；設備上不是這張憑證時拒絕且不動設備；已是出廠預設；仍出示時 `unconfirmed` 並保留綁定與釘選；設備錯誤 `failed_unchanged` 且不重試；沒有位址的服務 `written_unconfirmed` 與警告；422／409；權限與範圍（operator 403、唯讀 403、稽核 403、其他 Site 404、其他租戶 404，各寫失敗稽核；Site 管理員可以）；`removable_services`。
+- `tests/test_push_proxmox.py`：PVE 端到端最後加移除：回到 `pve-ssl.pem`、綁定刪除、釘選清空。
+- `tests/test_cli_and_migrations.py`：`0018` 升降級往返。
+- `tests/test_proxmox_lab.py`（`@pytest.mark.lab`，**未執行**）：加第 7 步「推送 E → 移除 → 回到節點自己的憑證」，原本的清理改為第 8 步（R-g）。
+- 前端 `canRemoveFromDevice`（需要兩種權限與登記的服務）。
+
+### 已知限制
+
+- PVE 移除後管理介面是節點自己的憑證，要重新讀取並釘選指紋，才能再推送。
+- 只有目標頁可以刪除綁定（憑證明細的綁定表格只能檢視與推送）。
+- 未經實機驗證；PVE249 的移除步驟只在專案負責人要求時執行（R-g）。PR 附手動檢查清單。
+

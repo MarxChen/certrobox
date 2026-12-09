@@ -35,6 +35,8 @@
 | `rollback` | `DELETE /nodes/{node}/certificates/custom`＋重新載入 | 只在推送前是 `pve-ssl.pem` 時（W5-c）。推送前是自訂憑證時，舊檔已被覆蓋，由 agent 重傳憑證庫的舊版本（M4-Q15） |
 | `cleanup` | — | 只有一個位置，沒有舊物件可刪 |
 
+從設備移除（M4 WP-7）：刪除綁定時勾選「也從設備移除這張憑證」，agent 以 `rollback` 綁回出廠預設 `pve-ssl.pem`（`DELETE /nodes/{node}/certificates/custom`＋重新載入），再確認 8006 不再出示這張憑證的任何版本。成功後綁定刪除、這張憑證的指紋從釘選中移除；管理介面換回節點自己的憑證，**要重新「讀取目前指紋」比對後釘選**，之後才能再推送。
+
 認證：`Authorization: PVEAPIToken=<token_id>=<token_secret>`。不寫 log、例外與結果。
 
 錯誤對照：連不上 `device_unreachable`、逾時 `device_timeout`、指紋不符或沒有釘選 `device_trust_failed`、401 `device_auth_failed`、403 `device_rejected`（Token 缺權限）、400 `device_rejected`、404／501 `device_unsupported`、其他 `device_api_error`（例如節點名稱不在叢集裡時 PVE 回 500）。錯誤說明只有方法與路徑，不含 PVE 的回應內容。
