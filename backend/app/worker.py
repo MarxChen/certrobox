@@ -29,6 +29,8 @@ from app.egress.client import (
     AIA_JOB_NAME,
     AIA_WAIT_SECONDS,
     AUTH_QUEUE,
+    BINDING_CHECK_JOB_NAME,
+    BINDING_CHECK_WAIT_SECONDS,
     INSPECT_JOB_NAME,
     JOB_NAME,
     PINS_JOB_NAME,
@@ -39,6 +41,7 @@ from app.egress.client import (
 )
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.probe import tls as probe_tls
+from app.push import binding_check as push_binding_check
 from app.push import pins as push_pins
 from app.push import queue as push_queue
 from app.push import run as push_run
@@ -73,6 +76,8 @@ PUSH_HOUSEKEEPING_TIMEOUT_SECONDS = 120
 # Reading a management certificate for pinning (M4 WP-5a): the API waits PINS_WAIT_SECONDS.
 PINS_JOB_TIMEOUT_SECONDS = push_pins.DEADLINE_SECONDS + 5
 PINS_KEEP_RESULT_SECONDS = PINS_WAIT_SECONDS + 25
+BINDING_CHECK_JOB_TIMEOUT_SECONDS = push_binding_check.DEADLINE_SECONDS + 5
+BINDING_CHECK_KEEP_RESULT_SECONDS = BINDING_CHECK_WAIT_SECONDS + 25
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -134,6 +139,11 @@ async def push_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, An
 async def pins_fetch_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     """Job ``PINS_JOB_NAME``: what a target's management API presents (M4 WP-5a)."""
     return await push_pins.run_pins_fetch(ctx["push_deps"], payload)
+
+
+async def binding_check_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``BINDING_CHECK_JOB_NAME``: one SSL Check of a binding (M4 WP-4c)."""
+    return await push_binding_check.run_binding_check(ctx["push_deps"], payload)
 
 
 async def push_sweep_job(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -208,6 +218,13 @@ def build_workers(
                 name=PINS_JOB_NAME,
                 timeout=PINS_JOB_TIMEOUT_SECONDS,
                 keep_result=PINS_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                binding_check_job,
+                name=BINDING_CHECK_JOB_NAME,
+                timeout=BINDING_CHECK_JOB_TIMEOUT_SECONDS,
+                keep_result=BINDING_CHECK_KEEP_RESULT_SECONDS,
                 max_tries=1,
             ),
             func(

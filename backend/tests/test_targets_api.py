@@ -245,7 +245,7 @@ async def test_update_and_move(
     make_client: ClientFactory, world: World, devices: DeviceRegistry, factory: Factory
 ) -> None:
     acme = await as_user(make_client, "acme-admin")
-    t1 = await new_target(acme, world.site1, "fw1", ip="10.16.0.5")
+    t1 = await new_target(acme, world.site1, "fw1", host="fw1.example.com", ip="10.16.0.5")
     await new_target(acme, world.site1, "fw-other")
     response = await acme.patch(
         f"{TARGETS}/{t1}",

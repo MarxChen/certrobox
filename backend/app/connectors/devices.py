@@ -98,6 +98,20 @@ def credential_bytes(definition: DeviceDefinition, data: dict[str, Any]) -> byte
     return bytearray(json.dumps(plain, separators=(",", ":")).encode())
 
 
+def credential_public(definition: DeviceDefinition, data: dict[str, Any]) -> dict[str, Any]:
+    """The credential's fields that are not secret (not ``SecretStr``, e.g. the Proxmox VE token
+    ID), kept in clear to show and prefill (WP-4c). Secret fields never appear here."""
+    try:
+        model = definition.credential.model_validate(data)
+    except ValidationError as exc:
+        raise DefinitionError(_fields(exc)) from None
+    return {
+        name: value
+        for name, value in model
+        if value is not None and not isinstance(value, SecretStr)
+    }
+
+
 class DeviceRegistry:
     """Device definitions by kind."""
 

@@ -39,6 +39,7 @@ KIND_MAX = 32
 SERVICE_MAX = 32
 CONFIRM_MAX = 300
 LOCK_CODE_MAX = 64
+CHECK_RESULT_MAX = 64
 # Pinned management certificate fingerprints per target (the tls_pins_count check).
 PINS_MAX = 10
 
@@ -89,6 +90,9 @@ class Target(Base):
     # never returned by the API.
     credential_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     credential_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The credential's fields that are not secret (not SecretStr in the kind's definition, e.g.
+    # the Proxmox VE token ID), in clear to show and prefill (WP-4c, decided 2026-12-09).
+    credential_public: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # Pinned management certificate fingerprints (G-15; used from WP-5 / WP-6, M4-Q16).
     tls_pins: Mapped[list[str]] = mapped_column(
         ARRAY(CHAR(64)), server_default=text("'{}'"), default=list
@@ -149,6 +153,10 @@ class Binding(Base):
     # Last measured leaf fingerprint (v5 "實測指紋"; also the drift scanner's, M7).
     observed_fingerprint: Mapped[str | None] = mapped_column(CHAR(64))
     observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Last SSL Check (a push's checks or "SSL Check now", WP-4c): "ok" or why nothing was
+    # measured (app.probe result codes). The observed_* columns keep the last success.
+    check_result: Mapped[str | None] = mapped_column(String(CHECK_RESULT_MAX))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The agent that runs this binding's jobs; NULL = the built-in agent. The agent table
     # arrives with M5, so there is no foreign key yet.
     agent_id: Mapped[uuid.UUID | None] = mapped_column()

@@ -101,6 +101,9 @@ class TargetOut(BaseModel):
     params: dict[str, Any]
     credential_set: bool
     credential_set_at: datetime | None
+    # Not secret (WP-4c): e.g. {"token_id": "crx@pve!certrobox"}; empty for credentials set
+    # before WP-4c until they are entered again.
+    credential_public: dict[str, Any]
     tls_pins: list[str]
     ssh_host_key_set: bool
     locked_at: datetime | None
@@ -139,7 +142,13 @@ class BindingOut(BaseModel):
     service: str
     certificate_id: uuid.UUID
     certificate_name: str
+    # The SSL Check address as entered (None = empty) and as used (WP-4c: an empty one on the
+    # management service is the target's own address; None = not set).
     confirm: str | None
+    check_address: str | None
+    check_state: str
+    check_result: str | None
+    checked_at: datetime | None
     current_version_id: uuid.UUID | None
     observed_fingerprint: str | None
     observed_at: datetime | None
