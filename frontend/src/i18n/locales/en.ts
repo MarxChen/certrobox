@@ -1062,6 +1062,7 @@ const en: typeof zhTW = {
       binding_create: 'Create binding',
       binding_update: 'Change binding',
       binding_delete: 'Delete binding',
+      binding_check: 'SSL Check now',
       push_request: 'Request push now',
       push_complete: 'Push finished',
       push_retry: 'Automatic push retry',
@@ -1552,7 +1553,7 @@ const en: typeof zhTW = {
     portHint: 'Empty: the kind\'s default port {port}.',
     ip: 'Registered IP',
     ipHint:
-      'Optional. When set, only this IP is used (the host name still goes in SNI); device connections must also be in the allowed networks.',
+      'Only needed when the host is a domain name: when set, only this IP is used and DNS is skipped (the name still goes in SNI). Device connections must also be in the allowed networks. Not needed when the host is an IP.',
     ipNone: 'Not set (DNS)',
     address: 'Management address',
     stateTitle: 'State',
@@ -1604,8 +1605,11 @@ const en: typeof zhTW = {
     credential: {
       title: 'Device credential',
       intro:
-        'Enter the credential for the device\'s management interface. It is stored encrypted and cannot be viewed again.',
-      replaceIntro: 'A new credential replaces the current one. The current one is not shown.',
+        'Enter the credential for the device\'s management interface. Passwords and tokens are stored encrypted and cannot be viewed again; identifiers such as the user or token ID are also kept in plain text for display.',
+      replaceIntro:
+        'A new credential replaces the current one. The user and token ID are filled in with the current values; passwords and tokens are not shown and must be entered again.',
+      publicMissing:
+        'This credential was set before identifiers could be shown, so {fields} is not available. Set the credential once more to show it.',
       set: 'Set credential',
       replace: 'Replace credential',
       saved: 'Credential stored encrypted',
@@ -1677,11 +1681,27 @@ const en: typeof zhTW = {
       'Only certificates of this customer that are shared tenant-wide or with this site are listed.',
     certificateChangeHint:
       'With another certificate, "current version" is cleared until the next push.',
-    confirm: 'Check address',
-    confirmHint:
-      'Where the new certificate is checked after a push: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: the target\'s management address.',
+    confirm: 'SSL Check address',
+    confirmHintManagement:
+      'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: the target\'s management address {address}.',
+    confirmHintOther:
+      'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: not checked, and a push ends as "written, not confirmed".',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
-    confirmDefault: 'Target\'s management address',
+    checkState: 'SSL Check status',
+    checkStates: {
+      match: 'Matches',
+      older: 'Older version',
+      mismatch: 'Mismatch',
+      unreachable: 'Unreachable',
+      not_checked: 'Not checked yet',
+      not_set: 'Not set',
+    },
+    checkAddressDefault: '(empty) {address}',
+    checkAddressNotSet: 'Not set',
+    checkNow: 'SSL Check',
+    checking: 'Checking…',
+    checkNowLabel: 'Run SSL Check now on "{service}" of "{target}"',
+    checkDone: 'SSL Check done: {state}',
     observed: 'Certificate on the device',
     observedAt: 'Checked',
     target: 'Push target',
@@ -1795,12 +1815,15 @@ const en: typeof zhTW = {
       device_rejected: 'The device rejected the certificate',
       device_unsupported: 'Device version or settings not supported',
       device_invalid_params: 'Invalid device parameters',
-      egress_not_allowed: 'Check address not allowed',
-      egress_unreachable: 'Check address unreachable',
-      egress_timeout: 'Check address timed out',
-      probe_handshake_failed: 'TLS handshake with the check address failed',
-      probe_no_certificate: 'The check address sent no certificate',
-      probe_invalid_target: 'Invalid check address',
+      egress_not_allowed: 'SSL Check address is not in the allowed device networks',
+      egress_unreachable: 'SSL Check address unreachable',
+      egress_timeout: 'SSL Check address timed out',
+      egress_unavailable: 'The background worker did not answer',
+      probe_handshake_failed: 'TLS handshake with the SSL Check address failed',
+      probe_no_certificate: 'The SSL Check address sent no certificate',
+      probe_invalid_target: 'Invalid SSL Check address',
+      mixed: 'The IPs of the SSL Check address present different certificates',
+      binding_check_not_set: 'No SSL Check address',
     },
     warnings: {
       chain_incomplete: 'The device sends an incomplete chain',
@@ -2021,7 +2044,10 @@ const en: typeof zhTW = {
     target_params_invalid: 'Some device parameters are not valid; check the marked fields',
     target_credential_invalid: 'The credential is not valid; check the marked fields',
     target_not_locked: 'This target is not locked',
-    binding_confirm_invalid: 'The check address is not valid',
+    binding_confirm_invalid: 'The SSL Check address is not valid',
+    binding_check_not_set:
+      'This binding has no SSL Check address: services other than the management service need an address to be checked',
+    binding_check_too_soon: 'Checked just now; try again in 30 seconds',
     binding_certificate_out_of_scope:
       'This certificate belongs to another customer, or is not shared with this site',
     binding_service_unsupported: 'This kind of device has no such service',

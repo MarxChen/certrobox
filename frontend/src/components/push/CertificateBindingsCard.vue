@@ -12,6 +12,7 @@ import type { CertVersion } from '@/api/certificates'
 import { targetsApi, type Binding } from '@/api/targets'
 import ImpactTree from '@/components/push/ImpactTree.vue'
 import PushDialog from '@/components/push/PushDialog.vue'
+import { useBindingCheck } from '@/components/push/useBindingCheck'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
@@ -19,6 +20,7 @@ import {
 } from '@/components/table-columns/useTableColumns'
 import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
+import { canCheck } from '@/composables/bindingCheck'
 import { colonHex, shortHex } from '@/composables/certificateList'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
@@ -42,6 +44,7 @@ const labels = useLabels()
 const pushLabels = usePushLabels()
 
 const bindings = ref<Binding[]>([])
+const checks = useBindingCheck(bindings)
 const loading = ref(false)
 const error = ref<string | null>(null)
 const pushing = ref<Binding | null>(null)
@@ -96,14 +99,7 @@ const columns = (): TableColumnDef<Binding>[] => [
     ellipsis: true,
     render: (row) => versionLabel(row.current_version_id),
   },
-  {
-    key: 'confirm',
-    title: t('bindings.confirm'),
-    defaultVisible: false,
-    defaultWidth: 240,
-    ellipsis: true,
-    render: (row) => row.confirm ?? t('bindings.confirmDefault'),
-  },
+  ...checks.columns(),
   {
     key: 'observed',
     title: t('bindings.observed'),
@@ -127,7 +123,7 @@ const columns = (): TableColumnDef<Binding>[] => [
     key: 'actions',
     title: t('common.actions'),
     defaultVisible: true,
-    defaultWidth: 110,
+    defaultWidth: 200,
     pin: 'end',
     className: 'crx-nowrap',
     render: (row) =>
@@ -139,6 +135,18 @@ const columns = (): TableColumnDef<Binding>[] => [
                 service: pushLabels.service(row.service),
               }),
             }),
+            canCheck(row)
+              ? tableButton(
+                  checks.running.value.has(row.id) ? t('bindings.checking') : t('bindings.checkNow'),
+                  () => void checks.check(row),
+                  {
+                    ariaLabel: t('bindings.checkNowLabel', {
+                      target: row.target_name,
+                      service: pushLabels.service(row.service),
+                    }),
+                  },
+                )
+              : null,
           ])
         : null,
   },

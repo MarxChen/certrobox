@@ -2776,3 +2776,67 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 - 推送紀錄的篩選與頁碼沒有記在網址（其他清單用 `useListQuery`）；從明細回上一頁時回到第一頁、篩選清空。
 - 畫面未經實機操作驗證；PR 附手動檢查清單。實機推送需要先完成 PVE249 的 lab 設定（API token、`lab/inventory.yaml`、`CRX_AGENT_DEVICE_NETWORKS`）。
 
+### WP-4b 合併與本機測試
+
+- PR #52 由專案負責人 2026-12-09 00:45 合併（main `070830a`）。
+- crx-dev 實測（`crx-dev-m4-wp4b-check.sh`）2026-12-09 01:00：9 項全部通過（pytest 25 項、vitest 319 項；crx-dev 上還沒有推送工作）。
+
+## M4 WP-4c：綁定的 SSL Check 與帳密識別欄位（2026-12-09）
+
+起因：專案負責人 2026-12-09 的 WP-4a 手動檢查。選單與稽核項目（中文名稱）確認正常。09:06 對 PVE249 實際推送（憑證 nkdig），結果「已寫入，未能確認」：綁定的確認位址空白，WP-4a 畫面說明寫「空白時用目標的管理位址」，但後端沒有這個預設，所以沒有推送前後確認，也不會回滾。WP-4c 修正這個不一致，並處理同一次檢查提出的其他項目。計畫 `WP-4c-Plan.md`；AUTH-WP-4c 與 AUTH-WP-7 2026-12-09 11:05 核准（「依建議核准」，C-1～C-3、R-a～R-g 依建議）。
+
+### 決定（專案負責人，2026-12-09）
+
+| 編號 | 決定 | 時間 |
+| --- | --- | --- |
+| F-1 | 帳密的識別欄位（PVE 的 Token ID）另存明文、顯示並預填；機密欄位（Token Secret）仍只寫不讀 | 10:32 |
+| F-2 | 刪除綁定時可勾選「也從設備移除憑證」，在 M4 做（WP-7；原建議留到 M7，未採用） | 10:32 |
+| F-3 | 「確認位址」改名「SSL Check 位址」 | 10:55 |
+| F-4 | SSL Check 位址留空：管理服務用目標的 主機／登錄 IP：埠，做推送前後確認與回滾；其他服務不確認，狀態顯示「未設定」 | 11:02 |
+| F-5 | 綁定清單加「SSL Check 狀態」欄 | 11:02 |
+| F-6 | 綁定加動作「立即 SSL Check」 | 11:03 |
+| C-1 | 立即 SSL Check 由 worker 連線，套用 crx-agent 的位址規則（與 WP-5a「讀取目前指紋」相同）；M5 有遠端 agent 時改由該目標的 agent 執行 | 11:05 |
+| C-2 | 立即 SSL Check 需要 `push.execute`；只有 `cert.read` 的人只看狀態 | 11:05 |
+| C-3 | 已存在的帳密不回填識別欄位（API 不解密帳密），畫面提示重新設定一次後顯示 | 11:05 |
+
+說明（專案負責人與 Claude 的討論，10:40～11:00）：一個設備定義有多個服務（例如 FortiGate 的管理介面／SSL VPN），每個服務一個綁定，各自的 SSL Check 位址是「這個服務對外出示憑證的位址」；推送一律經設備的管理 API。「主機」是連線名稱與 SNI，「登錄 IP」只在主機是網域名稱時用來指定連線 IP、不查 DNS。
+
+### 內容
+
+- SSL Check 位址預設（F-4，**核心程式：影響回滾是否執行**）：`app/push/check_address.py` 的 `check_address()`，綁定有填就用填的；沒填且服務是設備定義的 `management_service`，用 `target_address()`（`主機:埠`、有登錄 IP 時 `主機@IP:埠`、IPv6 加方括號）；其他服務為空，推送結果維持 `written_unconfirmed`。`app/push/run.py` 組工作時用它填 `PushPayload.confirm`。
+- migration `0017`：`binding.check_result`（最近一次檢查的結果代碼，最長 64）、`binding.checked_at`、`target.credential_public`（JSONB，可為空）。
+- SSL Check 狀態（F-5）：`BindingOut` 加 `check_address`（實際使用的位址，未設定為空）、`check_state`、`check_result`、`checked_at`。狀態：
+  - `not_set` 未設定（灰）：沒有位址。
+  - `unreachable` 連不到（橘）：最近一次檢查失敗，且晚於最近一次量到的指紋（或從沒量到過）；徽章顯示原因。
+  - `not_checked` 尚未檢查（灰）：沒有量測紀錄。
+  - `match` 一致（綠）：量到的就是目前版本。
+  - `older` 舊版本（黃）：量到的是這張憑證的其他版本。
+  - `mismatch` 不一致（紅）：量到的不是這張憑證的任何版本。
+  清單一次查出各憑證的版本指紋（兩個查詢），不逐筆查詢。推送量到指紋時也更新 `check_result=ok` 與 `checked_at`。
+- 立即 SSL Check（F-6、C-1、C-2）：`POST /api/bindings/{id}/check`，worker 的 arq 工作 `binding_check`（`app/push/binding_check.py`）依 crx-agent 的位址規則（`CRX_AGENT_DEVICE_NETWORKS` 與平台位址防護）做一次唯讀 TLS 握手，不送帳密、不動設備。成功時更新實測指紋與時間；失敗時只更新 `check_result`／`checked_at`，保留上次量到的指紋。
+  - 權限 `push.execute`；範圍外 404，沒有該 Site 權限 403；沒有位址 422 `binding_check_not_set`；同一綁定 30 秒內 429 `binding_check_too_soon`；有推送工作排隊或執行中 409 `push_in_progress`；worker 沒回應 503。
+  - 稽核 `binding.check`（成功、失敗都寫）：目標、服務、位址、結果代碼、指紋。
+- 帳密識別欄位（F-1、C-3，**vault 呼叫端，供人工審閱**）：`app/connectors/devices.py` 的 `credential_public()` 取出設備定義帳密模型中不是 `SecretStr` 的欄位；`PUT /api/targets/{id}/credential` 加密整組帳密（不變），另把這些欄位存進 `target.credential_public`。`TargetOut` 回傳 `credential_public`；稽核 `target.credential_update` 只記欄位名稱（`public_fields`），不記值。
+- 主機與登錄 IP：主機是 IP 時，後端把登錄 IP 存成空（新增時仍先驗證格式），畫面隱藏登錄 IP 欄位。
+- 畫面：綁定對話框「SSL Check 位址」與依服務不同的說明（管理服務顯示留空時會用的位址）；兩個綁定表格（目標頁、憑證明細）加「SSL Check 狀態」欄（滑鼠停留顯示檢查時間）與「SSL Check 位址」欄（留空時顯示實際位址或「未設定」），操作欄加「SSL Check」（`tableButton()`，有 `push.execute` 且有位址時顯示）；帳密卡片顯示識別欄位，舊帳密顯示重新設定的提示；更換帳密時預填識別欄位；推送紀錄的錯誤碼說明改用「SSL Check 位址」；稽核動作 `binding.check` 有中文。
+
+### 與計畫的差異【判讀】
+
+- 計畫寫立即 SSL Check「排一個 worker 工作、畫面幾秒內自動重新讀取」。實作改為 API 等 worker 回覆（最多約 20 秒），與「讀取目前指紋」相同，畫面直接拿到結果、不需輪詢；不建 `push_job`，也不佔推送的互斥鎖。
+- 計畫列 5 種狀態；加了第 6 種「舊版本」（量到的是同一張憑證的其他版本，例如推送前或回滾後），用 DS 的 `soon`（黃）。不加則會顯示成紅色「不一致」，與「設備上是別張憑證」無法區分。
+- 計畫寫「未設定時按鈕停用並提示」；`tableButton()` 沒有停用狀態，改為不顯示按鈕，狀態欄顯示「未設定」。
+- 多個 IP 出示不同憑證時，結果代碼為 `mixed`（連不到的一種），不更新指紋。
+
+### 測試
+
+- `tests/test_binding_check.py`（10 項）：管理服務留空會做前後確認（`success`、前後指紋）且狀態為一致；管理服務留空、設備沒換憑證時回滾；其他服務留空是未設定、立即檢查回 422 並寫失敗稽核；立即檢查量測、稽核、30 秒內 429、推送後一致；連不到時保留上次指紋；位址規則擋下時回 `egress_not_allowed`；權限與範圍（唯讀 403、其他租戶 404、其他 Site 404）；識別欄位只存非機密欄位、稽核只記名稱；主機是 IP 時不存登錄 IP；位址格式（含 IPv6）。
+- `tests/test_cli_and_migrations.py`：`0017` 升級與降級往返。`tests/test_targets_api.py`：修改主機的測試改用網域名稱（主機是 IP 時登錄 IP 會清空）。
+- 前端 `src/composables/bindingCheck.spec.ts`：狀態顏色、何時可立即檢查、哪些服務用目標位址、位址格式與後端一致、更新單一綁定；`isIpLiteral`。`pages.spec.ts` 的模擬綁定與目標加新欄位。按鈕規則未修改。
+
+### 已知限制
+
+- 不做定期自動 SSL Check（屬 M6 監控）；狀態只在推送與按「SSL Check」時更新。
+- 已存在的帳密看不到識別欄位，要重新設定一次。
+- 非管理服務的「未設定」綁定推送後仍是 `written_unconfirmed`，請在綁定填 SSL Check 位址。
+- 畫面未經實機操作驗證；PR 附手動檢查清單。
+

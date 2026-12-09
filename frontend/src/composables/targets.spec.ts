@@ -72,6 +72,7 @@ function target(overrides: Partial<Target> = {}): Target {
     params: { node: 'PVE249' },
     credential_set: true,
     credential_set_at: null,
+    credential_public: {},
     tls_pins: ['a'.repeat(64)],
     ssh_host_key_set: false,
     locked_at: null,

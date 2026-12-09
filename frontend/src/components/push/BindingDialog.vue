@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Create or edit a binding: one certificate on one service of a target, with the address the
- * check after a push connects to. Only certificates of the target's tenant that are shared by
+ * Create or edit a binding: one certificate on one service of a target, with its SSL Check
+ * address (where the service presents the certificate; checked before and after a push). Only certificates of the target's tenant that are shared by
  * the whole tenant or linked to the target's Site are offered (W2-b; the API checks again).
  */
 import { NAlert, NButton, NForm, NFormItem, NInput, NModal, NSelect, NSpace } from 'naive-ui'
@@ -11,6 +11,7 @@ import { useI18n } from 'vue-i18n'
 import { certificatesApi, type Certificate } from '@/api/certificates'
 import { targetsApi, type Binding, type DeviceKind, type Target } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
+import { targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
 import { useApiError } from '@/composables/useApiError'
 
 const props = defineProps<{
@@ -50,6 +51,19 @@ const serviceOptions = computed(() =>
     value: s,
     disabled: props.binding === null && props.taken.includes(s),
   })),
+)
+
+/** WP-4c: empty on the management service = the target's own address; elsewhere not checked. */
+const targetAddress = computed(() => targetCheckAddress(props.target))
+const confirmHint = computed(() =>
+  usesTargetAddress(props.kind ?? undefined, service.value)
+    ? t('bindings.confirmHintManagement', { address: targetAddress.value })
+    : t('bindings.confirmHintOther'),
+)
+const confirmPlaceholder = computed(() =>
+  usesTargetAddress(props.kind ?? undefined, service.value)
+    ? targetAddress.value
+    : t('bindings.confirmPlaceholder'),
 )
 
 const certificateOptions = computed(() =>
@@ -157,12 +171,12 @@ async function save(): Promise<void> {
       </n-form-item>
       <n-form-item
         :label="t('bindings.confirm')"
-        :feedback="t('bindings.confirmHint')"
+        :feedback="confirmHint"
       >
         <n-input
           v-model:value="confirmAddress"
           :maxlength="300"
-          :placeholder="t('bindings.confirmPlaceholder')"
+          :placeholder="confirmPlaceholder"
           :input-props="{ spellcheck: false }"
         />
       </n-form-item>

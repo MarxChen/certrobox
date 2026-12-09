@@ -77,6 +77,7 @@ from app.models import (
 from app.models.push import CODE_MAX, DETAIL_MAX
 from app.models.target import PINS_MAX
 from app.push import service as svc
+from app.push.check_address import CHECK_OK, check_address
 from app.services.system_settings import load_settings
 from app.vault import Vault, VaultError
 from app.vault.cert_keys import CertKeyRef, KeyUse, open_cert_key
@@ -325,7 +326,8 @@ async def _message(
         push=PushPayload(
             target=spec,
             service=binding.service,
-            confirm=binding.confirm,
+            # WP-4c: empty on the management service = the target's own address.
+            confirm=check_address(binding, target, definition),
             material=material,
             postcheck=_postcheck(definition),
             faults=list(faults),
@@ -555,16 +557,21 @@ async def _update_binding(
 ) -> None:
     if binding is None or binding.certificate_id != job.certificate_id:
         return
+    measured: str | None = None
     if outcome in SUCCESSFUL:
         binding.current_version_id = job.version_id
-        binding.observed_fingerprint = job.post_fingerprint or job.pre_fingerprint
-        binding.observed_at = now
+        measured = job.post_fingerprint or job.pre_fingerprint
     elif outcome is Outcome.WRITTEN_UNCONFIRMED:
-        # Written and reloaded, nothing to measure (Linux without a confirmation address).
+        # Written and reloaded, nothing to measure (no SSL Check address).
         binding.current_version_id = job.version_id
     elif job.post_fingerprint is not None:
-        binding.observed_fingerprint = job.post_fingerprint
+        measured = job.post_fingerprint
+    if measured is not None:
+        binding.observed_fingerprint = measured
         binding.observed_at = now
+        # The push measured it: also the binding's last SSL Check (WP-4c).
+        binding.check_result = CHECK_OK
+        binding.checked_at = now
 
 
 # --- the job --------------------------------------------------------------------------------

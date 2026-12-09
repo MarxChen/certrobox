@@ -299,6 +299,31 @@ async def test_accept_no_rollback_migration_round_trip(pg_server: PgServer, data
         await engine.dispose()
 
 
+async def test_binding_check_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0017 adds binding.check_result / checked_at and target.credential_public (M4 WP-4c);
+    downgrading to 0016 drops them."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    query = text(
+        "SELECT count(*) FROM information_schema.columns WHERE"
+        " (table_name = 'binding' AND column_name IN ('check_result', 'checked_at'))"
+        " OR (table_name = 'target' AND column_name = 'credential_public')"
+    )
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == 3
+        await asyncio.to_thread(command.downgrade, cfg, "0016")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == 0
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert await conn.scalar(query) == 3
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

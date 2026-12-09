@@ -18,7 +18,7 @@ not (M1a).
 import ipaddress
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -47,12 +47,15 @@ from app.connectors.devices import (
     DeviceDefinition,
     DeviceRegistry,
     credential_bytes,
+    credential_public,
     validate_params,
 )
 from app.core.context import AppResources
 from app.egress.errors import EgressError
-from app.models import Binding, Certificate, CertificateSite, Site, Target
+from app.models import Binding, Certificate, CertificateSite, CertVersion, Site, Target
 from app.probe.target import TargetError, normalize_host, parse_target
+from app.push.binding_check import CHECK_NOT_SET, BindingCheckResult
+from app.push.check_address import CheckState, check_address, check_state
 from app.push.pins import PinsFetchResult
 from app.push.service import IN_PROGRESS, active_job
 from app.vault import VaultError
@@ -63,6 +66,8 @@ router = APIRouter(tags=["targets"])
 P = Permission
 TARGET = "target"
 BINDING = "binding"
+# "SSL Check now" at most this often per binding (WP-4c).
+CHECK_INTERVAL = timedelta(seconds=30)
 
 
 def _devices(request: Request) -> DeviceRegistry:
@@ -161,6 +166,16 @@ def _host(text: str) -> str:
         raise unprocessable("target_host_invalid") from None
 
 
+def _is_ip(host: str) -> bool:
+    """A host that is an IP literal needs no registered IP: one would only repeat it, or
+    contradict it (WP-4c). The registered IP is for a host name, to connect without DNS."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def _ip(text: str) -> IPAddress:
     try:
         ip = ipaddress.ip_address(text)
@@ -214,6 +229,7 @@ def _target_out(target: Target, binding_count: int) -> TargetOut:
         params=dict(target.params),
         credential_set=target.credential_enc is not None,
         credential_set_at=target.credential_set_at,
+        credential_public=dict(target.credential_public or {}),
         tls_pins=list(target.tls_pins),
         ssh_host_key_set=target.ssh_host_key is not None,
         locked_at=target.locked_at,
@@ -231,7 +247,50 @@ async def target_out(db: AsyncSession, target: Target) -> TargetOut:
     return _target_out(target, counts.get(target.id, 0))
 
 
-def _binding_out(binding: Binding, target: Target, certificate_name: str) -> BindingOut:
+async def _binding_outs(
+    db: AsyncSession,
+    devices: DeviceRegistry,
+    rows: Sequence[tuple[Binding, Target, str]],
+) -> list[BindingOut]:
+    """Bindings with their SSL Check address and state (WP-4c): two queries for any number of
+    bindings, not one per binding."""
+    cert_ids = {binding.certificate_id for binding, _, _ in rows}
+    current: dict[uuid.UUID, str] = {}
+    versions: dict[uuid.UUID, set[str]] = {}
+    if cert_ids:
+        result = await db.execute(
+            select(CertVersion.certificate_id, CertVersion.fingerprint_sha256).where(
+                CertVersion.certificate_id.in_(cert_ids)
+            )
+        )
+        for cert_id, fingerprint in result:
+            versions.setdefault(cert_id, set()).add(fingerprint)
+        result = await db.execute(
+            select(Certificate.id, CertVersion.fingerprint_sha256)
+            .join(CertVersion, CertVersion.id == Certificate.current_version_id)
+            .where(Certificate.id.in_(cert_ids))
+        )
+        current = {cert_id: fingerprint for cert_id, fingerprint in result}
+    outs = []
+    for binding, target, name in rows:
+        address = check_address(binding, target, devices.get(target.kind))
+        state = check_state(
+            binding,
+            configured=address is not None,
+            current_fingerprint=current.get(binding.certificate_id),
+            version_fingerprints=frozenset(versions.get(binding.certificate_id, ())),
+        )
+        outs.append(_binding_out(binding, target, name, address, state))
+    return outs
+
+
+def _binding_out(
+    binding: Binding,
+    target: Target,
+    certificate_name: str,
+    address: str | None,
+    state: CheckState,
+) -> BindingOut:
     return BindingOut(
         id=binding.id,
         tenant_id=binding.tenant_id,
@@ -243,6 +302,10 @@ def _binding_out(binding: Binding, target: Target, certificate_name: str) -> Bin
         certificate_id=binding.certificate_id,
         certificate_name=certificate_name,
         confirm=binding.confirm,
+        check_address=address,
+        check_state=state,
+        check_result=binding.check_result,
+        checked_at=binding.checked_at,
         current_version_id=binding.current_version_id,
         observed_fingerprint=binding.observed_fingerprint,
         observed_at=binding.observed_at,
@@ -367,6 +430,8 @@ async def create_target(
         params = _params(definition, body.params)
         host = _host(body.host)
         ip = None if body.ip is None else _ip(body.ip)
+        if _is_ip(host):
+            ip = None
         if await _name_taken(db, site.tenant_id, body.name):
             raise conflict("target_name_taken")
         target = Target(
@@ -433,6 +498,9 @@ async def update_target(
             updates["port"] = body.port
         if "ip" in fields:
             updates["ip"] = None if body.ip is None else _ip(body.ip)
+        if _is_ip(updates.get("host", target.host)):
+            # The host is already the address to connect to (WP-4c).
+            updates["ip"] = None
         if body.params is not None:
             updates["params"] = _params(_definition(devices, target.kind), body.params)
         changes: dict[str, dict[str, Any]] = {}
@@ -485,8 +553,9 @@ async def set_credential(
     ctx: Ctx,
     devices: Devices,
 ) -> Response:
-    """Write the device credential. It is never returned; the audit records only that it was
-    replaced (no value, no field names)."""
+    """Write the device credential. Secret fields are never returned; the fields that are not
+    secret (e.g. the Proxmox VE token ID) are also kept in clear to show and prefill (WP-4c).
+    The audit records only that it was replaced and which public fields it has (names only)."""
     async with Auditor(ctx, principal).action(
         db, "target.credential_update", object_type=TARGET, object_id=target_id
     ) as rec:
@@ -499,9 +568,11 @@ async def set_credential(
         if ctx.vault is None:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "vault_unavailable")
         try:
+            public = credential_public(definition, body.credential)
             plain = credential_bytes(definition, body.credential)
         except DefinitionError as exc:
             raise _invalid("target_credential_invalid", exc.fields) from None
+        rec.details["public_fields"] = sorted(public)
         try:
             ref = TargetCredentialRef(tenant_id=target.tenant_id, target_id=target.id)
             target.credential_enc = seal_target_credential(ctx.vault, ref, plain)
@@ -510,6 +581,7 @@ async def set_credential(
         finally:
             plain[:] = bytes(len(plain))
         target.credential_set_at = datetime.now(UTC)
+        target.credential_public = public or None
         await db.flush()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -573,7 +645,10 @@ async def set_pins(
 
 
 async def _bindings(
-    db: AsyncSession, principal: Principal, *conditions: ColumnElement[bool]
+    db: AsyncSession,
+    principal: Principal,
+    devices: DeviceRegistry,
+    *conditions: ColumnElement[bool],
 ) -> list[BindingOut]:
     rows = await db.execute(
         select(Binding, Target, Certificate.name)
@@ -582,21 +657,28 @@ async def _bindings(
         .where(_readable(principal), *conditions)
         .order_by(Target.name, Binding.service)
     )
-    return [_binding_out(b, t, name) for b, t, name in rows]
+    return await _binding_outs(db, devices, [(b, t, name) for b, t, name in rows])
+
+
+async def _one_binding_out(
+    db: AsyncSession, devices: DeviceRegistry, binding: Binding, target: Target
+) -> BindingOut:
+    name = await db.scalar(select(Certificate.name).where(Certificate.id == binding.certificate_id))
+    return (await _binding_outs(db, devices, [(binding, target, name or "")]))[0]
 
 
 @router.get("/api/targets/{target_id}/bindings", response_model=list[BindingOut])
 async def list_target_bindings(
-    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
 ) -> list[BindingOut]:
     _require(principal, P.CERT_READ)
     target = await _load_target(db, principal, target_id)
-    return await _bindings(db, principal, Binding.target_id == target.id)
+    return await _bindings(db, principal, devices, Binding.target_id == target.id)
 
 
 @router.get("/api/certificates/{certificate_id}/bindings", response_model=list[BindingOut])
 async def list_certificate_bindings(
-    certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB
+    certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
 ) -> list[BindingOut]:
     """Where a certificate is bound, limited to the targets the caller can read."""
     _require(principal, P.CERT_READ)
@@ -605,7 +687,7 @@ async def list_certificate_bindings(
     )
     if cert is None:
         raise not_found()
-    return await _bindings(db, principal, Binding.certificate_id == cert)
+    return await _bindings(db, principal, devices, Binding.certificate_id == cert)
 
 
 @router.post(
@@ -653,7 +735,7 @@ async def create_binding(
         rec.details.update(
             {"certificate_id": str(cert.id), "certificate": cert.name, "confirm": confirm}
         )
-    return _binding_out(binding, target, cert.name)
+    return await _one_binding_out(db, devices, binding, target)
 
 
 @router.patch("/api/bindings/{binding_id}", response_model=BindingOut)
@@ -663,6 +745,7 @@ async def update_binding(
     principal: CurrentPrincipal,
     db: DB,
     ctx: Ctx,
+    devices: Devices,
 ) -> BindingOut:
     async with Auditor(ctx, principal).action(
         db, "binding.update", object_type=BINDING, object_id=binding_id
@@ -687,10 +770,7 @@ async def update_binding(
         rec.details["changes"] = changes
         await db.flush()
         await db.refresh(binding)
-        name = await db.scalar(
-            select(Certificate.name).where(Certificate.id == binding.certificate_id)
-        )
-    return _binding_out(binding, target, name or "")
+    return await _one_binding_out(db, devices, binding, target)
 
 
 @router.delete("/api/bindings/{binding_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -714,3 +794,58 @@ async def delete_binding(
         await db.delete(binding)
         await db.flush()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/api/bindings/{binding_id}/check", response_model=BindingOut)
+async def check_binding(
+    binding_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx, devices: Devices
+) -> BindingOut:
+    """ "SSL Check now" (WP-4c, F-6): the worker makes one read-only TLS handshake to the
+    binding's SSL Check address (no credential, nothing changed on the device) and the result is
+    stored on the binding. Needs ``push.execute`` (C-2): it connects to the customer's device.
+    Audited, success or failure."""
+    async with Auditor(ctx, principal).action(
+        db, "binding.check", object_type=BINDING, object_id=binding_id
+    ) as rec:
+        _require(principal, P.PUSH_EXECUTE)
+        row = (
+            await db.execute(
+                select(Binding, Target)
+                .join(Target, Target.id == Binding.target_id)
+                .where(Binding.id == binding_id, _readable(principal))
+            )
+        ).first()
+        if row is None:
+            raise not_found()
+        binding, target = row[0], row[1]
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"target": target.name, "service": binding.service}
+        if not principal.can_site(P.PUSH_EXECUTE, target.tenant_id, target.site_id):
+            raise forbidden()
+        address = check_address(binding, target, devices.get(target.kind))
+        if address is None:
+            raise unprocessable(CHECK_NOT_SET)
+        rec.details["address"] = address
+        now = datetime.now(UTC)
+        if binding.checked_at is not None and now - binding.checked_at < CHECK_INTERVAL:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "binding_check_too_soon")
+        if await active_job(db, target.id) is not None:
+            # The push checks the address itself.
+            raise conflict(IN_PROGRESS)
+        try:
+            result = BindingCheckResult.model_validate(await ctx.egress.check_binding(binding.id))
+        except EgressError as exc:
+            if exc.code == CHECK_NOT_SET:
+                raise unprocessable(CHECK_NOT_SET) from None
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None
+        fingerprint, outcome = result.measured()
+        now = datetime.now(UTC)
+        binding.check_result = outcome
+        binding.checked_at = now
+        if fingerprint is not None:
+            binding.observed_fingerprint = fingerprint
+            binding.observed_at = now
+        rec.details.update({"result": outcome, "fingerprint": fingerprint})
+        await db.flush()
+        await db.refresh(binding)
+    return await _one_binding_out(db, devices, binding, target)
