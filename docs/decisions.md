@@ -2933,3 +2933,71 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 
 - 憑證欄顯示憑證**目前**的名稱（紀錄沒有寫下名稱時）；憑證改名後，舊紀錄也會顯示新名稱。
 - 對話框標題與按鈕的切換沒有自動化測試（`pages.spec.ts` 只檢查頁面能載入），列入手動檢查。
+
+### WP-7 後續修正合併與本機測試
+
+- PR #55 由專案負責人 2026-12-09 18:23 合併（main `c371148`）。
+- crx-dev 實測（`crx-dev-m4-wp7-followup-check.sh`）2026-12-09 23:32：10 項全部通過（pytest 41 項、vitest 335 項、前端新版、查詢每筆都有兩個新欄位、CSV 20 欄且新欄位在「動作」之後、最近 20 筆推送紀錄中 8 筆兩欄都有值，例如 `PVE249`／`wp4-crx-dev-test-02dd56`）。
+- 手動檢查 5 項：專案負責人 2026-12-09 23:55 回報全部正確。
+
+## M4 WP-6：FortiGate management Connector（2026-12-09）
+
+計畫 `WP-6-Plan.md`（2026-12-09 17:30）。專案負責人 2026-12-09 23:55 回覆「接著下一步」，視為核准 AUTH-WP-6（W6-a～W6-h 依建議）【判讀：當時待決的是 AUTH-WP-6 卡片，回覆前一則訊息說明「等你核准就開始」】。
+
+### 決定（AUTH-WP-6）
+
+| 編號 | 決定 |
+| --- | --- |
+| W6-a | 上傳格式：PKCS#12，在記憶體組成，隨機一次性密碼（PBES2／AES-256／SHA-256） |
+| W6-b | 中繼匯入 CA 庫（`scope=global`），已有相同指紋就跳過；cleanup 不刪 CA |
+| W6-c | M4 不加 VDOM 參數；管理介面憑證是全域設定，一律 `scope=global`；Token 的管理員要能管理全域設定 |
+| W6-d | 匯入後在物件 `comments` 寫標記；cleanup 只刪有標記、不在保留清單、沒被使用的 |
+| W6-e | 設定 `admin-server-cert` 時連線中斷：重新讀取設定確認，確認不了走既有回滾路徑 |
+| W6-f | 從設備移除時換回出廠的 `Fortinet_GUI_Server`（FortiOS 7.2 起）；設備上沒有時被拒絕 |
+| W6-g | 「先比對指紋再送 Token」的連線元件從 `proxmox.py` 抽成共用的 `app/connectors/pinned_http.py`，行為不變；認證只用 `Authorization: Bearer`，不用 `access_token` 查詢參數 |
+| W6-h | 模擬設備依文件撰寫並標「未經實機驗證」；實機測試時錄下去敏回應，再補 `tests/fixtures/fortigate/` |
+
+### 內容
+
+- `app/connectors/fortigate.py`：設備定義 `fortigate`（預設埠 443、服務 `management`、`management_service="management"`、`rollback_by_reupload=False`、`factory_objects={"management": "Fortinet_GUI_Server"}`、推送後確認第一次等 5 秒）；帳密 `api_token`（`SecretStr`，16～64 個英數字）；沒有參數。
+- 七個方法（**Connector 介面不變**）：
+  - `read_binding`：`admin-server-cert` 與該物件憑證的指紋。
+  - `upload`：CA 匯入、PKCS#12 匯入、寫標記；名稱已存在就拒絕。
+  - `bind`／`rollback`：設定 `admin-server-cert`。
+  - `commit`：不做事。
+  - `cleanup`：見 W6-d。
+- 物件名稱：FortiOS 的 local 憑證名稱上限 35 字，`<簡稱>-<yyyymmdd>` 超過時截短簡稱、保留日期（【判讀】規則寫「名稱用 `CertMaterial.object_name()`」，不超過 35 字時兩者相同）。
+- `app/connectors/pinned_http.py`（W6-g，**核心程式：設備連線的信任檢查**）：程式碼從 `proxmox.py` 原樣搬移，另加 `url_host()`；Proxmox 測試全部照過。
+- `default_devices()`／`default_connectors()` 登記 FortiGate；不需要 migration（W2-a）。
+- 畫面：設備種類「FortiGate」、帳密欄位「REST API Token」與說明（表單由 `/api/device-kinds` 產生）。
+- `lab/inventory.example.yaml` 加 FortiGate 範例（只有格式）；`docs/connectors/fortigate.md`。
+
+### 與計畫的差異【判讀】
+
+- 從設備移除後的 `cleanup`：管理介面換回 `Fortinet_GUI_Server` 後，指紋不在這次工作的釘選裡，`cleanup` 連不上，只記警告 `cleanup_failed`，匯入的物件留在設備上（已解除綁定、有標記）。這就是 WP-7【判讀】預告的情況（R-d 原文「工作期間接受任何新指紋」當時沒有實作）。這次**沒有**改 agent 放寬釘選，因為那等於把 Token 送給推送後確認看到的任何憑證；留下的物件由之後同一台設備的延後清理刪除，或手動刪。是否要依 R-d 放寬，另外提出。
+- 綁定時連線中斷、而重新讀取因指紋不符失敗：視為「設定已改變」，交給 agent 的推送後確認判斷（只會發生在換成沒有釘選的憑證，也就是從設備移除）。
+
+### 測試
+
+- `tests/test_fortigate_connector.py`（19 項，模擬 FortiGate `tests/fortigate_fake.py`）：
+  - 登記與定義。
+  - 帳密格式（不合法字元、多餘欄位，錯誤不含 Token），`credential_public` 為空。
+  - 名稱截短。
+  - `read_binding`（Token 只在標頭）。
+  - 上傳：CA 匯入一次、自簽根不送、`pkcs12`／`global`、標記；已有 CA 不重複，同名拒絕。
+  - 綁定時斷線（確認成功；換成未釘選憑證）；斷線且讀不到設定時報錯。
+  - 回滾綁回舊物件；舊物件不明或不存在時拒絕。
+  - cleanup 只刪自己的、沒被使用的。
+  - 指紋不符或沒有釘選時不送任何請求。
+  - 錯誤代碼不含 Token。
+  - 經 agent 的四種情境：成功、已回滾、回滾失敗、推送前連不到；另加「綁定沒生效」。
+  - 從設備移除：回到出廠憑證、警告 `cleanup_failed`；設備上不是這張憑證時拒絕。
+- `tests/test_push_fortigate.py`：中控台端到端。建目標、帳密（不回顯）、綁定（SSL Check 留空）、讀取並釘選、推送成功並改釘新指紋，再從設備移除；Token 不進稽核。
+- `tests/test_fortigate_lab.py`（`@pytest.mark.lab`，**未執行**）：7 步（記下開始的憑證、成功、已回滾、回滾失敗、連不到、從設備移除、清理）。
+- Proxmox 的 Connector、端到端測試照過（共用元件搬移後行為不變）。
+
+### 已知限制
+
+- **未經實機驗證**；API 細節見 `docs/connectors/fortigate.md`「已知限制」。FG100F 的實機測試只在專案負責人要求時執行。
+- 不支援 HA 叢集、VDOM 內的服務、SSL VPN 與 captive portal（M5）。
+- PKCS#12 的加密方式若 FortiOS 7.2 不接受，實機測試時改用 3DES。
