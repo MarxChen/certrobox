@@ -33,6 +33,7 @@ import PushDialog from '@/components/push/PushDialog.vue'
 import PushJobsTable from '@/components/push/PushJobsTable.vue'
 import TargetDialog from '@/components/push/TargetDialog.vue'
 import TargetPinsCard from '@/components/push/TargetPinsCard.vue'
+import { useBindingCheck } from '@/components/push/useBindingCheck'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -41,6 +42,7 @@ import {
 } from '@/components/table-columns/useTableColumns'
 import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
+import { canCheck } from '@/composables/bindingCheck'
 import { colonHex, shortHex } from '@/composables/certificateList'
 import { targetGaps } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
@@ -63,6 +65,7 @@ const labels = useLabels()
 
 const target = ref<Target | null>(null)
 const bindings = ref<Binding[]>([])
+const checks = useBindingCheck(bindings)
 const kinds = ref<DeviceKind[]>([])
 const tenants = ref<Tenant[]>([])
 const sites = ref<Site[]>([])
@@ -155,6 +158,18 @@ function removeTarget(): void {
 // --- credential ----------------------------------------------------------------------------
 
 const showCredential = ref(false)
+/** The credential's fields that are not secret, as stored (WP-4c), e.g. the token ID. */
+const publicFields = computed(() =>
+  Object.entries(target.value?.credential_public ?? {}).map(
+    ([name, value]) => [name, String(value)] as const,
+  ),
+)
+/** The kind's credential fields that are not secret (shown once entered again). */
+const kindPublicFields = computed(() =>
+  Object.entries(kind.value?.credential.properties ?? {})
+    .filter(([, prop]) => !prop.writeOnly)
+    .map(([name]) => name),
+)
 
 async function onCredentialSaved(): Promise<void> {
   message.success(t('targets.credential.saved'))
@@ -257,14 +272,7 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     render: (row) =>
       tableLink({ name: 'certificate-detail', params: { id: row.certificate_id } }, row.certificate_name),
   },
-  {
-    key: 'confirm',
-    title: t('bindings.confirm'),
-    defaultVisible: true,
-    defaultWidth: 240,
-    ellipsis: true,
-    render: (row) => row.confirm ?? t('bindings.confirmDefault'),
-  },
+  ...checks.columns(),
   {
     key: 'observed',
     title: t('bindings.observed'),
@@ -288,7 +296,7 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     key: 'actions',
     title: t('common.actions'),
     defaultVisible: true,
-    defaultWidth: 210,
+    defaultWidth: 300,
     pin: 'end',
     className: 'crx-nowrap',
     render: (row) =>
@@ -301,6 +309,18 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
                     service: serviceLabel(row.service),
                   }),
                 })
+              : null,
+            canPush.value && canCheck(row)
+              ? tableButton(
+                  checks.running.value.has(row.id) ? t('bindings.checking') : t('bindings.checkNow'),
+                  () => void checks.check(row),
+                  {
+                    ariaLabel: t('bindings.checkNowLabel', {
+                      target: row.target_name,
+                      service: serviceLabel(row.service),
+                    }),
+                  },
+                )
               : null,
             ...(canManage.value ? manageButtons(row) : []),
           ])
@@ -488,6 +508,32 @@ onMounted(async () => {
         status="unknown"
         :label="t('targets.credential.notSet')"
       />
+      <n-descriptions
+        v-if="publicFields.length > 0"
+        :column="1"
+        label-placement="left"
+        size="small"
+        class="note"
+      >
+        <n-descriptions-item
+          v-for="[name, value] in publicFields"
+          :key="name"
+          :label="paramLabel(name)"
+        >
+          <span class="crx-mono">{{ value }}</span>
+        </n-descriptions-item>
+      </n-descriptions>
+      <n-text
+        v-else-if="target.credential_set && kindPublicFields.length > 0"
+        depth="3"
+        class="crx-help note"
+      >
+        {{
+          t('targets.credential.publicMissing', {
+            fields: kindPublicFields.map(paramLabel).join(t('common.listSeparator')),
+          })
+        }}
+      </n-text>
       <n-text
         depth="3"
         class="crx-help note"

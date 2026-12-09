@@ -17,6 +17,7 @@ import {
   initialValues,
   problems,
   schemaFields,
+  isIpLiteral,
   toBody,
   type FieldValue,
 } from '@/composables/targets'
@@ -106,6 +107,8 @@ watch(
   },
 )
 
+const hostIsIp = computed(() => isIpLiteral(form.value.host))
+
 const ready = computed(
   () =>
     form.value.kind !== null &&
@@ -128,7 +131,8 @@ async function save(): Promise<void> {
       site_id: siteId,
       name: form.value.name.trim(),
       host: form.value.host.trim(),
-      ip: form.value.ip.trim() || null,
+      // A host that is an IP needs no registered IP (WP-4c; the API drops it too).
+      ip: hostIsIp.value ? null : form.value.ip.trim() || null,
       params: toBody(fields.value, params.value),
     }
     const saved = props.target
@@ -222,6 +226,7 @@ async function save(): Promise<void> {
         />
       </n-form-item>
       <n-form-item
+        v-if="!hostIsIp"
         :label="t('targets.ip')"
         :feedback="t('targets.ipHint')"
       >

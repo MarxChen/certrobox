@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * Set a target's device credential (write-only). The form starts empty every time, nothing is
- * read back, and the typed values are blanked as soon as the request ends.
+ * Set a target's device credential. Secret fields are write-only: they start empty every time,
+ * are never read back, and the typed values are blanked as soon as the request ends. Fields that
+ * are not secret (the token ID) are prefilled from the target (WP-4c).
  */
 import { NAlert, NButton, NForm, NModal, NSpace, NText } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
@@ -37,8 +38,9 @@ const serverFields = ref<string[]>([])
 const found = computed(() => (tried.value ? problems(fields.value, values.value) : {}))
 
 watch(show, (open) => {
-  // Opening starts empty; closing blanks whatever was typed.
-  if (open) values.value = initialValues(fields.value)
+  // Opening prefills the fields that are not secret (WP-4c, e.g. the token ID) and leaves the
+  // secret ones empty; closing blanks whatever was typed.
+  if (open) values.value = initialValues(fields.value, props.target.credential_public ?? {})
   else clearValues(values.value)
   tried.value = false
   error.value = null
