@@ -246,6 +246,15 @@ const columnDefs = (): TableColumnDef<AuditLog>[] => [
   col('action', t('audit.action'), true, 200, (r) =>
     h(NTooltip, null, { trigger: () => labels.action(r.action), default: () => r.action }),
   ),
+  col('target_name', t('audit.columns.targetName'), true, 140, (r) => plain(r.target_name), true),
+  col(
+    'certificate_name',
+    t('audit.columns.certificateName'),
+    true,
+    180,
+    (r) => plain(r.certificate_name),
+    true,
+  ),
   col('object_type', t('audit.columns.objectType'), true, 110, (r) => plain(r.object_type)),
   col('object_id', t('audit.columns.objectId'), true, 180, (r) => mono(r.object_id)),
   col('result', t('audit.result'), true, 100, (r) =>

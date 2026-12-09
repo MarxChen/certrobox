@@ -963,6 +963,8 @@ const en: typeof zhTW = {
       tenantId: 'Customer ID',
       siteId: 'Site ID',
       actorUserId: 'Actor ID',
+      targetName: 'Push target',
+      certificateName: 'Certificate',
       objectType: 'Object type',
       objectId: 'Object ID',
       prevHash: 'Previous hash',
@@ -1711,6 +1713,8 @@ const en: typeof zhTW = {
     editLabel: 'Edit the binding of "{service}"',
     deleteLabel: 'Delete the binding of "{service}"',
     deleteTitle: 'Delete binding',
+    deleteTitleRemove: 'Remove from device and delete binding',
+    removeAction: 'Remove',
     deleteConfirm:
       'Delete the binding of "{service}" to certificate "{certificate}"? The certificate on the device stays.',
     deleteConfirmRemove:
@@ -1872,7 +1876,7 @@ const en: typeof zhTW = {
       post: 'Fingerprint after',
       warnings: 'Warnings',
       started: 'Started',
-      steps: 'Steps',
+      steps: 'Job details',
       noSteps: 'No steps were run',
       waiting: 'Waiting to run',
       seconds: '{s} s',

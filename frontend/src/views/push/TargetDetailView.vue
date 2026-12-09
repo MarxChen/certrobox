@@ -243,7 +243,7 @@ function removeBinding(binding: Binding): void {
       service: serviceLabel(binding.service),
       certificate: binding.certificate_name,
     })
-  confirm({
+  const dialog = confirm({
     danger: true,
     title: t('bindings.deleteTitle'),
     content: offerRemove
@@ -254,7 +254,12 @@ function removeBinding(binding: Binding): void {
               NCheckbox,
               {
                 checked: fromDevice.value,
-                'onUpdate:checked': (value: boolean) => (fromDevice.value = value),
+                'onUpdate:checked': (value: boolean) => {
+                  fromDevice.value = value
+                  // The title and the confirming button say what will happen (WP-7 check 2).
+                  dialog.title = t(value ? 'bindings.deleteTitleRemove' : 'bindings.deleteTitle')
+                  dialog.positiveText = t(value ? 'bindings.removeAction' : 'common.delete')
+                },
               },
               () => t('bindings.removeFromDevice'),
             ),
