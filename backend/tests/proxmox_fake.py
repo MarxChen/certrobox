@@ -6,7 +6,8 @@ documentation (not recorded from a device; the lab tests run against PVE249):
 - ``GET  /api2/json/nodes/{node}/certificates/info``
 - ``POST /api2/json/nodes/{node}/certificates/custom`` (form: certificates, key, force, restart)
 - ``DELETE /api2/json/nodes/{node}/certificates/custom`` (query: restart)
-- ``POST /api2/json/nodes/{node}/services/pveproxy/reload``
+- ``POST /api2/json/nodes/{node}/services/pveproxy/reload`` (returns a task UPID)
+- ``GET  /api2/json/nodes/{node}/tasks/{upid}/status``
 
 Like pveproxy, the server keeps presenting the certificate it loaded until it is reloaded (or
 an upload / delete asks for a restart). Every request is recorded (method, path, whether it
@@ -35,6 +36,7 @@ TOKEN_ID = "crx@pve!certrobox"
 # Test value, deliberately low-entropy (not a real token; keeps secret scanners quiet).
 TOKEN_SECRET = "abababab-abab-4bab-abab-abababababab"
 HOST = "pve249.example"
+UPID = "UPID:{node}:0000AAAA:0000BBBB:00000000:srvreload:pveproxy:" + TOKEN_ID + ":"
 
 
 def credential_json(token_id: str = TOKEN_ID, secret: str = TOKEN_SECRET) -> str:
@@ -76,11 +78,15 @@ class FakePve:
     forbidden: set[str] = field(default_factory=set)
     # Reload accepted but pveproxy keeps the old certificate.
     reload_noop: bool = False
+    # The reload task answers "running" this many times before "stopped".
+    task_running_polls: int = 0
+    task_exitstatus: str = "OK"
     requests: list[tuple[str, str, bool]] = field(default_factory=list)
     port: int = 0
     default: _Cert = field(init=False)
     custom: _Cert | None = field(init=False, default=None)
     serving: _Cert = field(init=False)
+    _task_polls: int = field(init=False, default=0)
 
     def __post_init__(self) -> None:
         key = cf.ec_key()
@@ -160,10 +166,13 @@ class FakePve:
             return 200, None
         if (method, rest) == ("POST", "services/pveproxy/reload"):
             self.reload()
-            return (
-                200,
-                f"UPID:{self.node}:0000AAAA:0000BBBB:00000000:srvreload:pveproxy:{TOKEN_ID}:",
-            )
+            self._task_polls = 0
+            return 200, UPID.format(node=self.node)
+        if (method, rest) == ("GET", f"tasks/{UPID.format(node=self.node)}/status"):
+            self._task_polls += 1
+            if self._task_polls <= self.task_running_polls:
+                return 200, {"status": "running", "upid": UPID.format(node=self.node)}
+            return 200, {"status": "stopped", "exitstatus": self.task_exitstatus}
         return 501, None
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

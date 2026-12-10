@@ -215,8 +215,8 @@ async def _back_to_node_certificate(node: dict[str, Any]) -> None:
         await connector.rollback(
             target, "management", DeviceBinding(service="management", object_name="pve-ssl.pem")
         )
-        # The reload is a task: wait until pveproxy serves its own certificate, or the next
-        # step's precheck sees the old one (lab run 2026-12-10, step 6).
+        # The Connector waits for the reload to settle; still make sure pveproxy serves its own
+        # certificate, or the next step's precheck records the old one (lab run 2026-12-10).
         for _ in range(30):
             if await _serving(node) != custom:
                 return

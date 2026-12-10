@@ -10,13 +10,22 @@ API (``/api2/json``, API token ``PVEAPIToken=<user@realm!name>=<secret>``):
 - ``upload``: ``POST /nodes/{node}/certificates/custom`` with ``force=1``, ``restart=0``: writes
   the files, pveproxy keeps serving the old certificate (W5-g).
 - ``bind``: ``POST /nodes/{node}/services/pveproxy/reload``: pveproxy picks up the new files.
-  The reload is a task; the agent's postcheck (first wait 5 seconds) checks the result.
+  The reload is a task: the Connector waits until ``GET /nodes/{node}/tasks/{upid}/status``
+  reports it stopped, then 5 more seconds, before it returns (see "Reloads" below). The agent's
+  postcheck then checks the result.
 - ``commit``: nothing.
 - ``rollback``: only when the previous certificate was ``pve-ssl.pem`` (W5-c):
   ``DELETE /nodes/{node}/certificates/custom`` and reload. A custom certificate cannot be bound
   again once overwritten: ``read_binding`` marks it ``ROLLBACK_REUPLOAD`` and the agent rolls
   back by uploading the console's copy (M4-Q15).
 - ``cleanup``: the node keeps one certificate, nothing to delete.
+
+Reloads: the reload task ends once ``pveproxy restart`` has sent HUP; the pveproxy master then
+re-executes itself for about two seconds. A second HUP in that window stops the service
+(lab run 2026-12-10 on PVE 9.1: two reloads three seconds apart left pveproxy inactive and the
+web interface down). So every reload waits for its task to stop and then for the restart to
+settle; while it waits, a dropped connection is expected, and a pin mismatch means pveproxy
+already presents another certificate (it has restarted), so the wait ends there.
 
 The management API's certificate is pinned (M4-Q16): every connection compares the leaf the
 server sends with ``TargetInfo.tls_pins`` right after the TLS handshake, before any byte of the
@@ -28,6 +37,7 @@ Permissions (W5-a, ``docs/connectors/proxmox.md``): a dedicated user with ``Sys.
 ``Sys.Modify`` on ``/nodes/<node>``, through a privilege-separated token.
 """
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -157,8 +167,19 @@ def _is_self_signed(pem: str) -> bool:
 class ProxmoxConnector:
     kind: ClassVar[str] = KIND
 
-    def __init__(self, *, connect_timeout: float = 10.0, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        *,
+        connect_timeout: float = 10.0,
+        timeout: float = 30.0,
+        reload_poll: float = 1.0,
+        reload_wait: float = 60.0,
+        reload_settle: float = 5.0,
+    ) -> None:
         self._timeout = httpx.Timeout(timeout, connect=connect_timeout)
+        self._reload_poll = reload_poll
+        self._reload_wait = reload_wait
+        self._reload_settle = reload_settle
 
     # --- plumbing -----------------------------------------------------------------------------
 
@@ -246,7 +267,35 @@ class ProxmoxConnector:
             raise ConnectorError(DEVICE_UNSUPPORTED, "Proxmox VE only has the management service")
 
     async def _reload(self, target: TargetInfo) -> None:
-        await self._call(target, "POST", "/services/pveproxy/reload")
+        """Reload pveproxy and return only once it can take the next reload (see the module)."""
+        upid = await self._call(target, "POST", "/services/pveproxy/reload")
+        if not isinstance(upid, str) or not upid.startswith("UPID:"):
+            raise ConnectorError(DEVICE_API_ERROR, "pveproxy reload returned no task")
+        await self._wait_task(target, upid)
+        await asyncio.sleep(self._reload_settle)
+
+    async def _wait_task(self, target: TargetInfo, upid: str) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._reload_wait
+        path = f"/tasks/{quote(upid, safe='')}/status"
+        while True:
+            status: Any = None
+            try:
+                status = await self._call(target, "GET", path)
+            except ConnectorError as exc:
+                if exc.code == DEVICE_TRUST_FAILED:
+                    # Another certificate is presented already: pveproxy has restarted.
+                    return
+                if exc.code not in (DEVICE_UNREACHABLE, DEVICE_TIMEOUT, DEVICE_API_ERROR):
+                    raise
+                # pveproxy is restarting: try again.
+            if isinstance(status, Mapping) and status.get("status") == "stopped":
+                if status.get("exitstatus") != "OK":
+                    raise ConnectorError(DEVICE_API_ERROR, "pveproxy reload task failed")
+                return
+            if loop.time() >= deadline:
+                raise ConnectorError(DEVICE_TIMEOUT, "pveproxy reload task did not finish")
+            await asyncio.sleep(self._reload_poll)
 
     # --- the interface ------------------------------------------------------------------------
 

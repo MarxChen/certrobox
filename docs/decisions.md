@@ -3057,4 +3057,12 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
   - `tests/test_proxmox_lab.py` 回到節點憑證後，等 pveproxy 換好（最多 60 秒）再繼續。
   - `lab/inventory.example.yaml` 與 `docs/connectors/proxmox.md` 的節點名稱改為 `pve249`，並說明大小寫要相同。
 - 待辦：重跑第 6 步。
+- PR #58（PVE lab 測試等待與測試結果文件）由專案負責人 2026-12-10 11:40 合併（main `e65653a`）。
+- 第三次（11:44）：**5／8**，第 1～5 步通過。crx-dev 跑的還是合併前的測試檔（錯誤行號與 `d3382d7` 相同），PR #58 的測試等待沒有用上。
+  - 第 6 步：測試刪除自訂憑證並重新載入（節點 journal 11:44:44），3 秒後推送工作的 `bind` 又重新載入（11:44:47）。第二次 HUP 送到時 pveproxy 主程序正在重啟，服務停掉（`inactive (dead)`），管理介面連不上。之後回滾 `device_timeout`、回滾確認 `unreachable`，第 7、8 步跟著失敗。專案負責人在節點上恢復服務。
+  - 【判讀】這不只是測試的問題：正式推送時，推送後確認在第一次檢查（5 秒）就失敗並回滾，回滾的重新載入就可能落在上一次重啟的空窗，讓客戶的 PVE 管理介面停掉。
+- 決定（專案負責人 2026-12-10 12:08，選建議方案）：Proxmox Connector 每次重新載入都等 PVE 的背景工作結束（`GET /nodes/{node}/tasks/{upid}/status`，最多 60 秒），再多等 5 秒。分支 `feat/m4-pve-reload-wait`。
+  - 等待期間連線中斷或逾時繼續查；憑證指紋不符代表節點已改出示別張憑證（已重啟），結束等待；工作失敗 `device_api_error`，逾時 `device_timeout`。
+  - 不改 Connector 介面，屬 `bind`／`rollback` 內部行為。回滾邏輯相關，PR 標示人工審閱。
+- 待辦：crx-dev 更新到最新 main 後重跑 PVE249 lab 測試。
 
