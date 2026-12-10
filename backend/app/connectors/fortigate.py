@@ -16,7 +16,10 @@ downloaded (404).
 
 - ``read_binding``: ``GET cmdb/system/global`` (``admin-server-cert``), then the bound
   certificate's PEM from the download call for its fingerprint (when the device does not give
-  it, the fingerprint stays unknown and the agent relies on its TLS check).
+  it, the fingerprint stays unknown and the agent relies on its TLS check). Also downloads the
+  factory ``Fortinet_GUI_Server`` and reports its fingerprint in ``details``
+  (``DEFAULT_FINGERPRINT_DETAIL``): after a removal binds it, the agent trusts that one
+  certificate for the cleanup (R-d), so the imported object and its key do not stay behind.
 - ``upload`` (W6-a, W6-b, W6-d):
   1. intermediates: ``POST monitor/vpn-certificate/ca/import`` (``scope=global``), skipped
      when the CA store already holds the same certificate (the CAs not from the bundle are
@@ -61,6 +64,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 from app.agent.protocol import DEFAULT_INTERVALS
 from app.connectors.base import (
+    DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_AUTH_FAILED,
     DEVICE_REJECTED,
@@ -388,7 +392,16 @@ class FortiGateConnector:
         self._service(service)
         name = await self._admin_cert(target)
         fingerprint = await self._download_fingerprint(target, "local", name)
-        return DeviceBinding(service=service, object_name=name, fingerprint=fingerprint)
+        # R-d: the factory certificate a removal binds, read over this pinned connection.
+        factory = (
+            fingerprint
+            if name == FACTORY_CERT
+            else await self._download_fingerprint(target, "local", FACTORY_CERT)
+        )
+        details = {} if factory is None else {DEFAULT_FINGERPRINT_DETAIL: factory}
+        return DeviceBinding(
+            service=service, object_name=name, fingerprint=fingerprint, details=details
+        )
 
     async def upload(
         self, target: TargetInfo, service: str, material: CertMaterial

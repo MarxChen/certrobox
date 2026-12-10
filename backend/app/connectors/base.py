@@ -102,6 +102,13 @@ class CertMaterial:
 ROLLBACK_DETAIL = "rollback"
 ROLLBACK_REUPLOAD = "reupload"
 
+# ``DeviceBinding.details[DEFAULT_FINGERPRINT_DETAIL]``: SHA-256 (lowercase hex) of the factory
+# default certificate of a management service, as the device reports it over the pinned
+# connection. Taking a certificate off that service (WP-7) binds the default, so the management
+# API then presents it: the agent trusts this one certificate, besides the job's pins, for the
+# ``cleanup`` that follows (R-d, M4 closing plan approved 2026-12-10). Never any other.
+DEFAULT_FINGERPRINT_DETAIL = "default_fingerprint"
+
 
 @dataclass(frozen=True)
 class DeviceBinding:

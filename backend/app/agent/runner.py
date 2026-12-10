@@ -23,8 +23,9 @@ changes (``rollback_unavailable``), unless the person accepted pushing without a
 
 import ipaddress
 import logging
+import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from cryptography import x509
@@ -61,6 +62,7 @@ from app.agent.protocol import (
 from app.certs.parse import fingerprint
 from app.checker.certs import is_self_signed
 from app.connectors.base import (
+    DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_UNREACHABLE,
     ROLLBACK_DETAIL,
     ROLLBACK_REUPLOAD,
@@ -255,7 +257,9 @@ class Agent:
 
         Policy -> precheck (TLS, when there is an address) -> read back the binding -> bind the
         factory default object (``Connector.rollback``) -> check that none of the certificate's
-        versions is served any more -> ``Connector.cleanup`` keeping the default.
+        versions is served any more -> ``Connector.cleanup`` keeping the default. The cleanup
+        also trusts the default's certificate when the device reported its fingerprint before
+        the change (``DEFAULT_FINGERPRINT_DETAIL``, R-d).
 
         Refused before any change when the device shows a certificate that is not one of the
         job's (``remove_not_ours``). Nothing is rolled back: putting the certificate back would
@@ -402,7 +406,11 @@ class Agent:
 
             started = deps.clock()
             try:
-                deleted = list(await connector.cleanup(target, remove.service, [default]))
+                deleted = list(
+                    await connector.cleanup(
+                        _with_default_pin(target, current), remove.service, [default]
+                    )
+                )
                 record(Step.CLEANUP, started, True)
             except ConnectorError as error:
                 # The certificate is off the service; leftover objects are only untidy.
@@ -786,6 +794,20 @@ def _cert_material(material: Material) -> CertMaterial:
         short_name=material.short_name,
         not_after=material.not_after,
     )
+
+
+_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _with_default_pin(target: TargetInfo, current: DeviceBinding) -> TargetInfo:
+    """The target for the cleanup after a removal (R-d): the management API now presents the
+    factory default certificate. Trust it only when the device reported its fingerprint over
+    the pinned connection before the change (``DEFAULT_FINGERPRINT_DETAIL``), never a
+    certificate the agent merely saw."""
+    pin = current.details.get(DEFAULT_FINGERPRINT_DETAIL)
+    if not isinstance(pin, str) or not _FINGERPRINT_RE.fullmatch(pin) or pin in target.tls_pins:
+        return target
+    return replace(target, tls_pins=(*target.tls_pins, pin))
 
 
 def _same_object(current: DeviceBinding, keep: DeviceBinding) -> bool:

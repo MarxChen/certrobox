@@ -13,8 +13,22 @@ import pytest
 
 from app.agent.policy import AgentPolicy
 from app.agent.protocol import Fault, Outcome, Step, Verdict
-from app.agent.runner import AGENT_ERROR, CHAIN_INCOMPLETE, FAULT_SKIP_ROLLBACK, JOB_DEADLINE
-from app.connectors.base import DEVICE_API_ERROR, DEVICE_AUTH_FAILED, ConnectorError
+from app.agent.runner import (
+    AGENT_ERROR,
+    CHAIN_INCOMPLETE,
+    FAULT_SKIP_ROLLBACK,
+    JOB_DEADLINE,
+    _with_default_pin,
+)
+from app.agent.secrets import Secret
+from app.connectors.base import (
+    DEFAULT_FINGERPRINT_DETAIL,
+    DEVICE_API_ERROR,
+    DEVICE_AUTH_FAILED,
+    ConnectorError,
+    DeviceBinding,
+    TargetInfo,
+)
 from tests.agent_fixtures import (
     CREDENTIAL_CANARY,
     Device,
@@ -324,3 +338,36 @@ async def test_fault_skip_rollback(device: Device, versions: Versions) -> None:
     assert "rollback" not in connector.calls
     record = next(s for s in result.steps if s.step is Step.ROLLBACK)
     assert (record.ok, record.code) == (False, FAULT_SKIP_ROLLBACK)
+
+
+# --- removal cleanup pin (R-d, M4 closing 2026-12-10) -----------------------------------------
+
+
+def test_cleanup_after_removal_trusts_only_the_reported_default() -> None:
+    target = TargetInfo(
+        kind="fake",
+        host="device.example",
+        port=443,
+        address="127.0.0.1",
+        params={},
+        credential=Secret("x"),
+        tls_pins=("a" * 64,),
+    )
+
+    def binding(details: dict[str, str]) -> DeviceBinding:
+        return DeviceBinding(service="management", object_name="ours", details=details)
+
+    reported = "b" * 64
+    assert _with_default_pin(target, binding({DEFAULT_FINGERPRINT_DETAIL: reported})).tls_pins == (
+        "a" * 64,
+        reported,
+    )
+    # Nothing reported, already pinned, or not a SHA-256: the job's pins only.
+    for details in (
+        {},
+        {DEFAULT_FINGERPRINT_DETAIL: "a" * 64},
+        {DEFAULT_FINGERPRINT_DETAIL: "B" * 64},
+        {DEFAULT_FINGERPRINT_DETAIL: "*"},
+        {"other": reported},
+    ):
+        assert _with_default_pin(target, binding(details)) is target
