@@ -6,16 +6,22 @@ service is ``management``. SSL VPN and captive portal are M5.
 
 REST API (``/api/v2``, ``Authorization: Bearer <token>``; never the ``access_token`` query
 parameter, which would put the token in URLs and logs, W6-g). Written from the FortiOS 7.2
-documentation and NOT yet verified on a device: ``docs/connectors/fortigate.md`` records what
-the lab run confirms.
+documentation, then corrected after the first lab run on FortiOS 7.2.14 (2026-12-10):
+``docs/connectors/fortigate.md`` records what the lab run confirms.
+
+FortiOS 7.2.14 returns the ``ca`` / ``certificate`` fields of ``cmdb/vpn.certificate/ca`` and
+``.../local`` empty, so certificates are read with ``GET monitor/system/certificate/download``
+(``mkey``, ``type=ca|local``; the PEM, not JSON). The built-in ``self-sign`` cannot be
+downloaded (404).
 
 - ``read_binding``: ``GET cmdb/system/global`` (``admin-server-cert``), then the bound
-  certificate's PEM from ``GET cmdb/vpn.certificate/local/{name}`` for its fingerprint (when the
-  device does not return it, the fingerprint stays unknown and the agent relies on its TLS
-  check).
+  certificate's PEM from the download call for its fingerprint (when the device does not give
+  it, the fingerprint stays unknown and the agent relies on its TLS check).
 - ``upload`` (W6-a, W6-b, W6-d):
   1. intermediates: ``POST monitor/vpn-certificate/ca/import`` (``scope=global``), skipped
-     when the CA store already holds the same certificate; never deleted afterwards;
+     when the CA store already holds the same certificate (the CAs not from the bundle are
+     downloaded and compared by fingerprint; importing a duplicate fails with HTTP 500); never
+     deleted afterwards;
   2. the certificate and key as PKCS#12 with a random one-time password, built in memory:
      ``POST monitor/vpn-certificate/local/import`` (``type=pkcs12``, ``scope=global``); an
      existing object of the same name is refused, never overwritten;
@@ -214,10 +220,11 @@ class FortiGateConnector:
         *,
         body: Mapping[str, Any] | None = None,
         missing_ok: bool = False,
+        raw: bool = False,
     ) -> Any:
-        """One API call; returns the JSON body (``None`` for a 404 when ``missing_ok``). Errors
-        never carry response text. Raises ``_LostResponse`` when the request went out but no
-        answer came back."""
+        """One API call; returns the JSON body, or the text when ``raw`` (``None`` for a 404
+        when ``missing_ok``). Errors never carry response text. Raises ``_LostResponse`` when
+        the request went out but no answer came back."""
         if not target.tls_pins:
             raise ConnectorError(DEVICE_TRUST_FAILED, "no management certificate pinned")
         url = f"https://{url_host(target.host)}:{target.port}/api/v2/{path}"
@@ -260,6 +267,8 @@ class FortiGateConnector:
             raise ConnectorError(DEVICE_REJECTED, f"request rejected (HTTP {status}): {where}")
         if status != 200:
             raise ConnectorError(DEVICE_API_ERROR, f"HTTP {status}: {where}")
+        if raw:
+            return response.text
         try:
             data = response.json()
         except ValueError:
@@ -276,11 +285,24 @@ class FortiGateConnector:
         *,
         body: Mapping[str, Any] | None = None,
         missing_ok: bool = False,
+        raw: bool = False,
     ) -> Any:
         try:
-            return await self._call(target, method, path, body=body, missing_ok=missing_ok)
+            return await self._call(target, method, path, body=body, missing_ok=missing_ok, raw=raw)
         except _LostResponse:
             raise ConnectorError(DEVICE_API_ERROR, "connection dropped before the answer") from None
+
+    async def _download_fingerprint(self, target: TargetInfo, kind: str, name: str) -> str | None:
+        """SHA-256 of a certificate on the device (``kind`` ``ca`` or ``local``); ``None`` when
+        the device does not hand it out (the built-in ``self-sign``) or it is not a PEM."""
+        text = await self._request(
+            target,
+            "GET",
+            f"monitor/system/certificate/download?mkey={quote(name, safe='')}&type={kind}",
+            missing_ok=True,
+            raw=True,
+        )
+        return None if text is None else _fingerprint_pem(text)
 
     @staticmethod
     def _service(service: str) -> None:
@@ -330,13 +352,21 @@ class FortiGateConnector:
         wanted = [pem for pem in chain if not _is_self_signed(pem)]
         if not wanted:
             return
-        present = {
-            fp
-            for entry in _results(await self._request(target, "GET", "cmdb/vpn.certificate/ca"))
-            if (fp := _fingerprint_pem(entry.get("ca"))) is not None
-        }
+        missing = {fp for pem in wanted if (fp := _fingerprint_pem(pem)) is not None}
+        for entry in _results(await self._request(target, "GET", "cmdb/vpn.certificate/ca")):
+            if not missing:
+                break
+            name = _name(entry.get("name"))
+            if name is None or entry.get("source") == "bundle":
+                # The bundle holds public roots; intermediates are never in it.
+                continue
+            # FortiOS 7.2.14 leaves ``ca`` empty in the list: download the certificate.
+            fp = _fingerprint_pem(entry.get("ca")) or await self._download_fingerprint(
+                target, "ca", name
+            )
+            missing.discard(fp or "")
         for pem in wanted:
-            if _fingerprint_pem(pem) in present:
+            if _fingerprint_pem(pem) not in missing:
                 continue
             await self._request(
                 target,
@@ -357,8 +387,7 @@ class FortiGateConnector:
     async def read_binding(self, target: TargetInfo, service: str) -> DeviceBinding:
         self._service(service)
         name = await self._admin_cert(target)
-        entry = await self._local_entry(target, name)
-        fingerprint = None if entry is None else _fingerprint_pem(entry.get("certificate"))
+        fingerprint = await self._download_fingerprint(target, "local", name)
         return DeviceBinding(service=service, object_name=name, fingerprint=fingerprint)
 
     async def upload(
@@ -386,10 +415,9 @@ class FortiGateConnector:
                 "scope": "global",
             },
         )
-        entry = await self._local_entry(target, name)
-        if entry is None:
+        if await self._local_entry(target, name) is None:
             raise ConnectorError(DEVICE_API_ERROR, "imported certificate not found")
-        written = _fingerprint_pem(entry.get("certificate"))
+        written = await self._download_fingerprint(target, "local", name)
         if written is not None and written != material.fingerprint:
             raise ConnectorError(DEVICE_API_ERROR, "the device reports another certificate")
         await self._request(target, "PUT", self._local(name), body={"comments": MARKER})
