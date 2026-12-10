@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/fortigate.py`（M4 WP-6）。設計與決定見 `docs/decisions.md`「M4 WP-6：FortiGate management Connector」（W6-a～W6-h）。
 
-> **實機驗證狀態：尚未驗證。** 下面的 API 路徑與行為依 FortiOS 7.2 文件寫成，自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`）。依 `.claude/rules/connectors.md`，要在實驗室 FG100F（FortiOS v7.2.13，管理埠 9443）跑過 `pytest -m lab tests/test_fortigate_lab.py` 才算數；跑過後在本檔記錄結果，並把去敏後的回應存到 `backend/tests/fixtures/fortigate/`（W6-h）。
+> **實機驗證狀態：部分驗證。** 2026-12-10 在實驗室 FG-VM（FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）跑第一次 `pytest -m lab tests/test_fortigate_lab.py`：4 項通過、3 項失敗（第二次匯入同一張 CA 回 HTTP 500，見下方「實機測試紀錄」），已依實機回應修正，修正後尚未重跑。自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`），已依實機改寫。去敏後的回應存到 `backend/tests/fixtures/fortigate/`（W6-h）尚未做。
 
 ## 範圍
 
@@ -29,8 +29,8 @@
 
 | 步驟 | 呼叫 | 說明 |
 | --- | --- | --- |
-| `read_binding` | `GET cmdb/system/global`、`GET cmdb/vpn.certificate/local/{名稱}` | `admin-server-cert` 是目前的物件；指紋由該物件的 `certificate`（PEM）計算，讀不到時留空，由 agent 的 TLS 確認補 |
-| `upload` | `GET cmdb/vpn.certificate/ca`、`POST monitor/vpn-certificate/ca/import`、`POST monitor/vpn-certificate/local/import`、`PUT cmdb/vpn.certificate/local/{名稱}` | 1. 中繼匯入 CA 庫（`import_method=file`、`scope=global`），已有相同指紋就跳過，自簽根不送（W6-b）。2. 憑證與私鑰在記憶體組成 PKCS#12（PBES2／AES-256／SHA-256，隨機一次性密碼），`type=pkcs12`、`scope=global` 匯入（W6-a）。3. 在物件的 `comments` 寫入「Managed by CertRoboX」（W6-d）。名稱已存在就拒絕，不覆蓋 |
+| `read_binding` | `GET cmdb/system/global`、`GET monitor/system/certificate/download?mkey={名稱}&type=local` | `admin-server-cert` 是目前的物件；指紋由下載的 PEM 計算。內建的 `self-sign` 下載回 404，指紋留空，由 agent 的 TLS 確認補 |
+| `upload` | `GET cmdb/vpn.certificate/ca`、`GET monitor/system/certificate/download?mkey={名稱}&type=ca`、`POST monitor/vpn-certificate/ca/import`、`POST monitor/vpn-certificate/local/import`、`GET cmdb/vpn.certificate/local/{名稱}`、`PUT cmdb/vpn.certificate/local/{名稱}` | 1. 中繼匯入 CA 庫（`import_method=file`、`scope=global`），已有相同指紋就跳過，自簽根不送（W6-b）。CA 清單的 `ca` 欄位是空的（7.2.14），所以 `source` 不是 `bundle` 的 CA 逐一下載比對；重複匯入會回 HTTP 500。2. 憑證與私鑰在記憶體組成 PKCS#12（PBES2／AES-256／SHA-256，隨機一次性密碼），`type=pkcs12`、`scope=global` 匯入（W6-a）。3. 在物件的 `comments` 寫入「Managed by CertRoboX」（W6-d）。名稱已存在就拒絕，不覆蓋 |
 | `bind` | `PUT cmdb/system/global` `{"admin-server-cert": 名稱}` | 換憑證時 HTTPS 服務可能先斷線再回應：回應遺失時重新讀取設定，是新物件才算成功（W6-e） |
 | `commit` | — | FortiOS 設定即時生效 |
 | `rollback` | `PUT cmdb/system/global` | 舊物件還在設備上，直接綁回推送前的物件 |
@@ -67,12 +67,21 @@ config system global
 end
 ```
 
+（開始時用的若是別的憑證，例如 FG-VM 的 `self-sign`，就改回那個名稱。）
+
 步驟：記下開始的憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，綁回 A）→ 回滾失敗（C，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 推送 E 後從設備移除（回到 `Fortinet_GUI_Server`）→ 綁回開始的憑證並清理。
 
 ## 已知限制
 
-- 尚未實機驗證（見最上面）。API 細節（`scope=global` 在沒有 VDOM 時是否接受、`cmdb/vpn.certificate/local` 是否回 `certificate` 欄位、換管理憑證時是否斷線）都待實機確認。
-- PKCS#12 用 PBES2／AES-256；若 FortiOS 7.2 不接受，實機測試時改為 3DES 並記錄。
+- 修正後尚未重跑實機測試（見最上面）。換管理憑證時是否斷線（W6-e）還沒觀察到：第一次測試的綁定都直接收到回應。
+- 開多 VDOM 的 FortiGate 還沒測過（FG-VM、FG100F 都沒有開）。
+- 實機測試用的 REST API 管理員設定檔權限，尚未記錄是否為上面「權限與 Token」的最小權限。
 - 私鑰與 PKCS#12 在 Python 記憶體中會有無法覆寫的副本（與模式 A 本機通道的限制相同）。
 - 從設備移除後，匯入的物件留在設備上（見上方）。
-- 出廠管理憑證名稱 `Fortinet_GUI_Server` 是 FortiOS 7.2 起的名稱；更舊的版本不在 M4 範圍。
+- 出廠管理憑證名稱 `Fortinet_GUI_Server` 是 FortiOS 7.2 起的名稱；更舊的版本不在 M4 範圍。FG-VM（7.2.14）上有這張憑證（`source=factory`），但開始時管理介面用的是內建的 `self-sign`；從設備移除一律換回 `Fortinet_GUI_Server`，不是換回推送前的憑證。
+
+## 實機測試紀錄
+
+| 日期 | 設備 | 結果 |
+| --- | --- | --- |
+| 2026-12-10 10:07 | FG-VM（FortiOS 7.2.14，無多 VDOM，管理埠 443） | 4 通過、3 失敗。通過：記下開始憑證（`self-sign`）、成功（CA 匯入 `scope=global`、PKCS#12 AES-256 匯入、綁定、推送後確認）、推送前連不到、清理（綁回 `self-sign`、`DELETE`）。失敗：已回滾、回滾失敗、從設備移除，三者都在第二次匯入同一張中繼 CA 時 HTTP 500（`failed_unchanged`，設備沒變）。原因：`cmdb/vpn.certificate/ca`、`.../local` 的 `ca`／`certificate` 欄位是空的，比對不到已有的 CA；改用 `monitor/system/certificate/download` 比對（`feat/m4-wp6-fortigate-lab-fix`） |
