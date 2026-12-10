@@ -3071,4 +3071,34 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
   - 原因：pveproxy 重新載入後，新 worker 約 2 秒後啟動，舊 worker 還會出示舊憑證約 5 秒（journal 的 `worker exit` 在新 worker 啟動 5 秒後）。原本只多等 5 秒，測試又只看到一次節點憑證就繼續，下一個工作的推送前檢查剛好連到舊 worker。
   - 【判讀】正式使用時，同一目標在重新載入後幾秒內開始下一個工作（例如移除後立即推送）也會遇到，所以調整 Connector，不只改測試。
   - 修正（分支 `feat/m4-pve-reload-settle`）：等待由 5 秒改為 10 秒（在 12:08 決定的做法內調整數值）；lab 測試回到節點憑證後，改為連續三次 TLS 檢查都看到節點自己的憑證（以 `read_binding` 讀到的 `pve-ssl.pem` 指紋為準）才繼續。
+- PR #60（等待改為 10 秒）由專案負責人 2026-12-10 14:52 合併（main `ce5d642`）。
+- 第六次（15:09，`ce5d642`）：**8／8 通過**（330 秒），pveproxy 一直是 `active`。PVE249 的實機測試完成。
+
+## M4 收尾：R-d 移除後清理與實機錄下的回應（2026-12-10）
+
+`/verify-milestone M4`（2026-12-10 15:40，main `ce5d642`，報告在專案檔案 `m4-verify/M4-Verify-Report-2026-12-10.md`）列出兩項待處理：從 FortiGate 移除憑證後私鑰留在設備上（R-d），以及開工計畫寫的實機錄下的回應（`tests/fixtures/<設備>/`）還沒做。專案負責人 16:04 決定兩項都在 M4 完成；16:08 核准收尾計畫（RD-a～RD-e、FX-a～FX-d，依建議）。
+
+### R-d：移除後清理（PR A，分支 `feat/m4-rd-remove-cleanup`）
+
+- RD-a：FortiGate 的 `read_binding()` 經已釘選的連線下載 `Fortinet_GUI_Server`，把指紋放在 `DeviceBinding.details["default_fingerprint"]`。agent 的移除流程在 `cleanup()` 時只多信任這一張（`runner._with_default_pin`）。不信任推送後確認看到的其他憑證：Token 只會送給設備在原釘選連線中自己報告的憑證。
+- RD-b：`app/connectors/base.py` 新增鍵名常數 `DEFAULT_FINGERPRINT_DETAIL`，與既有的 `ROLLBACK_DETAIL` 同類。**沒有增減 Connector 介面方法**。
+- RD-c：移除成功後仍不自動釘選出廠憑證，目標為「缺指紋」，由人重新讀取比對後釘選（R-d 原決定不變）。
+- RD-d：PVE 不改（`cleanup()` 不連線）。
+- RD-e：讀不到出廠憑證時（例如下載失敗），維持原本行為：警告 `cleanup_failed`，物件留在設備上。
+- 代價：FortiGate 的 `read_binding()` 多一次下載（推送與移除時各一次）。
+- 測試：`test_agent_runner.py::test_cleanup_after_removal_trusts_only_the_reported_default`、`test_fortigate_connector.py::test_read_binding`、`::test_remove_binds_the_factory_certificate`（清理刪掉物件、沒有警告）、`::test_remove_without_the_factory_fingerprint_leaves_the_object`；lab 第 6 步改為斷言沒有 `cleanup_failed` 且刪掉 E。
+
+### 實機錄下的回應
+
+- FX-a：lab 測試加上錄製開關 `CRX_LAB_RECORD=<目錄>`（`tests/lab_recorder.py`）：包住 `PinnedTransport`，把每個回應的方法、路徑、查詢、狀態碼、內容類型與內容存成 JSON。不寫請求內容（含私鑰與一次性密碼）與標頭（Token）。不改正式程式。
+- FX-b：去敏腳本 `backend/scripts/desensitize_fixtures.py`：
+  - 實驗室名稱與位址換成代號；
+  - 鍵名像機密的值改成 `<removed>`；
+  - 序號與 Token ID 換成固定代號；
+  - 每張憑證換成 `<<CERT:cert-N>>`，另存 `certs.json` 描述 CA、自簽與簽發關係；
+  - 最後自我檢查，有殘留就以非 0 結束，只列檔名與種類。
+  - 我會在上傳後逐檔檢查，才列入 commit。
+- FX-c：重播測試用程式內的 TLS 假設備，不用 respx。【判讀】兩個 Connector 都走指紋釘選的自訂 transport，respx 攔不到。
+- FX-d：重播範圍：讀取綁定、上傳、綁定、回滾、清理、移除、FortiOS 7.2.14 的空字串與下載 API、PVE 的工作狀態。
+- 順序：PR A 合併後，專案負責人在 crx-dev 跑一次 FortiGate 與 PVE 的 lab 測試，開錄製，同時驗證 R-d。去敏後上傳，再做 PR B（`feat/m4-connector-fixtures`）。
 

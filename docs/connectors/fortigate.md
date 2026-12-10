@@ -38,7 +38,7 @@
 
 物件名稱：`<憑證簡稱>-<到期日 yyyymmdd>`；FortiOS 的 local 憑證名稱最多 35 字，簡稱過長時截短、保留日期。
 
-從設備移除（M4 WP-7，W6-f）：刪除綁定時勾選「也從設備移除這張憑證」，agent 以 `rollback` 綁回出廠的 `Fortinet_GUI_Server`，再確認管理埠不再出示這張憑證。成功後綁定刪除、指紋從釘選中移除；管理介面換回出廠憑證，**要重新「讀取目前指紋」比對後釘選**。移除後的 `cleanup` 會因為指紋已改變而連不上（警告 `cleanup_failed`），所以匯入的物件會留在設備上（已解除綁定、有標記），之後同一台設備的延後清理會刪掉，也可以手動刪。
+從設備移除（M4 WP-7，W6-f）：刪除綁定時勾選「也從設備移除這張憑證」，agent 以 `rollback` 綁回出廠的 `Fortinet_GUI_Server`，再確認管理埠不再出示這張憑證。成功後綁定刪除、指紋從釘選中移除；管理介面換回出廠憑證，**要重新「讀取目前指紋」比對後釘選**。移除後的清理（R-d，M4 收尾 2026-12-10）：`read_binding` 經已釘選的連線下載 `Fortinet_GUI_Server`，把它的指紋放在 `details`（`default_fingerprint`）。移除工作綁回出廠憑證後，`cleanup` 只多信任這一張，所以能刪掉匯入的物件與私鑰；不信任推送後確認看到的其他憑證。下載不到出廠憑證時，維持原本行為：`cleanup` 連不上，警告 `cleanup_failed`，物件留在設備上（已解除綁定、有標記），由之後的延後清理或手動刪除。移除成功後目標仍要由人重新讀取指紋並釘選（R-d 原決定，不自動釘選）。
 
 認證：`Authorization: Bearer <token>` 標頭；**不用** `access_token` 查詢參數（網址會進 log）。Token 與 PKCS#12 密碼不寫 log、例外與結果。
 
@@ -69,7 +69,9 @@ end
 
 （開始時用的若是別的憑證，例如 FG-VM 的 `self-sign`，就改回那個名稱。）
 
-步驟：記下開始的憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，綁回 A）→ 回滾失敗（C，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 推送 E 後從設備移除（回到 `Fortinet_GUI_Server`）→ 綁回開始的憑證並清理。
+步驟：記下開始的憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，綁回 A）→ 回滾失敗（C，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 推送 E 後從設備移除（回到 `Fortinet_GUI_Server`，清理刪掉 E，沒有 `cleanup_failed`）→ 綁回開始的憑證並清理。
+
+錄下 API 回應（做 `tests/fixtures/fortigate/` 用，M4 收尾 FX-a）：執行時加上 `CRX_LAB_RECORD=<目錄>`，每個 API 回應存成一個 JSON（只有回應，不含請求內容與 Token），再用 `uv run python scripts/desensitize_fixtures.py <目錄> <輸出目錄>` 去敏。只有去敏後的輸出可以離開 crx-dev。
 
 ## 已知限制
 
