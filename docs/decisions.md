@@ -3065,4 +3065,10 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
   - 等待期間連線中斷或逾時繼續查；憑證指紋不符代表節點已改出示別張憑證（已重啟），結束等待；工作失敗 `device_api_error`，逾時 `device_timeout`。
   - 不改 Connector 介面，屬 `bind`／`rollback` 內部行為。回滾邏輯相關，PR 標示人工審閱。
 - 待辦：crx-dev 更新到最新 main 後重跑 PVE249 lab 測試。
+- PR #59（重新載入等背景工作結束）由專案負責人 2026-12-10 13:07 合併（main `58fca18`）。
+- 第四次（13:13）：5／8，與第三次相同。crx-dev 的 `git pull` 因本機修改了 `lab/inventory.example.yaml` 而中止，仍是 `d3382d7`。pveproxy 再次停掉，專案負責人恢復服務。之後以 `git stash` 收起本機修改再更新。
+- 第五次（13:35，`58fca18`）：**7／8**。pveproxy 不再停掉；從設備移除與清理通過。第 6 步回滾本身成功（約 8 秒），但推送前檢查記下的是前一張測試憑證，回滾後節點出示 `pve-ssl.pem`，判為回滾失敗。
+  - 原因：pveproxy 重新載入後，新 worker 約 2 秒後啟動，舊 worker 還會出示舊憑證約 5 秒（journal 的 `worker exit` 在新 worker 啟動 5 秒後）。原本只多等 5 秒，測試又只看到一次節點憑證就繼續，下一個工作的推送前檢查剛好連到舊 worker。
+  - 【判讀】正式使用時，同一目標在重新載入後幾秒內開始下一個工作（例如移除後立即推送）也會遇到，所以調整 Connector，不只改測試。
+  - 修正（分支 `feat/m4-pve-reload-settle`）：等待由 5 秒改為 10 秒（在 12:08 決定的做法內調整數值）；lab 測試回到節點憑證後，改為連續三次 TLS 檢查都看到節點自己的憑證（以 `read_binding` 讀到的 `pve-ssl.pem` 指紋為準）才繼續。
 

@@ -10,7 +10,7 @@ memory for each run (a throwaway CA and leaf); nothing is stored.
 Order (one module, shared state):
 
 1. back to the node's own certificate if a custom one is installed (``DELETE`` + reload, then
-   wait until pveproxy serves it);
+   wait until three handshakes in a row get it: old workers linger after a reload);
 2. success: the node's certificate → test certificate A;
 3. rolled back: B with ``postcheck_mismatch`` → A is uploaded again (M4-Q15);
 4. rollback failed: B with ``postcheck_mismatch`` + ``skip_rollback`` (B stays);
@@ -24,6 +24,7 @@ Pins (M4-Q16) are read from the node over TLS at each step (what a person confir
 """
 
 import asyncio
+import dataclasses
 import ipaddress
 import json
 import uuid
@@ -210,18 +211,26 @@ async def _back_to_node_certificate(node: dict[str, Any]) -> None:
         tls_pins=(await _serving(node),),
     )
     binding = await connector.read_binding(target, "management")
-    if binding.object_name == "pveproxy-ssl.pem":
-        custom = target.tls_pins[0]
+    if binding.object_name != "pve-ssl.pem":
         await connector.rollback(
             target, "management", DeviceBinding(service="management", object_name="pve-ssl.pem")
         )
-        # The Connector waits for the reload to settle; still make sure pveproxy serves its own
-        # certificate, or the next step's precheck records the old one (lab run 2026-12-10).
-        for _ in range(30):
-            if await _serving(node) != custom:
-                return
-            await asyncio.sleep(2)
-        raise AssertionError("pveproxy still serves the custom certificate after 60 s")
+    # The node's own certificate, as the node reports it. Either worker generation may answer:
+    # pin the certificate from before the rollback and the one presented now.
+    pins = (*target.tls_pins, await _serving(node))
+    own = await connector.read_binding(dataclasses.replace(target, tls_pins=pins), "management")
+    assert own.object_name == "pve-ssl.pem"
+    assert own.fingerprint is not None
+    # Old pveproxy workers keep serving the previous certificate for a few seconds after a
+    # reload: wait until three handshakes in a row get the node's own one, or the next step's
+    # precheck may record the old one (lab runs 2026-12-10, step 6).
+    steady = 0
+    for _ in range(60):
+        steady = steady + 1 if await _serving(node) == own.fingerprint else 0
+        if steady == 3:
+            return
+        await asyncio.sleep(1)
+    raise AssertionError("pveproxy does not serve the node's own certificate steadily")
 
 
 class State:

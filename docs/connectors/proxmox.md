@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/proxmox.py`（M4 WP-5b）。設計與決定見 `docs/decisions.md`「M4 實驗室設備與順序」「M4 WP-5a」「M4 WP-5b」。
 
-> **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 PVE249（Proxmox VE 9.1.5，節點 `pve249`）跑 `pytest -m lab tests/test_proxmox_lab.py`：第二次 8 項中 7 項通過，成功、已回滾（重傳）、回滾失敗、推送前連不到、從設備移除都在實機確認。第三次發現兩次重新載入太接近會讓 pveproxy 停掉，Connector 已改為等重新載入完成（見下方「重新載入」與「實機測試紀錄」），第 6～8 步待重跑。自動測試用的是程式內的假節點（`backend/tests/proxmox_fake.py`）。
+> **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 PVE249（Proxmox VE 9.1.5，節點 `pve249`）跑 `pytest -m lab tests/test_proxmox_lab.py`：第二次 8 項中 7 項通過，成功、已回滾（重傳）、回滾失敗、推送前連不到、從設備移除都在實機確認。第三次發現兩次重新載入太接近會讓 pveproxy 停掉，Connector 改為等重新載入完成；第五次（13:35，main `58fca18`）7／8，pveproxy 不再停掉，第 6 步因舊 worker 還在出示前一張憑證而失敗，等待改為 10 秒（見下方「重新載入」與「實機測試紀錄」），第 6 步待重跑。自動測試用的是程式內的假節點（`backend/tests/proxmox_fake.py`）。
 
 ## 範圍
 
@@ -30,14 +30,14 @@
 | --- | --- | --- |
 | `read_binding` | `GET /nodes/{node}/certificates/info` | 有 `pveproxy-ssl.pem`（自訂憑證）就是它，否則是節點自己的 `pve-ssl.pem`。指紋由回應裡的 PEM 計算 |
 | `upload` | `POST /nodes/{node}/certificates/custom` | 表單：`certificates`（葉憑證＋中繼，不含自簽根）、`key`（PEM，無密碼）、`force=1`、`restart=0`。只寫檔，pveproxy 還在送舊憑證（W5-g） |
-| `bind` | `POST /nodes/{node}/services/pveproxy/reload`，再以 `GET /nodes/{node}/tasks/{upid}/status` 等它結束 | pveproxy 重新載入，新憑證生效。重新載入是背景工作：Connector 每秒查一次工作狀態，等到 `stopped` 且 `exitstatus` 為 `OK`（最多 60 秒），再多等 5 秒讓 pveproxy 重啟完成才回傳（見下方「重新載入」）。結果由 agent 的推送後確認判斷（第一次等 5 秒，之後 5／10／20／40 秒） |
+| `bind` | `POST /nodes/{node}/services/pveproxy/reload`，再以 `GET /nodes/{node}/tasks/{upid}/status` 等它結束 | pveproxy 重新載入，新憑證生效。重新載入是背景工作：Connector 每秒查一次工作狀態，等到 `stopped` 且 `exitstatus` 為 `OK`（最多 60 秒），再多等 10 秒讓 pveproxy 重啟完成才回傳（見下方「重新載入」）。結果由 agent 的推送後確認判斷（第一次等 5 秒，之後 5／10／20／40 秒） |
 | `commit` | — | 不用做事 |
 | `rollback` | `DELETE /nodes/{node}/certificates/custom`＋重新載入 | 只在推送前是 `pve-ssl.pem` 時（W5-c）。推送前是自訂憑證時，舊檔已被覆蓋，由 agent 重傳憑證庫的舊版本（M4-Q15） |
 | `cleanup` | — | 只有一個位置，沒有舊物件可刪 |
 
 ### 重新載入
 
-重新載入的背景工作在 `pveproxy restart` 送出 HUP 後就結束，之後 pveproxy 主程序還要約 2 秒重新啟動。這段時間再收到一次 HUP，pveproxy 會整個停掉（2026-12-10 實機：兩次重新載入相隔 3 秒，服務變成 `inactive`，管理介面連不上）。所以每次重新載入（`bind`、`rollback`）都等背景工作結束再多等 5 秒，下一次重新載入不會落在這段空窗。
+重新載入的背景工作在 `pveproxy restart` 送出 HUP 後就結束，之後 pveproxy 主程序還要約 2 秒重新啟動。這段時間再收到一次 HUP，pveproxy 會整個停掉（2026-12-10 實機：兩次重新載入相隔 3 秒，服務變成 `inactive`，管理介面連不上）。新的 worker 在 HUP 後約 2 秒啟動，舊的 worker 還會再出示舊憑證約 5 秒才結束（journal：`worker … started` 之後 5 秒才 `worker exit`）；這段時間做 TLS 檢查，可能拿到舊憑證。所以每次重新載入（`bind`、`rollback`）都等背景工作結束再多等 10 秒，下一次重新載入或檢查不會落在這段空窗（原本 5 秒，2026-12-10 第五次實機測試發現不夠，改為 10 秒）。
 
 等待期間：
 - 連線被中斷或逾時：pveproxy 正在重啟，繼續查。
@@ -83,8 +83,8 @@ uv run pytest -m lab tests/test_proxmox_lab.py -s
 
 ## 已知限制
 
-- 第 6～8 步待重跑（見最上面與「實機測試紀錄」）。
-- 每次重新載入多花約 6～10 秒（等背景工作與重啟），換來不會連續兩次 HUP 打掛 pveproxy。
+- 第 6 步（從節點憑證推送、以刪除自訂憑證回滾）待重跑（見最上面與「實機測試紀錄」）。
+- 每次重新載入多花約 11～15 秒（等背景工作與重啟），換來不會連續兩次 HUP 打掛 pveproxy，也不會在新舊 worker 並存時做檢查。
 - 不經 CertRoboX 的重新載入（例如有人同時在節點上執行 `systemctl reload pveproxy`）仍可能撞上同一個空窗，Connector 無法得知。
 - 實機測試用的是專案負責人自己的帳號 Token，不是上面的 `crx@pve`；最小權限（`Sys.Audit Sys.Modify` 在 `/nodes/pve249`）是否足夠，尚未在實機確認。
 - 私鑰以 PEM 經表單送出，HTTP 函式庫內部會有無法覆寫的副本（與模式 A 本機通道的限制相同）。
@@ -97,3 +97,5 @@ uv run pytest -m lab tests/test_proxmox_lab.py -s
 | 2026-12-10 11:10 | 1／8（只有「推送前連不到」通過）。inventory 的 `node` 寫 `PVE249`，實際節點名稱是 `pve249`：每個 API 呼叫都回 HTTP 596，在讀取綁定就停止，節點沒有改變 |
 | 2026-12-10 11:29 | 7／8。通過：回到節點憑證、成功、已回滾（重傳 A）、回滾失敗、推送前連不到、從設備移除（回到 `pve-ssl.pem`，清理成功）、清理。失敗：第 6 步。前一步把自訂憑證刪除並重新載入後，測試馬上讀取「目前出示的憑證」，pveproxy 還沒換好，推送前檢查記下的是舊的測試憑證；回滾後節點出示 `pve-ssl.pem`，與記下的不同，所以判為回滾失敗。Connector 的回滾本身成功（`DELETE` + reload）。測試改為等 pveproxy 換好再繼續 |
 | 2026-12-10 11:44 | 5／8（第 1～5 步通過）。crx-dev 用的還是合併前的測試檔（錯誤行號與 `d3382d7` 相同），測試改正沒有用上。第 6 步：測試刪除自訂憑證並重新載入（11:44:44），3 秒後推送工作的 `bind` 再重新載入（11:44:47）；第二次 HUP 送到時 pveproxy 主程序正在重啟，服務停掉（`inactive (dead)`，journal：`Failed to create reference to PID … No such process`）。之後推送後確認、回滾（`device_timeout`）、回滾確認（`unreachable`）都連不上，第 7、8 步跟著失敗。專案負責人在節點上恢復服務。Connector 改為每次重新載入都等背景工作結束再等 5 秒（見「重新載入」） |
+| 2026-12-10 13:13 | 5／8，與上一次相同。crx-dev 的 `git pull` 因本機修改了 `lab/inventory.example.yaml` 而中止，跑的仍是 `d3382d7`（PR #58、#59 都沒用上），pveproxy 再次停掉，專案負責人恢復服務 |
+| 2026-12-10 13:35 | 7／8（main `58fca18`）。pveproxy 沒有再停掉，第 7、8 步通過。第 6 步的回滾本身成功（約 8 秒），但推送前檢查記下的是前一張測試憑證：測試回到節點憑證時，只看到一次節點憑證就繼續，其實舊 worker 還在出示前一張；回滾後節點出示 `pve-ssl.pem`，與記下的不同，判為回滾失敗。等待改為 10 秒，測試改為連續三次都看到節點憑證才繼續 |
