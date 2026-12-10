@@ -11,7 +11,7 @@ API (``/api2/json``, API token ``PVEAPIToken=<user@realm!name>=<secret>``):
   the files, pveproxy keeps serving the old certificate (W5-g).
 - ``bind``: ``POST /nodes/{node}/services/pveproxy/reload``: pveproxy picks up the new files.
   The reload is a task: the Connector waits until ``GET /nodes/{node}/tasks/{upid}/status``
-  reports it stopped, then 5 more seconds, before it returns (see "Reloads" below). The agent's
+  reports it stopped, then 10 more seconds, before it returns (see "Reloads" below). The agent's
   postcheck then checks the result.
 - ``commit``: nothing.
 - ``rollback``: only when the previous certificate was ``pve-ssl.pem`` (W5-c):
@@ -23,9 +23,13 @@ API (``/api2/json``, API token ``PVEAPIToken=<user@realm!name>=<secret>``):
 Reloads: the reload task ends once ``pveproxy restart`` has sent HUP; the pveproxy master then
 re-executes itself for about two seconds. A second HUP in that window stops the service
 (lab run 2026-12-10 on PVE 9.1: two reloads three seconds apart left pveproxy inactive and the
-web interface down). So every reload waits for its task to stop and then for the restart to
-settle; while it waits, a dropped connection is expected, and a pin mismatch means pveproxy
-already presents another certificate (it has restarted), so the wait ends there.
+web interface down). The new workers start about two seconds after HUP, and the old workers
+keep serving the old certificate for about five seconds more (journal: "worker exit" five
+seconds after "worker … started"; a precheck in that window recorded the old certificate in
+the next lab run). So every reload waits for its task to stop and then 10 seconds for the
+restart to settle; while it waits for the task, a dropped connection is expected, and a pin
+mismatch means pveproxy already presents another certificate (it has restarted), so the task
+wait ends there.
 
 The management API's certificate is pinned (M4-Q16): every connection compares the leaf the
 server sends with ``TargetInfo.tls_pins`` right after the TLS handshake, before any byte of the
@@ -174,7 +178,7 @@ class ProxmoxConnector:
         timeout: float = 30.0,
         reload_poll: float = 1.0,
         reload_wait: float = 60.0,
-        reload_settle: float = 5.0,
+        reload_settle: float = 10.0,
     ) -> None:
         self._timeout = httpx.Timeout(timeout, connect=connect_timeout)
         self._reload_poll = reload_poll
