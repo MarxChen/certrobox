@@ -3001,3 +3001,39 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 - **未經實機驗證**；API 細節見 `docs/connectors/fortigate.md`「已知限制」。FG100F 的實機測試只在專案負責人要求時執行。
 - 不支援 HA 叢集、VDOM 內的服務、SSL VPN 與 captive portal（M5）。
 - PKCS#12 的加密方式若 FortiOS 7.2 不接受，實機測試時改用 3DES。
+
+## M4 WP-6 合併、範圍調整與 FortiGate 第一次實機測試（2026-12-10）
+
+### 合併與本機測試
+
+- PR #56 由專案負責人 2026-12-10 00:46 合併（main `a7a981f`）。
+- crx-dev 實測（`crx-dev-m4-wp6-check.sh`）2026-12-10 01:09：13 項全部通過（pytest 38 項、FortiGate lab 測試可收集 7 項、vitest 335 項、前端新版、`/api/device-kinds` 有 `fortigate`、不合法參數 422 並寫入稽核、沒有留下測試目標）。worker 連得到 FG100F `172.16.0.254:9443`。
+- 手動檢查第 1 項：畫面一度顯示 `targets.kinds.fortigate`，原因是瀏覽器分頁還是重建前的前端；重新整理後正常（專案負責人 01:27 截圖）。
+
+### 範圍與順序（專案負責人決定）
+
+- **Ubuntu／AlmaLinux（WP-3）移出 M4**（2026-12-10 01:28，卡片選「移出 M4，放到最後補」）：實驗室沒有 Linux 主機。M4 的完成判準改為只看 Proxmox VE 與 FortiGate management；Linux 推送等整個系統完成後再補。★ 與設計 v5 的 P2「Ubuntu、AlmaLinux、Proxmox VE、FortiGate management」不同，需同步回設計文件。
+- **先跑實機測試收尾 M4，再開始 M5**（01:29）。M4 之後的優先順序：FortiWeb（M5）、Aruba MM／MD（M6）；Aruba 是否提前，在 `/start-milestone M5` 時排定（專案負責人 01:11）。
+- **FortiGate 要支援 VDOM**（專案負責人 01:24）：SSL VPN 與認證用的憑證可以在各 VDOM 獨立設定。M4 的管理介面是全域設定，不受影響（W6-c）；M5 的 FortiGate SSL VPN 與認證憑證要能指定 VDOM，可能放在綁定上（一台 FortiGate 多個 VDOM），在 M5 計畫提出。FG100F 目前沒有開多 VDOM（01:30）；驗證 VDOM 需要一台開多 VDOM 的實驗室 FortiGate。
+
+### 第一次實機測試（FG-VM）
+
+專案負責人改用實驗室的 FortiGate VM（FG-VM，FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）執行 `pytest -m lab tests/test_fortigate_lab.py`（2026-12-10 10:07）：4 項通過、3 項失敗。
+
+- 通過：
+  - 第 1 步：開始時管理介面用的是內建的 `self-sign`（不是 `Fortinet_GUI_Server`）。
+  - 第 2 步（成功）：CA 匯入（`scope=global` 在沒有 VDOM 時可用）、PKCS#12 匯入（**PBES2／AES-256 被接受**）、設定 `admin-server-cert`、推送後確認，全部成功。
+  - 第 5 步（推送前連不到）。
+  - 第 7 步：綁回 `self-sign`，並刪除有標記的測試憑證（`DELETE` 可用）。
+- 失敗（第 3、4、6 步，結果都是 `failed_unchanged`，設備沒有改變）：第二次匯入同一張中繼 CA 時，`POST monitor/vpn-certificate/ca/import` 回 HTTP 500。
+- 原因（唯讀診斷 `fg-lab-diag.py`，10:22）：
+  - FortiOS 7.2.14 的 `GET cmdb/vpn.certificate/ca` 與 `.../local` 回傳的 `ca`／`certificate` 欄位是空字串，Connector 比對不到已有的 CA，所以重複匯入。
+  - `GET monitor/system/certificate/download?mkey=<名稱>&type=ca` 回傳 PEM（`application/octet-stream`），算出的指紋與匯入的中繼相符；`self-sign` 用 `type=local` 下載回 404。
+  - CA 清單的 `source` 有 `bundle`（內建公開根，約 150 張）、`user`；`Fortinet_GUI_Server` 在 local 憑證中（`source=factory`）。
+
+### 修正（分支 `feat/m4-wp6-fortigate-lab-fix`）
+
+- CA 比對：列出 CA 庫，跳過 `source=bundle`，其他的用下載取得 PEM 再比對指紋；全部找到就停止。
+- `read_binding` 與上傳後的指紋確認改用下載（`type=local`）；下載不到（`self-sign`）時指紋留空，由 agent 的 TLS 確認判斷（與原本行為相同）。
+- 模擬 FortiGate 依實機改寫：清單的 `ca`／`certificate` 為空、CA 清單有 bundle 根、提供下載、`no_download` 模擬 `self-sign`；新增「同一張中繼第二次推送」的測試。
+- Connector 介面不變；修正後要再跑一次 FG-VM 的 lab 測試。

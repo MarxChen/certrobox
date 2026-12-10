@@ -1,13 +1,16 @@
 """An in-process FortiGate for the Connector tests (M4 WP-6).
 
 HTTPS on 127.0.0.1 with the parts of the FortiOS REST API the Connector uses, written from the
-FortiOS 7.2 documentation (W6-h: not recorded from a device; the lab tests run against the
-FG100F and the recorded answers go to ``tests/fixtures/fortigate/`` afterwards):
+FortiOS 7.2 documentation and corrected after the first lab run (FortiOS 7.2.14, 2026-12-10):
+the lists leave ``ca`` / ``certificate`` empty, certificates come from the download call, the
+CA list starts with bundle roots, and importing a CA already present fails with HTTP 500.
 
 - ``GET  /api/v2/cmdb/system/global`` / ``PUT`` (``admin-server-cert``)
 - ``GET  /api/v2/cmdb/vpn.certificate/local`` and ``/{name}``; ``PUT`` (``comments``);
   ``DELETE``
 - ``GET  /api/v2/cmdb/vpn.certificate/ca``
+- ``GET  /api/v2/monitor/system/certificate/download`` (``mkey``, ``type=ca|local``; the PEM
+  as ``application/octet-stream``; 404 for the names in ``no_download``, like ``self-sign``)
 - ``POST /api/v2/monitor/vpn-certificate/ca/import`` (``import_method``, ``scope``,
   ``file_content``)
 - ``POST /api/v2/monitor/vpn-certificate/local/import`` (``type=pkcs12``, ``certname``,
@@ -28,7 +31,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -82,6 +85,8 @@ class FakeFortiGate:
     drop_on_bind: bool = False
     # Local certificates some other setting uses: DELETE is refused.
     in_use: set[str] = field(default_factory=set)
+    # Local certificates the download call does not hand out (the built-in ``self-sign``).
+    no_download: set[str] = field(default_factory=set)
     requests: list[tuple[str, str, str, bool]] = field(default_factory=list)
     imported: list[dict[str, Any]] = field(default_factory=list)
     port: int = 0
@@ -89,12 +94,15 @@ class FakeFortiGate:
     cas: list[x509.Certificate] = field(default_factory=list)
     admin_cert: str = FACTORY
     serving: _Local = field(init=False)
+    bundle: x509.Certificate = field(init=False)
 
     def __post_init__(self) -> None:
         key = cf.ec_key()
         leaf = cf.make_cert("FG100F", key.public_key(), issuer_key=key, san=(HOST,), ca=False)
         self.local[FACTORY] = self._local(leaf, key)
         self.serving = self.local[FACTORY]
+        root_key = cf.ec_key()
+        self.bundle = cf.make_cert("Bundle Root", root_key.public_key(), issuer_key=root_key)
 
     # --- state ----------------------------------------------------------------------------
 
@@ -124,10 +132,29 @@ class FakeFortiGate:
 
     # --- HTTP -----------------------------------------------------------------------------
 
-    def _route(self, method: str, path: str, body: Any) -> tuple[int, Any]:
-        """(status, results); ``status`` -1 = drop the connection without an answer."""
+    def _download(self, query: dict[str, str]) -> tuple[int, Any]:
+        name, kind = query.get("mkey", ""), query.get("type")
+        cert: x509.Certificate | None = None
+        if kind == "local" and name in self.local and name not in self.no_download:
+            cert = self.local[name].leaf
+        elif kind == "ca" and name == "ACCVRAIZ1":
+            cert = self.bundle
+        elif kind == "ca" and name.startswith("CA_Cert_"):
+            index = int(name.removeprefix("CA_Cert_")) - 1
+            cert = self.cas[index] if 0 <= index < len(self.cas) else None
+        if cert is None:
+            return 404, None
+        return 200, cert.public_bytes(serialization.Encoding.PEM)
+
+    def _route(
+        self, method: str, path: str, body: Any, query: dict[str, str] | None = None
+    ) -> tuple[int, Any]:
+        """(status, results); ``status`` -1 = drop the connection without an answer; bytes
+        results are sent as they are (``application/octet-stream``)."""
         if path in self.forbidden:
             return 403, None
+        if (method, path) == ("GET", "monitor/system/certificate/download"):
+            return self._download(query or {})
         local_prefix = "cmdb/vpn.certificate/local/"
         if (method, path) == ("GET", "cmdb/system/global"):
             return 200, {"admin-server-cert": self.admin_cert, "hostname": "FG100F"}
@@ -139,7 +166,13 @@ class FakeFortiGate:
             return (-1, None) if self.drop_on_bind else (200, None)
         if (method, path) == ("GET", "cmdb/vpn.certificate/local"):
             return 200, [
-                {"name": n, "comments": c.comments, "range": "global", "certificate": c.pem()}
+                {
+                    "name": n,
+                    "comments": c.comments,
+                    "range": "global",
+                    "source": "factory" if n == FACTORY else "user",
+                    "certificate": "",
+                }
                 for n, c in self.local.items()
             ]
         if path.startswith(local_prefix):
@@ -148,7 +181,7 @@ class FakeFortiGate:
             if entry is None:
                 return 404, None
             if method == "GET":
-                return 200, [{"name": name, "comments": entry.comments, "certificate": entry.pem()}]
+                return 200, [{"name": name, "comments": entry.comments, "certificate": ""}]
             if method == "PUT":
                 entry.comments = str(body.get("comments", entry.comments))
                 return 200, None
@@ -159,11 +192,11 @@ class FakeFortiGate:
                 return 200, None
         if (method, path) == ("GET", "cmdb/vpn.certificate/ca"):
             return 200, [
-                {
-                    "name": f"CA_Cert_{i + 1}",
-                    "ca": c.public_bytes(serialization.Encoding.PEM).decode("ascii"),
-                }
-                for i, c in enumerate(self.cas)
+                {"name": "ACCVRAIZ1", "ca": "", "range": "global", "source": "bundle"},
+                *(
+                    {"name": f"CA_Cert_{i + 1}", "ca": "", "range": "global", "source": "user"}
+                    for i in range(len(self.cas))
+                ),
             ]
         if (method, path) == ("POST", "monitor/vpn-certificate/ca/import"):
             if body.get("import_method") != "file" or body.get("scope") != "global":
@@ -223,8 +256,19 @@ class FakeFortiGate:
                 body = json.loads(raw) if raw else {}
             except ValueError:
                 body = None
-            status, results = self._route(method, path[len(prefix) :], body)
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            status, results = self._route(method, path[len(prefix) :], body, query)
         if status == -1:
+            writer.close()
+            return
+        if status == 200 and isinstance(results, bytes):
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                + f"Content-Length: {len(results)}\r\nConnection: close\r\n\r\n".encode()
+                + results
+            )
+            with contextlib.suppress(OSError):
+                await writer.drain()
             writer.close()
             return
         ok = status == 200

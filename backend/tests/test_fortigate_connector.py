@@ -249,6 +249,10 @@ async def test_read_binding(fg: FakeFortiGate, versions: Versions) -> None:
     install_old(fg, versions)
     binding = await c.read_binding(target(fg), "management")
     assert binding.object_name == "www-old"
+    # The built-in self-sign cannot be downloaded: the fingerprint stays unknown.
+    fg.no_download.add("www-old")
+    binding = await c.read_binding(target(fg), "management")
+    assert (binding.object_name, binding.fingerprint) == ("www-old", None)
     with pytest.raises(ConnectorError) as exc:
         await c.read_binding(target(fg), "sslvpn")
     assert exc.value.code == DEVICE_UNSUPPORTED
@@ -289,10 +293,30 @@ async def test_existing_ca_is_not_imported_again_and_names_are_not_overwritten(
     await c.upload(t, "management", new)
     assert len(fg.cas) == 1
     assert not any(r[1].endswith("/ca/import") for r in fg.requests)
+    # The list leaves ``ca`` empty: user CAs are downloaded, bundle roots are not.
+    downloads = [r[2] for r in fg.requests if r[1].endswith("/certificate/download")]
+    assert "mkey=CA_Cert_1&type=ca" in downloads
+    assert not any("ACCVRAIZ1" in q for q in downloads)
     with pytest.raises(ConnectorError) as exc:
         await c.upload(t, "management", cert_material(versions.material()))
     assert exc.value.code == DEVICE_REJECTED
     assert len(fg.imported) == 1
+
+
+async def test_second_push_with_the_same_intermediate(
+    fg: FakeFortiGate, versions: Versions
+) -> None:
+    """Lab run 2026-12-10: the second push of the same CA failed with HTTP 500."""
+    c = connector()
+    first = cert_material(versions.material())
+    t = target(fg, pins=(fg.factory.fingerprint, first.fingerprint))
+    await c.upload(t, "management", first)
+    # Another certificate from the same intermediate (another expiry date, so another name).
+    second = cert_material(versions.material(cert=versions.old))
+    obj = await c.upload(t, "management", second)
+    assert len(fg.cas) == 1
+    assert sum(r[1].endswith("/ca/import") for r in fg.requests) == 1
+    assert fg.local[obj.object_name].fingerprint == second.fingerprint
 
 
 async def test_bind_when_the_connection_drops(fg: FakeFortiGate, versions: Versions) -> None:
