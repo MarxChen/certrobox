@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/fortigate.py`（M4 WP-6）。設計與決定見 `docs/decisions.md`「M4 WP-6：FortiGate management Connector」（W6-a～W6-h）。
 
-> **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 FG-VM（FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）跑 `pytest -m lab tests/test_fortigate_lab.py`：第一次 4／7（重複匯入 CA），依實機回應修正（PR #57）後重跑 7／7（見下方「實機測試紀錄」）。FG100F 沒有跑。自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`），已依實機改寫。去敏後的回應存到 `backend/tests/fixtures/fortigate/`（W6-h）尚未做。
+> **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 FG-VM（FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）跑 `pytest -m lab tests/test_fortigate_lab.py`：第一次 4／7（重複匯入 CA），依實機回應修正（PR #57）後重跑 7／7（見下方「實機測試紀錄」）。FG100F 沒有跑。自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`），已依實機改寫。FG-VM 實機錄下並去敏後的回應存放在 `backend/tests/fixtures/fortigate/`（W6-h，2026-12-11），由 `tests/test_fortigate_replay.py` 重播。
 
 ## 範圍
 
@@ -71,7 +71,7 @@ end
 
 步驟：記下開始的憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，綁回 A）→ 回滾失敗（C，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 推送 E 後從設備移除（回到 `Fortinet_GUI_Server`，清理刪掉 E，沒有 `cleanup_failed`）→ 綁回開始的憑證並清理。
 
-錄下 API 回應（做 `tests/fixtures/fortigate/` 用，M4 收尾 FX-a）：執行時加上 `CRX_LAB_RECORD=<目錄>`，每個 API 回應存成一個 JSON（只有回應，不含請求內容與 Token），再用 `uv run python scripts/desensitize_fixtures.py <目錄> <輸出目錄>` 去敏。只有去敏後的輸出可以離開 crx-dev。
+錄下 API 回應（做 `tests/fixtures/fortigate/` 用，M4 收尾 FX-a）：執行時加上 `CRX_LAB_RECORD=<目錄>`，每個 API 回應存成一個 JSON（只有回應，不含請求內容與 Token），再用 `uv run python scripts/desensitize_fixtures.py <目錄> <輸出目錄>` 去敏。只有去敏後的輸出可以離開 crx-dev，放進 repo 前要逐檔檢查。2026-12-11 錄下的回應在 `tests/fixtures/fortigate/`。`tests/replay_device.py` 會依錄下的順序重播；Connector 的請求和錄下的不同時，重播測試就失敗。改了 Connector 的請求順序之後，要重新錄製。
 
 ## 已知限制
 
@@ -80,7 +80,7 @@ end
 - 開多 VDOM 的 FortiGate 還沒測過（FG-VM、FG100F 都沒有開）。
 - 實機測試用的 REST API 管理員設定檔權限，尚未記錄是否為上面「權限與 Token」的最小權限。
 - 私鑰與 PKCS#12 在 Python 記憶體中會有無法覆寫的副本（與模式 A 本機通道的限制相同）。
-- 從設備移除後，匯入的物件留在設備上（見上方）。
+- 從設備移除後，讀不到出廠憑證時，匯入的物件會留在設備上（見上方）。
 - 出廠管理憑證名稱 `Fortinet_GUI_Server` 是 FortiOS 7.2 起的名稱；更舊的版本不在 M4 範圍。FG-VM（7.2.14）上有這張憑證（`source=factory`），但開始時管理介面用的是內建的 `self-sign`；從設備移除一律換回 `Fortinet_GUI_Server`，不是換回推送前的憑證。
 
 ## 實機測試紀錄
@@ -89,3 +89,4 @@ end
 | --- | --- | --- |
 | 2026-12-10 10:07 | FG-VM（FortiOS 7.2.14，無多 VDOM，管理埠 443） | 4 通過、3 失敗。通過：記下開始憑證（`self-sign`）、成功（CA 匯入 `scope=global`、PKCS#12 AES-256 匯入、綁定、推送後確認）、推送前連不到、清理（綁回 `self-sign`、`DELETE`）。失敗：已回滾、回滾失敗、從設備移除，三者都在第二次匯入同一張中繼 CA 時 HTTP 500（`failed_unchanged`，設備沒變）。原因：`cmdb/vpn.certificate/ca`、`.../local` 的 `ca`／`certificate` 欄位是空的，比對不到已有的 CA；改用 `monitor/system/certificate/download` 比對（PR #57） |
 | 2026-12-10 11:01 | FG-VM（同上，main `d3382d7`） | 7／7 通過（200 秒）：記下開始憑證（`self-sign`）、成功、已回滾（綁回 A）、回滾失敗、推送前連不到、從設備移除（換回 `Fortinet_GUI_Server`，成功；清理連不上，警告 `cleanup_failed`，與「從設備移除」段落所述相同）、清理（綁回 `self-sign`，刪除 4 張測試憑證） |
+| 2026-12-11 | FG-VM（同上，main `394daa3`，開錄製） | 6／7。第 1～6 步通過。第 6 步從設備移除後，清理刪掉 A、B、C、E，沒有 `cleanup_failed`（R-d 實機確認）。第 7 步 `device_trust_failed`：綁回 `self-sign` 後，測試太早讀取設備出示的憑證當作 pin，FortiOS 還沒換好。綁回本身成功。測試已改為等換好再釘選（PR B），待下一次測試確認 |

@@ -3102,3 +3102,44 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 - FX-d：重播範圍：讀取綁定、上傳、綁定、回滾、清理、移除、FortiOS 7.2.14 的空字串與下載 API、PVE 的工作狀態。
 - 順序：PR A 合併後，專案負責人在 crx-dev 跑一次 FortiGate 與 PVE 的 lab 測試，開錄製，同時驗證 R-d。去敏後上傳，再做 PR B（`feat/m4-connector-fixtures`）。
 
+### PR A 合併與錄製的實機測試（2026-12-11）
+
+- PR A 已合併（PR #61，2026-12-11 00:37，main `394daa3`）。
+- 專案負責人在 crx-dev 以 main `394daa3` 開錄製跑兩台的 lab 測試：**15 項中 14 項通過**。
+  - PVE249：8／8。
+  - FG-VM：第 1～6 步通過。**第 6 步（R-d）在實機確認**：移除工作綁回 `Fortinet_GUI_Server` 後，清理信任設備先前報告的出廠憑證，刪掉 A、B、C、E 四張測試憑證，沒有 `cleanup_failed`。
+  - FG-VM 第 7 步失敗（`device_trust_failed`），原因在測試本身：測試把管理憑證綁回 `self-sign` 後馬上讀取設備出示的憑證當作 pin，FortiOS 卻在 API 回應後過一下子才換掉 HTTPS 憑證，測試讀到的還是 `Fortinet_GUI_Server`，下一個 API 呼叫碰到的已是 `self-sign`。綁回本身成功；測試憑證已在第 6 步刪除，設備上只留測試 CA（W6-b）。
+  - 修正（PR B）：lab 測試第 7 步改為等設備出示的憑證與綁回前不同、且連續三次握手相同，再把前後兩個指紋都當 pin（`test_fortigate_lab.py::_after_switch`）。待下一次 FortiGate lab 測試確認。
+- 去敏：專案負責人執行腳本（結束碼 0），上傳輸出。逐檔檢查時發現腳本漏掉的資料（都不是密碼或金鑰）：
+  - PVE 工作狀態的 `user`：專案負責人的 PVE 帳號名稱（只換掉了其中的節點名稱）；
+  - 節點憑證主旨與 SAN 中的內部網域；
+  - PVE 叢集 CA 的 UUID（`OU=`）；
+  - FortiGate `cmdb/system/global` 是整台設備的全域設定。
+- 腳本補強（同在 PR B）：
+  - `user`／`username` 的值換成 `crx@pve`；
+  - 憑證主旨、簽發者、SAN 中的 DNS 名稱換成 `<第一段>.lab.example`；
+  - UUID 換成固定代號；
+  - 與憑證同列的指紋換成 `<<FP:cert-N>>`，重播時換成替代憑證的指紋；
+  - `cmdb/system/global` 只留 Connector 讀的欄位（`admin-server-cert`、`admin-sport`）；
+  - 自我檢查加上指紋、UUID、內部網域與帳號名稱；
+  - 可以對已去敏的輸出再跑一次，`certs.json` 沿用。
+  - 補強後的腳本是對上傳的輸出重跑的，原始錄製沒有離開 crx-dev。重跑後再逐檔檢查，沒有殘留。專案負責人可刪除 crx-dev 上的 `/tmp/crx-fixtures`。
+- 重播（FX-c、FX-d）：
+  - `tests/fixtures/fortigate/`：76 個回應；`tests/fixtures/proxmox/`：64 個回應；各有一個 `certs.json`。
+  - `tests/replay_device.py`：程式內的 HTTPS 設備，依錄下的順序回應。請求的方法、路徑、查詢與錄下的不同，就回 HTTP 599，測試失敗；錄下的請求沒用完，也算失敗。
+  - `stand_ins()` 依 `certs.json` 為每個代號產生替代憑證與金鑰。
+  - 【判讀】lab 每次都產生新的測試 CA，主旨都一樣，腳本又是以主旨找簽發者，所以 `certs.json` 可能指向較早一次的 CA。測試憑證的簽發者因此由重播測試明確指定，例如 FortiGate 的 A、B、E 由 `cert-10`（`CA_Cert_3`）簽發。
+  - `tests/test_fortigate_replay.py`（5 項）：
+    - 讀取 `self-sign` 的綁定：下載回 404，出廠憑證可以下載；
+    - 推送時設備上沒有中繼 CA，所以匯入；
+    - 中繼 CA 已在設備上（下載 `CA_Cert_3` 比對到），不再匯入，然後回滾；
+    - 從設備移除後清理刪掉四張；
+    - 未錄下的請求會讓重播失敗。
+  - `tests/test_proxmox_replay.py`（5 項）：
+    - 讀取節點憑證；
+    - 推送並等重新載入的背景工作（三次 `running` 後 `stopped`）；
+    - 重傳回滾；
+    - 刪除自訂憑證回滾；
+    - 從設備移除。
+  - 重播是在 Connector 層：依 agent 的呼叫順序直接呼叫 Connector。agent 的 TLS 確認不在重播範圍，由 `fortigate_fake.py`、`proxmox_fake.py` 的流程測試涵蓋。
+
