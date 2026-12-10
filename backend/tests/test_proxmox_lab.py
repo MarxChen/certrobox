@@ -9,7 +9,8 @@ memory for each run (a throwaway CA and leaf); nothing is stored.
 
 Order (one module, shared state):
 
-1. back to the node's own certificate if a custom one is installed (``DELETE`` + reload);
+1. back to the node's own certificate if a custom one is installed (``DELETE`` + reload, then
+   wait until pveproxy serves it);
 2. success: the node's certificate → test certificate A;
 3. rolled back: B with ``postcheck_mismatch`` → A is uploaded again (M4-Q15);
 4. rollback failed: B with ``postcheck_mismatch`` + ``skip_rollback`` (B stays);
@@ -22,6 +23,7 @@ Pins (M4-Q16) are read from the node over TLS at each step (what a person confir
 ``pins/fetch``), and the job adds the new fingerprint as the worker does.
 """
 
+import asyncio
 import ipaddress
 import json
 import uuid
@@ -209,9 +211,17 @@ async def _back_to_node_certificate(node: dict[str, Any]) -> None:
     )
     binding = await connector.read_binding(target, "management")
     if binding.object_name == "pveproxy-ssl.pem":
+        custom = target.tls_pins[0]
         await connector.rollback(
             target, "management", DeviceBinding(service="management", object_name="pve-ssl.pem")
         )
+        # The reload is a task: wait until pveproxy serves its own certificate, or the next
+        # step's precheck sees the old one (lab run 2026-12-10, step 6).
+        for _ in range(30):
+            if await _serving(node) != custom:
+                return
+            await asyncio.sleep(2)
+        raise AssertionError("pveproxy still serves the custom certificate after 60 s")
 
 
 class State:

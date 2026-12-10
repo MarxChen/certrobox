@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/fortigate.py`（M4 WP-6）。設計與決定見 `docs/decisions.md`「M4 WP-6：FortiGate management Connector」（W6-a～W6-h）。
 
-> **實機驗證狀態：部分驗證。** 2026-12-10 在實驗室 FG-VM（FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）跑第一次 `pytest -m lab tests/test_fortigate_lab.py`：4 項通過、3 項失敗（第二次匯入同一張 CA 回 HTTP 500，見下方「實機測試紀錄」），已依實機回應修正，修正後尚未重跑。自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`），已依實機改寫。去敏後的回應存到 `backend/tests/fixtures/fortigate/`（W6-h）尚未做。
+> **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 FG-VM（FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）跑 `pytest -m lab tests/test_fortigate_lab.py`：第一次 4／7（重複匯入 CA），依實機回應修正（PR #57）後重跑 7／7（見下方「實機測試紀錄」）。FG100F 沒有跑。自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`），已依實機改寫。去敏後的回應存到 `backend/tests/fixtures/fortigate/`（W6-h）尚未做。
 
 ## 範圍
 
@@ -73,7 +73,8 @@ end
 
 ## 已知限制
 
-- 修正後尚未重跑實機測試（見最上面）。換管理憑證時是否斷線（W6-e）還沒觀察到：第一次測試的綁定都直接收到回應。
+- 換管理憑證時是否斷線（W6-e）還沒觀察到：兩次實機測試的綁定都直接收到回應。
+- FG-VM 的 CA 庫有一張序號不是正數的 CA，cryptography 讀取時發出棄用警告；未來版本會改成 `ValueError`，那時這張 CA 會被當成讀不到而略過比對（不影響推送）。
 - 開多 VDOM 的 FortiGate 還沒測過（FG-VM、FG100F 都沒有開）。
 - 實機測試用的 REST API 管理員設定檔權限，尚未記錄是否為上面「權限與 Token」的最小權限。
 - 私鑰與 PKCS#12 在 Python 記憶體中會有無法覆寫的副本（與模式 A 本機通道的限制相同）。
@@ -84,4 +85,5 @@ end
 
 | 日期 | 設備 | 結果 |
 | --- | --- | --- |
-| 2026-12-10 10:07 | FG-VM（FortiOS 7.2.14，無多 VDOM，管理埠 443） | 4 通過、3 失敗。通過：記下開始憑證（`self-sign`）、成功（CA 匯入 `scope=global`、PKCS#12 AES-256 匯入、綁定、推送後確認）、推送前連不到、清理（綁回 `self-sign`、`DELETE`）。失敗：已回滾、回滾失敗、從設備移除，三者都在第二次匯入同一張中繼 CA 時 HTTP 500（`failed_unchanged`，設備沒變）。原因：`cmdb/vpn.certificate/ca`、`.../local` 的 `ca`／`certificate` 欄位是空的，比對不到已有的 CA；改用 `monitor/system/certificate/download` 比對（`feat/m4-wp6-fortigate-lab-fix`） |
+| 2026-12-10 10:07 | FG-VM（FortiOS 7.2.14，無多 VDOM，管理埠 443） | 4 通過、3 失敗。通過：記下開始憑證（`self-sign`）、成功（CA 匯入 `scope=global`、PKCS#12 AES-256 匯入、綁定、推送後確認）、推送前連不到、清理（綁回 `self-sign`、`DELETE`）。失敗：已回滾、回滾失敗、從設備移除，三者都在第二次匯入同一張中繼 CA 時 HTTP 500（`failed_unchanged`，設備沒變）。原因：`cmdb/vpn.certificate/ca`、`.../local` 的 `ca`／`certificate` 欄位是空的，比對不到已有的 CA；改用 `monitor/system/certificate/download` 比對（PR #57） |
+| 2026-12-10 11:01 | FG-VM（同上，main `d3382d7`） | 7／7 通過（200 秒）：記下開始憑證（`self-sign`）、成功、已回滾（綁回 A）、回滾失敗、推送前連不到、從設備移除（換回 `Fortinet_GUI_Server`，成功；清理連不上，警告 `cleanup_failed`，與「從設備移除」段落所述相同）、清理（綁回 `self-sign`，刪除 4 張測試憑證） |
