@@ -34,9 +34,11 @@ from app.agent.protocol import (
 from app.agent.runner import ROLLBACK_UNAVAILABLE, Agent, AgentDeps
 from app.agent.secrets import Secret
 from app.connectors.base import (
+    DEVICE_API_ERROR,
     DEVICE_AUTH_FAILED,
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
+    DEVICE_TIMEOUT,
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
@@ -45,6 +47,7 @@ from app.connectors.base import (
     CertMaterial,
     ConnectorError,
     ConnectorRegistry,
+    DeviceBinding,
     TargetInfo,
 )
 from app.connectors.devices import (
@@ -56,7 +59,15 @@ from app.connectors.devices import (
 )
 from app.connectors.proxmox import DEFINITION, ProxmoxConnector
 from tests.agent_fixtures import Versions, allow_all, no_sleep, resolve_local
-from tests.proxmox_fake import HOST, NODE, TOKEN_ID, TOKEN_SECRET, FakePve, credential_json
+from tests.proxmox_fake import (
+    HOST,
+    NODE,
+    TOKEN_ID,
+    TOKEN_SECRET,
+    UPID,
+    FakePve,
+    credential_json,
+)
 
 
 @pytest.fixture(scope="module")
@@ -71,8 +82,14 @@ async def pve(tmp_path: Path) -> AsyncIterator[FakePve]:
         yield fake
 
 
-def connector() -> ProxmoxConnector:
-    return ProxmoxConnector(connect_timeout=2.0, timeout=5.0)
+def connector(*, reload_wait: float = 5.0) -> ProxmoxConnector:
+    return ProxmoxConnector(
+        connect_timeout=2.0,
+        timeout=5.0,
+        reload_poll=0.0,
+        reload_wait=reload_wait,
+        reload_settle=0.0,
+    )
 
 
 def target(
@@ -248,7 +265,57 @@ async def test_upload_writes_and_bind_reloads(pve: FakePve, versions: Versions) 
     assert [r[0:2] for r in pve.requests] == [
         ("POST", f"/api2/json/nodes/{NODE}/certificates/custom"),
         ("POST", f"/api2/json/nodes/{NODE}/services/pveproxy/reload"),
+        ("GET", f"/api2/json/nodes/{NODE}/tasks/{UPID.format(node=NODE)}/status"),
     ]
+
+
+# --- reloads (lab run 2026-12-10: two reloads 3 s apart stopped pveproxy) ------------------------
+
+
+async def test_reload_waits_for_its_task(pve: FakePve, versions: Versions) -> None:
+    c = connector()
+    new = cert_material(versions.material())
+    t = target(pve, pins=(pve.default.fingerprint, new.fingerprint))
+    obj = await c.upload(t, "management", new)
+    pve.task_running_polls = 2
+    await c.bind(t, "management", obj)
+    status = ("GET", f"/api2/json/nodes/{NODE}/tasks/{UPID.format(node=NODE)}/status")
+    assert [r[0:2] for r in pve.requests].count(status) == 3
+
+
+async def test_reload_task_failed_or_not_finished(pve: FakePve, versions: Versions) -> None:
+    new = cert_material(versions.material())
+    t = target(pve, pins=(pve.default.fingerprint, new.fingerprint))
+    obj = await connector().upload(t, "management", new)
+
+    pve.task_exitstatus = "command 'systemctl reload pveproxy' failed: exit code 1"
+    with pytest.raises(ConnectorError) as exc:
+        await connector().bind(t, "management", obj)
+    assert exc.value.code == DEVICE_API_ERROR
+    assert exc.value.detail == "pveproxy reload task failed"
+
+    pve.task_exitstatus = "OK"
+    pve.task_running_polls = 10_000
+    with pytest.raises(ConnectorError) as exc:
+        await connector(reload_wait=0.2).bind(t, "management", obj)
+    assert exc.value.code == DEVICE_TIMEOUT
+
+
+async def test_reload_wait_ends_when_another_certificate_is_presented(
+    pve: FakePve, versions: Versions
+) -> None:
+    """WP-7 removal pins only the custom certificate: after the reload the node presents its
+    own one, the pin no longer matches, and that means pveproxy has restarted."""
+    install_old(pve, versions)
+    c = connector()
+    custom = target(pve)
+    pve.task_running_polls = 10_000
+    await c.rollback(
+        custom, "management", DeviceBinding(service="management", object_name="pve-ssl.pem")
+    )
+    assert pve.serving is pve.default
+    # The status call was refused before the token was sent.
+    assert pve.requests[-1][0:2] == ("POST", f"/api2/json/nodes/{NODE}/services/pveproxy/reload")
 
 
 async def test_rollback_to_the_node_certificate(pve: FakePve, versions: Versions) -> None:

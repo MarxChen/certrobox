@@ -56,7 +56,13 @@ def deps(app: FastAPI, vault: Vault, settings: Settings, egress: InlineEgressCli
     app.state.resources = replace(app.state.resources, devices=registry)
     agent = Agent(
         AgentDeps(
-            connectors=ConnectorRegistry([ProxmoxConnector(connect_timeout=2.0, timeout=5.0)]),
+            connectors=ConnectorRegistry(
+                [
+                    ProxmoxConnector(
+                        connect_timeout=2.0, timeout=5.0, reload_poll=0.0, reload_settle=0.0
+                    )
+                ]
+            ),
             policy=POLICY,
             resolver=resolve_local,
             connect_timeout=2.0,
