@@ -28,6 +28,7 @@ import dataclasses
 import ipaddress
 import json
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,7 @@ from app.connectors.proxmox import DEFINITION, ProxmoxConnector
 from app.egress.guard import system_resolver
 from app.probe import Target, probe
 from tests import cert_fixtures as cf
+from tests.lab_recorder import recording
 
 pytestmark = pytest.mark.lab
 
@@ -82,6 +84,19 @@ def _node() -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def node() -> dict[str, Any]:
     return _node()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _record(node: dict[str, Any]) -> Iterator[None]:
+    """``CRX_LAB_RECORD=<dir>`` records the API answers for the fixtures (FX-a)."""
+    replace = {
+        str(node["host"]): "pve.lab.example",
+        str(node["address"]): "192.0.2.49",
+        str(node["node"]): "pvelab",
+        str(node.get("name", node["node"])): "pvelab",
+    }
+    with recording("proxmox", replace):
+        yield
 
 
 @pytest.fixture(scope="module")
