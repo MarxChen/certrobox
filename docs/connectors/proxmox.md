@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/proxmox.py`（M4 WP-5b）。設計與決定見 `docs/decisions.md`「M4 實驗室設備與順序」「M4 WP-5a」「M4 WP-5b」。
 
-> **實機驗證狀態：尚未驗證。** 下面的 API 路徑與行為依 Proxmox VE 文件與原始碼寫成，自動測試用的是程式內的假節點（`backend/tests/proxmox_fake.py`）。依 `.claude/rules/connectors.md`，要在實驗室 PVE249（Proxmox VE 9.1.5）跑過 `pytest -m lab tests/test_proxmox_lab.py` 才算數；跑過後在本檔記錄結果。
+> **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 PVE249（Proxmox VE 9.1.5，節點 `pve249`）跑 `pytest -m lab tests/test_proxmox_lab.py`：8 項中 7 項通過，成功、已回滾（重傳）、回滾失敗、推送前連不到、從設備移除都在實機確認。第 6 步失敗是測試本身的時序問題（見下方「實機測試紀錄」），已修正測試，待重跑。自動測試用的是程式內的假節點（`backend/tests/proxmox_fake.py`）。
 
 ## 範圍
 
@@ -18,7 +18,7 @@
 | 主機 | 節點的 DNS 名稱或 IP（SNI 與 Host 用這個） |
 | IP | 管理位址（建議填，agent 只連這個位址） |
 | 埠 | 8006 |
-| 參數 | `node`：節點在叢集中的名稱（網頁介面左側的名稱），例如 `PVE249` |
+| 參數 | `node`：節點名稱，與節點上 `hostname` 完全相同、**大小寫也要一樣**，例如 PVE249 這台是 `pve249`。大小寫不同時，pveproxy 會把請求當成別的節點轉送，回 HTTP 596（`device_api_error`） |
 | 帳密 | `token_id`（`使用者@realm!Token名稱`）、`token_secret`（建立 Token 時顯示一次的 UUID） |
 | 綁定 | 服務 `management`；SSL Check 位址可留空（自動用目標的 `主機@登錄IP:8006`），或填 `主機@IP:8006` |
 
@@ -48,9 +48,9 @@
 ```sh
 pveum user add crx@pve --comment "CertRoboX"
 pveum role add CertRoboXCert --privs "Sys.Audit Sys.Modify"
-pveum acl modify /nodes/PVE249 --users crx@pve --roles CertRoboXCert
+pveum acl modify /nodes/pve249 --users crx@pve --roles CertRoboXCert
 pveum user token add crx@pve certrobox --privsep 1
-pveum acl modify /nodes/PVE249 --tokens 'crx@pve!certrobox' --roles CertRoboXCert
+pveum acl modify /nodes/pve249 --tokens 'crx@pve!certrobox' --roles CertRoboXCert
 ```
 
 - Token 開權限分離（`--privsep 1`）：Token 的權限是使用者與 Token 兩者 ACL 的交集，所以兩個都要授權。
@@ -72,7 +72,15 @@ uv run pytest -m lab tests/test_proxmox_lab.py -s
 
 ## 已知限制
 
-- 尚未實機驗證（見最上面）。
-- 重新載入不等待 PVE 的背景工作結束，靠推送後確認判斷結果。
+- 第 6 步（從節點憑證推送、以刪除自訂憑證回滾）待重跑（見最上面）。
+- 重新載入不等待 PVE 的背景工作結束，靠推送後確認判斷結果。重新載入後幾秒內節點仍出示舊憑證；在這段時間內開始的下一個工作，推送前檢查會看到舊憑證，回滾確認也會以它為準。
+- 實機測試用的是專案負責人自己的帳號 Token，不是上面的 `crx@pve`；最小權限（`Sys.Audit Sys.Modify` 在 `/nodes/pve249`）是否足夠，尚未在實機確認。
 - 私鑰以 PEM 經表單送出，HTTP 函式庫內部會有無法覆寫的副本（與模式 A 本機通道的限制相同）。
 - 推送前是自訂憑證、而憑證庫找不到同一張時，要勾「接受無法回滾」才能推送（M4-Q15）。
+
+## 實機測試紀錄
+
+| 日期 | 結果 |
+| --- | --- |
+| 2026-12-10 11:10 | 1／8（只有「推送前連不到」通過）。inventory 的 `node` 寫 `PVE249`，實際節點名稱是 `pve249`：每個 API 呼叫都回 HTTP 596，在讀取綁定就停止，節點沒有改變 |
+| 2026-12-10 11:29 | 7／8。通過：回到節點憑證、成功、已回滾（重傳 A）、回滾失敗、推送前連不到、從設備移除（回到 `pve-ssl.pem`，清理成功）、清理。失敗：第 6 步。前一步把自訂憑證刪除並重新載入後，測試馬上讀取「目前出示的憑證」，pveproxy 還沒換好，推送前檢查記下的是舊的測試憑證；回滾後節點出示 `pve-ssl.pem`，與記下的不同，所以判為回滾失敗。Connector 的回滾本身成功（`DELETE` + reload）。測試改為等 pveproxy 換好再繼續 |

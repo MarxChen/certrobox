@@ -9,8 +9,9 @@ proxmox:
     host: 10.16.0.249
     address: 10.16.0.249
     port: 8006
-    # The node's name in the cluster (web interface, or `hostname` on the node).
-    node: PVE249
+    # The node's name: exactly `hostname` on the node, case included (PVE249's node is
+    # `pve249`). Another case makes pveproxy forward to an unknown node: HTTP 596.
+    node: pve249
     # API token of the dedicated user (docs/connectors/proxmox.md), privilege separated.
     token_id: crx@pve!certrobox
     token_secret: "<fill in by hand>"
