@@ -3037,3 +3037,24 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
 - `read_binding` 與上傳後的指紋確認改用下載（`type=local`）；下載不到（`self-sign`）時指紋留空，由 agent 的 TLS 確認判斷（與原本行為相同）。
 - 模擬 FortiGate 依實機改寫：清單的 `ca`／`certificate` 為空、CA 清單有 bundle 根、提供下載、`no_download` 模擬 `self-sign`；新增「同一張中繼第二次推送」的測試。
 - Connector 介面不變；修正後要再跑一次 FG-VM 的 lab 測試。
+
+## M4 實機測試結果（2026-12-10）
+
+### FortiGate（FG-VM）
+
+- PR #57（實機修正）由專案負責人 2026-12-10 10:43 合併（main `d3382d7`）。
+- 重跑 `pytest -m lab tests/test_fortigate_lab.py`（11:01）：**7／7 通過**。成功、已回滾、回滾失敗、推送前連不到、從設備移除（換回 `Fortinet_GUI_Server`）都在實機確認；最後綁回 `self-sign`，刪除 4 張測試憑證。
+- 從設備移除後的清理如預期連不上（警告 `cleanup_failed`，指紋已改變），留下的測試憑證由第 7 步刪除。是否依 R-d 放寬，於 M4 驗收時提出。
+- FG-VM 的 CA 庫有一張序號不是正數的 CA，cryptography 發出棄用警告；未來版本改成 `ValueError` 時，這張 CA 只會被略過比對，不影響推送，所以不改程式。
+
+### Proxmox VE（PVE249）
+
+- 第一次（11:10）：1／8。inventory 的 `node` 寫 `PVE249`，實際節點名稱是小寫 `pve249`（`hostname`，單機、沒有叢集）。Proxmox 節點名稱分大小寫，pveproxy 把請求當成轉送到別的節點，回 HTTP 596。在讀取綁定就停止，節點沒有改變。M4-Q10 記錄的「PVE249」是設備名稱，不是節點名稱。
+- 專案負責人在對話中貼出 Token secret，已請他作廢並重建（不寫入任何檔案）。
+- 第二次（11:29，`node: pve249`）：**7／8 通過**。成功、已回滾（重傳 A，M4-Q15）、回滾失敗、推送前連不到、從設備移除（回到 `pve-ssl.pem`，清理成功）都在實機確認。
+- 失敗的第 6 步是測試本身的時序問題：前一步刪除自訂憑證並重新載入後，測試馬上讀取節點出示的憑證，pveproxy 還沒換好，推送前檢查記下的是舊的測試憑證。回滾（`DELETE` + reload）本身成功，但回滾確認以記下的舊憑證為準，所以判為回滾失敗。【判讀】這是測試的問題，不是 Connector 的問題；實際使用時，只有在重新載入後幾秒內開始下一個工作才會發生，記入 `docs/connectors/proxmox.md` 的已知限制。
+- 修正（分支 `feat/m4-lab-results`）：
+  - `tests/test_proxmox_lab.py` 回到節點憑證後，等 pveproxy 換好（最多 60 秒）再繼續。
+  - `lab/inventory.example.yaml` 與 `docs/connectors/proxmox.md` 的節點名稱改為 `pve249`，並說明大小寫要相同。
+- 待辦：重跑第 6 步。
+
