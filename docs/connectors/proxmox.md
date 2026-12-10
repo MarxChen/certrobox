@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/proxmox.py`（M4 WP-5b）。設計與決定見 `docs/decisions.md`「M4 實驗室設備與順序」「M4 WP-5a」「M4 WP-5b」。
 
-> **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 PVE249（Proxmox VE 9.1.5，節點 `pve249`）跑 `pytest -m lab tests/test_proxmox_lab.py`：第二次 8 項中 7 項通過，成功、已回滾（重傳）、回滾失敗、推送前連不到、從設備移除都在實機確認。第三次發現兩次重新載入太接近會讓 pveproxy 停掉，Connector 改為等重新載入完成；第五次（13:35，main `58fca18`）7／8，pveproxy 不再停掉，第 6 步因舊 worker 還在出示前一張憑證而失敗，等待改為 10 秒（見下方「重新載入」與「實機測試紀錄」），第 6 步待重跑。自動測試用的是程式內的假節點（`backend/tests/proxmox_fake.py`）。
+> **實機驗證狀態：已驗證（四種情境＋從設備移除）。** 2026-12-10 15:09 在實驗室 PVE249（Proxmox VE 9.1.5，節點 `pve249`，main `ce5d642`）跑 `pytest -m lab tests/test_proxmox_lab.py`：**8／8 通過**，成功、已回滾（重傳與刪除自訂憑證兩種）、回滾失敗、推送前連不到、從設備移除都在實機確認。過程中發現並修正兩個重新載入的問題：兩次重新載入太接近會讓 pveproxy 停掉（PR #59），以及重新載入後舊 worker 還會出示舊憑證幾秒（PR #60），見下方「重新載入」與「實機測試紀錄」。自動測試用的是程式內的假節點（`backend/tests/proxmox_fake.py`）。
 
 ## 範圍
 
@@ -77,13 +77,14 @@ uv run pytest -m lab tests/test_proxmox_lab.py -s
 
 前提：crx-dev 連得到節點的 8006 埠；`lab/inventory.yaml` 已填；crx-dev 已更新到最新的 main（`git log -1` 確認）。測試會換掉節點管理介面的憑證（測試用的臨時 CA 與憑證），最後回到節點自己的 `pve-ssl.pem`。中途失敗時，在節點上執行 `pvenode cert delete --restart 1` 回到預設憑證；若 `systemctl status pveproxy` 顯示 `inactive`，執行 `pvenode cert delete` 後 `systemctl start pveproxy`。
 
-步驟：回到節點憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，重傳 A）→ 回滾失敗（B，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 從節點憑證推送並以刪除自訂憑證回滾 → 回到節點憑證。
+步驟：回到節點憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，重傳 A）→ 回滾失敗（B，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 從節點憑證推送並以刪除自訂憑證回滾 → 從設備移除 → 回到節點憑證。
+
+錄下 API 回應（做 `tests/fixtures/proxmox/` 用，M4 收尾 FX-a）：執行時加上 `CRX_LAB_RECORD=<目錄>`，再用 `uv run python scripts/desensitize_fixtures.py <目錄> <輸出目錄>` 去敏，見 `fortigate.md` 同一段。
 
 中控台實際推送前，另外要在 `deploy/.env` 設 `CRX_AGENT_DEVICE_NETWORKS=10.16.0.0/24,172.16.0.0/24` 並重建 worker（空值＝不連任何設備）。
 
 ## 已知限制
 
-- 第 6 步（從節點憑證推送、以刪除自訂憑證回滾）待重跑（見最上面與「實機測試紀錄」）。
 - 每次重新載入多花約 11～15 秒（等背景工作與重啟），換來不會連續兩次 HUP 打掛 pveproxy，也不會在新舊 worker 並存時做檢查。
 - 不經 CertRoboX 的重新載入（例如有人同時在節點上執行 `systemctl reload pveproxy`）仍可能撞上同一個空窗，Connector 無法得知。
 - 實機測試用的是專案負責人自己的帳號 Token，不是上面的 `crx@pve`；最小權限（`Sys.Audit Sys.Modify` 在 `/nodes/pve249`）是否足夠，尚未在實機確認。
@@ -99,3 +100,4 @@ uv run pytest -m lab tests/test_proxmox_lab.py -s
 | 2026-12-10 11:44 | 5／8（第 1～5 步通過）。crx-dev 用的還是合併前的測試檔（錯誤行號與 `d3382d7` 相同），測試改正沒有用上。第 6 步：測試刪除自訂憑證並重新載入（11:44:44），3 秒後推送工作的 `bind` 再重新載入（11:44:47）；第二次 HUP 送到時 pveproxy 主程序正在重啟，服務停掉（`inactive (dead)`，journal：`Failed to create reference to PID … No such process`）。之後推送後確認、回滾（`device_timeout`）、回滾確認（`unreachable`）都連不上，第 7、8 步跟著失敗。專案負責人在節點上恢復服務。Connector 改為每次重新載入都等背景工作結束再等 5 秒（見「重新載入」） |
 | 2026-12-10 13:13 | 5／8，與上一次相同。crx-dev 的 `git pull` 因本機修改了 `lab/inventory.example.yaml` 而中止，跑的仍是 `d3382d7`（PR #58、#59 都沒用上），pveproxy 再次停掉，專案負責人恢復服務 |
 | 2026-12-10 13:35 | 7／8（main `58fca18`）。pveproxy 沒有再停掉，第 7、8 步通過。第 6 步的回滾本身成功（約 8 秒），但推送前檢查記下的是前一張測試憑證：測試回到節點憑證時，只看到一次節點憑證就繼續，其實舊 worker 還在出示前一張；回滾後節點出示 `pve-ssl.pem`，與記下的不同，判為回滾失敗。等待改為 10 秒，測試改為連續三次都看到節點憑證才繼續 |
+| 2026-12-10 15:09 | **8／8**（main `ce5d642`，330 秒）。全部通過，pveproxy 一直是 `active` |

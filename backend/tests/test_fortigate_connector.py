@@ -31,6 +31,7 @@ from app.agent.protocol import (
 from app.agent.runner import CLEANUP_FAILED, REMOVE_NOT_OURS, Agent, AgentDeps
 from app.agent.secrets import Secret
 from app.connectors.base import (
+    DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_AUTH_FAILED,
     DEVICE_REJECTED,
@@ -246,13 +247,17 @@ async def test_read_binding(fg: FakeFortiGate, versions: Versions) -> None:
     c = connector()
     binding = await c.read_binding(target(fg), "management")
     assert (binding.object_name, binding.fingerprint) == (FACTORY_CERT, fg.factory.fingerprint)
+    # R-d: the factory certificate's fingerprint, read over the pinned connection.
+    assert binding.details == {DEFAULT_FINGERPRINT_DETAIL: fg.factory.fingerprint}
     install_old(fg, versions)
     binding = await c.read_binding(target(fg), "management")
     assert binding.object_name == "www-old"
+    assert binding.details == {DEFAULT_FINGERPRINT_DETAIL: fg.factory.fingerprint}
     # The built-in self-sign cannot be downloaded: the fingerprint stays unknown.
-    fg.no_download.add("www-old")
+    fg.no_download.update({"www-old", FACTORY_CERT})
     binding = await c.read_binding(target(fg), "management")
     assert (binding.object_name, binding.fingerprint) == ("www-old", None)
+    assert binding.details == {}
     with pytest.raises(ConnectorError) as exc:
         await c.read_binding(target(fg), "sslvpn")
     assert exc.value.code == DEVICE_UNSUPPORTED
@@ -493,10 +498,26 @@ async def test_remove_binds_the_factory_certificate(fg: FakeFortiGate, versions:
     assert result.outcome is Outcome.SUCCESS, result
     assert fg.admin_cert == FACTORY_CERT
     assert fg.serving is fg.factory
-    # Cleanup runs after the management certificate changed to one the job did not pin: it
-    # cannot connect, so the imported object stays (a warning, not a failure).
-    assert result.warnings == [CLEANUP_FAILED]
+    # R-d: the cleanup trusts the factory certificate the device reported before the change,
+    # so the imported object and its key are deleted.
+    name = object_name(cert_material(versions.material()))
+    assert result.warnings == []
+    assert result.deleted == [name]
+    assert name not in fg.local
     no_secrets(result)
+
+
+async def test_remove_without_the_factory_fingerprint_leaves_the_object(
+    fg: FakeFortiGate, versions: Versions
+) -> None:
+    assert (await agent().run(job(versions, fg))).outcome is Outcome.SUCCESS
+    fg.no_download.add(FACTORY_CERT)
+    result = await agent().run_remove(remove_job(fg, [versions.material().fingerprint]))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert fg.admin_cert == FACTORY_CERT
+    # Nothing trusted for the new certificate: the cleanup cannot connect (a warning only).
+    assert result.warnings == [CLEANUP_FAILED]
+    assert object_name(cert_material(versions.material())) in fg.local
 
 
 async def test_remove_refuses_someone_elses_certificate(

@@ -14,7 +14,8 @@ Order (one module, shared state):
 3. rolled back: B with ``postcheck_mismatch`` → A bound again;
 4. rollback failed: C with ``postcheck_mismatch`` + ``skip_rollback`` (C stays);
 5. unreachable before the push: a closed port;
-6. remove from the device (WP-7, W6-f): push E, then a remove job binds ``Fortinet_GUI_Server``;
+6. remove from the device (WP-7, W6-f): push E, then a remove job binds ``Fortinet_GUI_Server``
+   and its cleanup deletes E (R-d: the factory certificate, reported before, is trusted);
 7. clean up: the starting certificate bound again, the test certificates deleted (only those
    carrying the CertRoboX marker; the test CA stays in the CA store, W6-b).
 
@@ -26,6 +27,7 @@ from the FortiOS 7.2 documentation: this run is what verifies them (W6-h).
 import ipaddress
 import json
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -57,6 +59,7 @@ from app.connectors.fortigate import DEFINITION, FACTORY_CERT, FortiGateConnecto
 from app.egress.guard import system_resolver
 from app.probe import Target, probe
 from tests import cert_fixtures as cf
+from tests.lab_recorder import recording
 
 pytestmark = pytest.mark.lab
 
@@ -80,6 +83,18 @@ def _device() -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def device() -> dict[str, Any]:
     return _device()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _record(device: dict[str, Any]) -> Iterator[None]:
+    """``CRX_LAB_RECORD=<dir>`` records the API answers for the fixtures (FX-a)."""
+    replace = {
+        str(device["host"]): "fortigate.lab.example",
+        str(device["address"]): "192.0.2.54",
+        str(device.get("name", "")): "fglab",
+    }
+    with recording("fortigate", {k: v for k, v in replace.items() if k}):
+        yield
 
 
 @pytest.fixture(scope="module")
@@ -280,6 +295,9 @@ async def test_6_remove_from_device(device: dict[str, Any], pki: cf.Hierarchy) -
     result = await _agent().run_remove(job)
     _print(result)
     assert result.outcome is Outcome.SUCCESS
+    # R-d: the cleanup trusted Fortinet_GUI_Server (reported before the change) and deleted E.
+    assert result.warnings == []
+    assert any(name.startswith("crx-lab-e-") for name in result.deleted)
     binding = await FortiGateConnector().read_binding(await _target(device), "management")
     assert binding.object_name == FACTORY_CERT
 

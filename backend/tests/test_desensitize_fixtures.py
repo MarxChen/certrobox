@@ -1,0 +1,109 @@
+"""The desensitizing script for recorded lab answers (M4 closing plan FX-b)."""
+
+import json
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+
+from scripts.desensitize_fixtures import REMOVED, SERIAL, TOKEN_ID, leftovers, run
+from tests import cert_fixtures as cf
+
+
+def _pem(cert: object) -> str:
+    return cert.public_bytes(serialization.Encoding.PEM).decode("ascii")  # type: ignore[attr-defined]
+
+
+def _raw(tmp_path: Path) -> Path:
+    pki = cf.hierarchy()
+    raw = tmp_path / "raw" / "fortigate"
+    raw.mkdir(parents=True)
+    (raw / "_replace.json").write_text(
+        json.dumps({"fg-lab-1.corp.example": "fortigate.lab.example", "FG-LAB-1": "fglab"})
+    )
+    listing = {
+        "http_method": "GET",
+        "serial": "FGVM02TM24000123",
+        "version": "v7.2.14",
+        "results": [
+            {
+                "name": "Fortinet_GUI_Server",
+                "comments": "FG-LAB-1 on 172.16.0.252",
+                "private-key": "ENC 3q2+7w==",
+                "password": "",
+                "certificate": _pem(pki.leaf),
+            }
+        ],
+    }
+    entries = [
+        {
+            "seq": 1,
+            "test": "tests/test_fortigate_lab.py::test_1 (call)",
+            "method": "GET",
+            "path": "/api/v2/cmdb/vpn.certificate/local",
+            "query": "",
+            "status": 200,
+            "content_type": "application/json",
+            "body": json.dumps(listing),
+        },
+        {
+            "seq": 2,
+            "test": "tests/test_fortigate_lab.py::test_2 (call)",
+            "method": "GET",
+            "path": "/api/v2/monitor/system/certificate/download",
+            "query": "mkey=Fortinet_GUI_Server&type=local",
+            "status": 200,
+            "content_type": "application/octet-stream",
+            "body": _pem(pki.leaf) + _pem(pki.inter),
+        },
+        {
+            "seq": 3,
+            "test": "x",
+            "method": "POST",
+            "path": "/api2/json/nodes/pve249/services/pveproxy/reload",
+            "query": "",
+            "status": 200,
+            "content_type": "application/json",
+            "body": json.dumps(
+                {"data": "UPID:pve249:0001:0002:00000000:srvreload:pveproxy:marx@pam!lab:"}
+            ),
+        },
+    ]
+    for entry in entries:
+        (raw / f"{entry['seq']:04d}.json").write_text(json.dumps(entry))
+    return tmp_path / "raw"
+
+
+def test_output_holds_no_lab_data_or_secrets(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    assert run(_raw(tmp_path), out) == 0
+    text = "".join(p.read_text() for p in sorted((out / "fortigate").glob("*.json")))
+    for leftover in (
+        "172.16.0.252",
+        "FGVM02TM24000123",
+        "ENC 3q2+7w==",
+        "marx@pam!lab",
+        "FG-LAB-1",
+        "BEGIN CERTIFICATE",
+    ):
+        assert leftover not in text
+    listing = json.loads(json.loads((out / "fortigate" / "0001.json").read_text())["body"])
+    entry = listing["results"][0]
+    assert entry["private-key"] == REMOVED
+    assert entry["password"] == ""  # empty values stay: they show the shape
+    assert entry["certificate"] == "<<CERT:cert-1>>\n"
+    assert entry["comments"] == "fglab on 192.0.2.100"
+    assert listing["serial"] == SERIAL
+    assert listing["version"] == "v7.2.14"
+    download = json.loads((out / "fortigate" / "0002.json").read_text())["body"]
+    assert download == "<<CERT:cert-1>>\n<<CERT:cert-2>>\n"
+    assert TOKEN_ID in (out / "fortigate" / "0003.json").read_text()
+    certs = json.loads((out / "fortigate" / "certs.json").read_text())
+    # The leaf was issued by the intermediate, which was issued by a root not in the answers.
+    assert certs["cert-1"] == {"ca": False, "self_signed": False, "issuer": "cert-2"}
+    assert certs["cert-2"] == {"ca": True, "self_signed": False, "issuer": None}
+
+
+def test_leftovers_are_reported_by_kind_only() -> None:
+    found = leftovers('{"a": "10.16.0.249", "b": "FG100FTK19000001"}', {"pve249": "x"})
+    assert found == ["lab address", "serial number"]
+    assert leftovers("pve249 here", {"pve249": "x"}) == ["lab name"]
