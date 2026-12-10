@@ -1,0 +1,10 @@
+{
+ "seq": 2,
+ "test": "tests/test_fortigate_lab.py::test_1_note_the_starting_certificate (call)",
+ "method": "GET",
+ "path": "/api/v2/monitor/system/certificate/download",
+ "query": "mkey=self-sign&type=local",
+ "status": 404,
+ "content_type": "application/json",
+ "body": "{\n \"path\": \"system\",\n \"name\": \"certificate\",\n \"action\": \"download\",\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778,\n \"status\": \"error\",\n \"http_status\": 404\n}"
+}

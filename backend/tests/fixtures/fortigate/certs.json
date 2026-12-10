@@ -1,0 +1,67 @@
+{
+ "cert-1": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-2": {
+  "ca": true,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-3": {
+  "ca": true,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-4": {
+  "ca": true,
+  "self_signed": true,
+  "issuer": null
+ },
+ "cert-5": {
+  "ca": true,
+  "self_signed": true,
+  "issuer": null
+ },
+ "cert-6": {
+  "ca": true,
+  "self_signed": false,
+  "issuer": "cert-4"
+ },
+ "cert-7": {
+  "ca": true,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-8": {
+  "ca": true,
+  "self_signed": true,
+  "issuer": null
+ },
+ "cert-9": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": "cert-2"
+ },
+ "cert-10": {
+  "ca": true,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-11": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": "cert-2"
+ },
+ "cert-12": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": "cert-2"
+ },
+ "cert-13": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": "cert-2"
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "cert-1": {
+  "ca": true,
+  "self_signed": true,
+  "issuer": null
+ },
+ "cert-2": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": "cert-1"
+ },
+ "cert-3": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-4": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-5": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-6": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": null
+ },
+ "cert-7": {
+  "ca": false,
+  "self_signed": false,
+  "issuer": null
+ }
+}

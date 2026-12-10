@@ -1,0 +1,10 @@
+{
+ "seq": 58,
+ "test": "tests/test_fortigate_lab.py::test_6_remove_from_device (call)",
+ "method": "GET",
+ "path": "/api/v2/cmdb/vpn.certificate/local/crx-lab-e-20261217",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"GET\",\n \"revision\": \"e520f69d298a7e5499f38da41173b12b\",\n \"results\": [\n  {\n   \"name\": \"crx-lab-e-20261217\",\n   \"q_origin_key\": \"crx-lab-e-20261217\",\n   \"password\": \"<removed>\",\n   \"comments\": \"\",\n   \"private-key\": \"\",\n   \"certificate\": \"\",\n   \"tmp-cert-file\": \"\",\n   \"csr\": \"\",\n   \"state\": \"\",\n   \"scep-url\": \"\",\n   \"range\": \"global\",\n   \"source\": \"user\",\n   \"auto-regenerate-days\": 0,\n   \"auto-regenerate-days-warning\": 0,\n   \"scep-password\": \"\",\n   \"ca-identifier\": \"\",\n   \"name-encoding\": \"printable\",\n   \"source-ip\": \"0.0.0.0\",\n   \"ike-localid\": \"\",\n   \"ike-localid-type\": \"asn1dn\",\n   \"last-updated\": 1796921074,\n   \"enroll-protocol\": \"none\",\n   \"private-key-retain\": \"<removed>\",\n   \"cmp-server\": \"\",\n   \"cmp-path\": \"\",\n   \"cmp-server-cert\": \"\",\n   \"cmp-regeneration-method\": \"keyupate\",\n   \"acme-ca-url\": \"https://acme-v02.api.letsencrypt.org/directory\",\n   \"acme-domain\": \"\",\n   \"acme-email\": \"\",\n   \"acme-rsa-key-size\": 2048,\n   \"acme-renew-window\": 30\n  }\n ],\n \"vdom\": \"root\",\n \"path\": \"vpn.certificate\",\n \"name\": \"local\",\n \"mkey\": \"crx-lab-e-20261217\",\n \"status\": \"success\",\n \"http_status\": 200,\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778\n}"
+}

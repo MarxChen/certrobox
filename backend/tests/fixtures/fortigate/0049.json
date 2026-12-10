@@ -1,0 +1,10 @@
+{
+ "seq": 49,
+ "test": "tests/test_fortigate_lab.py::test_6_remove_from_device (call)",
+ "method": "GET",
+ "path": "/api/v2/cmdb/system/global",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"GET\",\n \"revision\": \"6a70f9bcbbac9882951b1d799ab12ee1\",\n \"results\": {\n  \"admin-sport\": 443,\n  \"admin-server-cert\": \"crx-lab-c-20261217\"\n },\n \"vdom\": \"root\",\n \"path\": \"system\",\n \"name\": \"global\",\n \"status\": \"success\",\n \"http_status\": 200,\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778\n}"
+}

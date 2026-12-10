@@ -1,0 +1,10 @@
+{
+ "seq": 4,
+ "test": "tests/test_proxmox_lab.py::test_2_success (call)",
+ "method": "POST",
+ "path": "/api2/json/nodes/pvelab/certificates/custom",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": {\n  \"fingerprint\": \"<<FP:cert-3>>\",\n  \"pem\": \"<<CERT:cert-3>>\\n\",\n  \"subject\": \"/CN=crx-lab-a.invalid\",\n  \"san\": [\n   \"192.0.2.49\"\n  ],\n  \"public-key-type\": \"id-ecPublicKey\",\n  \"notafter\": 1797525889,\n  \"notbefore\": 1796917489,\n  \"issuer\": \"/CN=Test Issuing CA\",\n  \"public-key-bits\": 256,\n  \"filename\": \"pveproxy-ssl.pem\"\n }\n}"
+}

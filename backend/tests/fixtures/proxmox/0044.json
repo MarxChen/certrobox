@@ -1,0 +1,10 @@
+{
+ "seq": 44,
+ "test": "tests/test_proxmox_lab.py::test_6_rolled_back_by_deleting_the_custom_certificate (call)",
+ "method": "POST",
+ "path": "/api2/json/nodes/pvelab/services/pveproxy/reload",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": \"UPID:pvelab:000147F6:088D1279:6B1AD80C:srvreload:pveproxy:crx@pve!certrobox:\"\n}"
+}

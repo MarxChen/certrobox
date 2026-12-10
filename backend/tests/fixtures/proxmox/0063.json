@@ -1,0 +1,10 @@
+{
+ "seq": 63,
+ "test": "tests/test_proxmox_lab.py::test_8_clean_up (call)",
+ "method": "GET",
+ "path": "/api2/json/nodes/pvelab/certificates/info",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": [\n  {\n   \"subject\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"pem\": \"<<CERT:cert-1>>\\n\",\n   \"public-key-bits\": 4096,\n   \"notbefore\": 1756838319,\n   \"fingerprint\": \"<<FP:cert-1>>\",\n   \"issuer\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"san\": [],\n   \"filename\": \"pve-root-ca.pem\",\n   \"public-key-type\": \"rsaEncryption\",\n   \"notafter\": 2072198319\n  },\n  {\n   \"issuer\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"notbefore\": 1756838319,\n   \"fingerprint\": \"<<FP:cert-2>>\",\n   \"san\": [\n    \"127.0.0.1\",\n    \"0000:0000:0000:0000:0000:0000:0000:0001\",\n    \"localhost\",\n    \"192.0.2.49\",\n    \"pvelab\",\n    \"pvelab.lab.example\"\n   ],\n   \"filename\": \"pve-ssl.pem\",\n   \"notafter\": 1819910319,\n   \"public-key-type\": \"rsaEncryption\",\n   \"subject\": \"/OU=PVE Cluster Node/O=Proxmox Virtual Environment/CN=pvelab.lab.example\",\n   \"public-key-bits\": 2048,\n   \"pem\": \"<<CERT:cert-2>>\\n\"\n  }\n ]\n}"
+}

@@ -1,0 +1,10 @@
+{
+ "seq": 58,
+ "test": "tests/test_proxmox_lab.py::test_7_remove_from_device (call)",
+ "method": "DELETE",
+ "path": "/api2/json/nodes/pvelab/certificates/custom",
+ "query": "restart=0",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": null\n}"
+}
