@@ -1,0 +1,10 @@
+{
+ "seq": 19,
+ "test": "tests/test_proxmox_lab.py::test_3_rolled_back_by_re_upload (call)",
+ "method": "GET",
+ "path": "/api2/json/nodes/pvelab/tasks/UPID:pvelab:00013FF7:088CB86B:6B1AD725:srvreload:pveproxy:crx@pve!certrobox:/status",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": {\n  \"user\": \"crx@pve\",\n  \"node\": \"pvelab\",\n  \"upid\": \"UPID:pvelab:00013FF7:088CB86B:6B1AD725:srvreload:pveproxy:crx@pve!certrobox:\",\n  \"type\": \"srvreload\",\n  \"pid\": 81911,\n  \"id\": \"pveproxy\",\n  \"status\": \"running\",\n  \"tokenid\": \"<removed>\",\n  \"pstart\": 143439979,\n  \"starttime\": 1796921125\n }\n}"
+}

@@ -1,0 +1,10 @@
+{
+ "seq": 57,
+ "test": "tests/test_fortigate_lab.py::test_6_remove_from_device (call)",
+ "method": "POST",
+ "path": "/api/v2/monitor/vpn-certificate/local/import",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"POST\",\n \"results\": {},\n \"vdom\": \"root\",\n \"path\": \"vpn-certificate\",\n \"name\": \"local\",\n \"action\": \"import\",\n \"status\": \"success\",\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778\n}"
+}

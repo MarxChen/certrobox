@@ -5,7 +5,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 
-from scripts.desensitize_fixtures import REMOVED, SERIAL, TOKEN_ID, leftovers, run
+from scripts.desensitize_fixtures import REMOVED, SERIAL, TOKEN_ID, USER, leftovers, run
 from tests import cert_fixtures as cf
 
 
@@ -103,7 +103,91 @@ def test_output_holds_no_lab_data_or_secrets(tmp_path: Path) -> None:
     assert certs["cert-2"] == {"ca": True, "self_signed": False, "issuer": None}
 
 
+def _pve_raw(tmp_path: Path) -> Path:
+    """What the first recording left (review 2026-12-11): an account name, the node's domain,
+    the cluster UUID, fingerprints beside certificates, and FortiGate's whole configuration."""
+    pki = cf.hierarchy()
+    raw = tmp_path / "raw"
+    (raw / "proxmox").mkdir(parents=True)
+    (raw / "fortigate").mkdir()
+    (raw / "proxmox" / "_replace.json").write_text(json.dumps({"pve249": "pvelab"}))
+    uuid = "c8a69390-41ac-46a7-b502-c565c2bc21c8"
+    info = {
+        "data": [
+            {
+                "filename": "pve-ssl.pem",
+                "subject": f"/OU=PVE Cluster Node/CN=pve249.home.local/OU={uuid}",
+                "issuer": f"/CN=Proxmox Virtual Environment/OU={uuid}",
+                "san": ["127.0.0.1", "localhost", "pve249", "pve249.home.local"],
+                "pem": _pem(pki.leaf),
+                "fingerprint": ":".join(["AB"] * 32),
+            }
+        ]
+    }
+    task = {"data": {"user": "someone249local@pve", "node": "pve249", "status": "stopped"}}
+    glob = {"results": {"admin-server-cert": "self-sign", "admin-sport": 443, "timezone": "x"}}
+    for device, seq, path, body in (
+        ("proxmox", 1, "/api2/json/nodes/pve249/certificates/info", info),
+        ("proxmox", 2, "/api2/json/nodes/pve249/tasks/x/status", task),
+        ("fortigate", 1, "/api/v2/cmdb/system/global", glob),
+    ):
+        entry = {
+            "seq": seq,
+            "test": "t",
+            "method": "GET",
+            "path": path,
+            "query": "",
+            "status": 200,
+            "content_type": "application/json;charset=UTF-8",
+            "body": json.dumps(body),
+        }
+        (raw / device / f"{seq:04d}.json").write_text(json.dumps(entry))
+    return raw
+
+
+def _body(out: Path, device: str, seq: int) -> dict[str, object]:
+    return json.loads(json.loads((out / device / f"{seq:04d}.json").read_text())["body"])  # type: ignore[no-any-return]
+
+
+def test_names_accounts_uuids_fingerprints_and_configuration(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    assert run(_pve_raw(tmp_path), out) == 0
+    text = "".join(p.read_text() for p in sorted(out.rglob("*.json")))
+    for leftover in ("home.local", "someone249local", "c8a69390", "AB:AB", "timezone"):
+        assert leftover not in text
+    entry = _body(out, "proxmox", 1)["data"][0]  # type: ignore[index]
+    assert entry["fingerprint"] == "<<FP:cert-1>>"
+    assert entry["san"] == ["127.0.0.1", "localhost", "pvelab", "pvelab.lab.example"]
+    assert "CN=pvelab.lab.example" in entry["subject"]
+    assert "OU=00000000-0000-4000-8000-000000000001" in entry["issuer"]
+    assert _body(out, "proxmox", 2)["data"]["user"] == USER  # type: ignore[index]
+    assert _body(out, "fortigate", 1)["results"] == {
+        "admin-server-cert": "self-sign",
+        "admin-sport": 443,
+    }
+
+
+def test_a_second_run_on_its_own_output_keeps_certs_json(tmp_path: Path) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    assert run(_pve_raw(tmp_path), first) == 0
+    assert run(first, second) == 0
+    for device in ("proxmox", "fortigate"):
+        assert (second / device / "certs.json").read_text() == (
+            first / device / "certs.json"
+        ).read_text()
+        for file in (first / device).glob("0*.json"):
+            assert (second / device / file.name).read_text() == file.read_text()
+
+
 def test_leftovers_are_reported_by_kind_only() -> None:
     found = leftovers('{"a": "10.16.0.249", "b": "FG100FTK19000001"}', {"pve249": "x"})
     assert found == ["lab address", "serial number"]
     assert leftovers("pve249 here", {"pve249": "x"}) == ["lab name"]
+    assert leftovers('{"body": "{\\"user\\": \\"marx@pam\\", \\"cn\\": \\"a.corp\\"}"}', {}) == [
+        "internal domain",
+        "account name",
+    ]
+    assert leftovers(":".join(["0A"] * 32) + " c8a69390-41ac-46a7-b502-c565c2bc21c8", {}) == [
+        "fingerprint",
+        "uuid",
+    ]

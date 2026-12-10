@@ -1,0 +1,10 @@
+{
+ "seq": 32,
+ "test": "tests/test_fortigate_lab.py::test_3_rolled_back (call)",
+ "method": "GET",
+ "path": "/api/v2/monitor/system/certificate/download",
+ "query": "mkey=crx-lab-b-20261217&type=local",
+ "status": 200,
+ "content_type": "application/octet-stream",
+ "body": "<<CERT:cert-11>>"
+}

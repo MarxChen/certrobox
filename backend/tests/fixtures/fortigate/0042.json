@@ -1,0 +1,10 @@
+{
+ "seq": 42,
+ "test": "tests/test_fortigate_lab.py::test_4_rollback_failed (call)",
+ "method": "GET",
+ "path": "/api/v2/monitor/system/certificate/download",
+ "query": "mkey=CA_Cert_2&type=ca",
+ "status": 200,
+ "content_type": "application/octet-stream",
+ "body": "<<CERT:cert-3>>\n"
+}

@@ -1,0 +1,10 @@
+{
+ "seq": 5,
+ "test": "tests/test_proxmox_lab.py::test_2_success (call)",
+ "method": "POST",
+ "path": "/api2/json/nodes/pvelab/services/pveproxy/reload",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": \"UPID:pvelab:00013E98:088CAA65:6B1AD701:srvreload:pveproxy:crx@pve!certrobox:\"\n}"
+}

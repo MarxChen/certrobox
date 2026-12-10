@@ -1,0 +1,10 @@
+{
+ "seq": 52,
+ "test": "tests/test_proxmox_lab.py::test_7_remove_from_device (call)",
+ "method": "POST",
+ "path": "/api2/json/nodes/pvelab/certificates/custom",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": {\n  \"filename\": \"pveproxy-ssl.pem\",\n  \"public-key-bits\": 256,\n  \"issuer\": \"/CN=Test Issuing CA\",\n  \"notbefore\": 1796917776,\n  \"notafter\": 1797526176,\n  \"public-key-type\": \"id-ecPublicKey\",\n  \"san\": [\n   \"192.0.2.49\"\n  ],\n  \"subject\": \"/CN=crx-lab-e.invalid\",\n  \"pem\": \"<<CERT:cert-7>>\\n\",\n  \"fingerprint\": \"<<FP:cert-7>>\"\n }\n}"
+}

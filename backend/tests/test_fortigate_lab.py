@@ -24,6 +24,8 @@ Pins (M4-Q16) are read from the FortiGate over TLS at each step (what a person c
 from the FortiOS 7.2 documentation: this run is what verifies them (W6-h).
 """
 
+import asyncio
+import dataclasses
 import ipaddress
 import json
 import uuid
@@ -302,6 +304,22 @@ async def test_6_remove_from_device(device: dict[str, Any], pki: cf.Hierarchy) -
     assert binding.object_name == FACTORY_CERT
 
 
+async def _after_switch(device: dict[str, Any], before: str) -> TargetInfo:
+    """Wait until the admin interface stops presenting ``before`` and presents one certificate
+    three handshakes in a row, then pin both. FortiOS switches the HTTPS certificate a moment
+    after the API call returns: a pin read too early fails the next call (lab run 2026-12-11,
+    step 7, ``device_trust_failed``)."""
+    steady, last = 0, before
+    for _ in range(60):
+        now = await _serving(device)
+        steady = steady + 1 if now != before and now == last else 0
+        last = now
+        if steady == 3:
+            return dataclasses.replace(await _target(device), tls_pins=(before, now))
+        await asyncio.sleep(1)
+    raise AssertionError("the FortiGate does not present the restored certificate steadily")
+
+
 async def test_7_clean_up(device: dict[str, Any]) -> None:
     connector = FortiGateConnector()
     assert State.start is not None
@@ -309,8 +327,7 @@ async def test_7_clean_up(device: dict[str, Any]) -> None:
     target = await _target(device)
     if (await connector.read_binding(target, "management")).object_name != State.start:
         await connector.rollback(target, "management", start)
-    deleted = await connector.cleanup(await _target(device), "management", [start])
+        target = await _after_switch(device, target.tls_pins[0])
+    deleted = await connector.cleanup(target, "management", [start])
     print(f"\ndeleted: {deleted}")
-    assert (await connector.read_binding(await _target(device), "management")).object_name == (
-        State.start
-    )
+    assert (await connector.read_binding(target, "management")).object_name == State.start

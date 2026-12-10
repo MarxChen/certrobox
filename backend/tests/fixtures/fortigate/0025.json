@@ -1,0 +1,10 @@
+{
+ "seq": 25,
+ "test": "tests/test_fortigate_lab.py::test_3_rolled_back (call)",
+ "method": "GET",
+ "path": "/api/v2/cmdb/vpn.certificate/local/crx-lab-b-20261217",
+ "query": "",
+ "status": 404,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"GET\",\n \"revision\": \"a9067efbff37617f00d6588c54ed0ab8\",\n \"status\": \"error\",\n \"http_status\": 404,\n \"vdom\": \"root\",\n \"path\": \"vpn.certificate\",\n \"name\": \"local\",\n \"mkey\": \"crx-lab-b-20261217\",\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778\n}"
+}

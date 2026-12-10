@@ -1,0 +1,10 @@
+{
+ "seq": 71,
+ "test": "tests/test_fortigate_lab.py::test_6_remove_from_device (call)",
+ "method": "DELETE",
+ "path": "/api/v2/cmdb/vpn.certificate/local/crx-lab-e-20261217",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"DELETE\",\n \"revision\": \"81583afb0f70acfe38c1c803009674d5\",\n \"revision_changed\": true,\n \"old_revision\": \"d1cd45b93101c1ae04410d73b502eb4f\",\n \"mkey\": \"crx-lab-e-20261217\",\n \"status\": \"success\",\n \"http_status\": 200,\n \"vdom\": \"root\",\n \"path\": \"vpn.certificate\",\n \"name\": \"local\",\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778\n}"
+}

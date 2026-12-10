@@ -1,0 +1,10 @@
+{
+ "seq": 47,
+ "test": "tests/test_proxmox_lab.py::test_6_rolled_back_by_deleting_the_custom_certificate (call)",
+ "method": "GET",
+ "path": "/api2/json/nodes/pvelab/tasks/UPID:pvelab:000147F6:088D1279:6B1AD80C:srvreload:pveproxy:crx@pve!certrobox:/status",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": {\n  \"user\": \"crx@pve\",\n  \"node\": \"pvelab\",\n  \"pid\": 83958,\n  \"type\": \"srvreload\",\n  \"upid\": \"UPID:pvelab:000147F6:088D1279:6B1AD80C:srvreload:pveproxy:crx@pve!certrobox:\",\n  \"status\": \"running\",\n  \"id\": \"pveproxy\",\n  \"tokenid\": \"<removed>\",\n  \"pstart\": 143463033,\n  \"starttime\": 1796921356\n }\n}"
+}

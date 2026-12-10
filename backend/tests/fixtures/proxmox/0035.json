@@ -1,0 +1,10 @@
+{
+ "seq": 35,
+ "test": "tests/test_proxmox_lab.py::test_6_rolled_back_by_deleting_the_custom_certificate (call)",
+ "method": "GET",
+ "path": "/api2/json/nodes/pvelab/certificates/info",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": [\n  {\n   \"notafter\": 2072198319,\n   \"filename\": \"pve-root-ca.pem\",\n   \"public-key-bits\": 4096,\n   \"issuer\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"public-key-type\": \"rsaEncryption\",\n   \"pem\": \"<<CERT:cert-1>>\\n\",\n   \"san\": [],\n   \"fingerprint\": \"<<FP:cert-1>>\",\n   \"subject\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"notbefore\": 1756838319\n  },\n  {\n   \"issuer\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"public-key-bits\": 2048,\n   \"public-key-type\": \"rsaEncryption\",\n   \"notafter\": 1819910319,\n   \"filename\": \"pve-ssl.pem\",\n   \"fingerprint\": \"<<FP:cert-2>>\",\n   \"notbefore\": 1756838319,\n   \"subject\": \"/OU=PVE Cluster Node/O=Proxmox Virtual Environment/CN=pvelab.lab.example\",\n   \"pem\": \"<<CERT:cert-2>>\\n\",\n   \"san\": [\n    \"127.0.0.1\",\n    \"0000:0000:0000:0000:0000:0000:0000:0001\",\n    \"localhost\",\n    \"192.0.2.49\",\n    \"pvelab\",\n    \"pvelab.lab.example\"\n   ]\n  }\n ]\n}"
+}

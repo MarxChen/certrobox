@@ -1,0 +1,10 @@
+{
+ "seq": 60,
+ "test": "tests/test_proxmox_lab.py::test_7_remove_from_device (call)",
+ "method": "GET",
+ "path": "/api2/json/nodes/pvelab/tasks/UPID:pvelab:00014944:088D2159:6B1AD832:srvreload:pveproxy:crx@pve!certrobox:/status",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": {\n  \"user\": \"crx@pve\",\n  \"node\": \"pvelab\",\n  \"type\": \"srvreload\",\n  \"upid\": \"UPID:pvelab:00014944:088D2159:6B1AD832:srvreload:pveproxy:crx@pve!certrobox:\",\n  \"pid\": 84292,\n  \"id\": \"pveproxy\",\n  \"status\": \"running\",\n  \"tokenid\": \"<removed>\",\n  \"pstart\": 143466841,\n  \"starttime\": 1796921394\n }\n}"
+}

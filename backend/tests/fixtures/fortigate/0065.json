@@ -1,0 +1,10 @@
+{
+ "seq": 65,
+ "test": "tests/test_fortigate_lab.py::test_6_remove_from_device (call)",
+ "method": "PUT",
+ "path": "/api/v2/cmdb/system/global",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"PUT\",\n \"revision\": \"7c6a609ba7940e667002c2ace7c99c5f\",\n \"revision_changed\": true,\n \"old_revision\": \"a96c65b06a0dd7130a4ab42ed4c0bf13\",\n \"status\": \"success\",\n \"http_status\": 200,\n \"vdom\": \"root\",\n \"path\": \"system\",\n \"name\": \"global\",\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778,\n \"results\": null\n}"
+}

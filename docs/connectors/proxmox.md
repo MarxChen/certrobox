@@ -79,7 +79,7 @@ uv run pytest -m lab tests/test_proxmox_lab.py -s
 
 步驟：回到節點憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，重傳 A）→ 回滾失敗（B，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 從節點憑證推送並以刪除自訂憑證回滾 → 從設備移除 → 回到節點憑證。
 
-錄下 API 回應（做 `tests/fixtures/proxmox/` 用，M4 收尾 FX-a）：執行時加上 `CRX_LAB_RECORD=<目錄>`，再用 `uv run python scripts/desensitize_fixtures.py <目錄> <輸出目錄>` 去敏，見 `fortigate.md` 同一段。
+錄下 API 回應（做 `tests/fixtures/proxmox/` 用，M4 收尾 FX-a）：執行時加上 `CRX_LAB_RECORD=<目錄>`，再用 `uv run python scripts/desensitize_fixtures.py <目錄> <輸出目錄>` 去敏，見 `fortigate.md` 同一段。2026-12-11 錄下的回應存放在 `tests/fixtures/proxmox/`，由 `tests/test_proxmox_replay.py` 重播，涵蓋讀取、上傳、重新載入的背景工作狀態、重傳回滾、刪除自訂憑證回滾與從設備移除。
 
 中控台實際推送前，另外要在 `deploy/.env` 設 `CRX_AGENT_DEVICE_NETWORKS=10.16.0.0/24,172.16.0.0/24` 並重建 worker（空值＝不連任何設備）。
 
@@ -101,3 +101,4 @@ uv run pytest -m lab tests/test_proxmox_lab.py -s
 | 2026-12-10 13:13 | 5／8，與上一次相同。crx-dev 的 `git pull` 因本機修改了 `lab/inventory.example.yaml` 而中止，跑的仍是 `d3382d7`（PR #58、#59 都沒用上），pveproxy 再次停掉，專案負責人恢復服務 |
 | 2026-12-10 13:35 | 7／8（main `58fca18`）。pveproxy 沒有再停掉，第 7、8 步通過。第 6 步的回滾本身成功（約 8 秒），但推送前檢查記下的是前一張測試憑證：測試回到節點憑證時，只看到一次節點憑證就繼續，其實舊 worker 還在出示前一張；回滾後節點出示 `pve-ssl.pem`，與記下的不同，判為回滾失敗。等待改為 10 秒，測試改為連續三次都看到節點憑證才繼續 |
 | 2026-12-10 15:09 | **8／8**（main `ce5d642`，330 秒）。全部通過，pveproxy 一直是 `active` |
+| 2026-12-11 | **8／8**（main `394daa3`，開錄製）。錄下的 64 個回應去敏後成為 `tests/fixtures/proxmox/` |

@@ -1,0 +1,10 @@
+{
+ "seq": 4,
+ "test": "tests/test_fortigate_lab.py::test_2_success (call)",
+ "method": "GET",
+ "path": "/api/v2/cmdb/system/global",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"GET\",\n \"revision\": \"8c63aa78ccca2402df5611cbc9a66c26\",\n \"results\": {\n  \"admin-sport\": 443,\n  \"admin-server-cert\": \"self-sign\"\n },\n \"vdom\": \"root\",\n \"path\": \"system\",\n \"name\": \"global\",\n \"status\": \"success\",\n \"http_status\": 200,\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778\n}"
+}

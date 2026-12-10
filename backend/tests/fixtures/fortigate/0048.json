@@ -1,0 +1,10 @@
+{
+ "seq": 48,
+ "test": "tests/test_fortigate_lab.py::test_4_rollback_failed (call)",
+ "method": "PUT",
+ "path": "/api/v2/cmdb/system/global",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json",
+ "body": "{\n \"http_method\": \"PUT\",\n \"revision\": \"6a70f9bcbbac9882951b1d799ab12ee1\",\n \"revision_changed\": true,\n \"old_revision\": \"178d196e68f7f1a2fbf9b3d24a2bf5ce\",\n \"status\": \"success\",\n \"http_status\": 200,\n \"vdom\": \"root\",\n \"path\": \"system\",\n \"name\": \"global\",\n \"serial\": \"FGVM00TM00000000\",\n \"version\": \"v7.2.14\",\n \"build\": 1778,\n \"results\": null\n}"
+}

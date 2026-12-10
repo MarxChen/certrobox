@@ -1,0 +1,10 @@
+{
+ "seq": 64,
+ "test": "tests/test_fortigate_lab.py::test_6_remove_from_device (call)",
+ "method": "GET",
+ "path": "/api/v2/monitor/system/certificate/download",
+ "query": "mkey=Fortinet_GUI_Server&type=local",
+ "status": 200,
+ "content_type": "application/octet-stream",
+ "body": "<<CERT:cert-1>>\n"
+}

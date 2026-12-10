@@ -1,0 +1,10 @@
+{
+ "seq": 10,
+ "test": "tests/test_proxmox_lab.py::test_3_rolled_back_by_re_upload (call)",
+ "method": "GET",
+ "path": "/api2/json/nodes/pvelab/certificates/info",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": [\n  {\n   \"san\": [],\n   \"subject\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"fingerprint\": \"<<FP:cert-1>>\",\n   \"notafter\": 2072198319,\n   \"pem\": \"<<CERT:cert-1>>\\n\",\n   \"public-key-bits\": 4096,\n   \"public-key-type\": \"rsaEncryption\",\n   \"notbefore\": 1756838319,\n   \"issuer\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"filename\": \"pve-root-ca.pem\"\n  },\n  {\n   \"filename\": \"pve-ssl.pem\",\n   \"pem\": \"<<CERT:cert-2>>\\n\",\n   \"issuer\": \"/CN=Proxmox Virtual Environment/OU=00000000-0000-4000-8000-000000000001/O=PVE Cluster Manager CA\",\n   \"public-key-bits\": 2048,\n   \"public-key-type\": \"rsaEncryption\",\n   \"notbefore\": 1756838319,\n   \"notafter\": 1819910319,\n   \"san\": [\n    \"127.0.0.1\",\n    \"0000:0000:0000:0000:0000:0000:0000:0001\",\n    \"localhost\",\n    \"192.0.2.49\",\n    \"pvelab\",\n    \"pvelab.lab.example\"\n   ],\n   \"subject\": \"/OU=PVE Cluster Node/O=Proxmox Virtual Environment/CN=pvelab.lab.example\",\n   \"fingerprint\": \"<<FP:cert-2>>\"\n  },\n  {\n   \"notafter\": 1797525889,\n   \"san\": [\n    \"192.0.2.49\"\n   ],\n   \"fingerprint\": \"<<FP:cert-3>>\",\n   \"subject\": \"/CN=crx-lab-a.invalid\",\n   \"filename\": \"pveproxy-ssl.pem\",\n   \"pem\": \"<<CERT:cert-3>>\\n\",\n   \"issuer\": \"/CN=Test Issuing CA\",\n   \"public-key-bits\": 256,\n   \"notbefore\": 1796917489,\n   \"public-key-type\": \"id-ecPublicKey\"\n  }\n ]\n}"
+}

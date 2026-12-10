@@ -1,0 +1,10 @@
+{
+ "seq": 37,
+ "test": "tests/test_proxmox_lab.py::test_6_rolled_back_by_deleting_the_custom_certificate (call)",
+ "method": "POST",
+ "path": "/api2/json/nodes/pvelab/certificates/custom",
+ "query": "",
+ "status": 200,
+ "content_type": "application/json;charset=UTF-8",
+ "body": "{\n \"data\": {\n  \"filename\": \"pveproxy-ssl.pem\",\n  \"public-key-bits\": 256,\n  \"san\": [\n   \"192.0.2.49\"\n  ],\n  \"public-key-type\": \"id-ecPublicKey\",\n  \"issuer\": \"/CN=Test Issuing CA\",\n  \"notbefore\": 1796917737,\n  \"notafter\": 1797526137,\n  \"pem\": \"<<CERT:cert-6>>\\n\",\n  \"fingerprint\": \"<<FP:cert-6>>\",\n  \"subject\": \"/CN=crx-lab-d.invalid\"\n }\n}"
+}
