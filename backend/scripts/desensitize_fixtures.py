@@ -14,7 +14,17 @@ removes what ties it to the lab or could be a secret:
 - every certificate becomes ``<<CERT:cert-N>>``; ``certs.json`` describes each one (CA or not,
   self-signed or not, which one issued it) so the replay tests can make stand-ins. No
   certificate leaves crx-dev, so neither do the names and serial numbers inside them;
-- a private key block, which no answer should hold, is dropped.
+- a private key block, which no answer should hold, is dropped;
+- the fingerprint listed beside a certificate becomes ``<<FP:cert-N>>``;
+- account names under a ``user`` / ``username`` key become ``crx@pve``;
+- DNS names in certificate subjects, issuers and SANs become ``<first label>.lab.example`` (the
+  device's own domain is not in ``_replace.json``); every UUID becomes a fixed placeholder;
+- a FortiGate ``cmdb/system/global`` answer keeps only the fields the Connector reads (the rest
+  is the device's whole configuration).
+
+Run on output it made before, the script applies only what is new and keeps ``certs.json``
+(review of the first recording, 2026-12-11: the account name, the domain and the cluster UUID
+were left).
 
 The script checks its own output and exits with status 1, naming the files and the kind of
 leftover (never the value), when anything that looks like lab data or a secret remains. It
@@ -40,10 +50,28 @@ SERIAL_RE = re.compile(r"\bF[A-Z0-9]{3,5}[A-Z]{2}\d{6,}\b")
 TOKEN_ID_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z][A-Za-z0-9._-]*")
 SECRET_KEY_RE = re.compile(r"(?i)(private[-_]?key|password|passwd|secret|token|psk)")
 SERIAL_KEY_RE = re.compile(r"(?i)^serial$")
+USER_KEY_RE = re.compile(r"(?i)^(user|username)$")
+NAME_KEY_RE = re.compile(r"(?i)^(san|subject|issuer)$")
+# A "user" field inside an answer body, which the output holds as an escaped JSON string.
+USER_VALUE_RE = re.compile(r'(?i)\\*"(?:user|username)\\*":\s*\\*"([^"\\]*)')
+CERT_PLACEHOLDER_RE = re.compile(r"^<<CERT:(cert-\d+)>>\s*$")
+FINGERPRINT_RE = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}\b")
+UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+DNS_NAME_RE = re.compile(r"(?<![\w.-])([A-Za-z0-9-]+)((?:\.[A-Za-z0-9-]+)+)(?![\w.-])")
+INTERNAL_DOMAIN_RE = re.compile(
+    r"(?i)\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|lan|internal|intranet|corp|localdomain)\b"
+)
+# The fields a Connector reads from an answer that otherwise holds the device's configuration.
+KEEP_FIELDS = {"/api/v2/cmdb/system/global": ("admin-server-cert", "admin-sport")}
 
 TOKEN_ID = "crx@pve!certrobox"  # noqa: S105 - the placeholder token id, not a secret
 SERIAL = "FGVM00TM00000000"
+USER = "crx@pve"
+DOMAIN = "lab.example"
 REMOVED = "<removed>"
+UUID_PREFIX = "00000000-0000-4000-8000-"
 
 
 class Desensitizer:
@@ -54,6 +82,14 @@ class Desensitizer:
         self.certs: dict[str, dict[str, Any]] = {}
         self._labels: dict[str, str] = {}
         self._subjects: dict[bytes, str] = {}
+        self._uuids: dict[str, str] = {}
+        self._carried: dict[str, dict[str, Any]] = {}
+
+    def carry(self, certs: dict[str, dict[str, Any]]) -> None:
+        """Keep the certificates an earlier run described (re-run on its own output)."""
+        self._carried = certs
+        for label in certs:
+            self._labels.setdefault(f"carried:{label}", label)
 
     # --- certificates ---------------------------------------------------------------------
 
@@ -82,7 +118,7 @@ class Desensitizer:
         return f"<<CERT:{label}>>" + ("\n" if pem.endswith("\n") else "")
 
     def finish_certs(self) -> dict[str, dict[str, Any]]:
-        out = {}
+        out = dict(self._carried)
         for label, info in self.certs.items():
             issuer = self._subjects.get(info["_issuer"])
             out[label] = {
@@ -103,6 +139,12 @@ class Desensitizer:
             return ip
         return self._ips.setdefault(ip, f"192.0.2.{100 + len(self._ips)}")
 
+    def _uuid(self, match: re.Match[str]) -> str:
+        value = match.group(0).lower()
+        if value.startswith(UUID_PREFIX):
+            return value
+        return self._uuids.setdefault(value, f"{UUID_PREFIX}{len(self._uuids) + 1:012d}")
+
     def text(self, value: str) -> str:
         value = PRIVATE_RE.sub(REMOVED, value)
         value = PEM_RE.sub(self._cert, value)
@@ -110,7 +152,16 @@ class Desensitizer:
             value = value.replace(old, new)
         value = LAB_IP_RE.sub(self._ip, value)
         value = TOKEN_ID_RE.sub(TOKEN_ID, value)
+        value = UUID_RE.sub(self._uuid, value)
         return SERIAL_RE.sub(SERIAL, value)
+
+    def names(self, value: Any) -> Any:
+        """Certificate subject, issuer or SAN: DNS names onto the placeholder domain."""
+        if isinstance(value, list):
+            return [self.names(item) for item in value]
+        if not isinstance(value, str):
+            return value
+        return DNS_NAME_RE.sub(_dns_name, self.text(value))
 
     def json(self, value: Any) -> Any:
         if isinstance(value, dict):
@@ -120,8 +171,22 @@ class Desensitizer:
                     out[self.text(str(key))] = REMOVED
                 elif SERIAL_KEY_RE.search(str(key)) and isinstance(item, str) and item:
                     out[self.text(str(key))] = SERIAL
+                elif USER_KEY_RE.search(str(key)) and isinstance(item, str) and item:
+                    out[self.text(str(key))] = USER
+                elif NAME_KEY_RE.search(str(key)):
+                    out[self.text(str(key))] = self.names(item)
                 else:
                     out[self.text(str(key))] = self.json(item)
+            # The fingerprint listed beside a certificate names that certificate.
+            labels = [
+                m.group(1)
+                for item in out.values()
+                if isinstance(item, str) and (m := CERT_PLACEHOLDER_RE.match(item))
+            ]
+            if len(labels) == 1:
+                for key, item in out.items():
+                    if isinstance(item, str) and FINGERPRINT_RE.fullmatch(item):
+                        out[key] = f"<<FP:{labels[0]}>>"
             return out
         if isinstance(value, list):
             return [self.json(item) for item in value]
@@ -133,7 +198,8 @@ class Desensitizer:
         body = raw.get("body", "")
         if "json" in str(raw.get("content_type", "")):
             try:
-                body = json.dumps(self.json(json.loads(body)), ensure_ascii=False, indent=1)
+                parsed = _keep_fields(str(raw.get("path", "")), json.loads(body))
+                body = json.dumps(self.json(parsed), ensure_ascii=False, indent=1)
             except ValueError:
                 body = self.text(body)
         else:
@@ -150,6 +216,30 @@ class Desensitizer:
         }
 
 
+def _dns_name(match: re.Match[str]) -> str:
+    name = match.group(0)
+    if all(label.isdigit() for label in name.split(".")):
+        return name  # an IPv4 address (lab ones are already placeholders)
+    if name.lower().endswith((f".{DOMAIN}", ".example", ".invalid")):
+        return name
+    return f"{match.group(1)}.{DOMAIN}"
+
+
+def _keep_fields(path: str, body: Any) -> Any:
+    keep = next((fields for suffix, fields in KEEP_FIELDS.items() if path.endswith(suffix)), None)
+    if keep is None or not isinstance(body, dict):
+        return body
+
+    def trim(results: Any) -> Any:
+        if isinstance(results, dict):
+            return {key: value for key, value in results.items() if key in keep}
+        if isinstance(results, list):
+            return [trim(item) for item in results]
+        return results
+
+    return {**body, "results": trim(body.get("results"))}
+
+
 def leftovers(text: str, replace: dict[str, str]) -> list[str]:
     """Kinds of lab data or secrets still in ``text`` (names of checks, not values)."""
     found = []
@@ -163,6 +253,14 @@ def leftovers(text: str, replace: dict[str, str]) -> list[str]:
         found.append("token id")
     if any(old and old in text for old in replace):
         found.append("lab name")
+    if FINGERPRINT_RE.search(text):
+        found.append("fingerprint")
+    if any(not m.group(0).lower().startswith(UUID_PREFIX) for m in UUID_RE.finditer(text)):
+        found.append("uuid")
+    if INTERNAL_DOMAIN_RE.search(text):
+        found.append("internal domain")
+    if any(m.group(1) != USER for m in USER_VALUE_RE.finditer(text)):
+        found.append("account name")
     return found
 
 
@@ -172,6 +270,9 @@ def run(raw_dir: Path, out_dir: Path) -> int:
         replace_file = device / "_replace.json"
         replace = json.loads(replace_file.read_text()) if replace_file.exists() else {}
         d = Desensitizer(replace)
+        earlier = device / "certs.json"
+        if earlier.exists():
+            d.carry(json.loads(earlier.read_text()))
         target = out_dir / device.name
         target.mkdir(parents=True, exist_ok=True)
         count = 0
