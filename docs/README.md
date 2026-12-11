@@ -19,7 +19,7 @@
 | [decisions.md](decisions.md) | 各 Milestone 的實作決策（含 M2 憑證庫資料表）、治理決策 D1～D8、Claude Code 設定、Git 角色 | 新的實作決策由 Claude Code 補入；★ 項目依 D4 分類 |
 | [status.md](status.md) | Repository 實作進度（唯一持續更新的進度表） | 依該文件的「更新規則」 |
 | [ui/](ui/) | Design System v1.3 的匯出副本（README、tokens.json、components.css、元件說明、品牌素材） | 不直接修改。更新後在前端執行 `npm run tokens` |
-| `connectors/<設備>.md` | 各設備的版本、API、所需權限。已有：[connectors/proxmox.md](connectors/proxmox.md)（M4 WP-5b，尚未實機驗證）；其他設備 **Planned** | 對應的 Connector 有變時更新 |
+| `connectors/<設備>.md` | 各設備的版本、API、所需權限。已有：[connectors/proxmox.md](connectors/proxmox.md)（M4 WP-5b，PVE249 實機驗證）、[connectors/fortigate.md](connectors/fortigate.md)（M4 WP-6，FG-VM 實機驗證）；其他設備 **Planned**（M5 起） | 對應的 Connector 有變時更新 |
 | `deploy.md`、`upgrade.md`、`install.md` | 部署、升級、安裝手冊（**Planned**，M7 起） | 對應功能有變時更新 |
 | [../README.md](../README.md) | 專案說明、開發環境、指令 | 功能、安裝方式、設定有變時，與程式同一個 PR 更新 |
 | `../CHANGELOG.md` | 版本紀錄 | 由 release-please 產生，不手動修改 |

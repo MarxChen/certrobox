@@ -3143,3 +3143,81 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
     - 從設備移除。
   - 重播是在 Connector 層：依 agent 的呼叫順序直接呼叫 Connector。agent 的 TLS 確認不在重播範圍，由 `fortigate_fake.py`、`proxmox_fake.py` 的流程測試涵蓋。
 
+### PR B 合併與實測（2026-12-11）
+
+- PR B 已合併（PR #62，2026-12-11 01:25，main `d14d674`）。
+- crx-dev 實測（01:35，main `d14d674`）：
+  - 重播與去敏測試 14 項通過；
+  - FG-VM lab 測試 **7／7**（206 秒），第 7 步的修正在實機確認；
+  - crx-dev 上的原始錄製已刪除。
+- `/verify-milestone` 列的第 1、2 項（R-d、錄下的回應）都已完成。
+
+## M4 驗證與驗收（2026-12-11）
+
+時間為台北時間。
+
+### 驗證（`/verify-milestone`）
+
+第一次驗證：2026-12-10 15:40，在雲端開發容器執行。範圍是 M4 開始前的 main `21669f2`（PR #45）到 `ce5d642`（PR #60），共 15 個 PR（#46～#60）。報告在專案檔案 `m4-verify/M4-Verify-Report-2026-12-10.md`。
+
+| 項目 | 結果 |
+| --- | --- |
+| 後端 | ruff、ruff format、mypy 通過；`pytest -m "not lab"` 1376 項通過；`lab` 測試依規則不執行 |
+| 前端 | lint、typecheck、build 通過；測試 335 項通過 |
+| Compose | `config -q` 通過 |
+| 安全檢查 | 機密不在 diff；推送目標、綁定、推送紀錄的查詢經 tenant／site 過濾並有跨租戶測試；成功與失敗都寫稽核；設備帳密只能寫入，不出現在 log、例外、稽核、步驟與 Valkey；api 不連設備，推送只在 worker 內建的 crx-agent 執行；沒有 jt-ipam 程式碼；未修改 `docs/design.md`、`CHANGELOG.md`、`docs/ui/`；按鈕符合 `pages.spec.ts` |
+| 對外連線只連實驗室設備 | 通過：程式不寫死設備位址；設備連線只連登錄位址，且要在 `CRX_AGENT_DEVICE_NETWORKS` 內（空值＝全部拒絕）；lab 測試只接受 `10.16.0.0/24`、`172.16.0.0/24` |
+| Planned 標記 | 過期，已在本次收尾修正（見下方「收尾修正」） |
+
+收尾重跑（2026-12-11，main `d14d674`）：驗證後又合併了 PR #61、#62，所以收尾時重跑一次。
+- 後端：ruff、ruff format、mypy 通過；`pytest -m "not lab"` 1394 項通過。
+- 前端：lint、typecheck、build 通過；測試 335 項通過。
+- Compose：`config -q` 通過。
+- 安全檢查（`ce5d642..d14d674`）：
+  - 沒有 migration、API、畫面的變更；
+  - 正式程式只改了 `app/agent/runner.py`、`app/connectors/base.py`、`app/connectors/fortigate.py`（R-d）；
+  - 新增的連線只在 lab 測試（實驗室網段）與重播測試（127.0.0.1）；
+  - fixtures 經 gitleaks 掃描與逐檔檢查。
+
+### 完成判準（M4 開工計畫 §4）
+
+| 判準 | 結果 |
+| --- | --- |
+| 每個 Connector 在實驗室通過四種情境（M4-Q05） | 通過（範圍調整後）。<br>PVE249：8／8（2026-12-10 15:09 與 2026-12-11 兩次）。<br>FG-VM：7／7（2026-12-10 11:01 與 2026-12-11 01:35）。<br>兩台都含成功、已回滾、回滾失敗、推送前連不到，以及從設備移除。<br>★ Ubuntu／AlmaLinux 由專案負責人 2026-12-10 01:28 決定移出 M4（見「M4 WP-6 合併、範圍調整與 FortiGate 第一次實機測試」），等整個系統完成後再補；與設計 v5 P2 不同，需同步回設計文件 |
+| 結果判定表每一列都有自動測試 | 通過：`test_agent_decision.py`、`test_agent_runner.py` |
+| 模擬測試涵蓋四種情況 | 通過：`fortigate_fake.py`、`proxmox_fake.py`；另有實機錄下的回應與重播測試（`tests/fixtures/`，PR #62） |
+| 同一目標同時只跑一個工作；回滾失敗鎖定，直到有權限的人解除 | 通過：`test_push_jobs.py` |
+| 設備帳密只能寫入，不外洩 | 通過：`test_targets_api.py`、`test_push_units.py`、`test_agent_protocol.py` |
+| `app/agent` 不 import API、資料庫；訊息可 JSON 往返 | 通過：`test_agent_boundary.py`、`test_agent_protocol.py` |
+| 設備連線只連登錄位址、在允許網段內 | 通過：`test_agent_policy.py`、`test_push_units.py` |
+| 跨租戶讀不到目標、綁定、推送紀錄 | 通過 |
+| 每個動作（成功與失敗）都寫稽核 | 通過 |
+| 每個 WP 合併後在 crx-dev 實測 | 通過：各 WP 的結果記在各節；實機修正 PR #57～#62 以實機測試確認 |
+
+### 驗收
+
+**專案負責人 2026-12-11 01:43 確認 M4 驗收通過**（卡片選「確認驗收，手動項目列後續」）。尚未回報的畫面檢查與下列實機項目列為後續待辦，不影響驗收。
+
+### 待處理（不影響 M4 驗收，另案處理）
+
+- 畫面檢查尚未回報：
+  - WP-4a（推送目標與綁定）13 項：只回報過選單與稽核項目；
+  - WP-4b（立即推送、推送紀錄、工作明細、影響範圍圖）13 項；
+  - 在畫面上對 FG-VM 推送與從設備移除（只在 lab 測試驗證過）。
+- PVE 最小權限 Token（`crx@pve`，`Sys.Audit`、`Sys.Modify` 在 `/nodes/pve249`）沒有實機驗證：實機測試用的是專案負責人自己的 Token。
+- FG100F 實體機（FortiOS 7.2.13）沒有跑實機測試；FortiGate VDOM 支援排入 M5（專案負責人 2026-12-10 的需求）。
+- PVE249 現在出示 `pve-ssl.pem`：平台上若有這個目標，要重新讀取指紋並釘選。
+- 先前在對話中貼出的 PVE Token 要作廢並重建。
+- FG-VM 的 CA 庫有一張序號不是正數的 CA，cryptography 讀取時會發出棄用警告；未來版本改成例外時，要確認這張 CA 被略過，不影響推送。
+- ★ Ubuntu／AlmaLinux（原 WP-3）、F5／Check Point／Windows IIS（專案負責人 2026-12-10 15:08 決定以 Ansible Collections 作為參考、寫原生 Connector）：都等整個系統完成後再做。
+- 下一個 Milestone：M5，先做 FortiWeb，再做 Aruba MM／MD（M6）。順序在 `/start-milestone M5` 時確認。
+
+### 收尾修正
+
+- `.claude/rules/connectors.md`：
+  - 各設備 Connector 的現況（Proxmox VE、FortiGate；Linux 移出 M4）；
+  - Q-03 改為已決定（M4-Q05 四種情境，加上從設備移除）；
+  - `tests/fixtures/<設備>/` 與重播、錄製、去敏的做法；
+  - `docs/connectors/<設備>.md` 已有兩份。
+- `docs/README.md`：connectors 一列改為兩份都已實機驗證。
+
