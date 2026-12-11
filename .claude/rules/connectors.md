@@ -9,7 +9,7 @@ paths:
 
 # Connector、crx-agent、TLS Probe 規則
 
-讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/agent` 與 `app/connectors/base.py` 在 M4 WP-1 建立；各設備的 Connector 從 M4 WP-3 起加入（**Planned**）。
+讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/agent` 與 `app/connectors/base.py` 在 M4 WP-1 建立；各設備的 Connector 已有 Proxmox VE（`app/connectors/proxmox.py`，M4 WP-5b）與 FortiGate 管理介面（`app/connectors/fortigate.py`，M4 WP-6）；Ubuntu／AlmaLinux（原 WP-3）移出 M4，等整個系統完成後再補（專案負責人 2026-12-10 決定）。
 
 ## 分工（治理決策 D2、D3）
 - crx-agent 協調推送、Precheck、Postcheck。Postcheck 是 crx-agent 工作流程的步驟，不要求每個 Connector 實作 `postcheck()`。
@@ -32,13 +32,13 @@ paths:
   2. 推完不是新憑證 → 回滾成功；
   3. 回滾失敗；
   4. 推送前連不到。
-- 實機驗收要跑三種還是四種情境，尚未決定（Q-03）。
-- 模擬資料：錄下實驗室設備的真實回應，去敏後存成 `tests/fixtures/<設備>/`（Planned）。
+- 實機驗收跑上面四種情境（M4-Q05 決定），設備支援從設備移除時再加一步（WP-7）；lab 測試在 `tests/test_<設備>_lab.py`。
+- 模擬資料：錄下實驗室設備的真實回應，去敏後存成 `tests/fixtures/<設備>/`，以 `tests/replay_device.py` 依錄下的順序重播（M4 收尾，已有 `fortigate`、`proxmox`）。錄製用 `CRX_LAB_RECORD`（`tests/lab_recorder.py`），去敏用 `scripts/desensitize_fixtures.py`；去敏後的輸出要逐檔檢查才能放進 repo。Connector 的請求順序改變時重新錄製。
 - 實驗室整合測試加 `@pytest.mark.lab`（marker 已在 `pyproject.toml` 登記），只在手動執行時跑，例如 `uv run pytest -m lab -k fortigate`。
 - 故障注入開關在 agent 層（`postcheck_mismatch`、`skip_rollback`，W1-e），只有 agent 政策開啟時才接受；各 Connector 不另外實作。
 - 狀態機的流程測試用 `tests/agent_fixtures.py` 的本機 TLS「設備」與假 Connector。
 
 ## 設備與帳密
 - 只對實驗室設備開發與測試，不連正式環境。
-- 每種設備寫說明檔 `docs/connectors/<設備>.md`（Planned）：版本、使用的 API、所需權限。API 路徑要在實機驗證過才算數。
+- 每種設備寫說明檔 `docs/connectors/<設備>.md`（已有 `proxmox.md`、`fortigate.md`）：版本、使用的 API、所需權限。API 路徑要在實機驗證過才算數。
 - 實驗室帳號採最小權限；帳密只放在 `lab/inventory.yaml`，由人工填寫，Claude 不讀取（見 `security.md`）。
