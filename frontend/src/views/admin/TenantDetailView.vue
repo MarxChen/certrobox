@@ -60,6 +60,14 @@ useBreadcrumbLabel(() => tenant.value?.name)
 
 const scope = computed(() => ({ tenantId: props.id }))
 const canEditTenant = computed(() => auth.can('tenant.update', scope.value))
+/** The platform default idle logout, used when the customer has no value of its own. */
+const platformIdle = computed(() => auth.me?.session_idle_platform_minutes ?? 30)
+const idleText = computed(() => {
+  const own = tenant.value?.session_idle_minutes
+  return own == null
+    ? t('tenants.sessionIdlePlatform', { minutes: platformIdle.value })
+    : t('tenants.sessionIdleMinutes', { minutes: own })
+})
 const canDeleteTenant = computed(() => auth.can('tenant.delete', 'platform'))
 const canCreateSite = computed(() => auth.can('site.create', scope.value))
 const canDeleteSite = computed(() => auth.can('site.delete', scope.value))
@@ -87,14 +95,22 @@ const tenantForm = ref<TenantInput>({
   contact: null,
   expiry_threshold_days: 30,
   expiry_urgent_days: 7,
+  session_idle_minutes: null,
 })
 const tenantFormError = ref<string | null>(null)
 const saving = ref(false)
 
 function editTenant(): void {
   if (!tenant.value) return
-  const { name, contact, expiry_threshold_days, expiry_urgent_days } = tenant.value
-  tenantForm.value = { name, contact, expiry_threshold_days, expiry_urgent_days }
+  const { name, contact, expiry_threshold_days, expiry_urgent_days, session_idle_minutes } =
+    tenant.value
+  tenantForm.value = {
+    name,
+    contact,
+    expiry_threshold_days,
+    expiry_urgent_days,
+    session_idle_minutes,
+  }
   tenantFormError.value = null
   showTenantForm.value = true
 }
@@ -108,9 +124,13 @@ async function saveTenant(): Promise<void> {
       contact: tenantForm.value.contact?.trim() || null,
       expiry_threshold_days: tenantForm.value.expiry_threshold_days,
       expiry_urgent_days: tenantForm.value.expiry_urgent_days,
+      // Always sent: an empty field (null) means "follow the platform default".
+      session_idle_minutes: tenantForm.value.session_idle_minutes ?? null,
     })
     showTenantForm.value = false
     message.success(t('common.saved'))
+    // The idle warning follows the limit now in force for the signed-in account.
+    if (auth.me?.tenant_id === props.id) await auth.refresh()
   } catch (e) {
     tenantFormError.value = describe(e)
   } finally {
@@ -295,6 +315,9 @@ onMounted(load)
         <n-descriptions-item :label="t('tenants.urgentDays')">
           {{ tenant.expiry_urgent_days }}
         </n-descriptions-item>
+        <n-descriptions-item :label="t('tenants.sessionIdle')">
+          {{ idleText }}
+        </n-descriptions-item>
         <n-descriptions-item :label="t('common.createdAt')">
           {{ labels.dateTime(tenant.created_at) }}
         </n-descriptions-item>
@@ -383,6 +406,18 @@ onMounted(load)
           v-model:value="tenantForm.expiry_urgent_days"
           :min="1"
           :max="tenantForm.expiry_threshold_days || 365"
+        />
+      </n-form-item>
+      <n-form-item
+        :label="t('tenants.sessionIdle')"
+        :feedback="t('tenants.sessionIdleHint', { minutes: platformIdle })"
+      >
+        <n-input-number
+          v-model:value="tenantForm.session_idle_minutes"
+          :min="1"
+          :max="480"
+          clearable
+          :placeholder="t('tenants.sessionIdlePlatform', { minutes: platformIdle })"
         />
       </n-form-item>
       <n-space justify="end">

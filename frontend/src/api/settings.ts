@@ -2,6 +2,8 @@ import { api } from './client'
 
 export interface SystemSettings {
   trusted_ip_max_per_user: number
+  /** Platform default idle logout (1-480 minutes); customers may set their own. */
+  session_idle_minutes: number
   require_admin_totp: boolean
   require_admin_trusted_ip: boolean
   /** Record audit.read when the audit log is queried (exports are always recorded). */

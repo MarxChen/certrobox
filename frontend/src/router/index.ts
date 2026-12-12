@@ -261,11 +261,13 @@ export function createAppRouter(history: RouterHistory = createWebHistory()): Ro
 
 export const router = createAppRouter()
 
-setUnauthorizedHandler(() => {
+setUnauthorizedHandler((code) => {
   const auth = useAuthStore()
   auth.clear()
   const current = router.currentRoute.value
   if (!current.meta.public) {
-    void router.replace({ name: 'login', query: { redirect: current.fullPath } })
+    // The login page says why when the session timed out (idle or absolute limit).
+    const reason = code === 'session_expired' ? { reason: code } : {}
+    void router.replace({ name: 'login', query: { redirect: current.fullPath, ...reason } })
   }
 })

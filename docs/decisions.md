@@ -895,6 +895,45 @@
 | 稽核 | 驗證失敗（422）維持不寫 audit_log（現況），本次不改 | 是否稽核屬稽核規則，需另外決定 |
 | 測試 | `tests/test_validation_errors.py`：sanitizer 單元測試；登入、TOTP 登入、JSON 格式錯誤（不需資料庫）；改密碼、重設密碼、建立使用者、IdP `client_secret`（需資料庫）。全部只用假值 | — |
 
+## M1 增補：閒置自動登出（2026-12-11）
+
+範圍：專案負責人 2026-12-10 提出的新需求（登入後閒置逾時，1～480 分鐘）。依 D1，這是 M1 底下的增補，不是新的 Milestone；依 IT-Q09 排在 M4 驗收後、M5 開始前。規格草案在專案檔案 `session-idle/Session-Idle-Timeout-Spec-Draft-2026-12-10.md`。時間為台北時間。
+
+### 決定
+
+| 編號 | 議題 | 決定 | 時間 |
+| --- | --- | --- | --- |
+| — | 放置位置 | 不放密碼規則（密碼規則不套用 SSO 帳號，放那裡 SSO 帳號就沒有閒置限制），放在設定中的 Session 相關項目 | 12-10 14:50 |
+| — | 層級 | 平台預設＋客戶（租戶）覆寫；不細到 Site。一個帳號只屬於一個客戶（M1a「role_assignment 雙重保護」），平台帳號不屬於任何客戶，所以不需要「跨客戶取最短」的規則 | 12-10 14:50 |
+| IT-Q01 | 適用對象 | 所有帳號（所有角色，本機與 SSO） | 12-10 15:17 |
+| IT-Q02 | 客戶覆寫由誰設定 | 系統管理員與該客戶的客戶管理員（`tenant.update`），範圍 1～480，可比平台預設寬鬆 | 12-10 15:17 |
+| IT-Q03 | 平台預設 | 維持 30 分鐘，M1a「Session 儲存」的「閒置 30 分鐘」不變，只改為可在畫面設定 | 12-10 15:10 |
+| IT-Q04 | `CRX_SESSION_IDLE_MINUTES` | 移除，只由系統設定管理；仍設定時 api 啟動記一行警告（不記值） | 12-10 15:17 |
+| IT-Q05 | 背景輪詢 | 不算活動：前端輪詢帶 `X-CRX-Background: 1`，後端照常驗證，但不更新 `last_seen_at` | 12-10 15:17 |
+| IT-Q06 | 到期前提醒 | 要：到期前 60 秒（限制短於 2 分鐘時為一半時間）提醒，可按「繼續使用」；同一瀏覽器的分頁以 `BroadcastChannel` 共用活動 | 12-10 15:17 |
+| IT-Q07 | 稽核 | 偵測到逾時時寫 `session.expired`，每個 Session 一次；不另做排程掃描 | 12-10 15:17 |
+| IT-Q08 | 絕對時限 | 本次不動，維持 `CRX_SESSION_ABSOLUTE_HOURS`（12 小時） | 12-10 15:17 |
+| IT-Q09 | 排程與 Git | M4 驗收後、M5 前，以 M1 增補處理；非 WP 修改，Claude 準備 patch，專案負責人執行 Git | 12-10 15:17 |
+
+### 實作
+
+| 議題 | 做法 |
+| --- | --- |
+| 平台預設 | `system_setting` 鍵 `session_idle_minutes`（`SystemSettings` 預設 30）；`PATCH /api/settings` 範圍 1～480，稽核沿用 `settings.update`。每次請求只讀這一個鍵（`platform_session_idle_minutes()`），存的值格式不對或超出範圍時用預設 |
+| 客戶覆寫 | `tenant.session_idle_minutes` INTEGER NULL，CHECK 1～480（migration `0019`）。NULL＝沿用平台預設，既有客戶都是 NULL。`PATCH /api/tenants/{id}`：帶 `null` 是改回平台預設，沒帶是不變（與其他 NOT NULL 欄位「null＝不變」不同）；稽核沿用 `tenant.update` |
+| 有效值 | `app/auth/sessions.py` 的 `idle_limit()`：客戶帳號用客戶的值，沒有就用平台預設；平台帳號一律用平台預設。每次請求重新計算，所以修改後立即套用到已登入的 Session |
+| 逾時處理 | `find_active_session()` 逾時時丟出 `SessionExpiredError`；`deps.py` 把 Session 標記撤銷（`revoked_reason` 為 `idle_timeout` 或 `absolute_timeout`），只有實際撤銷成功的那個請求寫 `session.expired`（`details`：`reason`、`idle_minutes`、`idle_source`），回 401 `session_expired`。之後的請求回 `not_authenticated` |
+| 最後活動時間 | `last_seen_at` 的寫入間隔由固定 60 秒改為 `min(60 秒, 閒置時間 ÷ 10)`。原本設成 1 分鐘時，每 30 秒操作一次仍會被登出 |
+| `/api/me` | 新增 `session_idle_minutes`（有效值）、`session_idle_source`（`tenant`／`platform`）、`session_idle_platform_minutes`（客戶頁顯示「沿用平台預設（N 分鐘）」用；客戶管理員讀不到系統設定） |
+| 前端 | `client.ts`：`background` 選項送 `X-CRX-Background`；非背景且非 401 的回應通知活動；401 處理器收到錯誤代碼，`session_expired` 時登入頁顯示「閒置過久或登入時間已到」。`IdleLogoutWatcher.vue`（App 內、登入時掛上）依 `composables/idleLogout.ts` 的時間計算提醒，到期時以背景請求向伺服器確認，不自行判定登出。推送工作明細、信任庫兩頁的自動重新整理改為背景請求 |
+| 畫面 | 系統設定新增「閒置自動登出（分鐘）」；客戶明細與編輯對話框新增「閒置自動登出」，留空＝沿用平台預設。系統設定頁目前沒有分區，欄位放在「每個帳號的信任 IP 上限」之後，沒有另做「登入與 Session」區塊標題（DS v1.3 沒有設定頁分區的規範） |
+| 提醒對話框 | 沿用 `useConfirmDialog`，不新增元件或按鈕種類 |
+
+### 測試
+
+- 後端 `tests/test_session_idle.py`：有效值（平台／客戶）、存值格式錯誤時用預設、平台設定範圍與權限與稽核、客戶覆寫的 null 與未帶、客戶管理員只能改自己客戶（範圍外 404、權限不足 403）、CHECK、已登入 Session 立即套用並只稽核一次、平台帳號、絕對時限、SSO 帳號、1 分鐘設定下每 30 秒操作不會被登出、背景請求不延長、寫入間隔、停用環境變數的警告、migration 往返。
+- 前端：`composables/idleLogout.spec.ts`（時間計算、分頁訊息）、`api/client.spec.ts`（背景標頭、活動通知、401 代碼）。
+
 ## M2 憑證庫：資料表與私鑰加密（WP-1，2026-12-03）
 
 範圍：M2 的第一個工作包（WP-1）。專案負責人於 2026-12-03 授權 M2 實作（AUTH-M2，16:23），並於同日 16:53 核准 WP-1 計畫與欄位提案（AUTH-WP-1；依 M2-Q17：欄位由 Claude Code 提出、專案負責人在 migration 前逐表核准、寫入本文件）。時間為台北時間。

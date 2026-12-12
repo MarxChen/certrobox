@@ -111,5 +111,7 @@ export const pushApi = {
     api<PushJob>(`/api/bindings/${encodeURIComponent(bindingId)}/remove`, { method: 'POST' }),
   list: (filter: PushJobFilter, limit: number, offset: number) =>
     api<PushJobPage>('/api/push-jobs', { query: { ...filter, limit, offset } }),
-  get: (jobId: string) => api<PushJobDetail>(`/api/push-jobs/${encodeURIComponent(jobId)}`),
+  /** `background`: the page polling a running job (does not extend the idle logout). */
+  get: (jobId: string, background = false) =>
+    api<PushJobDetail>(`/api/push-jobs/${encodeURIComponent(jobId)}`, { background }),
 }

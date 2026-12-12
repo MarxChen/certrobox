@@ -78,9 +78,10 @@ export interface TrustStoreImport {
 const BASE = '/api/trust-stores'
 
 export const trustStoresApi = {
-  list: () => api<TrustStores>(BASE),
-  versions: (platform: TrustPlatform) =>
-    api<TrustStoreVersion[]>(`${BASE}/${platform}/versions`),
+  /** `background`: the page polling a pending refresh (does not extend the idle logout). */
+  list: (background = false) => api<TrustStores>(BASE, { background }),
+  versions: (platform: TrustPlatform, background = false) =>
+    api<TrustStoreVersion[]>(`${BASE}/${platform}/versions`, { background }),
   roots: (platform: TrustPlatform, versionId: string) =>
     api<TrustRoot[]>(`${BASE}/${platform}/versions/${encodeURIComponent(versionId)}/roots`),
   refresh: (platform: TrustPlatform) =>

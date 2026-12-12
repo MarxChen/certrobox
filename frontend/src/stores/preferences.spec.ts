@@ -49,6 +49,9 @@ function me(input: PrefsInput): Me {
     password_expiry_reminder: false,
     totp_required: false,
     account_type: 'local',
+    session_idle_minutes: 30,
+    session_idle_source: 'platform',
+    session_idle_platform_minutes: 30,
   }
 }
 

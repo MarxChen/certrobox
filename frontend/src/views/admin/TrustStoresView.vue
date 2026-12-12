@@ -34,10 +34,11 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 let timer: ReturnType<typeof setTimeout> | null = null
 
-async function load(): Promise<void> {
+/** `polling`: the page refreshing itself, which is not user activity (idle logout). */
+async function load(polling = false): Promise<void> {
   loading.value = data.value === null
   try {
-    data.value = await trustStoresApi.list()
+    data.value = await trustStoresApi.list(polling)
     error.value = null
   } catch (e) {
     error.value = describe(e)
@@ -49,7 +50,7 @@ async function load(): Promise<void> {
 
 function schedule(): void {
   if (timer !== null) clearTimeout(timer)
-  timer = data.value && anyPending(data.value.platforms) ? setTimeout(() => void load(), POLL_MS) : null
+  timer = data.value && anyPending(data.value.platforms) ? setTimeout(() => void load(true), POLL_MS) : null
 }
 
 async function refresh(row: TrustStorePlatform): Promise<void> {
@@ -169,7 +170,7 @@ const columnsCtl = useTableColumns<TrustStorePlatform>('trust_stores', columnDef
   message.error(t('preferences.saveFailed', { error: describe(e) })),
 )
 
-onMounted(load)
+onMounted(() => load())
 onBeforeUnmount(() => {
   if (timer !== null) clearTimeout(timer)
 })

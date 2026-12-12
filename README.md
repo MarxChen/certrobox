@@ -167,7 +167,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 | `CRX_DB_HOST` / `CRX_DB_PASSWORD` … | — | 資料庫連線 |
 | `CRX_TRUSTED_PROXIES` | 空 | 可提供 `X-Real-IP` 的來源（逗號分隔 IP / CIDR）；Compose 設為 nginx 的固定位址。空值＝一律採用 TCP 對端位址 |
 | `CRX_MASTER_KEY_FILE` | 空 | vault 主金鑰檔路徑 |
-| `CRX_SESSION_IDLE_MINUTES` / `CRX_SESSION_ABSOLUTE_HOURS` | 30 / 12 | 工作階段閒置逾時與絕對時限 |
+| `CRX_SESSION_ABSOLUTE_HOURS` | 12 | 工作階段絕對時限。閒置逾時不再用環境變數，改在「系統設定」設定平台預設（1～480 分鐘，預設 30），客戶可在客戶資料另外設定；`CRX_SESSION_IDLE_MINUTES` 已停用，仍設定時 api 啟動會記一行警告 |
 | `CRX_AUDIT_EXPORT_MAX_ROWS` | 100000 | 單次稽核 Log CSV 匯出的筆數上限（超過回 `export_too_large`） |
 | `CRX_SESSION_COOKIE_SECURE` | `true` | 只在純 HTTP 的本機開發才可設 `false` |
 | `CRX_SESSION_COOKIE_SAMESITE` | `strict` | 所有 cookie 屬性集中在 `app/auth/cookies.py`；SSO 回呼以一次性票交給前端完成登入，維持 `strict` 即可 |

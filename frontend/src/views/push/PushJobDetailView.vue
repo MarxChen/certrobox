@@ -86,12 +86,13 @@ const showPush = ref(false)
 function schedule(): void {
   if (timer !== null) clearTimeout(timer)
   timer = null
-  if (!stopped && isActive(job.value)) timer = setTimeout(() => void load(), POLL_MS)
+  if (!stopped && isActive(job.value)) timer = setTimeout(() => void load(true), POLL_MS)
 }
 
-async function load(): Promise<void> {
+/** `polling`: the page refreshing itself, which is not user activity (idle logout). */
+async function load(polling = false): Promise<void> {
   try {
-    job.value = await pushApi.get(props.id)
+    job.value = await pushApi.get(props.id, polling)
     error.value = null
   } catch (e) {
     error.value = describe(e)
@@ -99,7 +100,7 @@ async function load(): Promise<void> {
   schedule()
 }
 
-onMounted(load)
+onMounted(() => load())
 onBeforeUnmount(() => {
   stopped = true
   if (timer !== null) clearTimeout(timer)

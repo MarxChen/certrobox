@@ -10,6 +10,8 @@ export interface Tenant {
   expiry_threshold_days: number
   /** "Urgent" within this many days; never above the threshold (Q-27 E2). */
   expiry_urgent_days: number
+  /** Idle logout for this customer's accounts (1-480 minutes); null: the platform default. */
+  session_idle_minutes: number | null
   created_at: string
 }
 
@@ -18,6 +20,8 @@ export interface TenantInput {
   contact: string | null
   expiry_threshold_days: number
   expiry_urgent_days: number
+  /** null (sent explicitly) goes back to the platform default; left out keeps the value. */
+  session_idle_minutes?: number | null
 }
 
 /** Default urgent days of a new tenant (DS v1.3: 7), capped by its threshold like the API. */

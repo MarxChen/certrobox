@@ -80,6 +80,12 @@ export interface Me {
   totp_required: boolean
   /** Local (password + TOTP) or external (signs in through an external source). */
   account_type: AccountType
+  /** Idle logout in force for this account, in minutes (the server enforces it). */
+  session_idle_minutes: number
+  /** Where that value comes from: the customer's own setting or the platform default. */
+  session_idle_source: 'tenant' | 'platform'
+  /** The platform default (shown where a customer has no value of its own). */
+  session_idle_platform_minutes: number
 }
 
 export type ThemePreference = 'system' | 'dark' | 'light'

@@ -42,6 +42,7 @@
 | --- | --- | --- | --- |
 | 治理與 Claude Code 設定（Phase 2B、2C） | `feat/claude-code-governance` | 已合併 PR #16（2026-12-03） | 治理決策 D1～D8 寫入 decisions.md；CLAUDE.md 依 D2、D4、D5 改寫；`.claude/` 共用權限、規則與 Skills；文件索引與本文件；Git 角色依 M2-Q16 同步（2026-12-03：`git-workflow.md`、milestone Skills、push／PR 的 ask） |
 | M1 修正：驗證錯誤回應（RSK-01，不是 Milestone） | `feat/m1-validation-error-redaction` | 已合併 PR #17（2026-12-03） | 422 回應不再帶回原始輸入（含明文密碼），見 decisions.md「M1 修正：驗證錯誤回應」 |
+| M1 增補：閒置自動登出（不是 Milestone） | `feat/m1-session-idle-timeout` | 開發中（PR 未合併） | 閒置時間改為系統設定（平台預設 30 分鐘）＋客戶覆寫（migration `0019`）；逾時寫稽核 `session.expired`；背景輪詢不算活動；到期前提醒。見 decisions.md「M1 增補：閒置自動登出」 |
 
 ## 更新規則
 

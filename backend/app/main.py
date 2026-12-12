@@ -1,5 +1,7 @@
 """FastAPI application entry point."""
 
+import logging
+import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -41,6 +43,10 @@ from app.egress.client import ArqEgressClient, EgressClient
 from app.vault import Vault
 
 TRACE_HEADER = "X-Trace-Id"
+# Replaced by the system setting session_idle_minutes and per-tenant overrides (2026-12-10).
+RETIRED_ENV = ("CRX_SESSION_IDLE_MINUTES",)
+
+logger = logging.getLogger(__name__)
 # Paths taking certificate uploads (imports, M2 WP-3; file inspections, M3 WP-4b).
 UPLOAD_PATHS = ("/api/certificates", "/api/inspections")
 
@@ -70,6 +76,9 @@ def create_app(
     """Build the app. The engine and the queue connect lazily, so creating the app never
     touches the DB or Valkey."""
     cfg = app_settings or get_settings()
+    for name in RETIRED_ENV:
+        if name in os.environ:
+            logger.warning("%s is no longer used; set it in the system settings instead", name)
     if vault is None and cfg.master_key_file is not None:
         # Fail fast at startup when a configured master key cannot be loaded.
         vault = Vault.from_file(cfg.master_key_file)

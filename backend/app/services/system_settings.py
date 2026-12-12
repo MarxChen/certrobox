@@ -54,6 +54,9 @@ MAX_WILDCARD_SUBDOMAINS = 30
 @dataclass(frozen=True)
 class SystemSettings:
     trusted_ip_max_per_user: int = 10
+    # Platform default for idle logout (minutes, 1-480). A tenant's own session_idle_minutes
+    # overrides it for that tenant's accounts; platform accounts always use this value.
+    session_idle_minutes: int = 30
     # Applies to system_admin, tenant_admin and site_admin.
     require_admin_totp: bool = False
     # System administrators must keep a non-empty trusted IP list.
@@ -108,6 +111,23 @@ async def load_settings(db: AsyncSession) -> SystemSettings:
             value = tuple(value)
         values[key] = value
     return SystemSettings(**values)
+
+
+SESSION_IDLE_MIN = 1
+SESSION_IDLE_MAX = 480
+
+
+async def platform_session_idle_minutes(db: AsyncSession) -> int:
+    """The platform idle logout, read alone because every authenticated request needs it."""
+    value = await db.scalar(
+        select(SystemSetting.value).where(SystemSetting.key == "session_idle_minutes")
+    )
+    # A malformed or out-of-range stored value falls back to the default.
+    if isinstance(value, bool) or not isinstance(value, int):
+        return SystemSettings.session_idle_minutes
+    if SESSION_IDLE_MIN <= value <= SESSION_IDLE_MAX:
+        return value
+    return SystemSettings.session_idle_minutes
 
 
 async def save_settings(db: AsyncSession, changes: dict[str, Any]) -> None:

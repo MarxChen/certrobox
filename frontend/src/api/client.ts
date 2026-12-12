@@ -56,12 +56,27 @@ function errorDetail(body: unknown): Record<string, unknown> | null {
   return detail as Record<string, unknown>
 }
 
-type UnauthorizedHandler = () => void
+/** Receives the error code: `session_expired` (idle or absolute limit) or `not_authenticated`. */
+type UnauthorizedHandler = (code: string) => void
 let onUnauthorized: UnauthorizedHandler | null = null
 
 /** Called on any 401 from an authenticated endpoint (session expired or revoked). */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler): void {
   onUnauthorized = handler
+}
+
+/** Sent on requests the UI makes by itself (polling); they do not extend the idle logout. */
+export const BACKGROUND_HEADER = 'X-CRX-Background'
+
+type ActivityHandler = () => void
+let onActivity: ActivityHandler | null = null
+
+/**
+ * Called after every answered request that counts as activity for the server's idle logout
+ * (anything but background requests and 401 answers), so the idle warning can restart.
+ */
+export function setActivityHandler(handler: ActivityHandler | null): void {
+  onActivity = handler
 }
 
 function readCookie(name: string): string | null {
@@ -107,6 +122,8 @@ export interface RequestOptions {
   query?: Query
   /** Do not trigger the global 401 handler (used by the login form itself). */
   skipAuthRedirect?: boolean
+  /** Made by the page itself (polling), not by the user: does not extend the idle logout. */
+  background?: boolean
 }
 
 async function send(path: string, options: RequestOptions, accept: string): Promise<Response> {
@@ -117,23 +134,22 @@ async function send(path: string, options: RequestOptions, accept: string): Prom
     const csrf = readCookie(CSRF_COOKIE)
     if (csrf) headers[CSRF_HEADER] = csrf
   }
-  return fetch(path + buildQuery(options.query), {
+  if (options.background) headers[BACKGROUND_HEADER] = '1'
+  const response = await fetch(path + buildQuery(options.query), {
     method,
     headers,
     credentials: 'same-origin',
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   })
+  if (response.status !== 401 && !options.background) onActivity?.()
+  return response
 }
 
 async function fail(response: Response, options: RequestOptions): Promise<never> {
   const body: unknown = await response.json().catch(() => null)
-  if (response.status === 401 && !options.skipAuthRedirect) onUnauthorized?.()
-  throw new ApiError(
-    response.status,
-    errorCode(response.status, body),
-    errorItems(body),
-    errorDetail(body),
-  )
+  const code = errorCode(response.status, body)
+  if (response.status === 401 && !options.skipAuthRedirect) onUnauthorized?.(code)
+  throw new ApiError(response.status, code, errorItems(body), errorDetail(body))
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
