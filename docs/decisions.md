@@ -3290,7 +3290,7 @@ DS v2 定義了路徑導覽（膠囊加 chevron 分隔，取代 Powerline 箭頭
 | WP | 內容 | 分支 |
 | --- | --- | --- |
 | WP-1 | `docs/ui/` 換成 v2、重新產生 token、Naive UI 主題、移除深色覆寫、路徑導覽改膠囊 | `feat/ui-v2-wp1-tokens` |
-| WP-2 | 外框（側欄、頂列、版本標籤、頭像、側欄底部節點狀態與捷徑）、Card、KPI、狀態徽章圖示、登入頁 | 授權時確認 |
+| WP-2 | 外框（側欄、頂列、版本標籤、頭像、側欄底部節點狀態與捷徑）、Card、KPI、狀態徽章圖示、登入頁 | `feat/ui-v2-wp2-shell` |
 | WP-3 | 頁面按鈕移到左側、間距換成 token、憑證清單 KPI 統計 API（依客戶過濾） | 授權時確認 |
 | WP-4 | 憑證拓撲圖選單與頁面（Vue Flow 為新依賴，需另外核准），唯讀 | 授權時確認 |
 | WP-5 | 全域搜尋 API（依客戶與 Site 過濾）與通知鈴 | 授權時確認 |
@@ -3306,4 +3306,29 @@ DS v2 定義了路徑導覽（膠囊加 chevron 分隔，取代 Powerline 箭頭
 | 過渡 | 退場 token（`glass-fill`、`glass-border`、`crumb-border`、`glow-brand`）與 `.crx-glass` 別名保留到 WP-2 換外框後移除。WP-1 合併後是「新配色＋舊外框」 |
 | 延後到 WP-2 | Breadcrumb.md 的「頂層頁面也顯示一層」「第一層帶選單圖示」「明細名稱用 code 樣式」：會改變每個頁面的版面，與外框一起做 |
 | 測試 | `scripts/tokens.spec.ts` 改為 v2 的期望值，加狀態色、`danger`、側欄文字的對比檢查；`theme/naive.spec.ts` 改為檢查 token 本身；`AppBreadcrumb.spec.ts` 依新規格重寫。`pages.spec.ts` 不動（按鈕過渡規則 D5 不變） |
+
+WP-1 已合併（PR #65，2026-12-12 20:50，main `6a9124d`）；crx-dev 實測 12 項通過、手動畫面檢查 9 項通過（2026-12-13 00:52）。
+
+### WP-2：外框與共用元件（AUTH-UI-WP2，2026-12-13 00:57）
+
+專案負責人回「WP-2 照計畫」，W2-Q1、W2-Q2 依建議。分支 `feat/ui-v2-wp2-shell`，從 main `6a9124d` 開。只改前端與 `docs/ui/`，後端不動。
+
+| 編號 | 議題 | 決定 |
+| --- | --- | --- |
+| W2-Q1 | 頂欄標語 | 維持「憑證派送與檢測平台」（不用 Stitch 的「企業憑證生命週期控制台」）；`AppShell.md` 改回 |
+| W2-Q2 | 側欄底部派送節點 | 灰點加「派送節點：內建 · 1」，不寫「已連線」：目前沒有 agent 連線狀態可查（`/health` 只表示 api 活著，arq 沒有 worker 心跳）。滑過說明「目前不檢查連線狀態」。真正的狀態等 M5 模式 B；若要提早，另案做 worker 心跳 API |
+
+| 議題 | 內容 |
+| --- | --- |
+| 外框 | `App.vue`：頁面四周與區塊間 20px（`page-gutter`，640px 以下 12px）；側欄 `sidebar-bg` 深色（兩個主題都是）、20px 圓角、248px／收合 64px、sticky 滿高，只有選單捲動；頂欄白卡 60px、sticky，上方間距用第二層陰影塗成頁面底色，捲動時內容不會從縫隙露出。拿掉玻璃、品牌光暈、`--crx-header-height` |
+| 側欄選單 | 「功能導覽」標題；主項目 40px、圖示 20px，子項目 34px；選取為膠囊（`nav-selected-*`），取代「[ ]」與樹狀線（Q-20）。`theme/naive.ts` 的 Menu 改用 `sidebar-*`、`nav-selected-*`；收合後的彈出選單沿用一般底色 |
+| 側欄底部 | 新元件 `SiderFooter.vue`：派送節點（W2-Q2）、捷徑（一般頁面「快速匯入憑證」，需 `cert.write`；憑證明細頁「返回憑證清冊」，連回離開時的清單）、版本（`/health` 的版本號） |
+| 頂欄 | Logo 32px；使用者選單加首字頭像（顯示名稱的第一個字）。640px 以下只顯示頭像（完整名稱仍在按鈕的無障礙名稱）、隱藏標語；480px 以下只顯示 Logo 圖形（連結的無障礙名稱為 CertRoboX），頂欄不會橫向捲動 |
+| 路徑導覽 | WP-1 延後的部分：頂層頁面也顯示一層；第一層帶選單圖示（16px）。明細名稱不用 code 字型（`Breadcrumb.md` 已改） |
+| 共用元件 | `StatusBadge` 加 14px 圖示（`STATUS_ICONS`）；`KpiTile` 改為白卡、圓形圖示、28px 數字，首頁 KPI 加圖示；`BrandMark` 頂欄 32px、登入頁 56px 圖形放在 `bg-200` 圓角方塊 |
+| 登入頁 | 置中白卡（420px、20px 圓角）、卡片內 Logo 與標題、品牌色柔光背景、帳號與密碼欄左側圖示。登入流程（兩步驟、SSO、TOTP、錯誤訊息）不變 |
+| DS 匯出副本 | `tokens.json`、`components.css` 刪除退場 token（`glass-fill`、`glass-border`、`crumb-border`、`glow-brand`）與 `.crx-glass`，重新產生；`AppShell.md`（W2-Q1、W2-Q2）、`StatusBadge.md`（圖示改 `calendar-off`、`help`：此版 `@vicons/tabler` 沒有 `calendar-x`、`help-circle`）、`Breadcrumb.md`、`README.md` 同步（V2-Q5） |
+| 與計畫不同 | 側欄捷徑不用 `ActionButton`：深色側欄上外框按鈕的對比不足，改為有樣式的連結，不新增按鈕例外（D5）；收合時捷徑與版本隱藏，只留節點圓點（計畫是圖示加提示）。登入頁沒有「或」分隔線與獨立的 SSO 按鈕：SSO 本來就在輸入帳號後的流程裡，改版面會動到流程。`ChainGraph`、`ImpactTree`、`CertChainDialog` 已沒有殘留的玻璃樣式，未修改 |
+| 已知 | 內容區比 v1 窄約 40px（側欄 248px 加間距）。憑證清單預設欄寬合計 1610px，原本就會橫向捲動，「操作」欄固定在右側；1440px 寬時「狀態」欄在捲動前被遮住較多，屬既有行為 |
+| 測試 | `layout.spec.ts`（側欄膠囊、收合、子項目高度、深色圓角側欄、頁面間距、浮動頂欄、不再有玻璃與光暈）、`theme/naive.spec.ts`（Menu 用側欄 token 與對比）、`StatusBadge.spec.ts`（圖示、KpiTile）、`pages.spec.ts` 只改路徑導覽與 app shell 兩段（頂層一層、第一層圖示、側欄底部、依權限的捷徑、收合、頭像）。按鈕規則一段（D5 過渡期）不動 |
 
