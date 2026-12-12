@@ -31,8 +31,7 @@
 }
 
 /* ---------- 卡片 ---------- */
-.crx-card,
-.crx-glass /* （退場）v1 名稱，WP-2 完成後移除 */ {
+.crx-card {
   background: var(--bg-100);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);

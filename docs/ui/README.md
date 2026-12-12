@@ -82,9 +82,7 @@
 - 深色的有效徽章用 GitHub 綠實心底與白字（`status-valid-on`），外加 `status-valid` 框；其他徽章是深底加淺色字。
 - 到期門檻依客戶設定（預設 30 / 7 天）。
 
-### 退場 token（過渡期保留，WP-2 完成後移除）
-
-`glass-fill`、`glass-border`、`crumb-border`、`glow-brand`。新程式不得使用。
+v1 的 `glass-fill`、`glass-border`、`crumb-border`、`glow-brand` 與 `.crx-glass` 已在 UI v2 WP-2 移除。
 
 ## 字體
 
@@ -141,7 +139,7 @@
 | favicon | `docs/ui/assets/certrobox-favicon.svg` | 瀏覽器分頁圖示 |
 | 品牌識別稿與點陣檔 | `docs/ui/assets/*.png` | 參考 |
 
-- 頂欄：圖形標誌 32px + 文字標誌 20px + 標語。登入頁：圖形標誌 64px + 文字標誌 32px。
+- 頂欄：圖形標誌 32px + 文字標誌 20px + 標語。登入頁：圖形標誌 56px（放在 `bg-200` 圓角方塊上）+ 文字標誌 32px。
 - 圖形標誌周圍至少留標誌高度 25% 的空白；最小顯示高度 24px；不可拉伸、加陰影或改色。以 `<img>` 載入 SVG。
 
 ## 實作（Vue 3 + Naive UI）

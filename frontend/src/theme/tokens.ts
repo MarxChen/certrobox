@@ -17,9 +17,6 @@ export const themeTokens = {
     "nav-selected-bg": "#262f45",
     "nav-selected-ink": "#f1f5f9",
     "nav-selected-border": "#6b7894",
-    "crumb-border": "#6b7894",
-    "glass-fill": "#161c2c",
-    "glass-border": "rgba(148, 163, 184, 0.16)",
     "hairline": "#262f3f",
     "input-border": "#6b7894",
     "input-border-hover": "#8b95ad",
@@ -56,7 +53,6 @@ export const themeTokens = {
     "status-unknown": "#cbd5e1",
     "status-unknown-bg": "#1e293b",
     "shadow-card": "0 0 0 1px #262f3f, 0 4px 20px -2px rgba(0, 0, 0, 0.40)",
-    "glow-brand": "0 0 0 1px #262f3f, 0 4px 20px -2px rgba(0, 0, 0, 0.40)",
     "glow-focus": "0 0 0 2px rgba(165, 180, 252, 0.70)",
     "elevation-overlay": "0 16px 48px rgba(0, 0, 0, 0.55)"
   },
@@ -72,9 +68,6 @@ export const themeTokens = {
     "nav-selected-bg": "#ffffff",
     "nav-selected-ink": "#1e2430",
     "nav-selected-border": "#ffffff",
-    "crumb-border": "#7c8798",
-    "glass-fill": "#ffffff",
-    "glass-border": "rgba(15, 23, 42, 0.06)",
     "hairline": "#e2e8f0",
     "input-border": "#7c8798",
     "input-border-hover": "#475569",
@@ -111,7 +104,6 @@ export const themeTokens = {
     "status-unknown": "#334155",
     "status-unknown-bg": "#f1f5f9",
     "shadow-card": "0 4px 20px -2px rgba(15, 23, 42, 0.05)",
-    "glow-brand": "0 4px 20px -2px rgba(15, 23, 42, 0.05)",
     "glow-focus": "0 0 0 2px rgba(79, 70, 229, 0.55)",
     "elevation-overlay": "0 16px 48px rgba(15, 23, 42, 0.16)"
   }

@@ -9,10 +9,10 @@
 | 1 | 綠 `crx-status--valid` | circle-check | 有效 | 成功、已確認新憑證、正常 | `status-valid` / `-bg` / `-on` |
 | 2 | 黃 `crx-status--soon` | clock | 即將到期 | — | `status-soon` / `-bg` |
 | 3 | 橘 `crx-status--urgent` | alert-triangle | 緊急 | 未確認（推送前連不到） | `status-urgent` / `-bg` |
-| 4 | 粉紅 `crx-status--expired` | calendar-x | 已過期 | 已回復（已自動退回舊憑證） | `status-expired` / `-bg` |
+| 4 | 粉紅 `crx-status--expired` | calendar-off | 已過期 | 已回復（已自動退回舊憑證） | `status-expired` / `-bg` |
 | 5 | 紅 `crx-status--critical` | alert-circle | 憑證無效 | 推送失敗、回滾失敗 | `status-critical` / `-bg` |
 | — | 藍 `crx-status--running` | refresh | — | 推送中、檢測中、排程中 | `status-running` / `-bg` |
-| — | 灰 `crx-status--unknown` | help-circle | 未檢測 | 已停用 | `status-unknown` / `-bg` |
+| — | 灰 `crx-status--unknown` | help | 未檢測 | 已停用 | `status-unknown` / `-bg` |
 
 ## 規則
 
