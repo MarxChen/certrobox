@@ -59,6 +59,13 @@ export default {
     push: '推送',
     targets: '推送目標',
     pushJobs: '推送紀錄',
+    section: '功能導覽',
+    agentLine: '派送節點：內建 · {n}',
+    agentHint:
+      '派送節點：內建 {n} 個（全合一模式，派送代理在 worker 裡）。目前不檢查連線狀態，外部節點（M5）才會顯示。',
+    quickImport: '快速匯入憑證',
+    backToCertificates: '返回憑證清冊',
+    version: '版本',
   },
   roles: {
     system_admin: '系統管理員',

@@ -143,37 +143,44 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       thPaddingSmall: `0 ${s['space-2']}`,
       tdPaddingSmall: `4px ${s['space-2']}`,
     },
-    // Side menu: the current path (the selected item, and the group holding it) is accent in
-    // every state; only the selected item has a fill. Hover on other items stays bg-200.
+    // Side menu (DS v2 AppShell.md): on the dark side bar in both themes. Items are sidebar-ink
+    // (hover: sidebar-hover fill); the selected item is a pill in nav-selected-bg with
+    // nav-selected-ink, and the group holding it stays sidebar-ink, in bold through Naive UI's
+    // child-active state. App.vue mutes the sub-items and frames the pill.
     Menu: {
-      itemTextColor: c['ink-muted'],
-      itemIconColor: c['ink-muted'],
-      itemTextColorHover: c.ink,
-      itemIconColorHover: c.ink,
-      itemColorHover: c['bg-200'],
+      borderRadius: s['radius-pill'],
+      itemTextColor: c['sidebar-ink'],
+      itemIconColor: c['sidebar-ink'],
+      itemTextColorHover: c['sidebar-ink'],
+      itemIconColorHover: c['sidebar-ink'],
+      itemColorHover: c['sidebar-hover'],
       itemColorActive: c['nav-selected-bg'],
       itemColorActiveHover: c['nav-selected-bg'],
       itemColorActiveCollapsed: c['nav-selected-bg'],
-      itemTextColorActive: c.accent,
-      itemTextColorActiveHover: c.accent,
-      itemTextColorChildActive: c.accent,
-      itemTextColorChildActiveHover: c.accent,
-      itemIconColorActive: c.accent,
-      itemIconColorActiveHover: c.accent,
-      itemIconColorChildActive: c.accent,
-      itemIconColorChildActiveHover: c.accent,
-      // Every collapsed icon; the current one is accent through App.vue.
-      itemIconColorCollapsed: c['ink-muted'],
-      arrowColorActive: c.accent,
-      arrowColorActiveHover: c.accent,
-      arrowColorChildActive: c.accent,
-      arrowColorChildActiveHover: c.accent,
-      itemHeight: '36px',
+      itemTextColorActive: c['nav-selected-ink'],
+      itemTextColorActiveHover: c['nav-selected-ink'],
+      itemTextColorChildActive: c['sidebar-ink'],
+      itemTextColorChildActiveHover: c['sidebar-ink'],
+      itemIconColorActive: c['nav-selected-ink'],
+      itemIconColorActiveHover: c['nav-selected-ink'],
+      itemIconColorChildActive: c['sidebar-ink'],
+      itemIconColorChildActiveHover: c['sidebar-ink'],
+      // Every collapsed icon; the current one is nav-selected-ink through App.vue.
+      itemIconColorCollapsed: c['sidebar-ink'],
+      arrowColor: c['sidebar-muted'],
+      arrowColorHover: c['sidebar-ink'],
+      arrowColorActive: c['nav-selected-ink'],
+      arrowColorActiveHover: c['nav-selected-ink'],
+      arrowColorChildActive: c['sidebar-ink'],
+      arrowColorChildActiveHover: c['sidebar-ink'],
+      itemHeight: '40px',
+      fontSize: ty.body.size,
       peers: {
-        // The hover popup of a group while the menu is collapsed.
+        // The hover popup of a group while the menu is collapsed: a normal surface (bg-100),
+        // so the open page is marked in accent on a bg-300 fill.
         Dropdown: {
           optionColorHover: c['bg-200'],
-          optionColorActive: c['nav-selected-bg'],
+          optionColorActive: c['bg-300'],
           optionTextColorActive: c.accent,
           optionTextColorChildActive: c.accent,
         },
@@ -224,13 +231,5 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
     DatePicker: { itemTextColorActive: c['on-primary'] },
     Steps: { indicatorTextColorProcess: c['on-primary'] },
     Tag: { borderRadius: s['radius-sm'], textColorChecked: c['on-primary'] },
-    // The page background (bg-000 plus a soft brand glow) is painted by .app-shell.
-    Layout: {
-      color: 'transparent',
-      headerColor: 'transparent',
-      siderColor: 'transparent',
-      headerBorderColor: c['glass-border'],
-      siderBorderColor: c['glass-border'],
-    },
   }
 }

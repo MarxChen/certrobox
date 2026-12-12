@@ -55,10 +55,11 @@ const markUrl = computed(() => (prefs.resolvedTheme === 'dark' ? markDarkUrl : m
   gap: var(--space-2);
 }
 
+/* 32px in the 60px top bar (DS v2 AppShell.md). */
 .brand__mark {
   display: block;
   width: auto;
-  height: 24px;
+  height: 32px;
 }
 
 .brand__text {
@@ -86,8 +87,13 @@ const markUrl = computed(() => (prefs.resolvedTheme === 'dark' ? markDarkUrl : m
   text-align: center;
 }
 
+/* Login (DS v2): the mark on a rounded tile, the wordmark below it. */
 .brand--login .brand__mark {
-  height: 64px;
+  box-sizing: content-box;
+  height: 56px;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--bg-200);
 }
 
 .brand--login .brand__text {
@@ -96,8 +102,8 @@ const markUrl = computed(() => (prefs.resolvedTheme === 'dark' ? markDarkUrl : m
 }
 
 .brand--login .brand__wordmark {
-  font-size: 40px;
-  line-height: 48px;
+  font-size: 32px;
+  line-height: 40px;
 }
 
 .brand__slogan {

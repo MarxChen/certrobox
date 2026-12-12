@@ -9,17 +9,18 @@
  * level is a bg-100 pill with the card shadow, levels separated by a chevron in ink-faint.
  * Upper levels are ink-muted (accent on hover and focus); the current level is ink, 600, and
  * not a link; no status colors. Long names truncate with a tooltip; on narrow screens only the
- * last two levels ("parent › current") are shown. Renders nothing on top-level pages; pages in
- * a menu group start with the group's name (plain text, not a link), so they always have one.
+ * last two levels ("parent › current") are shown. Top-level pages show one level (the page
+ * itself); pages in a menu group start with the group's name (plain text, not a link). The
+ * first level carries its menu icon.
  */
 import { ChevronRight } from '@vicons/tabler'
 import { NEllipsis, NIcon } from 'naive-ui'
-import { computed } from 'vue'
+import { computed, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
 import { trailOf } from '@/router/breadcrumbs'
-import { groupOf } from '@/router/menu'
+import { MENU, groupOf, isGroup, type MenuItem } from '@/router/menu'
 import { useBreadcrumbStore } from '@/stores/breadcrumbs'
 
 interface Crumb {
@@ -27,6 +28,8 @@ interface Crumb {
   label: string
   /** null: the current page, or a level that cannot be linked. */
   to: RouteLocationRaw | null
+  /** Only the first level: the menu icon of the section the page is in. */
+  icon?: Component
 }
 
 const { t } = useI18n()
@@ -60,7 +63,7 @@ function locationOf(name: string): RouteLocationRaw | null {
 
 const crumbs = computed<Crumb[]>(() => {
   const records = trailOf(router.getRoutes(), String(route.name ?? ''))
-  const pages = records.map((record, index) => {
+  const pages: Crumb[] = records.map((record, index) => {
     const name = String(record.name)
     const title = record.meta.title
     return {
@@ -71,14 +74,19 @@ const crumbs = computed<Crumb[]>(() => {
   })
   // A page in a menu group starts with the group's name, which is not a page (no link):
   // 使用者 › 本機帳號 › …, 使用者 › 密碼規則.
-  const group = records[0] ? groupOf(String(records[0].name)) : undefined
-  return group ? [{ name: group.key, label: t(group.title), to: null }, ...pages] : pages
+  const first = records[0] ? String(records[0].name) : ''
+  const group = groupOf(first)
+  const trail = group ? [{ name: group.key, label: t(group.title), to: null }, ...pages] : pages
+  // The first level carries its menu icon: the group's, or the top-level item's.
+  const icon = group?.icon ?? MENU.find((e): e is MenuItem => !isGroup(e) && e.name === first)?.icon
+  const [head, ...rest] = trail
+  return head ? [{ ...head, icon }, ...rest] : []
 })
 </script>
 
 <template>
   <nav
-    v-if="crumbs.length > 1"
+    v-if="crumbs.length > 0"
     class="crumbs"
     :aria-label="t('nav.breadcrumb')"
   >
@@ -101,6 +109,13 @@ const crumbs = computed<Crumb[]>(() => {
           :to="crumb.to"
           class="crumbs__block crumbs__block--link crx-crumbs__item"
         >
+          <n-icon
+            v-if="crumb.icon"
+            class="crumbs__icon"
+            :size="16"
+            :component="crumb.icon"
+            aria-hidden="true"
+          />
           <n-ellipsis class="crumbs__text">
             {{ crumb.label }}
           </n-ellipsis>
@@ -113,6 +128,13 @@ const crumbs = computed<Crumb[]>(() => {
           }"
           :aria-current="index === crumbs.length - 1 ? 'page' : undefined"
         >
+          <n-icon
+            v-if="crumb.icon"
+            class="crumbs__icon"
+            :size="16"
+            :component="crumb.icon"
+            aria-hidden="true"
+          />
           <n-ellipsis class="crumbs__text">
             {{ crumb.label }}
           </n-ellipsis>

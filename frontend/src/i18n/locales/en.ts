@@ -60,6 +60,13 @@ const en: typeof zhTW = {
     push: 'Push',
     targets: 'Push targets',
     pushJobs: 'Push records',
+    section: 'Navigation',
+    agentLine: 'Push agents: built-in · {n}',
+    agentHint:
+      'Push agents: {n} built in (all-in-one mode, the agent runs inside the worker). Connection status is not checked yet; it comes with external agents (M5).',
+    quickImport: 'Import certificate',
+    backToCertificates: 'Back to certificates',
+    version: 'Version',
   },
   roles: {
     system_admin: 'System administrator',

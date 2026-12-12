@@ -1081,7 +1081,7 @@ describe('breadcrumb', () => {
     return [...nav.querySelectorAll('li')].map((li) => li.textContent?.trim() ?? '')
   }
 
-  it('top-level pages have none', async () => {
+  it('top-level pages show one level, the page itself, with its menu icon', async () => {
     const currentMe = me()
     mockApi(currentMe)
     const router = newRouter()
@@ -1090,7 +1090,27 @@ describe('breadcrumb', () => {
     const el = mount(() => h(App), router, currentMe)
     await settle()
     expect(errors).toEqual([])
-    expect(el.querySelector('nav.crumbs')).toBeNull()
+    const nav = el.querySelector('nav.crumbs')
+    expect(nav && crumbTexts(nav)).toEqual(['客戶與 Site'])
+    expect(nav?.querySelector('[aria-current="page"]')?.textContent?.trim()).toBe('客戶與 Site')
+    expect(nav?.querySelectorAll('a')).toHaveLength(0)
+    expect(nav?.querySelector('.crumbs__icon svg')).not.toBeNull()
+    expect(nav?.querySelector('.crumbs__sep')).toBeNull()
+  })
+
+  it('only the first level carries the menu icon (the group, for pages in a group)', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/admin/users/u2')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const icons = [...el.querySelectorAll('nav.crumbs li')].map(
+      (li) => li.querySelector('.crumbs__icon') !== null,
+    )
+    expect(icons).toEqual([true, false, false])
   })
 
   it.each([
@@ -1234,7 +1254,7 @@ describe('breadcrumb', () => {
     expect([...(active ?? [])].map((o) => o.textContent?.trim())).toEqual(['密碼規則'])
   })
 
-  it('the tree lines of the open group hang on the structure App.vue styles', async () => {
+  it('the open group lists its sub-items in the structure App.vue styles', async () => {
     const currentMe = me()
     mockApi(currentMe)
     const router = newRouter()
@@ -1242,24 +1262,15 @@ describe('breadcrumb', () => {
     await router.isReady()
     const el = mount(() => h(App), router, currentMe)
     await settle()
-    // The group's row, open: its trunk starts under the icon.
-    const row = el.querySelector<HTMLElement>(
-      '.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)',
-    )
-    expect(row?.textContent).toContain('使用者')
-    // --nav-branch-x (42px) is the center of the group's icon: its indent plus half the icon.
-    const icon = row?.querySelector<HTMLElement>('.n-menu-item-content__icon')
-    expect(parseFloat(row?.style.paddingLeft ?? '') + parseFloat(icon?.style.width ?? '') / 2).toBe(
-      42,
-    )
-    // Sub-items are siblings, so :last-child is the last one; labels start after the branch.
+    // App.vue's sub-item rules select .app-sider .n-submenu-children .n-menu-item(-content).
     const items = [...el.querySelectorAll('.app-sider .n-submenu-children .n-menu-item')]
     expect(items.map((i) => i.textContent?.trim())).toEqual(['本機帳號', '外部帳號來源', '密碼規則'])
-    expect(items.map((i) => i.matches(':last-child'))).toEqual([false, false, true])
-    for (const item of items) {
-      const content = item.querySelector<HTMLElement>('.n-menu-item-content')
-      expect(parseFloat(content?.style.paddingLeft ?? '')).toBeGreaterThan(42 + 14)
-    }
+    const selected = el.querySelectorAll(
+      '.app-sider .n-submenu-children .n-menu-item-content.n-menu-item-content--selected',
+    )
+    expect([...selected].map((s) => s.textContent?.trim())).toEqual(['本機帳號'])
+    // The section heading sits above the menu.
+    expect(el.querySelector('.app-sider .app-sider__section')?.textContent?.trim()).toBe('功能導覽')
   })
 
   it('names the customer on its detail page', async () => {
@@ -1762,5 +1773,79 @@ describe('app shell', () => {
     await settle()
     expect(el.querySelector('#app-sider')?.classList.contains('app-sider--collapsed')).toBe(true)
     expect(el.querySelector('.n-menu--collapsed')).not.toBeNull()
+  })
+
+  it('the side menu footer: built-in agent without a connection claim, import shortcut, version', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/certificates')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    const agents = el.querySelector('[data-testid="sider-agents"]')
+    expect(agents?.textContent?.trim()).toBe('派送節點：內建 · 1')
+    // Nothing checks the agent yet (W2-Q2): no "connected" anywhere.
+    expect(agents?.textContent).not.toContain('連線')
+    expect(agents?.getAttribute('title')).toContain('目前不檢查連線狀態')
+    const shortcut = el.querySelector('a[data-testid="sider-shortcut"]')
+    expect(shortcut?.textContent?.trim()).toBe('快速匯入憑證')
+    expect(shortcut?.getAttribute('href')).toBe('/certificates/new/import')
+    expect(el.querySelector('[data-testid="sider-version"]')?.textContent?.trim()).toBe('v0.0.0')
+  })
+
+  it('on a certificate page the shortcut goes back to the list as it was left', async () => {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/certificates?q=www&page=2')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    await router.push('/certificates/c1')
+    await settle()
+    expect(errors).toEqual([])
+    const shortcut = el.querySelector('a[data-testid="sider-shortcut"]')
+    expect(shortcut?.textContent?.trim()).toBe('返回憑證清冊')
+    expect(shortcut?.getAttribute('href')).toBe('/certificates?q=www&page=2')
+  })
+
+  it('no import shortcut for accounts that may not import; collapsed keeps only the dot', async () => {
+    const readOnly: Permission[] = ['cert.read']
+    const currentMe = me({
+      roles: [{ role: 'readonly', tenant_id: 't1', site_id: null, permissions: readOnly }],
+      permissions: readOnly,
+      tenant_id: 't1',
+    })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/certificates')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(el.querySelector('[data-testid="sider-shortcut"]')).toBeNull()
+
+    el.querySelector<HTMLButtonElement>('[data-testid="sider-toggle"]')?.click()
+    await settle()
+    expect(el.querySelector('.sider-foot__dot')).not.toBeNull()
+    expect(el.querySelector('.sider-foot__agents-text')).toBeNull()
+    expect(el.querySelector('[data-testid="sider-version"]')).toBeNull()
+    expect(el.querySelector('.app-sider__section')).toBeNull()
+  })
+
+  it('the user menu shows the first letter of the name as an avatar', async () => {
+    const currentMe = me({ display_name: '陳志豪' })
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push('/')
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    const avatar = el.querySelector('.app-header [data-testid="user-avatar"]')
+    expect(avatar?.textContent?.trim()).toBe('陳')
+    expect(avatar?.getAttribute('aria-hidden')).toBe('true')
+    expect(avatar?.closest('button')?.getAttribute('aria-label')).toBe('使用者選單: 陳志豪')
   })
 })

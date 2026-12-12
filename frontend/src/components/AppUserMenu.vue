@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Top bar user menu: my account, table density, sign out. */
+/** Top bar user menu (avatar initial + name): my account, table density, sign out. */
 import { Check, ChevronDown, Logout, UserCircle } from '@vicons/tabler'
 import { NButton, NDropdown, NIcon, type DropdownOption } from 'naive-ui'
 import { computed, ref } from 'vue'
@@ -20,6 +20,8 @@ const prefs = usePreferencesStore()
 const actions = usePreferenceActions()
 
 const name = computed(() => auth.me?.display_name || auth.me?.username || '')
+/** First character of the name (a whole code point, so CJK names work), upper-cased. */
+const initial = computed(() => (Array.from(name.value)[0] ?? '').toUpperCase())
 const open = ref(false)
 
 const options = computed<DropdownOption[]>(() => [
@@ -75,8 +77,30 @@ async function select(key: string | number): Promise<void> {
         <template #icon>
           <n-icon :component="ChevronDown" />
         </template>
-        {{ name }}
+        <span
+          class="crx-avatar user-menu__avatar"
+          aria-hidden="true"
+          data-testid="user-avatar"
+        >{{ initial }}</span>
+        <span class="user-menu__name">{{ name }}</span>
       </n-button>
     </n-dropdown>
   </toolbar-tooltip>
 </template>
+
+<style scoped>
+.user-menu__avatar {
+  margin-right: var(--space-2);
+}
+
+/* Phones: the avatar alone; the full name stays in the button's accessible name. */
+@media (max-width: 640px) {
+  .user-menu__avatar {
+    margin-right: 0;
+  }
+
+  .user-menu__name {
+    display: none;
+  }
+}
+</style>

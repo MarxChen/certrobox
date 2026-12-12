@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /**
- * Status badge: shape + color + text together, never color alone
+ * Status badge: icon + color + text together, never color alone
  * (docs/ui/components/StatusBadge.md). Text reads "status · value" when a value is given.
+ * The icon follows the text color and is hidden from screen readers (the text says it all).
  */
+import { NIcon } from 'naive-ui'
 import { computed } from 'vue'
 
-import type { StatusLevel } from './status'
+import { STATUS_ICONS, type StatusLevel } from './status'
 
 const props = defineProps<{
   status: StatusLevel
@@ -22,5 +24,12 @@ const text = computed(() =>
   <span
     class="crx-status"
     :class="`crx-status--${status}`"
-  >{{ text }}</span>
+  >
+    <n-icon
+      class="crx-status__icon"
+      :size="14"
+      :component="STATUS_ICONS[status]"
+      aria-hidden="true"
+    />{{ text }}
+  </span>
 </template>
