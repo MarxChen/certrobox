@@ -49,36 +49,40 @@ describe('Naive UI theme overrides', () => {
     }
   })
 
-  it.each(THEMES)('side menu: the current path is accent in every state (%s)', (theme) => {
+  it.each(THEMES)('side menu: readable on the dark side bar in every state (%s)', (theme) => {
     const c = themeTokens[theme]
     const menu = buildThemeOverrides(theme).Menu as Record<string, unknown>
     const popup = (menu.peers as { Dropdown: Record<string, unknown> }).Dropdown
-    const path = {
-      ...Object.fromEntries(
-        ['itemTextColor', 'itemIconColor', 'arrowColor'].flatMap((part) =>
-          ['Active', 'ActiveHover', 'ChildActive', 'ChildActiveHover'].map((state) => [
-            `${part}${state}`,
-            menu[`${part}${state}`],
-          ]),
-        ),
-      ),
-      popupActive: popup.optionTextColorActive,
-      popupChildActive: popup.optionTextColorChildActive,
-    }
-    // What the colors are really drawn on: the selected fill, the panel, and the hover fill.
-    for (const [name, value] of Object.entries(path)) {
-      expect(value, name).toBe(c.accent)
-      for (const bg of ['nav-selected-bg', 'bg-100', 'bg-200'] as const) {
-        expect(contrast(hex(value, name), c[bg]), `${name} on ${bg}`).toBeGreaterThanOrEqual(4.5)
-      }
+    const states = (parts: string[], suffixes: string[]): [string, unknown][] =>
+      parts.flatMap((part) => suffixes.map((s): [string, unknown] => [`${part}${s}`, menu[`${part}${s}`]]))
+    const parts = ['itemTextColor', 'itemIconColor', 'arrowColor']
+
+    // The selected item: nav-selected-ink on the nav-selected-bg pill.
+    for (const [name, value] of states(parts, ['Active', 'ActiveHover'])) {
+      expect(value, name).toBe(c['nav-selected-ink'])
+      expect(contrast(hex(value, name), c['nav-selected-bg']), name).toBeGreaterThanOrEqual(4.5)
     }
     for (const key of ['itemColorActive', 'itemColorActiveHover', 'itemColorActiveCollapsed']) {
       expect(menu[key], key).toBe(c['nav-selected-bg'])
     }
-    expect(popup.optionColorActive).toBe(c['nav-selected-bg'])
-    // Hover on any other item keeps bg-200.
-    expect(menu.itemColorHover).toBe(c['bg-200'])
-    expect(popup.optionColorHover).toBe(c['bg-200'])
+    // Every other item, and the group holding the open page: sidebar-ink on the side bar and
+    // on its hover fill.
+    for (const [name, value] of [
+      ...states(['itemTextColor', 'itemIconColor'], ['', 'Hover']),
+      ...states(parts, ['ChildActive', 'ChildActiveHover']),
+    ]) {
+      expect(value, name).toBe(c['sidebar-ink'])
+      for (const bg of ['sidebar-bg', 'sidebar-hover'] as const) {
+        expect(contrast(hex(value, name), c[bg]), `${name} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    expect(menu.itemColorHover).toBe(c['sidebar-hover'])
+    // The collapsed group's popup is a normal surface: accent on a bg-300 fill.
+    expect(popup.optionColorActive).toBe(c['bg-300'])
+    for (const key of ['optionTextColorActive', 'optionTextColorChildActive']) {
+      expect(popup[key], key).toBe(c.accent)
+      expect(contrast(hex(popup[key], key), c['bg-300']), key).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('the dark green badge is the GitHub-style green with white text (V2-Q3)', () => {

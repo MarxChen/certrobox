@@ -21,6 +21,7 @@ import AppBreadcrumb from './components/AppBreadcrumb.vue'
 import AppUserMenu from './components/AppUserMenu.vue'
 import BrandMark from './components/BrandMark.vue'
 import IdleLogoutWatcher from './components/IdleLogoutWatcher.vue'
+import SiderFooter from './components/SiderFooter.vue'
 import { renderIcon } from './components/icons'
 import { NARROW_SCREEN_QUERY } from './components/layout'
 import SiderToggle from './components/SiderToggle.vue'
@@ -211,39 +212,26 @@ watch(
       <n-dialog-provider>
         <idle-logout-watcher v-if="auth.me" />
         <!-- The shell is at least as tall as the window, so the background reaches the bottom
-             on short pages; the page itself scrolls, under a sticky top bar and side menu. -->
+             on short pages; the page itself scrolls. DS v2 (AppShell.md): a floating dark side
+             menu on the left, and beside it a floating top bar above the content, all 20px
+             apart; the side menu and the top bar are sticky. -->
         <div
           class="app-shell"
           :class="{ 'app-shell--bare': bare }"
         >
-          <header
-            v-if="!bare"
-            class="app-header"
+          <aside
+            v-if="showNav && !bare"
+            id="app-sider"
+            class="app-sider"
+            :class="{ 'app-sider--collapsed': collapsed }"
           >
-            <sider-toggle
-              v-if="showNav"
-              v-model:collapsed="collapsed"
-              controls="app-sider"
-            />
-            <router-link
-              to="/"
-              class="app-brand"
+            <div
+              v-if="!collapsed"
+              class="crx-nav__section app-sider__section"
             >
-              <brand-mark />
-            </router-link>
-            <span class="app-tagline">{{ t('app.tagline') }}</span>
-            <div class="app-actions">
-              <theme-switcher />
-              <app-user-menu v-if="auth.me" />
+              {{ t('nav.section') }}
             </div>
-          </header>
-          <div class="app-body">
-            <aside
-              v-if="showNav && !bare"
-              id="app-sider"
-              class="app-sider"
-              :class="{ 'app-sider--collapsed': collapsed }"
-            >
+            <div class="app-sider__menu">
               <n-menu
                 :aria-label="t('nav.menu')"
                 :value="activeKey"
@@ -253,10 +241,36 @@ watch(
                 :collapsed="collapsed"
                 :collapsed-width="64"
                 :collapsed-icon-size="20"
-                :icon-size="18"
+                :icon-size="20"
+                :indent="16"
                 @update:expanded-keys="(keys: string[]) => (expandedKeys = keys)"
               />
-            </aside>
+            </div>
+            <sider-footer :collapsed="collapsed" />
+          </aside>
+          <div class="app-body">
+            <header
+              v-if="!bare"
+              class="app-header"
+            >
+              <sider-toggle
+                v-if="showNav"
+                v-model:collapsed="collapsed"
+                controls="app-sider"
+              />
+              <router-link
+                to="/"
+                class="app-brand"
+                :aria-label="t('app.name')"
+              >
+                <brand-mark />
+              </router-link>
+              <span class="app-tagline">{{ t('app.tagline') }}</span>
+              <div class="app-actions">
+                <theme-switcher />
+                <app-user-menu v-if="auth.me" />
+              </div>
+            </header>
             <main
               class="app-main"
               :class="{ 'app-content': !bare }"
@@ -288,69 +302,95 @@ watch(
 
 <style>
 /*
- * Page frame (layout.spec.ts checks these rules): the shell is at least the window's height,
- * so its background reaches the bottom of short pages (login, TOTP, errors included). The
- * window scrolls; the top bar sticks to the top and the side menu below it, at full height,
+ * Page frame (DS v2 AppShell.md; layout.spec.ts checks these rules): the shell is at least the
+ * window's height, so the page background reaches the bottom of short pages (login, TOTP,
+ * errors included), with a 20px gutter (page-gutter) around and between its parts. The window
+ * scrolls; the side menu (left, full height) and the top bar (above the content) are sticky,
  * so neither moves with the content.
  */
 .app-shell {
-  --crx-header-height: 56px;
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--page-gutter);
+  box-sizing: border-box;
   min-height: 100vh;
   min-height: 100dvh;
-  background:
-    radial-gradient(
-      900px circle at 0 0,
-      color-mix(in srgb, var(--brand-violet) 14%, transparent),
-      transparent 70%
-    ),
-    var(--bg-000);
+  padding: var(--page-gutter);
+  background: var(--bg-000);
 }
 
-/* Glass top bar and side bar (the only glass besides KPI tiles). */
-.app-header,
-.app-sider {
-  background: var(--glass-fill);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.app-header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-4);
-  height: var(--crx-header-height);
-  box-sizing: border-box;
-  padding: 0 var(--space-5);
-  border-bottom: 1px solid var(--glass-border);
+/* Without the top bar (login), the page fills the window by itself (.login-page). */
+.app-shell--bare {
+  padding: 0;
 }
 
 .app-body {
   display: flex;
   flex: 1;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: var(--page-gutter);
+  align-self: stretch;
+  min-width: 0;
 }
 
+/*
+ * The top bar is a floating card. While the page scrolls under it, the strip above it (the
+ * gutter) is painted with the page color by a second shadow, so content never shows there.
+ */
+.app-header {
+  position: sticky;
+  top: var(--page-gutter);
+  z-index: 10;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--header-height);
+  box-sizing: border-box;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--bg-100);
+  box-shadow:
+    var(--shadow-card),
+    0 calc(-1 * var(--page-gutter)) 0 var(--page-gutter) var(--bg-000);
+}
+
+/* The side menu: dark in both themes, rounded, the full window height minus the gutters. */
 .app-sider {
   position: sticky;
-  top: var(--crx-header-height);
+  top: var(--page-gutter);
+  z-index: 11;
+  display: flex;
   flex: none;
+  flex-direction: column;
   box-sizing: border-box;
-  width: 220px;
-  height: calc(100vh - var(--crx-header-height));
-  height: calc(100dvh - var(--crx-header-height));
-  overflow: hidden auto;
-  border-right: 1px solid var(--glass-border);
+  width: var(--sidebar-width);
+  height: calc(100vh - 2 * var(--page-gutter));
+  height: calc(100dvh - 2 * var(--page-gutter));
+  padding: var(--space-3) 0 0;
+  border-radius: var(--radius-xl);
+  background: var(--sidebar-bg);
+  color: var(--sidebar-ink);
   transition: width 0.2s ease;
 }
 
+[data-theme='dark'] .app-sider {
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+
 .app-sider--collapsed {
-  width: 64px;
+  width: var(--sidebar-collapsed-width);
+}
+
+.app-sider__section {
+  margin-top: 0;
+}
+
+/* Only the menu scrolls; the footer stays at the bottom. */
+.app-sider__menu {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
 }
 
 .app-main {
@@ -358,7 +398,6 @@ watch(
   min-width: 0;
 }
 
-/* Without the top bar (login), the page fills the window by itself (.login-page). */
 .app-shell--bare .app-main {
   align-self: stretch;
 }
@@ -382,36 +421,27 @@ watch(
   margin-left: auto;
 }
 
-.app-content {
-  padding: var(--space-5);
-}
-
 .app-banner {
   margin-bottom: var(--space-4);
 }
 
 /*
- * Selected menu item: nav-selected-bg (naive.ts, like the accent text and icon of the current
- * path) with a 2px accent bracket on each side, "[ ]". Both lines are
- * inset shadows of the same rounded ::before box, so the right one mirrors the left exactly
- * (thickness, corner radius, height). The box is inset by the same 8px on both sides,
- * expanded or collapsed (the collapsed menu only changes the content padding), and set here
- * so the two sides stay symmetric whatever Naive UI does.
+ * Selected menu item (DS v2, Q-20): a pill in nav-selected-bg with nav-selected-ink text and
+ * icon (naive.ts), framed by a 1px nav-selected-border (visible on the dark theme only). The
+ * pill is inset by the same 8px on both sides, expanded or collapsed.
  */
 .app-sider .n-menu .n-menu-item-content--selected::before,
 .app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected::before,
 .app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active::before {
   left: 8px;
   right: 8px;
-  box-shadow:
-    inset 2px 0 0 var(--accent),
-    inset -2px 0 0 var(--accent);
+  box-shadow: inset 0 0 0 1px var(--nav-selected-border);
 }
 
 /*
  * Collapsed to icons, a group's sub-items only show in its hover popup, so the group itself
- * carries the selection ("[ ]" on nav-selected-bg) while one of its pages is open. The doubled
- * class outranks Naive UI's hover fill, also while the popup is open.
+ * carries the selection (the pill) while one of its pages is open. The doubled class outranks
+ * Naive UI's hover fill, also while the popup is open.
  */
 .app-sider
   .n-menu.n-menu--collapsed
@@ -419,70 +449,29 @@ watch(
   background-color: var(--nav-selected-bg);
 }
 
-/* Naive UI gives every collapsed icon one color; the current one is accent. */
+/* Naive UI gives every collapsed icon one color; the current one is drawn on the pill. */
 .app-sider .n-menu.n-menu--collapsed .n-menu-item-content--selected .n-menu-item-content__icon,
 .app-sider .n-menu.n-menu--collapsed .n-menu-item-content--child-active .n-menu-item-content__icon {
-  color: var(--accent);
+  color: var(--nav-selected-ink);
 }
 
-/* That popup marks the open page the same way (fill and text color from naive.ts). */
-.app-sider-popup.n-dropdown-menu
-  .n-dropdown-option
-  .n-dropdown-option-body.n-dropdown-option-body--active::before {
-  left: 8px;
-  right: 8px;
-  box-shadow:
-    inset 2px 0 0 var(--accent),
-    inset -2px 0 0 var(--accent);
+/* Sub-items: 34px rows in the muted side bar color, until hovered or selected. */
+.app-sider .n-submenu-children .n-menu-item {
+  height: 34px;
 }
 
-/*
- * Tree lines before the sub-items: "├", and "└" for the last one. The trunk runs down from
- * under the group's icon, along the icon's center: the root indent (32px) plus half the icon
- * box (20px). Each item's trunk also spans the 6px margin above it, so the pieces join. The
- * lines sit above the selected fill and never take clicks. Only in the expanded menu: the
- * collapsed menu's popup is outside .app-sider.
- */
-.app-sider {
-  --nav-branch-x: 42px;
-  --nav-item-gap: 6px;
+.app-sider
+  .n-submenu-children
+  .n-menu-item-content:not(.n-menu-item-content--selected)
+  .n-menu-item-content-header {
+  color: var(--sidebar-muted);
 }
 
-.app-sider .n-submenu-children .n-menu-item::before,
-.app-sider .n-submenu-children .n-menu-item::after,
-.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)::after {
-  content: '';
-  position: absolute;
-  left: var(--nav-branch-x);
-  z-index: 1;
-  background: var(--ink-faint);
-  pointer-events: none;
-}
-
-/* Trunk, from the group's icon to the bottom of its row (only while it is open). */
-.app-sider .n-submenu > .n-menu-item > .n-menu-item-content:not(.n-menu-item-content--collapsed)::after {
-  top: calc(50% + 12px);
-  bottom: 0;
-  width: 1px;
-}
-
-/* Trunk beside a sub-item: its whole height... */
-.app-sider .n-submenu-children .n-menu-item::before {
-  top: calc(-1 * var(--nav-item-gap));
-  bottom: 0;
-  width: 1px;
-}
-
-/* ...or, at the last one, down to the branch. */
-.app-sider .n-submenu-children .n-menu-item:last-child::before {
-  bottom: calc(50% - 1px);
-}
-
-/* Branch towards the sub-item's label. */
-.app-sider .n-submenu-children .n-menu-item::after {
-  top: 50%;
-  width: 14px;
-  height: 1px;
+.app-sider
+  .n-submenu-children
+  .n-menu-item-content:not(.n-menu-item-content--selected):hover
+  .n-menu-item-content-header {
+  color: var(--sidebar-ink);
 }
 
 .app-sider .n-menu-item-content a {
@@ -491,16 +480,24 @@ watch(
 }
 
 @media (max-width: 640px) {
-  .app-header {
-    padding: 0 var(--space-4);
+  .app-shell {
+    --page-gutter: var(--space-3);
   }
 
   .app-tagline {
     display: none;
   }
 
-  .app-content {
-    padding: var(--space-4);
+  .app-header {
+    gap: var(--space-2);
+    padding: 0 var(--space-3);
+  }
+}
+
+/* Small phones: the logo mark alone, so the top bar never scrolls sideways. */
+@media (max-width: 480px) {
+  .app-brand .brand__text {
+    display: none;
   }
 }
 </style>

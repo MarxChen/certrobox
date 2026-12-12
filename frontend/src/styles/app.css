@@ -157,6 +157,7 @@ body {
 
   .app-shell {
     min-height: 0;
+    padding: 0;
     background: none;
   }
 
