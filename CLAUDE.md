@@ -13,7 +13,7 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 4. Repository 現況不等於正式規格。
 
 - `docs/design.md` 是原始設計的匯出副本（目前為 v4），不得修改。
-- UI 的正式規範是 Design System v1.3，`docs/ui/` 是它的匯出副本，不直接修改。
+- UI 的正式規範是 Design System v2（2026-12-12 核准，取代 v1.3），`docs/ui/` 是它的匯出副本，不直接修改。
 - 外部整理文件 00～04 與原始設計 v5 不在 repo 內；有存取權時位於 `../certrobox-reference/`。
 - 文件索引見 `docs/README.md`。
 
@@ -43,7 +43,7 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 - 開發環境的 Compose 只把 nginx 開在 127.0.0.1:8443，不可開在 0.0.0.0（Docker 會繞過 UFW）。
 
 ## 按鈕（治理決策 D5）
-- 正式規範是 DS v1.3 `docs/ui/components/Button.md`：主要、次要、文字、危險四種按鈕依 DS 定義的情境使用；`ActionButton` 也依 DS 情境使用。
+- 正式規範是 DS `docs/ui/components/Button.md`（v2 沿用 D5 的四種按鈕）：主要、次要、文字、危險四種按鈕依 DS 定義的情境使用；`ActionButton` 也依 DS 情境使用。
 - 表格內按鈕維持既有規則：`tableButton()`（tiny 外框；一般操作 accent、危險操作 status-critical）。確認對話框用 `useConfirmDialog`。
 - **過渡期**：`frontend/src/views/pages.spec.ts` 仍檢查舊的「除主要按鈕外一律外框」規則，另案修改前，新增 secondary / text / quaternary 按鈕會讓測試失敗。需要時先提出，不要自行改測試。細節見 `.claude/rules/frontend.md`。
 

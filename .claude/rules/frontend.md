@@ -10,11 +10,12 @@ paths:
 
 ## 文字與規範來源
 - UI 文字只放 `src/i18n/locales/`（`zh-TW.ts` 為預設，另有 `en.ts`），不得把文字寫死在元件裡。
-- `docs/ui/` 是 Design System v1.3 的匯出副本，不直接修改。它更新後執行 `npm run tokens`，並 commit 產生的 `src/styles/tokens.css`、`src/theme/tokens.ts`、`src/styles/components.css`。
-- `docs/ui/` 只是 DS v1.3 的一部分；完整素材不在 repo。不要自行補寫 DS 沒有的規格；DS 內部不一致的地方（Q-15～Q-19、Q-22）先問。
+- `docs/ui/` 是 Design System v2（2026-12-12 核准）的匯出副本，不直接修改。它更新後執行 `npm run tokens`，並 commit 產生的 `src/styles/tokens.css`、`src/theme/tokens.ts`、`src/styles/components.css`。
+- 不要自行補寫 DS 沒有的規格；DS 內部不一致的地方先問。v2 的範圍、決定與 WP 拆分見 `docs/decisions.md`「UI v2：Design System v2 改版」。
+- 退場 token（`glass-fill`、`glass-border`、`crumb-border`、`glow-brand`）與 `.crx-glass` 只為過渡保留，新程式不要使用。
 
 ## 按鈕（治理決策 D5）
-- DS v1.3（`docs/ui/components/Button.md`）的四種按鈕依情境使用：
+- DS（`docs/ui/components/Button.md`）的四種按鈕依情境使用：
   - 主要：`type="primary"`，一個畫面最多一顆。
   - 次要：用於「重新檢測」「匯出」。
   - 文字：用於表格內「查看」「詳細」。
@@ -28,7 +29,7 @@ paths:
 - 畫面上的權限判斷用 `src/auth/permissions.ts`，不複製角色權限表；畫面隱藏只是方便，權限一律由後端檢查。
 - 圖示只用 `@vicons/tabler`。字型由 `@fontsource` 打包，不連外部 CDN（正式環境離線）。
 - 每個表格都要有 `tableKey`（共用欄位設定）；非頂層路由要有路徑導覽用的 `meta.parent` / `meta.title`。
-- 側欄選取標示（Q-20）與路徑導覽樣式（Q-23）尚未決定，不修改這兩處的樣式（D6）。
+- 路徑導覽（Q-23）與側欄選取標示（Q-20）依 DS v2（`Breadcrumb.md`、`AppShell.md`），D6 已由「UI v2」取代。
 
 ## 測試
 - Vitest + happy-dom。不引入 `@vue/test-utils`（其相依套件有已知弱點），流程邏輯抽成 composable 測試。

@@ -781,6 +781,8 @@
 
 ### D6 路徑導覽與側欄
 
+> 2026-12-12 起由「UI v2：Design System v2 改版」的「Q-20、Q-23 與 D6」取代。
+
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | 待確認 | Q-20（側欄選取標示）、Q-23（路徑導覽樣式）繼續待確認 | — |
@@ -3259,4 +3261,49 @@ Connector 介面的方法沒有增減（M4-Q01）。`app/connectors/base.py` 另
   - `tests/fixtures/<設備>/` 與重播、錄製、去敏的做法；
   - `docs/connectors/<設備>.md` 已有兩份。
 - `docs/README.md`：connectors 一列改為兩份都已實機驗證。
+
+## UI v2：Design System v2 改版（2026-12-12）
+
+範圍：專案負責人 2026-12-11 提出用 Google Stitch 換介面風格（選單結構與頁面階層不變）。依 D1，這是跨功能的介面改版，不是 Milestone。排程：閒置自動登出完成後、M5 之前（專案負責人 2026-12-11 17:31 決定）。Stitch 只用來探索畫面；正式規範是由 Stitch 成果整理出的 Design System v2，`docs/ui/` 是它的匯出副本，不把 Stitch 的 HTML／Tailwind 放進程式。時間為台北時間。
+
+### 決定
+
+| 編號 | 議題 | 決定 | 時間 |
+| --- | --- | --- | --- |
+| — | 深度 | 外框與元件整個重做（Logo 保留，色系以美觀為主）；表格維持拖拉換欄位順序、拖拉調整寬度、顯示／隱藏欄位；「新增」「欄位」等頁面按鈕放在左側；保留路徑導覽，樣式配合新風格 | 12-11 17:24 |
+| — | 畫板 | 推送影響範圍圖（憑證 → 綁定 → 設備）改為畫板，先做唯讀 | 12-11 17:31 |
+| V2-Q1 | 畫板位置 | 新增「憑證拓撲圖」選單與頁面（從憑證看／從裝置看），對應設計 v5 的憑證關聯圖（Q-08） | 12-12 02:23 |
+| V2-Q2 | Stitch 自己加的東西 | 全部做：全域搜尋、通知鈴、版本標籤、側欄派送節點狀態與快速匯入／返回、憑證清單 KPI、頭像 | 12-12 02:23 |
+| V2-Q3 | 深色狀態色 | 改用 DS v2 的顏色（橘 `#fdba74`、紅 `#fca5a5`），綠色維持 GitHub 綠（`#238636` 底白字）。取代 M3 WP-6b 與 PR #42 在 `app.css`／`theme/naive.ts` 的深色覆寫 | 12-12 02:23 |
+| V2-Q4 | 內文字級 | 14px | 12-12 02:23 |
+| V2-Q5 | DS 正本 | `docs/ui/` 由 Claude 依核准的 DS v2 產生，專案負責人更新 DS 正本；之後正本重新匯出有差異時，以正本為準另開同步 PR | 12-12 02:23 |
+| V2-Q6 | 通知鈴 | A：先用現有資料（推送失敗、回滾、即將到期）做下拉清單，「已讀」存在個人偏好；M7 事件做好後再接上 | 12-12 13:17 |
+| V2-Q7 | 側欄派送節點狀態 | A：先顯示內建 agent（1／1）；M5 模式 B 做好後再顯示外部節點 | 12-12 13:17 |
+| — | Git 流程 | UI v2 的 WP-1～WP-5 比照 WP 流程（M2-Q16）：每個 WP 先授權；Claude 列出 commit 分組，同意後 commit；push 與開 PR 另外同意；合併由專案負責人。不適用於其他非 WP 修改 | 12-12 17:19 |
+
+### Q-20、Q-23 與 D6
+
+DS v2 定義了路徑導覽（膠囊加 chevron 分隔，取代 Powerline 箭頭色塊）與側欄選取標示（深色側欄上的選取膠囊，取代「[ ]」）。專案負責人核准 DS v2，所以 Q-23、Q-20 改依 DS v2 處理，D6「不修改這兩處樣式」不再適用：路徑導覽在 WP-1 改，側欄在 WP-2 改。
+
+### WP 拆分
+
+| WP | 內容 | 分支 |
+| --- | --- | --- |
+| WP-1 | `docs/ui/` 換成 v2、重新產生 token、Naive UI 主題、移除深色覆寫、路徑導覽改膠囊 | `feat/ui-v2-wp1-tokens` |
+| WP-2 | 外框（側欄、頂列、版本標籤、頭像、側欄底部節點狀態與捷徑）、Card、KPI、狀態徽章圖示、登入頁 | 授權時確認 |
+| WP-3 | 頁面按鈕移到左側、間距換成 token、憑證清單 KPI 統計 API（依客戶過濾） | 授權時確認 |
+| WP-4 | 憑證拓撲圖選單與頁面（Vue Flow 為新依賴，需另外核准），唯讀 | 授權時確認 |
+| WP-5 | 全域搜尋 API（依客戶與 Site 過濾）與通知鈴 | 授權時確認 |
+
+### WP-1：Token、主題、路徑導覽（AUTH-UI-WP1，2026-12-12 17:20）
+
+| 議題 | 內容 |
+| --- | --- |
+| DS | `docs/ui/` 換成 v2：tokens.json（version 2）、components.css、README.md、元件說明新增 AppShell、Breadcrumb、Card、GlobalSearch、NotificationBell、Toolbar、TopologyCanvas，移除 GlassPanel。`npm run tokens` 重新產生三個檔案 |
+| 主題 | `theme/naive.ts` 不再覆寫深色狀態色（刪除 `DARK_GREEN`、`DARK_ORANGE`、`DARK_RED`）；`errorColor` 改用 `danger`（危險按鈕、表單錯誤），狀態徽章仍用各自的 `status-*`；Card 16px 圓角、`shadow-card`、不畫框（深色的 `shadow-card` 含 1px hairline） |
+| 深色覆寫 | 刪除 `styles/app.css` 的 `[data-theme='dark']` 狀態色區塊；`ChainGraph.vue` 原本就只用 token，只更新註解 |
+| 路徑導覽 | 由 WP-2 提前：v1 箭頭色塊的外框要同時對上層底色（`bg-300`）與目前層填色（淺色 `accent`）達 3:1，v2 淺色主題沒有任何顏色做得到（對 `bg-300` 要亮度 ≤ 0.23、對 `accent` 要 ≥ 0.31）。改用 DS v2 的膠囊（`.crx-crumbs*`）與 chevron 分隔；行為（連回離開時的清單、群組層不可點、窄螢幕只顯示最後兩層、長名稱截斷）不變 |
+| 過渡 | 退場 token（`glass-fill`、`glass-border`、`crumb-border`、`glow-brand`）與 `.crx-glass` 別名保留到 WP-2 換外框後移除。WP-1 合併後是「新配色＋舊外框」 |
+| 延後到 WP-2 | Breadcrumb.md 的「頂層頁面也顯示一層」「第一層帶選單圖示」「明細名稱用 code 樣式」：會改變每個頁面的版面，與外框一起做 |
+| 測試 | `scripts/tokens.spec.ts` 改為 v2 的期望值，加狀態色、`danger`、側欄文字的對比檢查；`theme/naive.spec.ts` 改為檢查 token 本身；`AppBreadcrumb.spec.ts` 依新規格重寫。`pages.spec.ts` 不動（按鈕過渡規則 D5 不變） |
 
