@@ -1,9 +1,9 @@
 # KpiTile
 
-Dashboard 頂部的指標磚：玻璃面板加上緣 2px 品牌漸層線（`brand-violet` → `brand-magenta` → `brand-pink`），這是全站唯一可見的漸層。
+指標卡片，用在首頁與憑證列表上方，一排 4 張等寬。
 
-- 標籤：`label` 樣式，英文大寫，例如 `EXPIRING ≤ 30 DAYS`；中文介面可用中文標籤加英文小標。
-- 數值：`kpi` 樣式（30px 等寬、tabular-nums）；需要警示時改用 `status-soon` / `status-urgent` / `status-expired` / `status-critical` 色，不加底色。
-- 說明行：`ink-muted`，`caption` 樣式（14px），一行為限。
-- 一排 3～6 個，等寬排列；點擊整塊進入篩選後的清單。
-- 可選擇在右下放迷你折線（sparkline），線色用 `data-cyan`。
+- 結構：上排左邊 `label` 樣式名稱、右邊一個小徽章（例如「+4 本月」「需規劃續簽」）；下排左邊 44px 圓形圖示，右邊 `kpi` 大數字（28px 等寬）與一行 `caption` 說明。
+- 一般指標：圖示 `bg-200` 底、`accent` 色；數字 `ink`。
+- 警示指標：`crx-kpi--soon` / `--urgent` / `--expired` / `--critical`，圖示底與數字都用對應狀態色。
+- 點擊整張卡片進入篩選後的清單。
+- 數字一律來自後端依客戶過濾的統計，不在前端自行加總別的客戶的資料。

@@ -16,7 +16,7 @@
 
 ## Milestone
 
-最後更新：2026-12-11（M4 收尾：R-d（PR #61）與實機錄下的回應及重播測試（PR #62）已合併，FG-VM 7／7、PVE249 8／8；M4 已驗收（2026-12-11 01:43）；WP-1、WP-2a、WP-2b、WP-5a、WP-5b、WP-4a、WP-4b、WP-4c、WP-7、WP-7 後續修正、WP-6 已合併；Ubuntu／AlmaLinux 移出 M4；FortiGate 實機修正已合併，FG-VM 實機測試 7／7；PVE249 實機測試 8／8（PR #60 後）；M4 驗證 2026-12-10 完成，收尾 R-d 與實機錄下的回應進行中）
+最後更新：2026-12-12（非 Milestone 工作：閒置自動登出已合併 PR #64 並實測通過；UI v2 WP-1 開發中）。之前：2026-12-11（M4 收尾：R-d（PR #61）與實機錄下的回應及重播測試（PR #62）已合併，FG-VM 7／7、PVE249 8／8；M4 已驗收（2026-12-11 01:43）；WP-1、WP-2a、WP-2b、WP-5a、WP-5b、WP-4a、WP-4b、WP-4c、WP-7、WP-7 後續修正、WP-6 已合併；Ubuntu／AlmaLinux 移出 M4；FortiGate 實機修正已合併，FG-VM 實機測試 7／7；PVE249 實機測試 8／8（PR #60 後）；M4 驗證 2026-12-10 完成，收尾 R-d 與實機錄下的回應進行中）
 
 | 項目 | 程式碼是否存在 | 已合併 PR | 發版狀態 | Milestone 驗收 | 規格／排程狀態 |
 | --- | --- | --- | --- | --- | --- |
@@ -42,7 +42,8 @@
 | --- | --- | --- | --- |
 | 治理與 Claude Code 設定（Phase 2B、2C） | `feat/claude-code-governance` | 已合併 PR #16（2026-12-03） | 治理決策 D1～D8 寫入 decisions.md；CLAUDE.md 依 D2、D4、D5 改寫；`.claude/` 共用權限、規則與 Skills；文件索引與本文件；Git 角色依 M2-Q16 同步（2026-12-03：`git-workflow.md`、milestone Skills、push／PR 的 ask） |
 | M1 修正：驗證錯誤回應（RSK-01，不是 Milestone） | `feat/m1-validation-error-redaction` | 已合併 PR #17（2026-12-03） | 422 回應不再帶回原始輸入（含明文密碼），見 decisions.md「M1 修正：驗證錯誤回應」 |
-| M1 增補：閒置自動登出（不是 Milestone） | `feat/m1-session-idle-timeout` | 開發中（PR 未合併） | 閒置時間改為系統設定（平台預設 30 分鐘）＋客戶覆寫（migration `0019`）；逾時寫稽核 `session.expired`；背景輪詢不算活動；到期前提醒。見 decisions.md「M1 增補：閒置自動登出」 |
+| M1 增補：閒置自動登出（不是 Milestone） | `feat/m1-session-idle-timeout` | 已合併 PR #64（2026-12-12）；crx-dev 實測 13 項通過（2026-12-12 14:59，含 1 分鐘閒置後回 `session_expired`）；手動畫面檢查 11 項通過（2026-12-12 17:12） | 閒置時間改為系統設定（平台預設 30 分鐘）＋客戶覆寫（migration `0019`）；逾時寫稽核 `session.expired`；背景輪詢不算活動；到期前提醒。見 decisions.md「M1 增補：閒置自動登出」 |
+| UI v2 WP-1：Token、主題、路徑導覽（不是 Milestone） | `feat/ui-v2-wp1-tokens` | 開發中（PR 未合併） | `docs/ui/` 換成 Design System v2、重新產生 token、Naive UI 主題不再覆寫深色狀態色、路徑導覽改為膠囊。WP-2～WP-5 待授權。見 decisions.md「UI v2：Design System v2 改版」 |
 
 ## 更新規則
 

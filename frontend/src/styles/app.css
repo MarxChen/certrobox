@@ -169,29 +169,6 @@ body {
   }
 }
 
-/*
- * ---------- dark theme green (owner decision 2026-12-08 00:11) ----------
- * GitHub-style green on the dark theme: green text and frames use #2ea043, and every green
- * badge is a solid #238636 fill with white text (4.6:1) and a #2ea043 frame. Overrides the
- * DS v1.3 dark status-valid values until the DS source is updated; the same values are in
- * theme/naive.ts (DARK_GREEN) for Naive UI.
- */
-[data-theme='dark'] {
-  --status-valid: #2ea043;
-  --status-valid-bg: #238636;
-  /* Orange (owner request 2026-12-08 01:08) and GitHub red (00:16); badges keep a 15% tint. */
-  --status-urgent: #fe5327;
-  --status-urgent-bg: rgba(254, 83, 39, 0.15);
-  --status-critical: #f85149;
-  --status-critical-bg: rgba(248, 81, 73, 0.15);
-}
-
-[data-theme='dark'] .crx-status--valid {
-  color: #ffffff;
-  background: #238636;
-  box-shadow: inset 0 0 0 1px #2ea043;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

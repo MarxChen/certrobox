@@ -168,7 +168,7 @@ function name(layer: ChainLayer): string {
 
 /*
  * Owner request 2026-12-07 23:41: a thick green bar for a level without findings, and a frame
- * that stands out on the dark theme. The dark green is the GitHub-style one (app.css).
+ * that stands out on the dark theme. The dark green is the GitHub-style one (DS v2 tokens).
  */
 .layer {
   position: relative;
