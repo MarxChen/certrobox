@@ -15,14 +15,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.auditor import Auditor
 from app.auth.cookies import CSRF_HEADER
 from app.auth.principal import Principal
-from app.auth.sessions import find_active_session, load_grants, revoke_session, utcnow
+from app.auth.sessions import (
+    SessionExpiredError,
+    find_active_session,
+    load_grants,
+    revoke_session,
+    touch_session,
+    utcnow,
+)
 from app.auth.tokens import token_matches
 from app.auth.trusted_ip import is_allowed, load_networks
 from app.core.context import AppResources, RequestContext, get_request_context
-from app.models import AccountType, AuditResult, TenantIdp, User
+from app.models import AccountType, AuditResult, TenantIdp
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-LAST_SEEN_RESOLUTION = timedelta(seconds=60)
+# Sent by the web UI on requests it makes by itself (polling a running job): such requests
+# are still fully checked, but do not count as activity for the idle logout.
+BACKGROUND_HEADER = "X-CRX-Background"
 
 RESTRICTION_TOTP_ENROLLMENT = "totp_enrollment_required"
 RESTRICTION_PASSWORD_CHANGE = "password_change_required"  # noqa: S105 - a code, not a secret
@@ -47,11 +56,15 @@ async def get_any_principal(request: Request, db: DB, ctx: Ctx) -> Principal:
     token = request.cookies.get(ctx.cookies.session_name)
     if not token:
         raise unauthenticated()
-    session = await find_active_session(db, ctx, token)
-    if session is None:
+    try:
+        active = await find_active_session(db, token)
+    except SessionExpiredError as exc:
+        await _end_expired(db, ctx, exc)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired") from None
+    if active is None:
         raise unauthenticated()
-    user = await db.get(User, session.user_id)
-    if user is None or not user.is_active:
+    session, user = active.session, active.user
+    if not user.is_active:
         await revoke_session(db, session.id, "account_disabled")
         await db.commit()
         raise unauthenticated()
@@ -84,12 +97,28 @@ async def get_any_principal(request: Request, db: DB, ctx: Ctx) -> Principal:
             )
             raise HTTPException(status.HTTP_403_FORBIDDEN, "csrf_failed")
 
-    now = utcnow()
-    if now - session.last_seen_at >= LAST_SEEN_RESOLUTION:
-        session.last_seen_at = now
-        await db.commit()
+    await touch_session(db, active, background=request.headers.get(BACKGROUND_HEADER) == "1")
 
     return Principal(user=user, session=session, grants=await load_grants(db, user.id))
+
+
+async def _end_expired(db: AsyncSession, ctx: RequestContext, exc: SessionExpiredError) -> None:
+    """Mark the timed-out session revoked and audit it once (concurrent requests race here)."""
+    if await revoke_session(db, exc.session.id, exc.reason):
+        await Auditor(ctx).record(
+            db,
+            "session.expired",
+            AuditResult.SUCCESS,
+            actor=exc.user,
+            object_type="session",
+            object_id=exc.session.id,
+            details={
+                "reason": exc.reason,
+                "idle_minutes": exc.idle.minutes,
+                "idle_source": exc.idle.source,
+            },
+        )
+    await db.commit()
 
 
 def restriction_of(principal: Principal) -> str | None:

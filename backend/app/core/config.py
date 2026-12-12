@@ -36,7 +36,8 @@ class Settings(BaseSettings):
     # File holding the vault master key (base64 of 32 random bytes). Never stored in the DB.
     master_key_file: Path | None = None
 
-    session_idle_minutes: int = Field(default=30, ge=1)
+    # Idle logout is a system setting (session_idle_minutes) with per-tenant overrides; the
+    # former CRX_SESSION_IDLE_MINUTES is no longer read (a warning is logged when it is set).
     session_absolute_hours: int = Field(default=12, ge=1)
     session_cookie_secure: bool = True
     # SSO callbacks hand over to the SPA with a one-time ticket, so "strict" works with SAML

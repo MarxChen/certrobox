@@ -18,6 +18,7 @@ class Tenant(Base):
             "expiry_urgent_days BETWEEN 1 AND 365 AND expiry_urgent_days <= expiry_threshold_days",
             name="expiry_urgent_days",
         ),
+        CheckConstraint("session_idle_minutes BETWEEN 1 AND 480", name="session_idle_minutes"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -27,6 +28,9 @@ class Tenant(Base):
     # expiry_notify_days) and as "urgent" within expiry_urgent_days (Q-27 E2).
     expiry_threshold_days: Mapped[int] = mapped_column(Integer, server_default=text("30"))
     expiry_urgent_days: Mapped[int] = mapped_column(Integer, server_default=text("7"))
+    # Idle logout for this customer's accounts; NULL follows the platform default (system
+    # setting session_idle_minutes). No site-level override.
+    session_idle_minutes: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = created_at()
 
 

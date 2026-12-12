@@ -260,6 +260,12 @@ class MeResponse(BaseModel):
     # external source it signed in through), so it cannot be switched off.
     totp_required: bool = False
     account_type: AccountType = AccountType.LOCAL
+    # Idle logout in force for this account (the server enforces it; the UI warns before it),
+    # where it comes from ("tenant" or "platform"), and the platform default (shown on the
+    # customer page as the value used when the customer sets none).
+    session_idle_minutes: int = 30
+    session_idle_source: Literal["tenant", "platform"] = "platform"
+    session_idle_platform_minutes: int = 30
 
 
 class UserOut(ORMModel):
@@ -500,6 +506,8 @@ class TenantOut(ORMModel):
     contact: str | None
     expiry_threshold_days: int
     expiry_urgent_days: int
+    # None: the platform default applies.
+    session_idle_minutes: int | None
     created_at: datetime
 
 
@@ -509,6 +517,8 @@ class TenantCreate(BaseModel):
     expiry_threshold_days: int = Field(default=30, ge=1, le=365)
     # Omitted: 7 days, or the threshold when that is smaller (Q-27 E2).
     expiry_urgent_days: int | None = Field(default=None, ge=1, le=365)
+    # Omitted or null: follow the platform default.
+    session_idle_minutes: int | None = Field(default=None, ge=1, le=480)
 
 
 class TenantUpdate(BaseModel):
@@ -517,6 +527,9 @@ class TenantUpdate(BaseModel):
     expiry_threshold_days: int | None = Field(default=None, ge=1, le=365)
     # Must not exceed the threshold after the update (422 urgent_days_above_threshold).
     expiry_urgent_days: int | None = Field(default=None, ge=1, le=365)
+    # Unlike the fields above, an explicit null is a change: back to the platform default.
+    # Leaving the field out keeps the current value.
+    session_idle_minutes: int | None = Field(default=None, ge=1, le=480)
 
 
 class SiteOut(ORMModel):
@@ -619,6 +632,7 @@ DnsLabel = Annotated[
 
 class SettingsOut(BaseModel):
     trusted_ip_max_per_user: int
+    session_idle_minutes: int
     require_admin_totp: bool
     require_admin_trusted_ip: bool
     audit_log_read_access: bool
@@ -641,6 +655,8 @@ class SettingsOut(BaseModel):
 
 class SettingsUpdate(BaseModel):
     trusted_ip_max_per_user: int | None = Field(default=None, ge=1, le=100)
+    # Platform idle logout (minutes); tenants may override it (approved 2026-12-10).
+    session_idle_minutes: int | None = Field(default=None, ge=1, le=480)
     require_admin_totp: bool | None = None
     require_admin_trusted_ip: bool | None = None
     audit_log_read_access: bool | None = None

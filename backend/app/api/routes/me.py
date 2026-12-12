@@ -35,7 +35,7 @@ from app.auth import totp
 from app.auth.mfa import VaultUnavailableError, open_secret, seal_secret, verify_user_code
 from app.auth.passwords import verify_password
 from app.auth.rbac import ROLE_PERMISSIONS
-from app.auth.sessions import revoke_user_sessions, utcnow
+from app.auth.sessions import idle_limit, revoke_user_sessions, utcnow
 from app.auth.trusted_ip import load_entries
 from app.services.passwords import (
     TOTP_BY_ADMIN_SETTING,
@@ -49,7 +49,7 @@ from app.services.passwords import (
     set_password,
     totp_required_by,
 )
-from app.services.system_settings import load_settings
+from app.services.system_settings import load_settings, platform_session_idle_minutes
 from app.services.trusted_ips import can_edit_trusted_ips, replace_trusted_ips
 from app.vault import VaultError
 
@@ -64,6 +64,7 @@ def vault_unavailable() -> HTTPException:
 async def me(principal: AnyPrincipal, ctx: Ctx, db: DB) -> MeResponse:
     user = principal.user
     eff = await effective_policy(db, user) if is_local(user) else None
+    idle = await idle_limit(db, user.tenant_id)
     return MeResponse(
         id=user.id,
         username=user.username,
@@ -97,6 +98,9 @@ async def me(principal: AnyPrincipal, ctx: Ctx, db: DB) -> MeResponse:
             )
         ),
         account_type=user.account_type,
+        session_idle_minutes=idle.minutes,
+        session_idle_source=idle.source,
+        session_idle_platform_minutes=await platform_session_idle_minutes(db),
     )
 
 
