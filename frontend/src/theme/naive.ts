@@ -14,35 +14,10 @@ function pinShadow(theme: ThemeName): string {
   return theme === 'dark' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(27, 21, 51, 0.2)'
 }
 
-/**
- * GitHub-style green for the dark theme (owner decision 2026-12-08 00:11): white text on the
- * fill, the border for green text and frames. Overrides the DS v1.3 dark status-valid until
- * the DS source is updated; styles/app.css sets the same values for the CSS variables.
- */
-export const DARK_GREEN = { fill: '#238636', border: '#2ea043', text: '#ffffff' } as const
-
-/**
- * Dark theme orange and red (owner requests 2026-12-08 00:16 and 01:08): the red is GitHub's,
- * the orange the one the owner sampled (#fe5327). Text and frames in the color, badges on a
- * 15% tint as before. Overrides the DS v1.3 dark status-urgent / status-critical;
- * styles/app.css sets the same values.
- */
-export const DARK_ORANGE = { color: '#fe5327', bg: 'rgba(254, 83, 39, 0.15)' } as const
-export const DARK_RED = { color: '#f85149', bg: 'rgba(248, 81, 73, 0.15)' } as const
-
 export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
-  const c =
-    theme === 'dark'
-      ? {
-          ...themeTokens.dark,
-          'status-valid': DARK_GREEN.border,
-          'status-valid-bg': DARK_GREEN.fill,
-          'status-urgent': DARK_ORANGE.color,
-          'status-urgent-bg': DARK_ORANGE.bg,
-          'status-critical': DARK_RED.color,
-          'status-critical-bg': DARK_RED.bg,
-        }
-      : themeTokens[theme]
+  // DS v2 carries the owner's dark status colors (GitHub green badge, V2-Q3), so no theme
+  // needs local overrides any more.
+  const c = themeTokens[theme]
   const s = sharedTokens
   const ty = typeTokens
   const accentBorder = `1px solid ${c.accent}`
@@ -71,10 +46,12 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       warningColorHover: c['status-urgent'],
       warningColorPressed: c['status-urgent'],
       warningColorSuppl: c['status-urgent'],
-      errorColor: c['status-critical'],
-      errorColorHover: c['status-critical'],
-      errorColorPressed: c['status-critical'],
-      errorColorSuppl: c['status-critical'],
+      // Danger buttons and form errors (DS v2 `danger`); critical status badges keep their
+      // own status-critical colors through StatusBadge.
+      errorColor: c.danger,
+      errorColorHover: c.danger,
+      errorColorPressed: c.danger,
+      errorColorSuppl: c.danger,
 
       bodyColor: c['bg-000'],
       cardColor: c['bg-100'],
@@ -109,16 +86,18 @@ export function buildThemeOverrides(theme: ThemeName): GlobalThemeOverrides {
       borderRadius: s['radius-md'],
       borderRadiusSmall: s['radius-sm'],
       heightMedium: s['control-height'],
-      boxShadow1: c['glow-brand'],
+      boxShadow1: c['shadow-card'],
       boxShadow2: c['elevation-overlay'],
       boxShadow3: c['elevation-overlay'],
     },
     Card: {
       color: c['bg-100'],
       colorModal: c['bg-100'],
-      borderColor: c.hairline,
+      // DS v2 Card: light cards have no frame (soft shadow on the cool page); the dark
+      // shadow-card already draws a 1px hairline ring.
+      borderColor: 'transparent',
       borderRadius: s['radius-lg'],
-      boxShadow: c['glow-brand'],
+      boxShadow: c['shadow-card'],
       titleFontSizeMedium: ty.title.size,
       titleFontWeight: String(ty.title.weight),
     },

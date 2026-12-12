@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { DARK_GREEN, DARK_ORANGE, DARK_RED, buildThemeOverrides } from './naive'
+import { buildThemeOverrides } from './naive'
 import { THEMES, themeTokens } from './tokens'
 
 /** WCAG 2.x contrast ratio of two #rrggbb colors. */
@@ -81,24 +81,34 @@ describe('Naive UI theme overrides', () => {
     expect(popup.optionColorHover).toBe(c['bg-200'])
   })
 
-  it('dark green is the GitHub-style green: white text on the fill reaches 4.5:1', () => {
-    expect(contrast(DARK_GREEN.text, DARK_GREEN.fill)).toBeGreaterThanOrEqual(4.5)
-    // Green text and frames on the dark surfaces reach 3:1.
-    expect(contrast(DARK_GREEN.border, themeTokens.dark['bg-100'])).toBeGreaterThanOrEqual(3)
-    expect(buildThemeOverrides('dark').common?.successColor).toBe(DARK_GREEN.border)
-    expect(buildThemeOverrides('light').common?.successColor).toBe(themeTokens.light['status-valid'])
+  it('the dark green badge is the GitHub-style green with white text (V2-Q3)', () => {
+    const dark = themeTokens.dark
+    expect(dark['status-valid-bg']).toBe('#238636')
+    expect(dark['status-valid-on']).toBe('#ffffff')
+    expect(contrast(dark['status-valid-on'], dark['status-valid-bg'])).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('dark orange and red are the GitHub-style ones and read on the dark surfaces', () => {
-    const dark = buildThemeOverrides('dark').common
-    expect(dark?.warningColor).toBe(DARK_ORANGE.color)
-    expect(dark?.errorColor).toBe(DARK_RED.color)
-    for (const color of [DARK_ORANGE.color, DARK_RED.color]) {
-      expect(contrast(color, themeTokens.dark['bg-100'])).toBeGreaterThanOrEqual(4.5)
+  it.each(THEMES)('status and danger colors come straight from the tokens (%s)', (theme) => {
+    // DS v2 carries the owner's dark colors, so no theme overrides them locally any more.
+    const c = themeTokens[theme]
+    const common = buildThemeOverrides(theme).common
+    expect(common?.successColor).toBe(c['status-valid'])
+    expect(common?.warningColor).toBe(c['status-urgent'])
+    expect(common?.infoColor).toBe(c['status-running'])
+    // Danger buttons and form errors use `danger`, readable on cards and hover fills.
+    expect(common?.errorColor).toBe(c.danger)
+    for (const color of [c['status-valid'], c['status-urgent'], c.danger]) {
+      for (const bg of [c['bg-100'], c['bg-200']]) {
+        expect(contrast(color, bg), `${color} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
     }
-    const light = buildThemeOverrides('light').common
-    expect(light?.warningColor).toBe(themeTokens.light['status-urgent'])
-    expect(light?.errorColor).toBe(themeTokens.light['status-critical'])
+  })
+
+  it.each(THEMES)('cards are 16px with the card shadow, framed only by it (%s)', (theme) => {
+    const card = buildThemeOverrides(theme).Card
+    expect(card?.borderRadius).toBe('16px')
+    expect(card?.boxShadow).toBe(themeTokens[theme]['shadow-card'])
+    expect(card?.borderColor).toBe('transparent')
   })
 
   it('dark tables are framed like the filter fields; light tables keep the hairline', () => {
