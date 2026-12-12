@@ -34,6 +34,9 @@ function me(restriction: Restriction | null, totpEnabled = false): Me {
     password_expiry_reminder: false,
     totp_required: true,
     account_type: 'local',
+    session_idle_minutes: 30,
+    session_idle_source: 'platform',
+    session_idle_platform_minutes: 30,
   }
 }
 

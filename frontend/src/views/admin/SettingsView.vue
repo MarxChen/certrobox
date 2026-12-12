@@ -16,8 +16,10 @@ import { useI18n } from 'vue-i18n'
 
 import { settingsApi, type SystemSettings } from '@/api/settings'
 import { useApiError } from '@/composables/useApiError'
+import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
+const auth = useAuthStore()
 const message = useMessage()
 const describe = useApiError()
 
@@ -101,8 +103,11 @@ async function save(): Promise<void> {
   error.value = null
   try {
     // Only changed keys are sent, so the audit record lists exactly what changed.
+    const idleChanged = 'session_idle_minutes' in changes.value
     apply(await settingsApi.update(changes.value))
     message.success(t('common.saved'))
+    // The idle warning follows the limit now in force for the signed-in account.
+    if (idleChanged) await auth.refresh()
   } catch (e) {
     error.value = describe(e)
   } finally {
@@ -146,6 +151,26 @@ onMounted(load)
             class="crx-help"
           >
             {{ t('settings.trustedIpMaxHint') }}
+          </n-text>
+        </div>
+      </n-form-item>
+      <n-form-item
+        :label="t('settings.sessionIdle')"
+        :show-feedback="false"
+        class="field"
+      >
+        <div class="control">
+          <n-input-number
+            v-model:value="form.session_idle_minutes"
+            :min="1"
+            :max="480"
+            data-testid="session-idle-minutes"
+          />
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
+            {{ t('settings.sessionIdleHint') }}
           </n-text>
         </div>
       </n-form-item>
@@ -258,7 +283,12 @@ onMounted(load)
         type="primary"
         attr-type="submit"
         :loading="saving"
-        :disabled="!dirty || form.trusted_ip_max_per_user === null || !subdomainsValid"
+        :disabled="
+          !dirty ||
+            form.trusted_ip_max_per_user === null ||
+            form.session_idle_minutes === null ||
+            !subdomainsValid
+        "
       >
         {{ t('common.save') }}
       </n-button>

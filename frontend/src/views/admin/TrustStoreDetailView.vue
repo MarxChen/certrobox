@@ -77,13 +77,14 @@ const canManage = computed(() => stores.value?.can_manage ?? false)
 const state = computed(() => (info.value ? updateState(info.value) : null))
 const viewingVersion = computed(() => versions.value.find((v) => v.id === viewing.value) ?? null)
 
-async function load(): Promise<void> {
+/** `polling`: the page refreshing itself, which is not user activity (idle logout). */
+async function load(polling = false): Promise<void> {
   if (!isTrustPlatform(props.platform)) return
   loading.value = stores.value === null
   try {
     const [all, list] = await Promise.all([
-      trustStoresApi.list(),
-      trustStoresApi.versions(props.platform),
+      trustStoresApi.list(polling),
+      trustStoresApi.versions(props.platform, polling),
     ])
     stores.value = all
     versions.value = list
@@ -97,7 +98,7 @@ async function load(): Promise<void> {
     loading.value = false
   }
   if (timer !== null) clearTimeout(timer)
-  timer = info.value?.refresh_pending ? setTimeout(() => void load(), POLL_MS) : null
+  timer = info.value?.refresh_pending ? setTimeout(() => void load(true), POLL_MS) : null
 }
 
 async function loadRoots(): Promise<void> {

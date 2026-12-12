@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ApiError,
+  BACKGROUND_HEADER,
   api,
   buildQuery,
   download,
   downloadWith,
+  setActivityHandler,
   setUnauthorizedHandler,
 } from './client'
 
@@ -134,5 +136,43 @@ describe('download', () => {
     expect(init.method).toBe('POST')
     expect(init.body).toBe(JSON.stringify(body))
     expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('tok123')
+  })
+})
+
+describe('idle logout support', () => {
+  afterEach(() => setActivityHandler(null))
+
+  it('marks background requests and reports only real activity', async () => {
+    const onActivity = vi.fn()
+    setActivityHandler(onActivity)
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('{}', { status: 200 })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api('/api/push-jobs/1', { background: true })
+    const [, polled] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect((polled.headers as Record<string, string>)[BACKGROUND_HEADER]).toBe('1')
+    expect(onActivity).not.toHaveBeenCalled()
+
+    await api('/api/push-jobs/1')
+    const [, clicked] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect((clicked.headers as Record<string, string>)[BACKGROUND_HEADER]).toBeUndefined()
+    expect(onActivity).toHaveBeenCalledOnce()
+
+    // A refused request (other than 401) still reached the server as the user's request.
+    vi.stubGlobal('fetch', respond(403, '{"detail":"forbidden"}'))
+    await expect(api('/api/x')).rejects.toBeInstanceOf(ApiError)
+    expect(onActivity).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not report a 401 as activity and passes its code to the 401 handler', async () => {
+    const onActivity = vi.fn()
+    const onUnauthorized = vi.fn()
+    setActivityHandler(onActivity)
+    setUnauthorizedHandler(onUnauthorized)
+    vi.stubGlobal('fetch', respond(401, '{"detail":"session_expired"}'))
+
+    await expect(api('/api/x')).rejects.toEqual(new ApiError(401, 'session_expired'))
+    expect(onUnauthorized).toHaveBeenCalledWith('session_expired')
+    expect(onActivity).not.toHaveBeenCalled()
   })
 })

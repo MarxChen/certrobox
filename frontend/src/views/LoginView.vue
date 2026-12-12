@@ -72,6 +72,11 @@ watch(step, async (value) => {
   else if (value === 'single' || value === 'identify') identifierInput.value?.focus()
 })
 
+/** Sent here because the session timed out (idle or absolute limit); an error replaces it. */
+const notice = computed(() =>
+  route.query.reason === 'session_expired' && !error.value ? t('login.sessionExpired') : null,
+)
+
 const cardTitle = computed(() => (step.value === 'totp' ? t('login.totpTitle') : t('login.title')))
 
 /** Only same-origin paths are accepted as a post-login target (no open redirect). */
@@ -262,6 +267,15 @@ function changeAccount(): void {
         data-testid="login-error"
       >
         {{ error }}
+      </n-alert>
+      <n-alert
+        v-if="notice"
+        type="info"
+        :show-icon="false"
+        class="login-error"
+        data-testid="login-notice"
+      >
+        {{ notice }}
       </n-alert>
 
       <div

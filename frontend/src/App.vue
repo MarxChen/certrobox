@@ -20,6 +20,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppBreadcrumb from './components/AppBreadcrumb.vue'
 import AppUserMenu from './components/AppUserMenu.vue'
 import BrandMark from './components/BrandMark.vue'
+import IdleLogoutWatcher from './components/IdleLogoutWatcher.vue'
 import { renderIcon } from './components/icons'
 import { NARROW_SCREEN_QUERY } from './components/layout'
 import SiderToggle from './components/SiderToggle.vue'
@@ -208,6 +209,7 @@ watch(
   >
     <n-message-provider>
       <n-dialog-provider>
+        <idle-logout-watcher v-if="auth.me" />
         <!-- The shell is at least as tall as the window, so the background reaches the bottom
              on short pages; the page itself scrolls, under a sticky top bar and side menu. -->
         <div
