@@ -1,13 +1,14 @@
 # DataTable
 
-清單畫面的主角：預設緊湊密度（列高 `row-compact` 32px、`table` 樣式 14px 字），一頁能看 20 筆以上。
+清單畫面的主角：緊湊密度（列高 `row-compact` 32px、`table` 樣式 14px），放在白色卡片裡（`bg-100`、`radius-lg`、`shadow-card`）。
 
-- 表格底是實心 `bg-100`，**不使用玻璃效果**，確保長時間閱讀的對比與清晰度。
-- 表頭：`bg-200` 底、`label` 樣式（13px，比儲存格小 1px；字距 0.08em、英文大寫、`ink-muted`）。
-- 數字欄（剩餘天數、筆數）靠右、等寬字（`font-mono` 13px、tabular-nums）。
-- 列高：儲存格內距上下 4px，加 1px 分隔線後，32px 列內容高 23px，容得下 14 / 20 的字與 22px 的徽章、按鈕。
-- 指紋、序號、trace_id、IP/CIDR 用 `code` 樣式（`crx-mono`），過長時截斷並提供複製按鈕，完整值放在 tooltip 或詳細抽屜。
-- 狀態欄放一個 StatusBadge；名稱欄是連到詳細頁的 `brand-violet` 連結。
-- hover 列：`bg-200`；選取列：`bg-300`。
-- 使用者可切換「寬鬆」密度（`row-comfortable` 40px），偏好存在個人設定。
-- Naive UI：`NDataTable` 設 `size="small"`、`:single-line="true"`，並以 themeOverrides 把 `thColor`、`tdColor`、`borderColor`、`tdColorHover` 對到上列 token。
+- 表頭：`bg-100` 底、`label` 樣式（13px、600、`ink-muted`），**不轉大寫、不加字距**；下方 1px `hairline`。
+- 列線：1px `hairline`；hover 列 `bg-200`；選取列 `bg-300`。
+- 數字欄（剩餘天數、綁定數）靠右、`code` 樣式等寬字；剩餘天數依門檻用 `status-soon` / `status-urgent` / `status-expired` 色。
+- 名稱、指紋、序號、IP、日期用 `code` 樣式；名稱欄是連到明細頁的 `accent` 連結。
+- 狀態欄放一個 StatusBadge；操作欄放表格內按鈕（tiny 外框，刪除用 `danger`）。
+- 第一欄與「操作」欄固定（pin），橫向捲動時黏在兩側。
+- **欄位功能（不變）**：拖拉表頭換位置、拖拉表頭右緣調寬度（雙擊還原）、「欄位」按鈕開啟欄位設定，可勾選顯示或隱藏、上下移動；設定存在個人偏好。
+- 分頁列在表格卡片底部：左邊「顯示第 1–25 筆，共 N 筆」與每頁筆數，右邊頁碼。
+- 寬鬆密度 `row-comfortable` 40px，偏好存在個人設定。
+- Naive UI：`NDataTable` `size="small"`、`:single-line="true"`；themeOverrides 設 `thColor` = `bg-100`、`tdColorHover` = `bg-200`、`borderColor` = `hairline`、`borderRadius` = `radius-lg`。

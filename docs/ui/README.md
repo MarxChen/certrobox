@@ -2,171 +2,164 @@
 
 **Automate. Secure. Verify.**
 
-憑證派送與檢測平台的介面規範。風格是 **Holographic HUD × Dark Neon Glassmorphism**：深色為主場景，品牌色是 Logo 的紫 → 桃紅 → 粉紅漸層，資料區塊保持緊湊、清楚、好掃讀。
+憑證派送與檢測平台的介面規範。v2 的風格是**柔和的企業主控台**：浮動深色側欄、冷灰頁面底、白色大圓角卡片、粉彩狀態徽章。資料區塊保持緊湊、清楚、好掃讀。
 
-> 版本 v1.3（2026-11-26）。依 Logo 第一版、使用者指定的色彩偏好與參考風格建立；v1.1 把深色主題底色加深、文字與強調色提亮；v1.2 卡片改為平面（取消光暈），深色主題互動色改為螢光青；v1.3 依手動驗證回饋，字級整體放大一級、輸入框預設有框線（`input-border`）、主要按鈕深淺主題都用白字。圖形標誌已有 SVG 向量檔（深色／淺色主題各一）與 SVG favicon。
+> 版本 v2（2026-12-12）。依 Stitch 探索的畫面改版（專案負責人 2026-12-12 核准 V2-Q1～Q7），取代 v1.x 的 Holographic HUD 玻璃風格。Logo 與文字標誌不變。v1.x 的玻璃面板、箭頭色塊路徑導覽、側欄「[ ]」與樹狀線已退場。
 
 ## 設計原則
 
-1. **資料優先，平面為主。** 卡片一律平面：1px 細邊框、不加外光暈；半透明玻璃只用在頂欄、側欄、KPI 卡片。表格、表單、稽核 Log 一律放在實心底上，長時間閱讀不疲勞。
-2. **狀態一眼可辨。** 憑證狀態用固定的五級顏色（綠 → 黃 → 橘 → 桃紅 → 紅），並同時用形狀與文字表達，色弱也能辨識。
-3. **緊湊但不擁擠。** 表格列高 32px、14px 字，一頁 20 筆以上；間距走 4px 格線。
-4. **品牌色節制使用。** 互動強調色是 `accent`：深色主題為螢光青 #2ef2ff（連結、選取、卡片重點邊框、關聯圖連線），淺色主題為品牌紫。紫 → 桃紅 → 粉紅漸層只出現在 Logo、KPI 上緣線、主要按鈕（紫底）。
-5. **深淺兩套都要能用。** 預設跟隨系統，使用者可切換「系統 / 深色 / 淺色」。每個顏色在兩個主題都通過 4.5:1 對比。
+1. **資料優先。** 表格、表單、明細一律放在實心白卡片（深色為深石板色）上，長時間閱讀不疲勞。不使用玻璃與光暈。
+2. **狀態一眼可辨。** 狀態徽章一律「圖示 + 顏色 + 文字」，色弱也能辨識。
+3. **緊湊但不擁擠。** 表格列高 32px、14px 字；間距走 4px 格線，頁面外距 20px。
+4. **動作靠近側欄。** 寬螢幕上，頁面動作與「欄位」按鈕放在標題下方靠左，不放在畫面最右邊。
+5. **品牌色只給品牌。** 介面主色是 indigo；Logo 的紫 → 桃紅 → 粉紅只出現在 Logo、文字標誌與登入頁柔光。
+6. **深淺兩套都要能用。** 預設跟隨系統，可切換「系統 / 深色 / 淺色」。文字對比 ≥ 4.5:1，框線與圖形 ≥ 3:1。
 
 ## 色彩
 
-### 品牌
+### 互動
 
 | Token | 深色 | 淺色 | 用途 |
 | --- | --- | --- | --- |
-| `brand-violet` | #b79cff | #7c3aed | 品牌漸層起點、圖表 |
-| `brand-magenta` | #d946ef | #a21caf | 漸層中段、圖表第二序列 |
-| `brand-pink` | #ec4899 | #db2777 | 漸層終點、主要按鈕底部光邊 |
-| `accent` | #2ef2ff（螢光青） | #7c3aed | 互動強調：連結、選取、重點邊框、關聯圖連線 |
-| `primary` | #7c3aed | #7c3aed | 主要按鈕底色（白字 5.7:1） |
-| `primary-hover` | #8645f2 | #6d28d9 | 主要按鈕 hover（白字：深色 5.1:1、淺色 7.1:1） |
-| `primary-pressed` | #6d28d9 | #5b21b6 | 主要按鈕按下（白字：深色 7.1:1、淺色 9.0:1） |
-| `on-primary` | #ffffff | #ffffff | 主要按鈕文字，深淺主題都用白字 |
-| `primary-disabled` | #2a2358 | #e2dcf2 | 停用的主要按鈕底色（實心，不用透明度淡化） |
-| `on-primary-disabled` | #c3bde6 | #4a4466 | 停用的主要按鈕文字（深色 7.9:1、淺色 6.8:1） |
-| `data-cyan` | #22d3ee | #0e7490 | HUD 數據強調、圖表主序列、「進行中」 |
-
-**品牌漸層** = `linear-gradient(90deg, brand-violet, brand-magenta, brand-pink)`。不要鋪在大面積背景或文字底下；需要大面積氛圍時，用 `bg-300` 或品牌紫的柔和光斑（radial-gradient，透明度 ≤ 30%）。
+| `primary` | #4f46e5 | #4f46e5 | 主要按鈕底色（白字 6.3:1） |
+| `primary-hover` | #4338ca | #4338ca | 主要按鈕 hover（白字 7.9:1） |
+| `primary-pressed` | #3730a3 | #3730a3 | 主要按鈕按下（白字 9.9:1） |
+| `on-primary` | #ffffff | #ffffff | 主要按鈕文字 |
+| `primary-disabled` | #262f45 | #e2e8f0 | 停用的主要按鈕底色（實心） |
+| `on-primary-disabled` | #a5b0c9 | #475569 | 停用的主要按鈕文字（6.1 / 6.2:1） |
+| `accent` | #a5b4fc | #4338ca | 連結、選取、focus 框、分頁籤底線（8.5 / 7.9:1） |
+| `danger` | #f87171 | #c62828 | 危險按鈕、表單錯誤（在 bg-100 上 6.1 / 5.6:1） |
+| `focus-ring` | indigo-300 70% | indigo 55% | 鍵盤焦點外框 |
 
 ### 表面與文字
 
 | Token | 深色 | 淺色 | 用途 |
 | --- | --- | --- | --- |
-| `bg-000` | #05040d | #f6f4fb | 頁面背景 |
-| `bg-100` | #0d0b1d | #ffffff | 實心面板、表格、輸入框 |
-| `bg-200` | #15122e | #f1eefa | 表頭、hover（含側欄） |
-| `bg-300` | #201b45 | #e7e2f6 | 按下、選取列、tag |
-| `nav-selected-bg` | #2c1f53 | #efe7fd | 側欄選取項目底色，上面用 `accent`（深色 10.7:1、淺色 4.75:1） |
-| `crumb-border` | #c9b5ff | #240054 | 路徑導覽色塊的 1px 外框，對相鄰底色 ≥ 3:1 |
-| `glass-fill` | 66% 不透明的 #15122e | 72% 不透明的白 | 玻璃面板填色 |
-| `glass-border` | 螢光青 26% | 紫 16% | 玻璃面板 1px 光邊 |
-| `hairline` | #241f4a | #e2dcf2 | 分隔線 |
-| `input-border` | #6a6399 | #857fa3 | 可輸入元件的預設框線（中性色；在 bg-000 / 100 / 200 上都 ≥ 3:1） |
-| `input-border-hover` | #8f88c2 | #5b5578 | 可輸入元件 hover 框線；focus 時改用 `accent` 框線加 `glow-focus` |
-| `ink` | #f8f6ff | #1b1533 | 主要文字 |
-| `ink-muted` | #c3bde6 | #5b5578 | 次要文字、表頭 |
-| `ink-faint` | #9a93c4 | #6e6890 | placeholder、時間戳 |
+| `bg-000` | #0b0f19 | #edf0f5 | 頁面背景 |
+| `bg-100` | #161c2c | #ffffff | 卡片、表格、對話框、輸入框 |
+| `bg-200` | #1e263b | #f1f5f9 | hover、次要區塊、搜尋框底 |
+| `bg-300` | #2a3347 | #e2e8f0 | 按下、選取列、tag |
+| `hairline` | #262f3f | #e2e8f0 | 分隔線、深色卡片框 |
+| `input-border` | #6b7894 | #7c8798 | 可輸入元件框線（在 bg-000 / 100 / 200 上 ≥ 3:1） |
+| `input-border-hover` | #8b95ad | #475569 | 可輸入元件 hover 框線 |
+| `ink` | #f1f5f9 | #1e2430 | 主要文字 |
+| `ink-muted` | #a5b0c9 | #475569 | 次要文字、表頭 |
+| `ink-faint` | #8b95ad | #5a6578 | placeholder、時間戳（在 bg-000 上 ≥ 4.5:1） |
 
-### 狀態（五級嚴重度 + 兩個中性）
+### 側欄
 
-| 級 | 顏色 | Token | 憑證 | 推送 / 確認 |
-| --- | --- | --- | --- | --- |
-| 1 | 綠 | `status-valid` | 有效（> 30 天） | 已確認新憑證 |
-| 2 | 黃 | `status-soon` | 即將到期（8～30 天） | — |
-| 3 | 橘 | `status-urgent` | 緊急（≤ 7 天） | 未確認（推送前連不到，不回滾） |
-| 4 | 桃紅 | `status-expired` | 已過期 | 已回滾（推送後非新憑證，已自動退回） |
-| 5 | 紅 | `status-critical` | 憑證無效（鏈不完整、私鑰不符） | 推送失敗、回滾失敗（已鎖定自動推送） |
-| — | 藍 | `status-running` | — | 推送中、檢測中、排程中 |
-| — | 灰 | `status-unknown` | 未檢測 | 已停用 |
+| Token | 深色 | 淺色 | 用途 |
+| --- | --- | --- | --- |
+| `sidebar-bg` | #111726 | #1e2430 | 側欄底色（兩個主題都是深色） |
+| `sidebar-ink` | #e2e8f0 | #e2e8f0 | 主項目文字 |
+| `sidebar-muted` | #94a3b8 | #94a3b8 | 子項目、分組標題 |
+| `sidebar-hover` | #1e263b | #2a3242 | hover 底 |
+| `nav-selected-bg` | #262f45 | #ffffff | 選取膠囊底 |
+| `nav-selected-ink` | #f1f5f9 | #1e2430 | 選取膠囊文字 |
+| `nav-selected-border` | #6b7894 | #ffffff | 選取膠囊框（深色才看得到） |
 
-- 每個狀態都有對應的 `-bg` 底色 token，給徽章與列底使用。
-- 到期門檻（30 / 7 天）是預設值，實際依客戶的 `expiry_threshold_days` 設定。
-- 紅色只留給「需要人立刻處理」的事。桃紅與紅亮度相近，一定搭配不同文字與形狀（見 StatusBadge）。
+### 品牌
+
+| Token | 深色 | 淺色 | 用途 |
+| --- | --- | --- | --- |
+| `brand-violet` | #b79cff | #7c3aed | Logo、登入頁柔光 |
+| `brand-magenta` | #d946ef | #a21caf | Logo 漸層中段 |
+| `brand-pink` | #ec4899 | #db2777 | Logo 漸層終點 |
+| `wordmark-x` | #b034cc | #b034cc | 文字標誌的「X」 |
+
+### 狀態
+
+| 級 | Token | 深色（字 / 底） | 淺色（字 / 底） | 憑證 | 推送 / 確認 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `status-valid` | #3fb950 / #238636（徽章白字） | #166534 / #dcfce7 | 有效 | 成功、正常 |
+| 2 | `status-soon` | #fcd34d / #3b2308 | #92400e / #fef3c7 | 即將到期 | — |
+| 3 | `status-urgent` | #fdba74 / #431407 | #9a3412 / #ffedd5 | 緊急 | 未確認 |
+| 4 | `status-expired` | #f9a8d4 / #500724 | #9d174d / #fce7f3 | 已過期 | 已回復 |
+| 5 | `status-critical` | #fca5a5 / #450a0a | #991b1b / #fee2e2 | 憑證無效 | 推送失敗、回滾失敗 |
+| — | `status-running` | #93c5fd / #172554 | #1e40af / #dbeafe | — | 推送中、檢測中 |
+| — | `status-unknown` | #cbd5e1 / #1e293b | #334155 / #f1f5f9 | 未檢測 | 已停用 |
+
+- 深色的有效徽章用 GitHub 綠實心底與白字（`status-valid-on`），外加 `status-valid` 框；其他徽章是深底加淺色字。
+- 到期門檻依客戶設定（預設 30 / 7 天）。
+
+### 退場 token（過渡期保留，WP-2 完成後移除）
+
+`glass-fill`、`glass-border`、`crumb-border`、`glow-brand`。新程式不得使用。
 
 ## 字體
 
 | 樣式 | 字型 | 大小 / 行高 | 用途 |
 | --- | --- | --- | --- |
-| `display` | Noto Sans TC 600 | 30 / 38 | 登入頁、Dashboard 頁首 |
-| `title` | Noto Sans TC 600 | 20 / 28 | 頁面、卡片標題 |
-| `subtitle` | Noto Sans TC 600 | 16 / 24 | 區塊、對話框標題 |
-| `body` | Noto Sans TC 400 | 15 / 24 | 內文、表單、輸入框、側邊選單 |
-| `caption` | Noto Sans TC 400 | 14 / 20 | 次要說明、提示文字、KPI 說明行（比 `body` 小 1px） |
-| `button` | Noto Sans TC 600 | 14 / 20 | 按鈕文字 |
+| `display` | Noto Sans TC 700 | 24 / 32 | 頁面標題 |
+| `title` | Noto Sans TC 700 | 18 / 26 | 卡片標題 |
+| `subtitle` | Noto Sans TC 600 | 16 / 24 | 對話框標題、拓撲圖節點名稱 |
+| `body` | Noto Sans TC 400 | 14 / 22 | 內文、表單、側欄 |
+| `caption` | Noto Sans TC 400 | 13 / 18 | 次要說明、KPI 說明、路徑導覽 |
+| `button` | Noto Sans TC 600 | 14 / 20 | 按鈕 |
 | `table` | Noto Sans TC 400 | 14 / 20 | 表格儲存格 |
-| `label` | Noto Sans TC 600，字距 0.08em | 13 / 18 | HUD 標籤、表頭（英文大寫；比 `table` 小 1px） |
-| `badge` | Noto Sans TC 600 | 13 / 22 | 狀態徽章（比 `table` 小 1px） |
-| `kpi` | JetBrains Mono 600 | 30 / 36 | KPI 大數字 |
-| `code` | JetBrains Mono 400 | 13 / 18 | 指紋、序號、trace_id、IP（比 `table` 小 1px） |
+| `label` | Noto Sans TC 600 | 13 / 18 | 表頭、欄位標籤、KPI 名稱（不轉大寫） |
+| `badge` | Noto Sans TC 600 | 13 / 22 | 狀態徽章 |
+| `kpi` | JetBrains Mono 700 | 28 / 34 | KPI 大數字 |
+| `code` | JetBrains Mono 400 | 13 / 18 | 指紋、序號、IP、日期、剩餘天數 |
+| `wordmark` | Noto Sans TC 700 | 20 / 24 | 文字標誌 |
+| `slogan` | Noto Sans TC 400 | 14 / 20 | 登入頁說明 |
 
-- v1.3 字級整體放大一級；次要說明、表頭與等寬數據比所在處的內文小 1px。表格列高維持緊湊 32px / 寬鬆 40px：32px 列扣掉上下 4px 內距與 1px 分隔線，內容高 23px，容得下 20px 行高的表格字與 22px 高的徽章。
-- 每個樣式都以 CSS 變數 `--type-<name>-size` / `-line` / `-weight` 提供，元件樣式不寫死字級。
-- 兩種字型都從 Google Fonts 載入。**正式 appliance 是離線環境**，實作時要把字型檔打包進前端（`@fontsource/noto-sans-tc`、`@fontsource/jetbrains-mono`），不要依賴外部 CDN。
-- 所有數字欄位開啟 `font-variant-numeric: tabular-nums`，上下對齊。
+- 次要說明、表頭與等寬數據比所在處的內文小 1px；32px 表格列容得下 20px 行高的表格字與 22px 的徽章。
+- 每個樣式都以 `--type-<name>-size` / `-line` / `-weight` 提供。字型打包在前端（離線 appliance），不用 CDN。
+- 日期一律 `yyyy/mm/dd`，數字欄開啟 `tabular-nums`。
 
-## 間距、圓角、尺寸
+## 間距、圓角、尺寸、效果
 
-- 間距 4px 格線：`space-1` 4 · `space-2` 8 · `space-3` 12 · `space-4` 16 · `space-5` 24 · `space-6` 32。
-- 圓角：`radius-sm` 4（徽章）· `radius-md` 8（按鈕、輸入框）· `radius-lg` 14（卡片、對話框）· `radius-pill`（開關、chip）。
-- 尺寸：`row-compact` 32（表格預設）· `row-comfortable` 40（寬鬆模式）· `control-height` 32 · `sidebar-width` 220（收合 64）。
+- 間距：`space-1` 4 · `space-2` 8 · `space-3` 12 · `space-4` 16 · `space-5` 24 · `space-6` 32 · `page-gutter` 20。
+- 圓角：`radius-sm` 6 · `radius-md` 8（按鈕、輸入框）· `radius-overlay` 12（對話框、彈出）· `radius-lg` 16（卡片）· `radius-xl` 20（側欄、頂欄）· `radius-pill`。
+- 尺寸：`row-compact` 32 · `row-comfortable` 40 · `control-height` 36 · `sidebar-width` 248 · `sidebar-collapsed-width` 64 · `header-height` 60。
+- `shadow-card`：卡片、頂欄、節點。淺色為極淡陰影；深色加一圈 1px `hairline`。
+- `glow-focus`：焦點環，不可移除。`elevation-overlay`：對話框、下拉、小地圖。
+- 動態：狀態變化 120ms ease-out，彈出 200ms；尊重 `prefers-reduced-motion`。
 
-## 效果
+## 元件
 
-- `glow-brand`：卡片陰影。深色主題為 none（平面），淺色只留極淡陰影。不使用外光暈。
-- `glow-focus`：焦點環，所有可互動元件都要有，不可移除。
-- `elevation-overlay`：對話框、下拉、抽屜。
-- 玻璃：`backdrop-filter: blur(10px)`，只用在頂欄、側欄、KPI。
-- 動態：只用在狀態變化（推送中的脈動、數值更新的淡入），時間 150～250ms；尊重 `prefers-reduced-motion`。
+`components/` 下每個元件一份說明：AppShell（側欄、頂欄、版面）、Breadcrumb、Toolbar、Card、KpiTile、DataTable、StatusBadge、Button、TopologyCanvas、GlobalSearch、NotificationBell。樣式在 `components.css`。
 
-## 版面
+## 登入頁
 
-- 頂欄（玻璃）：左側收合按鈕（漢堡圖示）、圖形標誌 + 文字標誌 CertRobo**X**，右側主題切換（系統 / 深色 / 淺色）、使用者選單。
-- 側欄（玻璃）：220px，可收合為 64px 只顯示圖示；固定在視窗內，內容捲動時不跟著捲。
-  - 選取項目：`nav-selected-bg` 底，左右各一道 2px `accent` 的「[ ]」，文字與圖示用 `accent`。hover 為 `bg-200` 底。
-  - 有子項被選取的父選單：文字、圖示與展開箭頭用 `accent`；展開時不加底色，收合成圖示列時與選取項目相同（底色加「[ ]」）。
-  - 子選單：項目前以 1px `ink-faint` 畫樹狀分支線（非最後一項「├」、最後一項「└」），垂直線連到父選單圖示下方。收合時的浮出選單不畫分支線。
-- 內容區：`bg-000` 背景，左右 `space-5`；KPI 磚一排 3～6 個，下面是實心資料表。
-- 手機寬度：側欄預設收合，篩選欄位改成單欄。
-
-### 路徑導覽
-
-- 位置在頁面標題上方；每一層一個箭頭色塊，高 28px、字級 `body`，箭頭寬 9px，色塊之間沿箭頭留 2px 底色。寬度 ≤ 640px 只顯示最後兩層。
-- 上層與群組層：`bg-300` 底、`ink-muted` 字；可點的上層 hover 與鍵盤 focus 時文字改 `accent`。群組層不可點。
-- 目前這一層：深色主題為 `primary` 底、`on-primary` 白字；淺色主題為 `accent`（品牌紫）底、白字。
-- 外框：1px `crumb-border`，完整沿著箭頭與凹口。深色主題只有上層與群組層有框；淺色主題所有色塊（含目前這一層）都有框。
-- focus 外框（`focus-ring`）畫在色塊外，不可被箭頭形狀裁切。
+- 置中白卡（深色為 `bg-100`），`radius-lg`，內距 `space-6`；背景 `bg-000` 加品牌紫柔光（radial-gradient，透明度 ≤ 30%）。
+- 由上而下：64px 圓角方塊內的圖形標誌、文字標誌（32px）、`slogan`「憑證派送與檢測平台」、帳號（人像圖示）、密碼（鎖頭圖示、可切換顯示）、主要按鈕「登入」（滿版）、「或」分隔線、次要按鈕「使用單一登入（SSO）」。右上角主題切換。
 
 ## 圖示
 
-- 使用線條圖示（outline，1.5px 線寬），與 Naive UI 搭配建議 `@vicons/ionicons5` 或 `@vicons/tabler`，全站只用一套。
-- 圖示顏色跟隨文字（`ink` / `ink-muted`），狀態圖示跟隨狀態色。
-- 不使用 emoji。
+- 線條圖示 `@vicons/tabler`，1.5px 線寬，全站只用這一套。顏色跟隨文字，狀態圖示跟隨狀態色。不使用 emoji。
 
 ## 品牌識別
 
-**文字標誌**：CertRobo**X**，粗體無襯線字。「CertRobo」用 `ink`，最後的「X」用 `wordmark-x`（#b034cc），呼應圖形標誌的 X。字樣固定，不拆開、不改大小寫、不加空格。
-
-**標語**：Automate. Secure. Verify.（三個詞、各帶句點，用 `ink-muted`，放在文字標誌下方。）中文情境可補一句說明「自動換證・推送確認・失敗回滾」，但標語本身不翻譯。
+**文字標誌**：CertRobo**X**，「CertRobo」用 `ink`，「X」用 `wordmark-x`。字樣固定。
 
 | 素材 | 檔案 | 用途 |
 | --- | --- | --- |
-| 品牌識別稿 | `docs/ui/assets/certrobox-wordmark.png` | 文字標誌與標語的定稿參考（黑底） |
-| 圖形標誌（深色主題） | `docs/ui/assets/certrobox-mark-dark.svg` | X + 軌道 + 勾選圓，向量檔，較亮的漸層，深色主題用 |
-| 圖形標誌（淺色主題） | `docs/ui/assets/certrobox-mark-light.svg` | 同一形狀，較深的漸層，淺色主題用 |
-| favicon | `docs/ui/assets/certrobox-favicon.svg` | 瀏覽器分頁圖示，32 × 32 向量檔 |
-| 圖形標誌（透明底點陣） | `docs/ui/assets/certrobox-mark.png` | 點陣參考，介面已改用 SVG |
-| 圖形標誌（原稿） | `docs/ui/assets/certrobox-mark-original.png` | 第一版原稿，白底點陣圖 |
+| 圖形標誌（深色主題） | `docs/ui/assets/certrobox-mark-dark.svg` | 深色主題 |
+| 圖形標誌（淺色主題） | `docs/ui/assets/certrobox-mark-light.svg` | 淺色主題 |
+| favicon | `docs/ui/assets/certrobox-favicon.svg` | 瀏覽器分頁圖示 |
+| 品牌識別稿與點陣檔 | `docs/ui/assets/*.png` | 參考 |
 
-**使用方式**
-
-- 頂欄：圖形標誌（24px 高）+ 文字標誌（`wordmark` 樣式 20px），兩者間距 `space-2`。
-- 登入頁：圖形標誌 64px + 文字標誌 40px，下方標語（`slogan` 樣式）。
-- 文字標誌在介面上直接用文字排版（`wordmark` 樣式 + 兩段顏色），不必用圖檔，深淺主題都清楚。
-- 圖形標誌周圍至少留標誌高度 25% 的空白；最小顯示高度 24px；不可拉伸、加陰影或改色。
-- 介面一律用 SVG 向量檔：依目前主題切換深色版／淺色版，以 `<img>` 載入；favicon 用 `certrobox-favicon.svg`。
-- 登入後頁面的左上角：圖形標誌 + 文字標誌，點擊回到總覽。
+- 頂欄：圖形標誌 32px + 文字標誌 20px + 標語。登入頁：圖形標誌 64px + 文字標誌 32px。
+- 圖形標誌周圍至少留標誌高度 25% 的空白；最小顯示高度 24px；不可拉伸、加陰影或改色。以 `<img>` 載入 SVG。
 
 ## 實作（Vue 3 + Naive UI）
 
-1. 所有顏色、間距、圓角以 CSS 變數提供（由本系統的 tokens 產生），放在 `frontend/src/styles/tokens.css`，`[data-theme="dark"]` 與 `[data-theme="light"]` 各一組。
-2. Naive UI 用 `darkTheme` 與預設主題切換，並各給一份 `themeOverrides`：
-   - `common.primaryColor` = `primary`，`primaryColorHover` / `primaryColorPressed` 對應 token
-   - `common.bodyColor` = `bg-000`，`cardColor` = `bg-100`，`borderColor` = `hairline`
-   - `common.textColor1/2/3` = `ink` / `ink-muted` / `ink-faint`
-   - `common.fontFamily` = `font-sans`，`fontFamilyMono` = `font-mono`
-   - `common.fontSize` / `fontSizeMedium` = `body`，`fontSizeSmall` = `table`，`fontSizeTiny` = `code`
-   - `common.borderRadius` = `radius-md`，`heightMedium` = `control-height`
-   - `DataTable.thColor` = `bg-200`，`tdColorHover` = `bg-200`，`fontSizeSmall` / `lineHeight` = `table`
-   - 可輸入元件（`Input`，含 DatePicker、InputNumber 內的輸入框；`InternalSelection`；`Checkbox`；`Radio`）：預設 `input-border`、hover `input-border-hover`、focus `accent` 框線加 `glow-focus`。Naive UI 深色主題預設沒有框線，一定要覆寫。
-   - `Button`：主要按鈕 `textColor*Primary` 一律 `on-primary`（深色主題 Naive UI 預設是黑字，要覆寫）；停用時 `colorDisabledPrimary` = `primary-disabled`、`textColorDisabledPrimary` = `on-primary-disabled`，並取消停用的透明度。
-3. 主題偏好：`system | dark | light`，存在使用者個人設定（後端），未登入時讀 localStorage，預設 `system`（跟隨 `prefers-color-scheme`）。
-4. 狀態徽章、玻璃面板、KPI 磚、緊湊表格的樣式見 `docs/ui/components/*.md` 與 `docs/ui/components.css`。
+1. 所有顏色、間距、圓角、字級以 CSS 變數提供（由本系統的 tokens 產生到 `frontend/src/styles/tokens.css`），`[data-theme="dark"]` 與 `[data-theme="light"]` 各一組。
+2. Naive UI 用 `darkTheme` 與預設主題切換，各給一份 `themeOverrides`：
+   - `common.primaryColor*` = `primary` / `primary-hover` / `primary-pressed`；`errorColor` = `danger`；`successColor` / `warningColor` / `infoColor` = 對應狀態色
+   - `common.bodyColor` = `bg-000`，`cardColor` / `modalColor` / `popoverColor` / `tableColor` / `inputColor` = `bg-100`，`borderColor` / `dividerColor` = `hairline`
+   - `common.textColor1/2/3` = `ink` / `ink-muted` / `ink-faint`；`fontSize` = `body`，`fontSizeSmall` = `table`，`fontSizeTiny` = `code`
+   - `common.borderRadius` = `radius-md`，`borderRadiusSmall` = `radius-sm`，`heightMedium` = `control-height`
+   - `Card`：`borderRadius` = `radius-lg`、`boxShadow` = `shadow-card`；`Dialog` / `Popover` / `Dropdown`：`radius-overlay`
+   - `DataTable`：`thColor` = `bg-100`、`tdColorHover` = `bg-200`、`borderColor` = `hairline`、`borderRadius` = `radius-lg`
+   - 可輸入元件（Input、InternalSelection、Checkbox、Radio）：預設 `input-border`、hover `input-border-hover`、focus `accent` 框線加 `glow-focus`
+   - `Button`：`textColor*Primary` = `on-primary`；停用用 `primary-disabled` / `on-primary-disabled` 並取消透明度
+   - `Menu`（側欄）：項目文字 `sidebar-ink` / `sidebar-muted`，hover `sidebar-hover`，選取 `nav-selected-bg` / `nav-selected-ink`；膠囊形與框線由 CSS 補上
+   - `Tabs`：`barColor`、`tabTextColorActiveLine` = `accent`
+3. 主題偏好：`system | dark | light`，存在使用者個人設定，未登入時讀 localStorage，預設 `system`。
+4. 元件樣式見 `docs/ui/components/*.md` 與 `docs/ui/components.css`。
 
 ---
 

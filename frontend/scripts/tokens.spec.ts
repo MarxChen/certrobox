@@ -16,8 +16,12 @@ describe('design tokens', () => {
 
   it('emits both themes and shared values', () => {
     const { tokensCss } = build()
-    expect(tokensCss).toContain('[data-theme="dark"] {\n  color-scheme: dark;\n  --bg-000: #05040d;')
-    expect(tokensCss).toContain('[data-theme="light"] {\n  color-scheme: light;\n  --bg-000: #f6f4fb;')
+    // DS v2 (2026-12-12): cool slate page backgrounds, one indigo primary for both themes.
+    expect(tokensCss).toContain('[data-theme="dark"] {\n  color-scheme: dark;\n  --bg-000: #0b0f19;')
+    expect(tokensCss).toContain('[data-theme="light"] {\n  color-scheme: light;\n  --bg-000: #edf0f5;')
+    expect(tokensCss).toMatch(/\[data-theme="dark"\] \{[^}]*--primary: #4f46e5;/)
+    expect(tokensCss).toMatch(/\[data-theme="light"\] \{[^}]*--primary: #4f46e5;/)
+    expect(tokensCss).toMatch(/:root \{[^}]*--radius-lg: 16px;[^}]*--control-height: 36px;/)
     expect(tokensCss).toMatch(/:root \{[^}]*--row-compact: 32px;[^}]*--wordmark-x: #b034cc;/)
     expect(tokensCss).toContain('.crx-type-kpi {')
   })
@@ -78,6 +82,32 @@ describe('design tokens', () => {
       ).toBeGreaterThanOrEqual(3)
       // The fill is a color of its own, not the hover fill.
       expect(color('nav-selected-bg', theme)).not.toBe(color('bg-200', theme))
+    })
+
+    it.each(['dark', 'light'] as const)('status text reaches 4.5:1 on its badge and on cards (%s)', (theme) => {
+      for (const level of ['soon', 'urgent', 'expired', 'critical', 'running', 'unknown']) {
+        const text = color(`status-${level}`, theme)
+        for (const bg of [`status-${level}-bg`, 'bg-100']) {
+          expect(contrast(text, color(bg, theme)), `status-${level} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+      // Valid badges draw status-valid-on on the fill (white on the dark GitHub green, V2-Q3).
+      expect(
+        contrast(color('status-valid-on', theme), color('status-valid-bg', theme)),
+      ).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(color('status-valid', theme), color('bg-100', theme))).toBeGreaterThanOrEqual(4.5)
+    })
+
+    it.each(['dark', 'light'] as const)('danger and side bar text reach 4.5:1 (%s)', (theme) => {
+      for (const bg of ['bg-100', 'bg-200']) {
+        expect(contrast(color('danger', theme), color(bg, theme)), `danger on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+      for (const ink of ['sidebar-ink', 'sidebar-muted']) {
+        expect(contrast(color(ink, theme), color('sidebar-bg', theme)), ink).toBeGreaterThanOrEqual(4.5)
+      }
+      expect(
+        contrast(color('nav-selected-ink', theme), color('nav-selected-bg', theme)),
+      ).toBeGreaterThanOrEqual(4.5)
     })
 
     it('secondary text, table headers and mono data are 1px smaller than the text they sit with', () => {
