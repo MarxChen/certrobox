@@ -9,12 +9,14 @@
  * - /login/sso: an SSO callback's one-time ticket (URL fragment) completes the sign-in; a TOTP
  *   step may follow when the source also asks for local TOTP.
  */
+import { Lock, User } from '@vicons/tabler'
 import {
   NAlert,
   NButton,
   NCard,
   NForm,
   NFormItem,
+  NIcon,
   NInput,
   NRadio,
   NRadioGroup,
@@ -251,14 +253,14 @@ function changeAccount(): void {
     <div class="login-theme">
       <theme-switcher />
     </div>
-    <brand-mark
-      size="login"
-      class="login-brand"
-    />
-    <n-card
-      class="login-card"
-      :title="cardTitle"
-    >
+    <n-card class="login-card">
+      <brand-mark
+        size="login"
+        class="login-brand"
+      />
+      <h1 class="login-title">
+        {{ cardTitle }}
+      </h1>
       <n-alert
         v-if="error"
         type="error"
@@ -303,7 +305,14 @@ function changeAccount(): void {
             v-model:value="identifier"
             autocomplete="username"
             :input-props="{ autocapitalize: 'off', spellcheck: false }"
-          />
+          >
+            <template #prefix>
+              <n-icon
+                :component="User"
+                aria-hidden="true"
+              />
+            </template>
+          </n-input>
         </n-form-item>
         <n-form-item :label="t('login.password')">
           <n-input
@@ -311,7 +320,14 @@ function changeAccount(): void {
             type="password"
             show-password-on="click"
             autocomplete="current-password"
-          />
+          >
+            <template #prefix>
+              <n-icon
+                :component="Lock"
+                aria-hidden="true"
+              />
+            </template>
+          </n-input>
         </n-form-item>
         <n-button
           type="primary"
@@ -336,7 +352,14 @@ function changeAccount(): void {
             v-model:value="identifier"
             autocomplete="username"
             :input-props="{ autocapitalize: 'off', spellcheck: false }"
-          />
+          >
+            <template #prefix>
+              <n-icon
+                :component="User"
+                aria-hidden="true"
+              />
+            </template>
+          </n-input>
         </n-form-item>
         <n-button
           type="primary"
@@ -420,7 +443,14 @@ function changeAccount(): void {
             type="password"
             show-password-on="click"
             autocomplete="current-password"
-          />
+          >
+            <template #prefix>
+              <n-icon
+                :component="Lock"
+                aria-hidden="true"
+              />
+            </template>
+          </n-input>
         </n-form-item>
         <div class="login-stack">
           <n-button
@@ -488,17 +518,29 @@ function changeAccount(): void {
 </template>
 
 <style scoped>
+/*
+ * DS v2 login: one centered card on the page background with a soft brand-colored glow behind
+ * it (the only place the brand colors appear outside the logo). The flow is unchanged.
+ */
 .login-page {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-6);
+  justify-content: center;
   box-sizing: border-box;
   /* No top bar here: the page itself fills the window (layout.spec.ts). */
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 8vh var(--space-4) var(--space-6);
+  padding: var(--space-6) var(--space-4);
+  background:
+    radial-gradient(
+      560px circle at 50% 45%,
+      color-mix(in srgb, var(--brand-violet) 16%, transparent),
+      color-mix(in srgb, var(--brand-pink) 6%, transparent) 55%,
+      transparent 80%
+    ),
+    var(--bg-000);
 }
 
 .login-theme {
@@ -509,7 +551,26 @@ function changeAccount(): void {
 
 .login-card {
   width: 100%;
-  max-width: 380px;
+  max-width: 420px;
+  border-radius: var(--radius-xl);
+}
+
+.login-card :deep(.n-card__content) {
+  padding: var(--space-6) var(--space-5) var(--space-5);
+}
+
+.login-brand {
+  display: flex;
+  margin-bottom: var(--space-4);
+}
+
+.login-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--type-subtitle-size);
+  line-height: var(--type-subtitle-line);
+  font-weight: var(--type-subtitle-weight);
+  color: var(--ink);
+  text-align: center;
 }
 
 .login-error {

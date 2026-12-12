@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Refresh } from '@vicons/tabler'
+import { Activity, Clock, Refresh, Tag } from '@vicons/tabler'
 import { NIcon } from 'naive-ui'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted } from 'vue'
@@ -54,6 +54,7 @@ onMounted(() => {
         :caption="t('health.apiStatusSub')"
         :value="t(`health.${state}`)"
         :tone="tone"
+        :icon="Activity"
       >
         <template #meta>
           <status-badge
@@ -66,11 +67,13 @@ onMounted(() => {
         :label="t('health.versionLabel')"
         :caption="t('health.versionSub')"
         :value="version ?? t('health.unknown')"
+        :icon="Tag"
       />
       <kpi-tile
         :label="t('health.lastChecked')"
         :caption="t('health.lastCheckedSub')"
         :value="lastChecked"
+        :icon="Clock"
       />
     </div>
   </section>
