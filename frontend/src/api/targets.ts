@@ -92,6 +92,8 @@ export interface TargetFilter {
   tenant_id?: string
   site_id?: string
   kind?: string
+  /** Name, host or IP address contains these words (UI v2 WP-5). */
+  q?: string
 }
 
 export interface PinCandidate {

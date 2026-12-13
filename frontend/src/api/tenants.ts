@@ -43,7 +43,8 @@ export interface SiteInput {
 }
 
 export const tenantsApi = {
-  list: () => api<Tenant[]>('/api/tenants'),
+  /** `q`: the tenant's name, or the name of one of its Sites the caller can read (UI v2 WP-5). */
+  list: (q?: string | null) => api<Tenant[]>('/api/tenants', { query: { q } }),
   get: (id: string) => api<Tenant>(`/api/tenants/${id}`),
   create: (body: TenantInput) => api<Tenant>('/api/tenants', { method: 'POST', body }),
   update: (id: string, body: Partial<TenantInput>) =>

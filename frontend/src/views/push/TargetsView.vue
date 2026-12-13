@@ -3,13 +3,25 @@
  * Push targets (M4 WP-4a): the devices certificates are pushed to. Everyone with `cert.read`
  * sees the targets of their scope; creating and changing them needs `target.manage` (W4-b).
  */
-import { NAlert, NButton, NCard, NDataTable, NSelect, NSpace, NText, useMessage } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NDataTable,
+  NForm,
+  NFormItem,
+  NInput,
+  NSelect,
+  NText,
+  useMessage,
+} from 'naive-ui'
 import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { targetsApi, type DeviceKind, type Target } from '@/api/targets'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
+import ActionButton from '@/components/ActionButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import TargetDialog from '@/components/push/TargetDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -22,6 +34,7 @@ import { tableLink } from '@/components/TableLink'
 import { targetGaps } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
+import { useListQuery } from '@/composables/useListQuery'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -41,6 +54,10 @@ const showDialog = ref(false)
 
 const filterSite = ref<string | null>(null)
 const filterKind = ref<string | null>(null)
+// The search words live in the URL (?q=), so the global search's "view all" opens this list
+// already filtered (UI v2 WP-5, W5-Q3 A).
+const list = useListQuery<{ q: string | null }>({ q: null })
+const filters = list.filters
 
 const tenantName = computed(() => new Map(tenants.value.map((x) => [x.id, x.name])))
 const siteName = computed(() => new Map(sites.value.map((x) => [x.id, x.name])))
@@ -69,12 +86,26 @@ async function load(): Promise<void> {
     targets.value = await targetsApi.list({
       site_id: filterSite.value ?? undefined,
       kind: filterKind.value ?? undefined,
+      q: filters.value.q?.trim() || undefined,
     })
   } catch (e) {
     error.value = describe(e)
   } finally {
     loading.value = false
   }
+}
+
+function search(): void {
+  list.commit()
+  void load()
+}
+
+function clearFilters(): void {
+  list.reset()
+  filterSite.value = null
+  filterKind.value = null
+  list.commit()
+  void load()
 }
 
 function siteLabel(row: Target): string {
@@ -219,8 +250,24 @@ onMounted(async () => {
     >
       {{ error }}
     </n-alert>
-    <div class="crx-table-tools">
-      <n-space :wrap="true">
+    <n-form
+      id="target-filters"
+      inline
+      :show-feedback="false"
+      :show-label="false"
+      class="filters"
+      @submit.prevent="search"
+    >
+      <n-form-item>
+        <n-input
+          v-model:value="filters.q"
+          :placeholder="t('targets.searchPlaceholder')"
+          :maxlength="200"
+          clearable
+          class="filter"
+        />
+      </n-form-item>
+      <n-form-item>
         <n-select
           v-model:value="filterSite"
           :options="siteOptions"
@@ -230,6 +277,8 @@ onMounted(async () => {
           class="filter"
           @update:value="load"
         />
+      </n-form-item>
+      <n-form-item>
         <n-select
           v-model:value="filterKind"
           :options="kindOptions"
@@ -238,7 +287,19 @@ onMounted(async () => {
           class="filter"
           @update:value="load"
         />
-      </n-space>
+      </n-form-item>
+    </n-form>
+    <div class="crx-table-tools">
+      <n-button
+        type="primary"
+        attr-type="submit"
+        form="target-filters"
+      >
+        {{ t('common.search') }}
+      </n-button>
+      <action-button @click="clearFilters">
+        {{ t('common.reset') }}
+      </action-button>
       <table-column-settings :controller="columnsCtl" />
     </div>
     <n-data-table
@@ -279,5 +340,11 @@ onMounted(async () => {
 
 .filter {
   width: 220px;
+}
+
+.filters {
+  flex-wrap: wrap;
+  row-gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 </style>

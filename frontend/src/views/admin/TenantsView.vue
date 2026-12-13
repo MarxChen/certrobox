@@ -50,8 +50,10 @@ const error = ref<string | null>(null)
 
 const canCreate = computed(() => auth.can('tenant.create', 'platform'))
 
-// The page is kept in the URL query, so going back to the list reopens the same page.
-const list = useListQuery({})
+// The page and the search words (UI v2 WP-5, W5-Q3 A) are kept in the URL query, so going
+// back to the list, or the global search's "view all", opens the same list.
+const list = useListQuery<{ q: string | null }>({ q: null })
+const filters = list.filters
 const pagination = computed(() => ({
   page: list.page.value,
   pageSize: list.pageSize.value,
@@ -65,8 +67,11 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const [list, sites] = await Promise.all([tenantsApi.list(), sitesApi.list()])
-    tenants.value = list
+    const [found, sites] = await Promise.all([
+      tenantsApi.list(filters.value.q?.trim() || null),
+      sitesApi.list(),
+    ])
+    tenants.value = found
     const counts: Record<string, number> = {}
     for (const site of sites) counts[site.tenant_id] = (counts[site.tenant_id] ?? 0) + 1
     siteCounts.value = counts
@@ -75,6 +80,18 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+function search(): void {
+  list.page.value = 1
+  list.commit()
+  void load()
+}
+
+function clearFilters(): void {
+  list.reset()
+  list.commit()
+  void load()
 }
 
 // One line per row (see PasswordPoliciesView); the name is pinned left (column settings).
@@ -198,7 +215,35 @@ onMounted(load)
     >
       {{ error }}
     </n-alert>
+    <n-form
+      id="tenant-filters"
+      inline
+      :show-feedback="false"
+      :show-label="false"
+      class="filters"
+      @submit.prevent="search"
+    >
+      <n-form-item>
+        <n-input
+          v-model:value="filters.q"
+          :placeholder="t('tenants.searchPlaceholder')"
+          :maxlength="200"
+          clearable
+          class="search"
+        />
+      </n-form-item>
+    </n-form>
     <div class="crx-table-tools">
+      <n-button
+        type="primary"
+        attr-type="submit"
+        form="tenant-filters"
+      >
+        {{ t('common.search') }}
+      </n-button>
+      <action-button @click="clearFilters">
+        {{ t('common.reset') }}
+      </action-button>
       <table-column-settings :controller="columnsCtl" />
     </div>
     <n-data-table
@@ -288,5 +333,13 @@ onMounted(load)
 <style scoped>
 .gap {
   margin-bottom: var(--space-3);
+}
+
+.filters {
+  margin-bottom: var(--space-4);
+}
+
+.search {
+  width: min(320px, calc(100vw - 64px));
 }
 </style>
