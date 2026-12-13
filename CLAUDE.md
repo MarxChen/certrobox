@@ -45,7 +45,7 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 ## 按鈕（治理決策 D5）
 - 正式規範是 DS `docs/ui/components/Button.md`（v2 沿用 D5 的四種按鈕）：主要、次要、文字、危險四種按鈕依 DS 定義的情境使用；`ActionButton` 也依 DS 情境使用。
 - 表格內按鈕：`tableButton()`（tiny 外框；一般操作 `ink`、危險操作 `danger`，UI v2 W3-Q3）。確認對話框用 `useConfirmDialog`。
-- 頁面標題與動作按鈕用 `PageHeader`（標題下方、靠左），不放在卡片右上角（`#header-extra`）。細節見 `.claude/rules/frontend.md`。
+- 頁面與卡片的動作按鈕放在標題同一列、標題後面，起點固定：頁面用 `PageHeader`、卡片用 `CardHeader`；不放在卡片右上角（`#header-extra`）。細節見 `.claude/rules/frontend.md`。
 - **過渡期**：`frontend/src/views/pages.spec.ts` 仍檢查舊的「除主要按鈕外一律外框」規則，另案修改前，新增 secondary / text / quaternary 按鈕會讓測試失敗。需要時先提出，不要自行改測試。細節見 `.claude/rules/frontend.md`。
 
 ## 測試規則
