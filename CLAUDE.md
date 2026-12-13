@@ -13,7 +13,7 @@ Vue 3 + TypeScript + Vite + Naive UI + Pinia / Docker Compose / nginx
 4. Repository 現況不等於正式規格。
 
 - `docs/design.md` 是原始設計的匯出副本（目前為 v4），不得修改。
-- UI 的正式規範是 Design System v2（2026-12-12 核准，取代 v1.3），`docs/ui/` 是它的匯出副本，不直接修改。
+- UI 的正式規範是 Design System v2（2026-12-12 核准，取代 v1.3），`docs/ui/` 就是它的正本（2026-12-13 起，V2-Q5 修訂），外部沒有另一份。修改要先經專案負責人核准，在 PR 中改。
 - 外部整理文件 00～04 與原始設計 v5 不在 repo 內；有存取權時位於 `../certrobox-reference/`。
 - 文件索引見 `docs/README.md`。
 

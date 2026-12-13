@@ -10,7 +10,7 @@ paths:
 
 ## 文字與規範來源
 - UI 文字只放 `src/i18n/locales/`（`zh-TW.ts` 為預設，另有 `en.ts`），不得把文字寫死在元件裡。
-- `docs/ui/` 是 Design System v2（2026-12-12 核准）的匯出副本，不直接修改。它更新後執行 `npm run tokens`，並 commit 產生的 `src/styles/tokens.css`、`src/theme/tokens.ts`、`src/styles/components.css`。
+- `docs/ui/` 是 Design System v2（2026-12-12 核准）的正本（2026-12-13 起，V2-Q5 修訂；外部沒有另一份）。修改要先經專案負責人核准（WP 計畫或對話中明確同意），在 PR 中改，並在 `docs/decisions.md` 記錄。它更新後執行 `npm run tokens`，並 commit 產生的 `src/styles/tokens.css`、`src/theme/tokens.ts`、`src/styles/components.css`。
 - 不要自行補寫 DS 沒有的規格；DS 內部不一致的地方先問。v2 的範圍、決定與 WP 拆分見 `docs/decisions.md`「UI v2：Design System v2 改版」。
 - v1 的退場 token（`glass-fill`、`glass-border`、`crumb-border`、`glow-brand`）與 `.crx-glass` 已在 UI v2 WP-2 移除，不要再加回來。
 

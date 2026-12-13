@@ -3383,7 +3383,7 @@ WP-3 後續修正已合併（PR #68，2026-12-13 15:17，main `1a50a4a`）；crx
 
 | 編號 | 議題 | 決定 |
 | --- | --- | --- |
-| W4-Q1 | 畫板用什麼做 | A：Vue Flow，只在拓撲圖頁載入。安裝時 npm 顯示 `@vue-flow/core` 已停止維護（deprecated），官方改名為 `@xyflow/vue`（同一個專案的 v2，MIT）。改用 `@xyflow/vue` 2.1，小地圖已內建，只多一個直接依賴；連帶裝進 `@xyflow/system`、`@vueuse/core` 14 與 d3 的 drag／zoom／selection／interpolate（ISC）。套件名稱的改變已請專案負責人確認 |
+| W4-Q1 | 畫板用什麼做 | A：Vue Flow，只在拓撲圖頁載入。安裝時 npm 顯示 `@vue-flow/core` 已停止維護（deprecated），官方改名為 `@xyflow/vue`（同一個專案的 v2，MIT）。改用 `@xyflow/vue` 2.1，小地圖已內建，只多一個直接依賴；連帶裝進 `@xyflow/system`、`@vueuse/core` 14 與 d3 的 drag／zoom／selection／interpolate（ISC）。套件名稱的改變由專案負責人在決定卡上確認（2026-12-13 21:31，「改用 @xyflow/vue 2.1」） |
 | W4-Q2 | 資料從哪來 | A：新增兩支唯讀 API：`GET /api/topology/certificates/{id}`、`GET /api/topology/targets/{id}`。權限 `cert.read`；憑證經 `read_filter`、推送目標經 `site_filter`，範圍外回 404。每個綁定附「最近一次推送工作」，用 `(binding_id, created_at)` 索引一次查出。讀取不寫稽核（M1a） |
 | W4-Q3 | 憑證明細裡的影響圖 | A：拿掉樹狀影響圖（`ImpactTree.vue`），改成「綁定」卡片標題後面的「在拓撲圖查看」按鈕 |
 | W4-Q4 | 狀態對照 | A：憑證節點用到期狀態；服務節點用最近一次推送結果（沿用 M4-Q06 的等級），沒推送過是灰色「未推送」；裝置節點取它底下服務最差的等級，被推送工作鎖住時顯示「推送中」。SSL Check 結果只放在服務節點的說明 |
@@ -3395,17 +3395,28 @@ WP-3 後續修正已合併（PR #68，2026-12-13 15:17，main `1a50a4a`）；crx
 | --- | --- |
 | 最近一次推送 | 只算「推送」類型的工作。清理舊憑證只整理設備上的舊物件，從設備移除的工作屬於已刪除的綁定，兩者都不代表憑證是否已在設備上（計畫第 5 節原寫「包含清除、移除類型」，改為排除） |
 | 「無法確認」的顏色 | 沿用 M4-Q06：「無法確認」「已寫入，未能確認」是橘色（`urgent`），不是計畫寫的紅色；徽章文字仍寫明結果 |
-| 回滾的字 | DS 圖例寫「已回復」，推送結果的既有文字是「已回滾」；同一個畫面統一用「已回滾」。DS 原始檔也跟著改（專案負責人 2026-12-13 21:26），`docs/ui/components/TopologyCanvas.md` 匯出副本已同步 |
+| 回滾的字 | DS 圖例寫「已回復」，推送結果的既有文字是「已回滾」；同一個畫面統一用「已回滾」。DS 也跟著改（專案負責人 2026-12-13 21:26）：已寫進 `docs/ui/components/TopologyCanvas.md`（DS v2 正本，見下方 V2-Q5 修訂） |
 | 看不到的憑證 | 從裝置看時，呼叫者讀不到的憑證只顯示名稱（現有綁定清單本來就會顯示名稱），不給狀態，也不能點 |
 | 服務節點的連結 | 有推送紀錄時連到最近一次推送工作；沒有時不加連結。憑證、裝置節點連到各自的明細頁 |
 | 版面 | 欄內由上往下排，較矮的欄對齊最高欄的中間；裝置依它第一個服務出現的順序排，減少連線交錯。「符合畫面」最大 100%，底部留空間給左下的縮放控制與右下的小地圖 |
 | 無障礙與列印 | 畫板下方「關聯清單」表格列出同樣的綁定（表格設定鍵 `topology_bindings`）；列印時不印畫板 |
 | 圖示 | 選單「憑證拓撲圖」用 Tabler `Affiliate`；節點：憑證 `Certificate`、服務 `Plug`、裝置 `Server` |
-| 深色節點卡片 | 專案負責人 2026-12-13 21:13 反映深色的卡片不明顯：畫板放在 `bg-100` 的卡片裡，節點也是 `bg-100`，只有 DS 的 hairline 外圈。深色時節點改用 `bg-200` 底色加 1px `input-border` 外框，圖示底改 `bg-300`；只用既有 token，淺色不變。DS 原始檔也跟著改（專案負責人 2026-12-13 21:26），`docs/ui/components/TopologyCanvas.md` 匯出副本已同步 |
+| 深色節點卡片 | 專案負責人 2026-12-13 21:13 反映深色的卡片不明顯：畫板放在 `bg-100` 的卡片裡，節點也是 `bg-100`，只有 DS 的 hairline 外圈。深色時節點改用 `bg-200` 底色加 1px `input-border` 外框，圖示底改 `bg-300`；只用既有 token，淺色不變。DS 也跟著改（專案負責人 2026-12-13 21:26）：已寫進 `docs/ui/components/TopologyCanvas.md`（DS v2 正本，見下方 V2-Q5 修訂） |
 | 狀態邊條 | 專案負責人 2026-12-13 21:18 要求：每張節點卡片左邊加一條 4px 的狀態色邊條（與徽章同一個等級的 `--status-*`），淺色與深色都有；「未推送」（unknown）用中性的 `input-border`，不用狀態色 |
-| 小地圖 | 專案負責人 2026-12-13 21:22 要求：卡片超過 10 張才顯示小地圖（`MINIMAP_MIN_CARDS`），卡片少時一個畫面就看得完，不需要。DS 原始檔也跟著改（專案負責人 2026-12-13 21:26），`docs/ui/components/TopologyCanvas.md` 匯出副本已同步 |
+| 小地圖 | 專案負責人 2026-12-13 21:22 要求：卡片超過 10 張才顯示小地圖（`MINIMAP_MIN_CARDS`），卡片少時一個畫面就看得完，不需要。DS 也跟著改（專案負責人 2026-12-13 21:26）：已寫進 `docs/ui/components/TopologyCanvas.md`（DS v2 正本，見下方 V2-Q5 修訂） |
 
 | 項目 | 內容 |
 | --- | --- |
-| 測試 | 後端 `tests/test_topology_api.py`（4 項）：兩種視角的內容、最近一次推送（略過清理工作、執行中的工作）、Site 與租戶範圍（404）、沒有 `cert.read`（403）、讀取不寫稽核、看不到的憑證只有名稱。前端 `composables/topology.spec.ts`（8 項）：狀態對照、三欄排版、連線、網址參數；`pages.spec.ts`（7 項）：選單位置、兩種視角從網址開啟、API 錯誤、三個入口按鈕 |
+| 測試 | 後端 `tests/test_topology_api.py`（4 項）：兩種視角的內容、最近一次推送（略過清理工作、執行中的工作）、Site 與租戶範圍（404）、沒有 `cert.read`（403）、讀取不寫稽核、看不到的憑證只有名稱。前端 `composables/topology.spec.ts`（8 項）：狀態對照、三欄排版、連線、網址參數；`pages.spec.ts`（7 項）：選單位置、兩種視角從網址開啟、API 錯誤、三個入口按鈕；另有小地圖門檻 1 項 |
+
+### V2-Q5 修訂：`docs/ui/` 是 DS v2 正本（2026-12-13 21:38）
+
+原本的 V2-Q5 是「`docs/ui/` 由 Claude 依核准的 DS v2 產生，專案負責人更新 DS 正本」，沿用 v1.3 時代「正本在外部（Claude 上的設計系統）」的說法。但 DS v2 是專案負責人用 Google Stitch 設計後，由 Claude 依成果寫成 `docs/ui/`，外部並沒有 v2 的正本。專案負責人在決定卡上選「docs/ui 就是正本」：
+
+| 項目 | 內容 |
+| --- | --- |
+| 正本 | `docs/ui/` 就是 DS v2 正本，不再另外維護外部原始檔 |
+| 修改方式 | 先經專案負責人核准（WP 計畫或對話中明確同意），在 PR 中改 `docs/ui/`，記入本文件；改完執行 `npm run tokens` 並 commit 產物 |
+| 連帶修改 | `CLAUDE.md`、`.claude/rules/frontend.md`、`.claude/skills/verify-milestone/SKILL.md`、`docs/README.md`、`docs/ui/README.md`、`README.md` 的「匯出副本，不直接修改」改為上述規則；`docs/design.md` 仍是原始設計的匯出副本，不變 |
+| 之前的紀錄 | WP-1～WP-4 文中「DS 匯出副本」「DS 原始檔由專案負責人更新」的待辦一併結案，不需要另外同步 |
 

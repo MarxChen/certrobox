@@ -41,7 +41,7 @@ argument-hint: "[Milestone，例如 M2；省略時依分支判斷]"
   - 注意：`10.77.77.0/24` 是 Docker 內部網段（開發指引 v2），不是實驗室設備網段。
 - api 沒有直接對外連線。
 - 沒有 jt-ipam 的程式碼。
-- 沒有修改 `docs/design.md`、`CHANGELOG.md`、`docs/ui/`（匯出副本）。
+- 沒有修改 `docs/design.md`、`CHANGELOG.md`；`docs/ui/`（DS v2 正本）的修改都有專案負責人核准，並記在 `docs/decisions.md`。
 - 按鈕符合現行 `pages.spec.ts` 的檢查（D5 的過渡期，見 `.claude/rules/frontend.md`）。
 - 新的 Connector 有四種模擬情境的測試（見 `.claude/rules/connectors.md`）。
 - 新的路徑、文件中的 Planned 標記與實際狀態一致。
