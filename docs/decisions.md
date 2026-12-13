@@ -3291,7 +3291,7 @@ DS v2 定義了路徑導覽（膠囊加 chevron 分隔，取代 Powerline 箭頭
 | --- | --- | --- |
 | WP-1 | `docs/ui/` 換成 v2、重新產生 token、Naive UI 主題、移除深色覆寫、路徑導覽改膠囊 | `feat/ui-v2-wp1-tokens` |
 | WP-2 | 外框（側欄、頂列、版本標籤、頭像、側欄底部節點狀態與捷徑）、Card、KPI、狀態徽章圖示、登入頁 | `feat/ui-v2-wp2-shell` |
-| WP-3 | 頁面按鈕移到左側、間距換成 token、憑證清單 KPI 統計 API（依客戶過濾） | 授權時確認 |
+| WP-3 | 頁面按鈕移到左側、間距換成 token、憑證清單 KPI（沿用既有 `/api/certificates/summary`，不需要新 API） | `feat/ui-v2-wp3-toolbars` |
 | WP-4 | 憑證拓撲圖選單與頁面（Vue Flow 為新依賴，需另外核准），唯讀 | 授權時確認 |
 | WP-5 | 全域搜尋 API（依客戶與 Site 過濾）與通知鈴 | 授權時確認 |
 
@@ -3331,4 +3331,29 @@ WP-1 已合併（PR #65，2026-12-12 20:50，main `6a9124d`）；crx-dev 實測 
 | 與計畫不同 | 側欄捷徑不用 `ActionButton`：深色側欄上外框按鈕的對比不足，改為有樣式的連結，不新增按鈕例外（D5）；收合時捷徑與版本隱藏，只留節點圓點（計畫是圖示加提示）。登入頁沒有「或」分隔線與獨立的 SSO 按鈕：SSO 本來就在輸入帳號後的流程裡，改版面會動到流程。`ChainGraph`、`ImpactTree`、`CertChainDialog` 已沒有殘留的玻璃樣式，未修改 |
 | 已知 | 內容區比 v1 窄約 40px（側欄 248px 加間距）。憑證清單預設欄寬合計 1610px，原本就會橫向捲動，「操作」欄固定在右側；1440px 寬時「狀態」欄在捲動前被遮住較多，屬既有行為 |
 | 測試 | `layout.spec.ts`（側欄膠囊、收合、子項目高度、深色圓角側欄、頁面間距、浮動頂欄、不再有玻璃與光暈）、`theme/naive.spec.ts`（Menu 用側欄 token 與對比）、`StatusBadge.spec.ts`（圖示、KpiTile）、`pages.spec.ts` 只改路徑導覽與 app shell 兩段（頂層一層、第一層圖示、側欄底部、依權限的捷徑、收合、頭像）。按鈕規則一段（D5 過渡期）不動 |
+
+WP-2 已合併（PR #66，2026-12-13 01:26，main `ad02280`）；crx-dev 實測 13 項通過（2026-12-13 02:01）、手動畫面檢查通過（2026-12-13 02:04）。唯讀帳號一項因尚無唯讀帳號略過，由 `pages.spec.ts` 的權限測試涵蓋；首頁 KPI 不是連結，所以沒有「滑過外框」（是檢查清單寫錯）；手機寬度一項為選做。
+
+### WP-3：頁面工具列、間距、憑證清單 KPI（AUTH-UI-WP3，2026-12-13 08:55）
+
+專案負責人回「WP-3 照計畫」，W3-Q1～W3-Q5 都依建議（A）。分支 `feat/ui-v2-wp3-toolbars`，從 main `ad02280` 開。只改前端與文件，後端不動。
+
+| 編號 | 議題 | 決定 |
+| --- | --- | --- |
+| W3-Q1 | 憑證清單 KPI | 4 張卡：總數、即將到期、緊急、已過期。數字用既有的 `GET /api/certificates/summary`（依客戶與 Site 過濾，跟著目前除了狀態以外的篩選）。說明寫門檻來源（「到期提醒天數內」「緊急天數內」），不寫死天數：門檻依每張憑證與每個客戶設定（Q-27 E2） |
+| W3-Q2 | 原本的 5 個狀態篩選標籤 | 換成 KPI 卡：點「即將到期／緊急／已過期」篩選該狀態，再點一次取消；點「總數」清除狀態篩選。「有效」「待簽回」放篩選列的「全部狀態」下拉（含全部 5 種） |
+| W3-Q3 | 表格內按鈕顏色 | 照 DS v2 `Button.md`：一般操作 `ink`、危險 `danger`，取代 M1d／D5 的「一般 accent、危險 status-critical」。`CLAUDE.md`、`.claude/rules/frontend.md` 同步 |
+| W3-Q4 | 憑證清單「狀態」欄被固定的「操作」欄遮住 | 預設欄位順序把「狀態」放在「名稱」後面；SHA-256 指紋預設隱藏（可在「欄位」打開）。已儲存個人欄位設定的帳號保留原設定，可用「欄位」的還原預設 |
+| W3-Q5 | 區塊卡片右上角的按鈕 | 也移到卡片內容最上方、靠左，與頁面工具列一致 |
+
+| 議題 | 內容 |
+| --- | --- |
+| 頁面標題 | 新元件 `PageHeader.vue`：`<h1 class="crx-page-title">`（DS `display` 字級）加下方 `.crx-toolbar`（靠左）。清單頁與設定頁的標題從卡片標題列移出，卡片不再有標題。刪除 `app.css` 舊的 `.crx-page-title`（把字級改回 `title`）。首頁也改用 `PageHeader`，KPI 列改用共用的 `.crx-kpi-row` |
+| 工具列靠左 | 原本 `#header-extra`（卡片右上角）的按鈕都移到標題下方或卡片內容最上方，順序：主要動作 → 其他動作 → 危險動作最後。`.crx-table-tools`（「欄位」按鈕）改為 `flex-start`，區塊卡片的「新增」「匯入新版本」等放在「欄位」前面。對話框底部按鈕不動 |
+| 憑證清單 | KPI 卡是原生 `<button>`（`aria-pressed` 表示目前篩選的狀態；`KpiTile` 新增 `pressed` 與 `click`），不是 Naive UI 按鈕，D5 過渡期的按鈕測試不受影響。筆數改放「欄位」旁 |
+| 表頭 | 不再轉大寫、不加字距（DS v2 的標籤不轉大寫） |
+| 間距 | 57 處固定 px 間距中 51 處換成 `space-*` token。保留 6 處不在尺度上的微調：`PasswordRequirements` gap 6px、`CertChainDialog` padding-left 20px 與 margin-top 2px、`ChainGraph` padding 1px、`SettingsView` margin-bottom 20px 與 gap 6px |
+| 篩選列 | 行內篩選表單（憑證、使用者、身分來源、檢測）不保留標籤與錯誤訊息的空間（`show-label`、`show-feedback` 關閉；欄位本來就用 placeholder），換行時列距 `space-3` |
+| 與計畫不同 | `ActionButton` 加 `tone`（`accent`／`ink`），表格按鈕用 `ink`；`danger` 按鈕改用 `danger` token（全站，不只表格）：WP-1 已把 Naive UI 的 `errorColor` 改成 `danger`，統一後危險按鈕與表單錯誤同色。`AccountView` 是區塊卡片組成的設定頁，沒有頁面層級的動作，未改版面。`TargetPinsCard` 抓取指紋對話框內嵌的卡片保留 `#header-extra`（在對話框裡，不是頁面） |
+| 測試 | `pages.spec.ts` 新增「頁面工具列（UI v2 WP-3）」一段：只剩對話框用 `#header-extra`、清單頁標題與左側工具列、憑證清單 KPI 順序與數字、點選篩選與取消、狀態下拉、預設欄位順序、表格按鈕 ink／danger；`layout.spec.ts` 檢查 `.crx-table-tools` 靠左、表頭不轉大寫、沒有舊的 `.crx-page-title`。按鈕規則一段（D5 過渡期）不動 |
 
