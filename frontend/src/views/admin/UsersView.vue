@@ -19,6 +19,7 @@ import { useI18n } from 'vue-i18n'
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import { usersApi, type UserListItem } from '@/api/users'
 import ActionButton from '@/components/ActionButton.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -264,19 +265,20 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('users.localAccounts')">
-    <template #header-extra>
-      <n-button
-        v-if="canCreate"
-        type="primary"
-        @click="openCreate"
-      >
-        {{ t('users.create') }}
-      </n-button>
-    </template>
-
+  <page-header :title="t('users.localAccounts')">
+    <n-button
+      v-if="canCreate"
+      type="primary"
+      @click="openCreate"
+    >
+      {{ t('users.create') }}
+    </n-button>
+  </page-header>
+  <n-card>
     <n-form
       inline
+      :show-feedback="false"
+      :show-label="false"
       class="filters"
       @submit.prevent="search"
     >
@@ -354,8 +356,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* No reserved error line under each filter: rows sit a space-3 apart. */
 .filters {
   flex-wrap: wrap;
+  row-gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
 .search {
@@ -367,6 +372,6 @@ onMounted(async () => {
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

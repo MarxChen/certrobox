@@ -602,14 +602,14 @@ onMounted(load)
       key="basics"
       :title="cert.name"
     >
-      <template #header-extra>
-        <action-button
-          v-if="canWrite"
-          @click="openEdit"
-        >
+      <div
+        v-if="canWrite"
+        class="crx-toolbar"
+      >
+        <action-button @click="openEdit">
           {{ t('common.edit') }}
         </action-button>
-      </template>
+      </div>
       <n-descriptions
         :column="1"
         label-placement="left"
@@ -680,20 +680,15 @@ onMounted(load)
       key="versions"
       :title="t('certs.versions')"
     >
-      <template
-        v-if="canWrite"
-        #header-extra
-      >
-        <n-space :size="8">
+      <div class="crx-table-tools">
+        <template v-if="canWrite">
           <action-button @click="openDialog('import')">
             {{ t('certs.version.titlesShort.import') }}
           </action-button>
           <action-button @click="openDialog('self_signed')">
             {{ t('certs.version.titlesShort.self_signed') }}
           </action-button>
-        </n-space>
-      </template>
-      <div class="crx-table-tools">
+        </template>
         <table-column-settings :controller="versionsCtl" />
       </div>
       <n-data-table
@@ -747,14 +742,6 @@ onMounted(load)
       key="csrs"
       :title="t('certs.csr.title')"
     >
-      <template
-        v-if="canWrite && !pendingCsr"
-        #header-extra
-      >
-        <action-button @click="openDialog('csr')">
-          {{ t('certs.version.titlesShort.csr') }}
-        </action-button>
-      </template>
       <n-alert
         v-if="pendingCsr"
         type="info"
@@ -764,6 +751,12 @@ onMounted(load)
         {{ t('certs.csr.pendingHint') }}
       </n-alert>
       <div class="crx-table-tools">
+        <action-button
+          v-if="canWrite && !pendingCsr"
+          @click="openDialog('csr')"
+        >
+          {{ t('certs.version.titlesShort.csr') }}
+        </action-button>
         <table-column-settings :controller="csrCtl" />
       </div>
       <n-data-table
@@ -787,16 +780,14 @@ onMounted(load)
       key="audit"
       :title="t('certs.audit')"
     >
-      <template #header-extra>
+      <div class="crx-table-tools">
+        <table-column-settings :controller="auditCtl" />
         <router-link
           :to="auditLink"
-          class="crx-link"
+          class="crx-link tools-link"
         >
           {{ t('certs.auditAll') }}
         </router-link>
-      </template>
-      <div class="crx-table-tools">
-        <table-column-settings :controller="auditCtl" />
       </div>
       <n-data-table
         size="small"
@@ -925,7 +916,7 @@ onMounted(load)
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .note {
@@ -937,11 +928,15 @@ onMounted(load)
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .more {
   display: block;
-  margin-top: 8px;
+  margin-top: var(--space-2);
+}
+
+.tools-link {
+  align-self: center;
 }
 </style>

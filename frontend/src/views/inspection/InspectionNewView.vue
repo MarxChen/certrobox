@@ -33,6 +33,7 @@ import {
 } from '@/api/inspections'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import CertFileInput from '@/components/certs/CertFileInput.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import FindingList from '@/components/certs/FindingList.vue'
 import { checkUpload, rejectedFindings, uploadBody } from '@/composables/certificateCreate'
 import { parseTargets } from '@/composables/inspections'
@@ -194,7 +195,8 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('inspection.newTitle')">
+  <page-header :title="t('inspection.newTitle')" />
+  <n-card>
     <n-text
       depth="3"
       class="crx-help intro"
@@ -321,7 +323,7 @@ onMounted(async () => {
 <style scoped>
 .intro {
   display: block;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .owner {
@@ -333,6 +335,6 @@ onMounted(async () => {
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

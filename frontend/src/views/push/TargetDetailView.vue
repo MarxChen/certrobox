@@ -460,22 +460,20 @@ onMounted(async () => {
       key="basics"
       :title="target.name"
     >
-      <template
+      <div
         v-if="canManage"
-        #header-extra
+        class="crx-toolbar"
       >
-        <n-space>
-          <action-button @click="showEdit = true">
-            {{ t('common.edit') }}
-          </action-button>
-          <action-button
-            danger
-            @click="removeTarget"
-          >
-            {{ t('common.delete') }}
-          </action-button>
-        </n-space>
-      </template>
+        <action-button @click="showEdit = true">
+          {{ t('common.edit') }}
+        </action-button>
+        <action-button
+          danger
+          @click="removeTarget"
+        >
+          {{ t('common.delete') }}
+        </action-button>
+      </div>
       <n-descriptions
         :column="1"
         label-placement="left"
@@ -531,14 +529,14 @@ onMounted(async () => {
       key="credential"
       :title="t('targets.credential.title')"
     >
-      <template
+      <div
         v-if="canManage && kind"
-        #header-extra
+        class="crx-toolbar"
       >
         <action-button @click="showCredential = true">
           {{ target.credential_set ? t('targets.credential.replace') : t('targets.credential.set') }}
         </action-button>
-      </template>
+      </div>
       <status-badge
         v-if="target.credential_set"
         status="valid"
@@ -597,18 +595,14 @@ onMounted(async () => {
       key="bindings"
       :title="t('bindings.title')"
     >
-      <template
-        v-if="canAddBinding"
-        #header-extra
-      >
+      <div class="crx-table-tools">
         <n-button
+          v-if="canAddBinding"
           type="primary"
           @click="openBinding(null)"
         >
           {{ t('bindings.create') }}
         </n-button>
-      </template>
-      <div class="crx-table-tools">
         <table-column-settings :controller="bindingsCtl" />
       </div>
       <n-data-table
@@ -732,7 +726,7 @@ onMounted(async () => {
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .note {

@@ -285,23 +285,24 @@ onMounted(load)
       key="tenant"
       :title="tenant.name"
     >
-      <template #header-extra>
-        <n-space>
-          <action-button
-            v-if="canEditTenant"
-            @click="editTenant"
-          >
-            {{ t('common.edit') }}
-          </action-button>
-          <action-button
-            v-if="canDeleteTenant"
-            danger
-            @click="deleteTenant"
-          >
-            {{ t('common.delete') }}
-          </action-button>
-        </n-space>
-      </template>
+      <div
+        v-if="canEditTenant || canDeleteTenant"
+        class="crx-toolbar"
+      >
+        <action-button
+          v-if="canEditTenant"
+          @click="editTenant"
+        >
+          {{ t('common.edit') }}
+        </action-button>
+        <action-button
+          v-if="canDeleteTenant"
+          danger
+          @click="deleteTenant"
+        >
+          {{ t('common.delete') }}
+        </action-button>
+      </div>
       <n-descriptions
         :column="1"
         label-placement="left"
@@ -329,7 +330,7 @@ onMounted(load)
       key="sites"
       :title="t('tenants.sites')"
     >
-      <template #header-extra>
+      <div class="crx-table-tools">
         <n-button
           v-if="canCreateSite"
           type="primary"
@@ -337,8 +338,6 @@ onMounted(load)
         >
           {{ t('sites.create') }}
         </n-button>
-      </template>
-      <div class="crx-table-tools">
         <table-column-settings :controller="siteColumnsCtl" />
       </div>
       <n-data-table
@@ -492,11 +491,11 @@ onMounted(load)
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .pre {

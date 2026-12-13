@@ -37,6 +37,7 @@ import {
 } from '@/api/passwordPolicies'
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -397,16 +398,16 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('policies.title')">
-    <template #header-extra>
-      <n-button
-        v-if="levelOptions.length"
-        type="primary"
-        @click="openCreate"
-      >
-        {{ t('policies.create') }}
-      </n-button>
-    </template>
+  <page-header :title="t('policies.title')">
+    <n-button
+      v-if="levelOptions.length"
+      type="primary"
+      @click="openCreate"
+    >
+      {{ t('policies.create') }}
+    </n-button>
+  </page-header>
+  <n-card>
     <n-space
       vertical
       size="small"
@@ -596,7 +597,7 @@ onMounted(async () => {
 
 <style scoped>
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .filter {
@@ -606,11 +607,11 @@ onMounted(async () => {
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
-  column-gap: 12px;
+  column-gap: var(--space-3);
 }
 
 .block {
   display: block;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

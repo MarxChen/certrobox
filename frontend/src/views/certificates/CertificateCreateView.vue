@@ -31,6 +31,7 @@ import {
 } from '@/api/certificates'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import CertFileInput from '@/components/certs/CertFileInput.vue'
 import CsrPem from '@/components/certs/CsrPem.vue'
 import FindingList from '@/components/certs/FindingList.vue'
@@ -218,7 +219,8 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t(`certs.create.titles.${kind}`)">
+  <page-header :title="t(`certs.create.titles.${kind}`)" />
+  <n-card>
     <template v-if="done">
       <n-alert
         type="success"
