@@ -675,6 +675,18 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
     ['GET', /^\/api\/targets$/, [TARGET]],
     ['GET', /^\/api\/targets\/[^/]+$/, TARGET],
     ['GET', /^\/api\/targets\/[^/]+\/bindings$/, [BINDING]],
+    [
+      'GET',
+      /^\/api\/topology\/overview$/,
+      {
+        bindings: [{ ...BINDING, last_job: null }],
+        certificates: [CERTIFICATE],
+        targets: [TARGET],
+        sites: [{ id: 's1', name: 'DC1' }],
+        total: 1,
+        limit: 200,
+      },
+    ],
     ['GET', /^\/api\/push-jobs$/, { items: [PUSH_JOB], total: 1 }],
     ['GET', /^\/api\/push-jobs\/[^/]+$/, PUSH_JOB_DETAIL],
     ['GET', /^\/api\/certificates\/[^/]+\/versions\/[^/]+\/chain$/, [CHAIN_ENTRY]],
@@ -2065,6 +2077,42 @@ describe('certificate topology (UI v2 WP-4)', () => {
     expect(el.querySelector('[data-table-key="topology_bindings"] tbody tr')?.textContent).toContain(
       'www',
     )
+  })
+
+  it('shows everything when nothing is picked, from either side', async () => {
+    const { el, router } = await open('/topology')
+    expect(el.textContent).toContain('關聯拓撲：全部')
+    expect(el.textContent).toContain('唯讀拓撲視圖 · 憑證視角')
+    expect(el.querySelector('[role="region"]')).not.toBeNull()
+    expect(el.querySelector('[data-table-key="topology_bindings"] tbody tr')?.textContent).toContain(
+      'PVE249',
+    )
+    expect(el.querySelector('.n-alert')).toBeNull()
+    await router.replace('/topology?view=target')
+    await settle()
+    expect(el.textContent).toContain('唯讀拓撲視圖 · 裝置視角')
+    expect(el.querySelector('[role="region"]')).not.toBeNull()
+  })
+
+  it('says when the overview is cut at the limit, and when there is nothing yet', async () => {
+    const { el } = await open('/topology', [
+      [
+        'GET',
+        /^\/api\/topology\/overview$/,
+        { bindings: [TOPOLOGY_BINDING], certificates: [CERTIFICATE], targets: [TARGET], sites: SITES, total: 250, limit: 200 },
+      ],
+    ])
+    expect(el.querySelector('.n-alert')?.textContent).toContain('綁定共有 250 個，畫面只畫前 200 個')
+
+    const empty = await open('/topology', [
+      [
+        'GET',
+        /^\/api\/topology\/overview$/,
+        { bindings: [], certificates: [], targets: [], sites: [], total: 0, limit: 200 },
+      ],
+    ])
+    expect(empty.el.textContent).toContain('目前還沒有任何綁定')
+    expect(empty.el.querySelector('[role="region"]')).toBeNull()
   })
 
   it('shows the API error (out of scope is 404)', async () => {

@@ -45,9 +45,21 @@ export interface TargetTopology {
   sites: TopologySite[]
 }
 
+/** Every binding the caller can read (the page's default view), at most `limit` of them, by
+ * certificate name, target name and service; `total` counts them all. */
+export interface OverviewTopology {
+  bindings: TopologyBinding[]
+  certificates: Certificate[]
+  targets: Target[]
+  sites: TopologySite[]
+  total: number
+  limit: number
+}
+
 const id = (value: string) => encodeURIComponent(value)
 
 export const topologyApi = {
+  overview: () => api<OverviewTopology>('/api/topology/overview'),
   certificate: (certificateId: string) =>
     api<CertificateTopology>(`/api/topology/certificates/${id(certificateId)}`),
   target: (targetId: string) => api<TargetTopology>(`/api/topology/targets/${id(targetId)}`),

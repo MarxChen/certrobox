@@ -41,6 +41,19 @@ class CertificateTopology(BaseModel):
     sites: list[TopologySite]
 
 
+class OverviewTopology(BaseModel):
+    """Every binding the caller can read (the page's default view, owner request 2026-12-13),
+    at most ``limit`` of them by certificate name, target name and service. ``total`` counts
+    them all; ``certificates`` holds the bound certificates the caller can read."""
+
+    bindings: list[TopologyBinding]
+    certificates: list[CertificateOut]
+    targets: list[TargetOut]
+    sites: list[TopologySite]
+    total: int
+    limit: int
+
+
 class TargetTopology(BaseModel):
     """Target → bindings → certificates. ``certificates`` holds the bound certificates the
     caller can read; a binding whose certificate is not among them shows its name only."""

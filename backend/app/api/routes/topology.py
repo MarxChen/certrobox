@@ -1,6 +1,6 @@
 """Certificate topology (UI v2 WP-4, approved 2026-12-13): read-only views for the topology
-canvas, from a certificate (certificate → bindings → targets) or from a push target (target →
-bindings → certificates).
+canvas, from a certificate (certificate → bindings → targets), from a push target (target →
+bindings → certificates), or of everything the caller can read (overview, capped).
 
 Scope is that of the existing binding lists: ``cert.read``, certificates through
 ``read_filter``, targets through their Site (``site_filter``); out of scope is 404. Each binding
@@ -12,10 +12,11 @@ import uuid
 from collections.abc import Collection, Sequence
 
 from fastapi import APIRouter
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.cert_schemas import CertificateOut
 from app.api.deps import DB, CurrentPrincipal
 from app.api.routes.certificates import _certificate_out, _current, _load
 from app.api.routes.targets import (
@@ -30,6 +31,7 @@ from app.api.routes.targets import (
 from app.api.target_schemas import BindingOut
 from app.api.topology_schemas import (
     CertificateTopology,
+    OverviewTopology,
     TargetTopology,
     TopologyBinding,
     TopologyJob,
@@ -43,6 +45,10 @@ from app.models.push import PushJob, PushJobType
 from app.services import certificates as svc
 
 router = APIRouter(prefix="/api/topology", tags=["topology"])
+
+# The overview draws at most this many bindings (owner decision 2026-12-13): about what still
+# reads on one canvas; beyond it the page asks to pick a certificate or a device.
+OVERVIEW_LIMIT = 200
 
 
 async def _last_jobs(
@@ -103,6 +109,23 @@ async def _rows(
     return [(binding, target, name) for binding, target, name in result]
 
 
+async def _readable_certificates(
+    db: AsyncSession, principal: Principal, certificate_ids: Collection[uuid.UUID]
+) -> list[CertificateOut]:
+    """The bound certificates the caller may read; others are shown by name only."""
+    if not certificate_ids:
+        return []
+    certs = list(
+        await db.scalars(
+            select(Certificate)
+            .where(Certificate.id.in_(certificate_ids), read_filter(principal))
+            .order_by(Certificate.name)
+        )
+    )
+    sites = await svc.site_ids_by_certificate(db, [c.id for c in certs])
+    return [await _certificate_out(db, c, sites[c.id], await _current(db, c)) for c in certs]
+
+
 @router.get("/certificates/{certificate_id}", response_model=CertificateTopology)
 async def certificate_topology(
     certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
@@ -134,23 +157,46 @@ async def target_topology(
     target = await _load_target(db, principal, target_id)
     rows = await _rows(db, principal, Binding.target_id == target.id)
     outs = await _binding_outs(db, devices, rows)
-    cert_ids = {o.certificate_id for o in outs}
-    certificates = []
-    if cert_ids:
-        readable = await db.scalars(
-            select(Certificate)
-            .where(Certificate.id.in_(cert_ids), read_filter(principal))
-            .order_by(Certificate.name)
-        )
-        for cert in readable:
-            certificates.append(
-                await _certificate_out(
-                    db, cert, await svc.site_ids_of(db, cert.id), await _current(db, cert)
-                )
-            )
     return TargetTopology(
         target=_target_out(target, len(outs)),
         bindings=_with_jobs(outs, await _last_jobs(db, [o.id for o in outs])),
-        certificates=certificates,
+        certificates=await _readable_certificates(db, principal, {o.certificate_id for o in outs}),
         sites=await _sites(db, {target.site_id}),
+    )
+
+
+@router.get("/overview", response_model=OverviewTopology)
+async def overview_topology(
+    principal: CurrentPrincipal, db: DB, devices: Devices
+) -> OverviewTopology:
+    """Every binding the caller can read, the first OVERVIEW_LIMIT by certificate name, target
+    name and service. Scope is that of the binding lists (targets through their Site)."""
+    _require(principal, Permission.CERT_READ)
+    total = await db.scalar(
+        select(func.count())
+        .select_from(Binding)
+        .join(Target, Target.id == Binding.target_id)
+        .where(_readable(principal))
+    )
+    result = await db.execute(
+        select(Binding, Target, Certificate.name)
+        .join(Target, Target.id == Binding.target_id)
+        .join(Certificate, Certificate.id == Binding.certificate_id)
+        .where(_readable(principal))
+        .order_by(Certificate.name, Certificate.id, Target.name, Binding.service, Binding.id)
+        .limit(OVERVIEW_LIMIT)
+    )
+    rows = [(binding, target, name) for binding, target, name in result]
+    targets: dict[uuid.UUID, Target] = {}
+    for _, target, _ in rows:
+        targets.setdefault(target.id, target)
+    counts = await _binding_counts(db, list(targets))
+    outs = await _binding_outs(db, devices, rows)
+    return OverviewTopology(
+        bindings=_with_jobs(outs, await _last_jobs(db, [o.id for o in outs])),
+        certificates=await _readable_certificates(db, principal, {o.certificate_id for o in outs}),
+        targets=[_target_out(t, counts.get(t.id, 0)) for t in targets.values()],
+        sites=await _sites(db, {t.site_id for t in targets.values()}),
+        total=total or 0,
+        limit=OVERVIEW_LIMIT,
     )

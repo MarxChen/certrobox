@@ -1,6 +1,6 @@
-"""Certificate topology API (UI v2 WP-4): the certificate and target views, the newest push job
-of each binding, and the scope of the binding lists (Site and tenant filtering, 404 outside,
-403 without ``cert.read``). Reads write no audit records (M1a)."""
+"""Certificate topology API (UI v2 WP-4): the certificate, target and overview views, the newest
+push job of each binding, and the scope of the binding lists (Site and tenant filtering, 404
+outside, 403 without ``cert.read``). Reads write no audit records (M1a)."""
 
 import uuid
 from dataclasses import dataclass, replace
@@ -269,3 +269,88 @@ async def test_target_view_hides_unreadable_certificates(
         "shared.example.com",
         "site2.example.com",
     ]
+
+
+def pairs(body: dict[str, list[dict[str, str]]]) -> list[tuple[str, str, str]]:
+    return [(b["certificate_name"], b["target_name"], b["service"]) for b in body["bindings"]]
+
+
+async def test_overview(make_client: ClientFactory, world: World, factory: Factory) -> None:
+    """Every readable binding by certificate name, target name and service (owner request
+    2026-12-13), with the newest push job and the certificates, targets and Sites drawn."""
+    failed = await add_job(
+        factory, world.t2_management, minutes_ago=5, outcome=Outcome.FAILED_UNCHANGED
+    )
+    admin = await as_user(make_client, "acme-admin")
+    audits = len(await factory.audit())
+    response = await admin.get("/api/topology/overview")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert pairs(body) == [
+        ("shared.example.com", "fw1", "management"),
+        ("shared.example.com", "fw1", "sslvpn"),
+        ("site2.example.com", "fw2", "management"),
+    ]
+    assert (body["total"], body["limit"]) == (3, 200)
+    assert body["bindings"][2]["last_job"]["id"] == str(failed)
+    assert [c["name"] for c in body["certificates"]] == ["shared.example.com", "site2.example.com"]
+    assert sorted((t["name"], t["binding_count"]) for t in body["targets"]) == [
+        ("fw1", 2),
+        ("fw2", 1),
+    ]
+    assert [s["name"] for s in body["sites"]] == ["DC1", "DC2"]
+    # Reads are not audited (M1a).
+    assert len(await factory.audit()) == audits
+
+
+async def test_overview_scope(make_client: ClientFactory, world: World) -> None:
+    """Targets through their Site, certificates through read_filter, other tenants see none."""
+    site1 = await as_user(make_client, "site1-admin")
+    body = (await site1.get("/api/topology/overview")).json()
+    assert pairs(body) == [
+        ("shared.example.com", "fw1", "management"),
+        ("shared.example.com", "fw1", "sslvpn"),
+    ]
+    assert body["total"] == 2
+    site2 = await as_user(make_client, "site2-admin")
+    body = (await site2.get("/api/topology/overview")).json()
+    assert pairs(body) == [("site2.example.com", "fw2", "management")]
+    assert [t["name"] for t in body["targets"]] == ["fw2"]
+    beta = await as_user(make_client, "beta-admin")
+    body = (await beta.get("/api/topology/overview")).json()
+    assert (body["bindings"], body["certificates"], body["targets"], body["total"]) == (
+        [],
+        [],
+        [],
+        0,
+    )
+    ro = await as_user(make_client, "acme-ro")
+    assert (await ro.get("/api/topology/overview")).json()["total"] == 3
+    auditor = await as_user(make_client, "acme-audit")
+    assert (await auditor.get("/api/topology/overview")).status_code == 403
+
+
+async def test_overview_limit_and_unreadable_certificates(
+    make_client: ClientFactory, world: World, factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the limit only the first bindings come back, ``total`` still counts all; a bound
+    certificate the caller cannot read gives its name only."""
+    monkeypatch.setattr("app.api.routes.topology.OVERVIEW_LIMIT", 2)
+    admin = await as_user(make_client, "acme-admin")
+    body = (await admin.get("/api/topology/overview")).json()
+    assert (len(body["bindings"]), body["total"], body["limit"]) == (2, 3, 2)
+    assert [t["name"] for t in body["targets"]] == ["fw1"]
+    monkeypatch.undo()
+
+    async with factory.sessionmaker() as db:
+        binding = await db.scalar(select(Binding).where(Binding.id == uuid.UUID(world.t1_sslvpn)))
+        assert binding is not None
+        binding.certificate_id = uuid.UUID(world.on_site2)
+        await db.commit()
+    site1 = await as_user(make_client, "site1-admin")
+    body = (await site1.get("/api/topology/overview")).json()
+    assert pairs(body) == [
+        ("shared.example.com", "fw1", "management"),
+        ("site2.example.com", "fw1", "sslvpn"),
+    ]
+    assert [c["name"] for c in body["certificates"]] == ["shared.example.com"]

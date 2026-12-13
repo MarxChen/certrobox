@@ -2,8 +2,10 @@
 /**
  * 憑證拓撲圖 (UI v2 WP-4, V2-Q1 B; design v5 憑證關聯圖, Q-08): a read-only canvas of one
  * certificate (certificate → services → devices) or one device (device → services →
- * certificates), opened from the URL (`?certificate=<id>` / `?target=<id>`). The same data is
- * listed in a table below the canvas for the keyboard, screen readers and printing.
+ * certificates), opened from the URL (`?certificate=<id>` / `?target=<id>`). With nothing
+ * picked it shows every binding the caller can read, from either side (owner request
+ * 2026-12-13; the API sends at most 200 and says how many there are). The same data is listed
+ * in a table below the canvas for the keyboard, screen readers and printing.
  */
 import {
   NAlert,
@@ -23,7 +25,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { certificatesApi } from '@/api/certificates'
 import { targetsApi, type Target } from '@/api/targets'
-import { topologyApi } from '@/api/topology'
+import { topologyApi, type OverviewTopology } from '@/api/topology'
 import CardHeader from '@/components/CardHeader.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -38,6 +40,7 @@ import TopologyCanvas from '@/components/topology/TopologyCanvas.vue'
 import { useTopologyText } from '@/components/topology/useTopologyText'
 import {
   certificateGraph,
+  overviewGraph,
   targetGraph,
   viewFromQuery,
   type TopologyGraph,
@@ -60,6 +63,11 @@ const view = computed(() => selection.value.view)
 
 const graph = ref<TopologyGraph | null>(null)
 const name = ref('')
+/** The overview as last loaded: switching sides redraws it without asking again. */
+const overview = ref<OverviewTopology | null>(null)
+const truncated = computed(
+  () => !selection.value.id && overview.value !== null && overview.value.total > overview.value.limit,
+)
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -103,8 +111,12 @@ function setView(next: TopologyView): void {
   void router.replace({ query: next === 'target' ? { view: 'target' } : {} })
 }
 
+/** Picking narrows the canvas to one object; clearing the picker goes back to everything. */
 function pick(id: string | null): void {
-  if (!id) return
+  if (!id) {
+    void router.replace({ query: view.value === 'target' ? { view: 'target' } : {} })
+    return
+  }
   void router.replace({ query: view.value === 'target' ? { target: id } : { certificate: id } })
 }
 
@@ -117,9 +129,16 @@ async function load(): Promise<void> {
   name.value = ''
   if (current === 'target') void loadTargets()
   else if (certificateOptions.value.length === 0) void searchCertificates('')
-  if (!id) return
   loading.value = true
   try {
+    if (!id) {
+      const data = overview.value ?? (await topologyApi.overview())
+      if (selection.value.id !== null || selection.value.view !== current) return
+      overview.value = data
+      graph.value = overviewGraph(data, current)
+      return
+    }
+    overview.value = null // coming back to everything asks again
     if (current === 'certificate') {
       const data = await topologyApi.certificate(id)
       if (selection.value.id !== id) return
@@ -170,7 +189,7 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     render: (row) => {
       const b = row.binding
       if (!b) return ''
-      const readable = view.value === 'certificate' || graph.value?.nodes.some(
+      const readable = graph.value?.nodes.some(
         (n) => n.kind === 'certificate' && n.certificate?.id === b.certificate_id,
       )
       return readable
@@ -298,8 +317,17 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
       {{ error }}
     </n-alert>
 
-    <n-card v-if="!selection.id && !error">
-      <n-empty :description="view === 'target' ? t('topology.chooseTarget') : t('topology.chooseCertificate')" />
+    <n-alert
+      v-if="truncated && overview"
+      type="warning"
+      :show-icon="false"
+      class="gap"
+    >
+      {{ t('topology.truncated', { shown: overview.limit, total: overview.total }) }}
+    </n-alert>
+
+    <n-card v-if="graph && graph.nodes.length === 0 && !selection.id">
+      <n-empty :description="t('topology.noBindings')" />
     </n-card>
 
     <template v-else-if="graph">
@@ -308,7 +336,7 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
         content-class="topology-content"
       >
         <template #header>
-          <card-header :title="t('topology.cardTitle', { name })">
+          <card-header :title="selection.id ? t('topology.cardTitle', { name }) : t('topology.overviewTitle')">
             <n-tag
               size="small"
               :bordered="false"
