@@ -523,19 +523,26 @@ function changeAccount(): void {
  * it (the only place the brand colors appear outside the logo). The flow is unchanged.
  */
 .login-page {
+  /*
+   * The card sits near the top, not in the vertical middle (owner's request 2026-12-13):
+   * on tall windows a centred card leaves the form far below the eye line.
+   */
+  --login-top: clamp(var(--space-6), 10vh, 120px);
+
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   box-sizing: border-box;
   /* No top bar here: the page itself fills the window (layout.spec.ts). */
   min-height: 100vh;
   min-height: 100dvh;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--login-top) var(--space-4) var(--space-6);
   background:
     radial-gradient(
-      560px circle at 50% 45%,
+      /* The glow follows the card: its centre is about the card's middle. */
+      560px circle at 50% calc(var(--login-top) + 260px),
       color-mix(in srgb, var(--brand-violet) 16%, transparent),
       color-mix(in srgb, var(--brand-pink) 6%, transparent) 55%,
       transparent 80%
@@ -574,7 +581,7 @@ function changeAccount(): void {
 }
 
 .login-error {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .login-wait {
@@ -623,6 +630,6 @@ function changeAccount(): void {
 }
 
 .code-item {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 </style>

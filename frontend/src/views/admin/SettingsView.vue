@@ -15,6 +15,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { settingsApi, type SystemSettings } from '@/api/settings'
+import PageHeader from '@/components/PageHeader.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useAuthStore } from '@/stores/auth'
 
@@ -119,10 +120,8 @@ onMounted(load)
 </script>
 
 <template>
-  <n-card
-    :title="t('settings.title')"
-    class="settings"
-  >
+  <page-header :title="t('settings.title')" />
+  <n-card class="settings">
     <n-alert
       v-if="error"
       type="error"
@@ -319,6 +318,6 @@ onMounted(load)
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

@@ -91,8 +91,6 @@ body {
 .n-data-table .n-data-table-th {
   font-size: var(--type-label-size);
   line-height: var(--type-label-line);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -101,12 +99,23 @@ body {
   font-size: var(--type-code-size);
 }
 
-/* Row above a table holding its column settings, at the top right (every list). */
+/*
+ * Row above a table holding its column settings. At the left like every toolbar (Toolbar.md),
+ * so on a wide screen the button stays near the side menu.
+ */
 .crx-table-tools {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
+}
+
+/*
+ * A page toolbar whose buttons are all hidden by permissions (read-only accounts) would still
+ * add its margin under the title; Vue leaves only comment nodes, so :empty matches it.
+ */
+.crx-toolbar:empty {
+  display: none;
 }
 
 /* ---------- buttons ---------- */
@@ -129,13 +138,16 @@ body {
   outline-offset: 2px;
 }
 
-/* ---------- page structure ---------- */
-.crx-page-title {
-  margin: 0 0 var(--space-4);
-  font-size: var(--type-title-size);
-  line-height: var(--type-title-line);
-  font-weight: var(--type-title-weight);
-  color: var(--ink);
+/*
+ * ---------- page structure ----------
+ * Title (.crx-page-title, display) and toolbar (.crx-toolbar) come from components.css
+ * (PageHeader.vue). KPI tiles: one row of equal tiles under the toolbar (KpiTile.md).
+ */
+.crx-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .form-modal {

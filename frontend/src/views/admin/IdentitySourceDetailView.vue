@@ -331,33 +331,31 @@ const missingText = computed(() =>
     <template v-if="idp">
       <!-- Summary -->
       <n-card :title="idp.name">
-        <template #header-extra>
-          <n-space>
-            <action-button
-              v-if="idp.enabled"
-              :loading="busy"
-              data-testid="toggle-enabled"
-              @click="toggleEnabled"
-            >
-              {{ t('idp.disable') }}
-            </action-button>
-            <n-button
-              v-else-if="idp.configured"
-              type="primary"
-              :loading="busy"
-              data-testid="toggle-enabled"
-              @click="toggleEnabled"
-            >
-              {{ t('idp.enable') }}
-            </n-button>
-            <action-button
-              danger
-              @click="remove"
-            >
-              {{ t('common.delete') }}
-            </action-button>
-          </n-space>
-        </template>
+        <div class="crx-toolbar">
+          <action-button
+            v-if="idp.enabled"
+            :loading="busy"
+            data-testid="toggle-enabled"
+            @click="toggleEnabled"
+          >
+            {{ t('idp.disable') }}
+          </action-button>
+          <n-button
+            v-else-if="idp.configured"
+            type="primary"
+            :loading="busy"
+            data-testid="toggle-enabled"
+            @click="toggleEnabled"
+          >
+            {{ t('idp.enable') }}
+          </n-button>
+          <action-button
+            danger
+            @click="remove"
+          >
+            {{ t('common.delete') }}
+          </action-button>
+        </div>
         <n-descriptions
           :column="2"
           label-placement="left"
@@ -801,11 +799,11 @@ const missingText = computed(() =>
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .gap-top {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .mapping-row {

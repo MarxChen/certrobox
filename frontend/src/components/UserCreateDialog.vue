@@ -579,7 +579,7 @@ async function copyGenerated(): Promise<void> {
 
 <style scoped>
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .select {

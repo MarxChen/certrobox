@@ -591,32 +591,6 @@ onMounted(load)
       key="user"
       :title="user.display_name ? `${user.display_name} (${user.username})` : user.username"
     >
-      <template #header-extra>
-        <n-space align="center">
-          <template v-if="canSeeAudit">
-            <router-link
-              class="crx-link"
-              :to="{ name: 'audit', query: { actor_user_id: user.id } }"
-            >
-              {{ t('users.auditAsActor') }}
-            </router-link>
-            <router-link
-              class="crx-link"
-              :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }"
-            >
-              {{ t('users.auditAsObject') }}
-            </router-link>
-          </template>
-          <action-button
-            v-if="canManage"
-            size="small"
-            :aria-label="t('users.copyUserLabel', { name: user.username })"
-            @click="showCopy = true"
-          >
-            {{ t('users.copyUser') }}
-          </action-button>
-        </n-space>
-      </template>
       <n-space
         size="small"
         class="gap"
@@ -657,6 +631,34 @@ onMounted(load)
           {{ t('users.self') }}
         </n-tag>
       </n-space>
+
+      <!-- Below the name and status, at the left (Toolbar.md). -->
+      <div
+        v-if="canManage || canSeeAudit"
+        class="crx-toolbar"
+      >
+        <action-button
+          v-if="canManage"
+          :aria-label="t('users.copyUserLabel', { name: user.username })"
+          @click="showCopy = true"
+        >
+          {{ t('users.copyUser') }}
+        </action-button>
+        <template v-if="canSeeAudit">
+          <router-link
+            class="crx-link"
+            :to="{ name: 'audit', query: { actor_user_id: user.id } }"
+          >
+            {{ t('users.auditAsActor') }}
+          </router-link>
+          <router-link
+            class="crx-link"
+            :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }"
+          >
+            {{ t('users.auditAsObject') }}
+          </router-link>
+        </template>
+      </div>
 
       <n-tabs
         v-model:value="tab"
@@ -1103,11 +1105,11 @@ onMounted(load)
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .narrow {
@@ -1123,11 +1125,11 @@ onMounted(load)
 }
 
 .source {
-  margin-left: 8px;
+  margin-left: var(--space-2);
 }
 
 .block {
   display: block;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

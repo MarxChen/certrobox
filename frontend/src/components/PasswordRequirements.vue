@@ -62,8 +62,8 @@ const checks = computed(() => checkRules(props.rules, props.password, props.user
 .requirements {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: 12px;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
 }
 
 ul {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Page frame (docs/decisions.md「整頁版面與側欄」, DS v2 AppShell.md): the shell is at least the
  * window's height, so the background reaches the bottom of short pages; the floating side menu
@@ -7,11 +8,16 @@
  * AppBreadcrumb.spec.ts). The mounted structure is checked in views/pages.spec.ts.
  */
 
+import { readFileSync } from 'node:fs'
+
 import { describe, expect, it } from 'vitest'
 
 import appSource from './App.vue?raw'
 import userMenuSource from './components/AppUserMenu.vue?raw'
 import loginSource from './views/LoginView.vue?raw'
+
+// CSS is not served raw under Vitest; read the file itself (as AppBreadcrumb.spec.ts does).
+const appCss = readFileSync(new URL('./styles/app.css', import.meta.url), 'utf8')
 
 /** The declarations of the rule whose selector is exactly `selector`, in the `<style>` blocks. */
 function declarations(source: string, selector: string): string[] {
@@ -133,8 +139,22 @@ describe('page frame', () => {
     expect(appSource).toContain(':aria-label="t(\'app.name\')"')
   })
 
+  it('table tools start at the left and headers are not uppercased (WP-3)', () => {
+    const sheet = `<style>${appCss}</style>`
+    const tools = declarations(sheet, '.crx-table-tools')
+    expect(tools).toContain('justify-content: flex-start')
+    const th = declarations(sheet, '.n-data-table .n-data-table-th')
+    expect(th.join(';')).not.toMatch(/text-transform|letter-spacing/)
+    // The page title comes from components.css (display); app.css no longer overrides it.
+    expect(appCss).not.toMatch(/\.crx-page-title\s*\{/)
+    // A toolbar left empty by permissions takes no space under the title.
+    expect(declarations(sheet, '.crx-toolbar:empty')).toContain('display: none')
+  })
+
   it('the login page (no top bar) fills the window by itself', () => {
     expect(declarations(loginSource, '.login-page')).toContain('min-height: 100vh')
+    // The card sits near the top, not in the vertical middle (owner's request 2026-12-13).
+    expect(declarations(loginSource, '.login-page')).toContain('justify-content: flex-start')
   })
 
   it('no height: 100% chain is left (it stopped the background at the first screen)', () => {

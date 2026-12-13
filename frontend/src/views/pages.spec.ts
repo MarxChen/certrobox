@@ -1366,6 +1366,101 @@ describe('users page', () => {
   })
 })
 
+describe('page toolbars (UI v2 WP-3)', () => {
+  const vueSources = import.meta.glob<string>('/src/**/*.vue', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+
+  async function open(path: string): Promise<HTMLElement> {
+    const currentMe = me()
+    mockApi(currentMe)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    return el
+  }
+
+  it('no card keeps actions in its header corner (only the card inside the pin dialog)', () => {
+    const users = Object.entries(vueSources)
+      .filter(([, text]) => /#header-extra/.test(text))
+      .map(([file]) => file)
+    expect(users).toEqual(['/src/components/push/TargetPinsCard.vue'])
+  })
+
+  it.each([
+    ['/certificates', '憑證'],
+    ['/admin/tenants', '客戶'],
+    ['/push/targets', '推送目標'],
+  ])('%s: the title is above the card and the actions start at the left', async (path, title) => {
+    const el = await open(path)
+    expect(el.querySelector('h1.crx-page-title')?.textContent?.trim()).toBe(title)
+    const toolbar = el.querySelector('[data-testid="page-toolbar"]')
+    expect(toolbar?.classList.contains('crx-toolbar')).toBe(true)
+    expect(toolbar?.querySelector('button')).not.toBeNull()
+    // The card carries no title of its own any more.
+    expect(el.querySelector('.n-card-header__main')).toBeNull()
+  })
+
+  it('certificate list: KPI tiles from the summary, a tile toggles its status filter', async () => {
+    const el = await open('/certificates')
+    const tiles = [...el.querySelectorAll<HTMLButtonElement>('[data-testid="cert-kpis"] button')]
+    expect(tiles.map((b) => b.dataset.status)).toEqual(['all', 'soon', 'urgent', 'expired'])
+    expect(tiles.map((b) => b.querySelector('.crx-kpi__value')?.textContent?.trim())).toEqual([
+      '1',
+      '0',
+      '0',
+      '0',
+    ])
+    expect(tiles.map((b) => b.getAttribute('aria-pressed'))).toEqual([
+      'true',
+      'false',
+      'false',
+      'false',
+    ])
+    // The old status chips are gone; 有效 / 待簽回 are in the status drop-down.
+    expect(el.querySelector('.statuses')).toBeNull()
+    expect(el.querySelector('[data-testid="status-filter"]')).not.toBeNull()
+
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    const before = calls.length
+    tiles[2]?.click()
+    await settle()
+    const listed = calls.slice(before).map(([url]) => url)
+    expect(listed.some((url) => /^\/api\/certificates\?.*status=urgent/.test(url))).toBe(true)
+    expect(tiles[2]?.getAttribute('aria-pressed')).toBe('true')
+    expect(tiles[0]?.getAttribute('aria-pressed')).toBe('false')
+
+    // Clicking it again clears the filter.
+    tiles[2]?.click()
+    await settle()
+    expect(tiles[2]?.getAttribute('aria-pressed')).toBe('false')
+    expect(tiles[0]?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('certificate list: status right after the name, the fingerprint hidden by default', async () => {
+    const el = await open('/certificates')
+    const table = el.querySelector('.n-data-table[data-table-key="certificates"]')
+    const heads = [...(table?.querySelectorAll('thead th') ?? [])].map((th) =>
+      th.textContent?.trim(),
+    )
+    expect(heads.slice(0, 3)).toEqual(['名稱', '狀態', '客戶'])
+    expect(heads).not.toContain('SHA-256 指紋')
+  })
+
+  it('row buttons: ink for ordinary actions, danger for destructive ones (Button.md)', () => {
+    const table = vueSources['/src/components/TableActionButton.vue'] ?? ''
+    expect(table).toMatch(/\stone="ink"/)
+    const action = vueSources['/src/components/ActionButton.vue'] ?? ''
+    expect(action).toContain('if (props.danger) return c.danger')
+    expect(action).toContain("props.tone === 'ink' ? c.ink : c.accent")
+  })
+})
+
 describe('system settings page', () => {
   it('edits the public mail domains one per line, sending only a real change', async () => {
     const currentMe = me()

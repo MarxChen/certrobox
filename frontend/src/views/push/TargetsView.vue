@@ -10,6 +10,7 @@ import { useRouter } from 'vue-router'
 
 import { targetsApi, type DeviceKind, type Target } from '@/api/targets'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
+import PageHeader from '@/components/PageHeader.vue'
 import TargetDialog from '@/components/push/TargetDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -194,18 +195,16 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('targets.title')">
-    <template
+  <page-header :title="t('targets.title')">
+    <n-button
       v-if="canCreate"
-      #header-extra
+      type="primary"
+      @click="showDialog = true"
     >
-      <n-button
-        type="primary"
-        @click="showDialog = true"
-      >
-        {{ t('targets.create') }}
-      </n-button>
-    </template>
+      {{ t('targets.create') }}
+    </n-button>
+  </page-header>
+  <n-card>
     <n-text
       depth="3"
       class="crx-help intro"

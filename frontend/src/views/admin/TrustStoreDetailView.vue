@@ -338,9 +338,9 @@ onBeforeUnmount(() => {
 
 <template>
   <n-card :title="platformName">
-    <template
+    <div
       v-if="valid && canManage"
-      #header-extra
+      class="crx-toolbar"
     >
       <n-button
         type="primary"
@@ -350,7 +350,7 @@ onBeforeUnmount(() => {
       >
         {{ t('trustStores.refresh') }}
       </n-button>
-    </template>
+    </div>
     <n-alert
       v-if="!valid"
       type="error"
@@ -471,13 +471,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .state {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
@@ -485,11 +485,11 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .section {
-  margin: 16px 0 4px;
+  margin: var(--space-4) 0 var(--space-1);
   font-size: 14px;
   font-weight: 600;
 }

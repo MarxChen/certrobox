@@ -34,6 +34,7 @@ import {
   type AuditScopes,
 } from '@/api/audit'
 import ActionButton from '@/components/ActionButton.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -342,16 +343,15 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('audit.title')">
-    <template #header-extra>
-      <action-button
-        :loading="exporting"
-        @click="exportCsv"
-      >
-        {{ t('audit.export') }}
-      </action-button>
-    </template>
-
+  <page-header :title="t('audit.title')">
+    <action-button
+      :loading="exporting"
+      @click="exportCsv"
+    >
+      {{ t('audit.export') }}
+    </action-button>
+  </page-header>
+  <n-card>
     <n-form
       label-placement="top"
       class="filters"
@@ -604,7 +604,7 @@ onMounted(async () => {
 .filters {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
-  column-gap: 12px;
+  column-gap: var(--space-3);
 }
 
 .filters .wide {
@@ -618,20 +618,20 @@ onMounted(async () => {
 }
 
 .filters .access {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .more {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .json {
   margin: 0;
-  padding: 12px;
+  padding: var(--space-3);
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;
@@ -645,6 +645,6 @@ onMounted(async () => {
 
 .details-title {
   display: block;
-  margin: 16px 0 8px;
+  margin: var(--space-4) 0 var(--space-2);
 }
 </style>

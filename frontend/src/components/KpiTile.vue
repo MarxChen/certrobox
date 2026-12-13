@@ -3,32 +3,57 @@
  * KPI tile (docs/ui/components/KpiTile.md): a card with the label (and an optional caption)
  * on top, then a 44px round icon beside the large number, and one line of meta below. A
  * warning tone colors the icon and the number. With `to`, the whole tile is a link to the
- * filtered list.
+ * filtered list. With `pressed` (true or false), the tile is a toggle button that filters the
+ * list on the same page (it emits `click`; the page applies the filter).
  */
 import { NIcon } from 'naive-ui'
-import type { Component } from 'vue'
+import { computed, type Component } from 'vue'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 
 import type { KpiTone } from './status'
 
-defineProps<{
-  label: string
-  /** Small caption next to the label. */
-  caption?: string
-  value?: string | number
-  meta?: string
-  tone?: KpiTone
-  icon?: Component
-  to?: RouteLocationRaw
-}>()
+const props = withDefaults(
+  defineProps<{
+    label: string
+    /** Small caption next to the label. */
+    caption?: string
+    value?: string | number
+    meta?: string
+    tone?: KpiTone
+    icon?: Component
+    to?: RouteLocationRaw
+    /** Set (true / false) to make the tile a filter toggle; leave undefined otherwise. */
+    pressed?: boolean
+  }>(),
+  {
+    caption: undefined,
+    value: undefined,
+    meta: undefined,
+    tone: undefined,
+    icon: undefined,
+    to: undefined,
+    pressed: undefined,
+  },
+)
+
+defineEmits<{ click: [] }>()
+
+const toggle = computed(() => props.pressed !== undefined)
+const tag = computed(() => (props.to ? RouterLink : toggle.value ? 'button' : 'div'))
 </script>
 
 <template>
   <component
-    :is="to ? RouterLink : 'div'"
+    :is="tag"
     :to="to"
+    :type="toggle ? 'button' : undefined"
+    :aria-pressed="toggle ? pressed : undefined"
     class="crx-card crx-kpi kpi"
-    :class="[tone ? `crx-kpi--${tone}` : undefined, { 'kpi--link': to }]"
+    :class="[
+      tone ? `crx-kpi--${tone}` : undefined,
+      { 'kpi--link': to || toggle, 'kpi--pressed': pressed },
+    ]"
+    @click="toggle && $emit('click')"
   >
     <div class="crx-kpi__head">
       <span class="crx-label">{{ label }}</span>
@@ -74,6 +99,15 @@ defineProps<{
   text-decoration: none;
 }
 
+/* As a button: the card look, not the browser's button. */
+button.kpi {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .kpi__caption {
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
@@ -108,5 +142,13 @@ defineProps<{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The filter this tile applies is on (after the hover rule, so hovering keeps it). */
+.kpi--pressed,
+.kpi--pressed:hover {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    var(--shadow-card);
 }
 </style>

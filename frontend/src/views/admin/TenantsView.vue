@@ -24,6 +24,7 @@ import {
   type TenantInput,
 } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
@@ -179,16 +180,16 @@ onMounted(load)
 </script>
 
 <template>
-  <n-card :title="t('tenants.title')">
-    <template #header-extra>
-      <n-button
-        v-if="canCreate"
-        type="primary"
-        @click="openCreate"
-      >
-        {{ t('tenants.create') }}
-      </n-button>
-    </template>
+  <page-header :title="t('tenants.title')">
+    <n-button
+      v-if="canCreate"
+      type="primary"
+      @click="openCreate"
+    >
+      {{ t('tenants.create') }}
+    </n-button>
+  </page-header>
+  <n-card>
     <n-alert
       v-if="error"
       type="error"
@@ -286,6 +287,6 @@ onMounted(load)
 
 <style scoped>
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

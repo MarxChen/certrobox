@@ -172,22 +172,6 @@ const columnsCtl = useTableColumns<PinRow>('target_pins', columns, (e) =>
 
 <template>
   <n-card :title="t('targets.pins.title')">
-    <template
-      v-if="canManage"
-      #header-extra
-    >
-      <n-space>
-        <action-button
-          :disabled="locked"
-          @click="fetchCurrent"
-        >
-          {{ t('targets.pins.fetch') }}
-        </action-button>
-        <action-button @click="openAdd">
-          {{ t('targets.pins.add') }}
-        </action-button>
-      </n-space>
-    </template>
     <n-text
       depth="3"
       class="crx-help intro"
@@ -203,6 +187,17 @@ const columnsCtl = useTableColumns<PinRow>('target_pins', columns, (e) =>
       {{ t('targets.pins.none') }}
     </n-alert>
     <div class="crx-table-tools">
+      <template v-if="canManage">
+        <action-button
+          :disabled="locked"
+          @click="fetchCurrent"
+        >
+          {{ t('targets.pins.fetch') }}
+        </action-button>
+        <action-button @click="openAdd">
+          {{ t('targets.pins.add') }}
+        </action-button>
+      </template>
       <table-column-settings :controller="columnsCtl" />
     </div>
     <n-data-table

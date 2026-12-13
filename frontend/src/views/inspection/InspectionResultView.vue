@@ -217,33 +217,28 @@ onMounted(() => poller.start())
 
 <template>
   <n-card :title="t('inspection.resultTitle')">
-    <template #header-extra>
-      <n-space
-        class="crx-no-print"
-        :size="8"
+    <div class="crx-toolbar crx-no-print">
+      <action-button
+        v-if="detail?.kind === 'version' && detail.certificate_id"
+        @click="openCertificate"
       >
-        <action-button
-          v-if="detail?.kind === 'version' && detail.certificate_id"
-          @click="openCertificate"
-        >
-          {{ t('inspection.openCertificate') }}
+        {{ t('inspection.openCertificate') }}
+      </action-button>
+      <action-button
+        v-if="canAgain && detail && !isPending(detail.status)"
+        @click="inspectAgain"
+      >
+        {{ t('inspection.inspectAgain') }}
+      </action-button>
+      <template v-if="report && detail">
+        <action-button @click="exportJson(detail)">
+          {{ t('inspection.exportJson') }}
         </action-button>
-        <action-button
-          v-if="canAgain && detail && !isPending(detail.status)"
-          @click="inspectAgain"
-        >
-          {{ t('inspection.inspectAgain') }}
+        <action-button @click="print">
+          {{ t('inspection.print') }}
         </action-button>
-        <template v-if="report && detail">
-          <action-button @click="exportJson(detail)">
-            {{ t('inspection.exportJson') }}
-          </action-button>
-          <action-button @click="print">
-            {{ t('inspection.print') }}
-          </action-button>
-        </template>
-      </n-space>
-    </template>
+      </template>
+    </div>
 
     <n-spin :show="loading">
       <n-alert
@@ -401,7 +396,7 @@ onMounted(() => poller.start())
 
 <style scoped>
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .banner {

@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 
 import ActionButton from '@/components/ActionButton.vue'
 import KpiTile from '@/components/KpiTile.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { KpiTone, StatusLevel } from '@/components/status'
 import { useHealthStore, type HealthState } from '@/stores/health'
@@ -33,10 +34,7 @@ onMounted(() => {
 
 <template>
   <section>
-    <div class="home-head">
-      <h1 class="crx-page-title">
-        {{ t('health.title') }}
-      </h1>
+    <page-header :title="t('health.title')">
       <action-button
         size="small"
         :loading="state === 'checking'"
@@ -47,8 +45,8 @@ onMounted(() => {
         </template>
         {{ t('health.retry') }}
       </action-button>
-    </div>
-    <div class="kpi-row">
+    </page-header>
+    <div class="crx-kpi-row">
       <kpi-tile
         :label="t('health.apiStatus')"
         :caption="t('health.apiStatusSub')"
@@ -78,23 +76,3 @@ onMounted(() => {
     </div>
   </section>
 </template>
-
-<style scoped>
-.home-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-
-.home-head .crx-page-title {
-  margin: 0;
-}
-
-.kpi-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--space-4);
-}
-</style>

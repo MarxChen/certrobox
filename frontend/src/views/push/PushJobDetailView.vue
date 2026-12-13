@@ -10,7 +10,6 @@ import {
   NCard,
   NDescriptions,
   NDescriptionsItem,
-  NSpace,
   NSpin,
   NText,
   NTimeline,
@@ -157,20 +156,18 @@ onBeforeUnmount(() => {
       key="job"
       :title="t('push.detail.title')"
     >
-      <template #header-extra>
-        <n-space align="center">
-          <n-text
-            v-if="job.status !== 'done'"
-            depth="3"
-          >
-            {{ t('push.detail.refreshing') }}
-          </n-text>
-          <status-badge
-            :status="jobLevel(job)"
-            :label="resultLabel"
-          />
-        </n-space>
-      </template>
+      <div class="crx-toolbar">
+        <status-badge
+          :status="jobLevel(job)"
+          :label="resultLabel"
+        />
+        <n-text
+          v-if="job.status !== 'done'"
+          depth="3"
+        >
+          {{ t('push.detail.refreshing') }}
+        </n-text>
+      </div>
       <n-descriptions
         :column="1"
         label-placement="left"
@@ -299,7 +296,7 @@ onBeforeUnmount(() => {
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .mono {

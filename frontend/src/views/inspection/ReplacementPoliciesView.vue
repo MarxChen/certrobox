@@ -12,6 +12,7 @@ import { useI18n } from 'vue-i18n'
 import { replacementPoliciesApi, type ReplacementPolicy } from '@/api/replacementPolicies'
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import PolicyDialog from '@/components/inspection/PolicyDialog.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -208,18 +209,16 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('replacementPolicies.title')">
-    <template
+  <page-header :title="t('replacementPolicies.title')">
+    <n-button
       v-if="canCreate"
-      #header-extra
+      type="primary"
+      @click="openCreate"
     >
-      <n-button
-        type="primary"
-        @click="openCreate"
-      >
-        {{ t('replacementPolicies.create') }}
-      </n-button>
-    </template>
+      {{ t('replacementPolicies.create') }}
+    </n-button>
+  </page-header>
+  <n-card>
     <n-text
       depth="3"
       class="crx-help intro"

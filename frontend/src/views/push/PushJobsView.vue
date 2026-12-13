@@ -14,6 +14,7 @@ import {
   type PushJobType,
   type PushStatus,
 } from '@/api/pushJobs'
+import PageHeader from '@/components/PageHeader.vue'
 import PushJobsTable from '@/components/push/PushJobsTable.vue'
 import { usePushLabels } from '@/composables/usePushLabels'
 
@@ -43,7 +44,8 @@ const typeOptions = computed(() =>
 </script>
 
 <template>
-  <n-card :title="t('push.title')">
+  <page-header :title="t('push.title')" />
+  <n-card>
     <n-text
       depth="3"
       class="crx-help intro"

@@ -35,6 +35,7 @@ import {
 } from '@/api/inspections'
 import { tenantsApi, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -294,16 +295,15 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('inspection.listTitle')">
-    <template
+  <page-header :title="t('inspection.listTitle')">
+    <action-button
       v-if="auth.canAny('inspect.run')"
-      #header-extra
+      @click="openNew"
     >
-      <action-button @click="openNew">
-        {{ t('inspection.newInspection') }}
-      </action-button>
-    </template>
-
+      {{ t('inspection.newInspection') }}
+    </action-button>
+  </page-header>
+  <n-card>
     <n-alert
       v-if="filters.batch_id"
       type="info"
@@ -323,6 +323,8 @@ onMounted(async () => {
 
     <n-form
       inline
+      :show-feedback="false"
+      :show-label="false"
       class="filters"
       @submit.prevent="search"
     >
@@ -416,8 +418,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* No reserved error line under each filter: rows sit a space-3 apart. */
 .filters {
   flex-wrap: wrap;
+  row-gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
 .select {
@@ -425,6 +430,6 @@ onMounted(async () => {
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

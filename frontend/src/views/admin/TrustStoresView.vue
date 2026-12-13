@@ -9,6 +9,7 @@ import { h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { trustStoresApi, type TrustStorePlatform, type TrustStores } from '@/api/trustStores'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -177,7 +178,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <n-card :title="t('trustStores.title')">
+  <page-header :title="t('trustStores.title')" />
+  <n-card>
     <n-text
       depth="3"
       class="crx-help intro"
@@ -219,17 +221,17 @@ onBeforeUnmount(() => {
 <style scoped>
 .intro {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .state {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .error-code {

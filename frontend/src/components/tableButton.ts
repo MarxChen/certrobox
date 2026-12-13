@@ -3,7 +3,7 @@ import { h, type VNode } from 'vue'
 import TableActionButton from './TableActionButton.vue'
 
 export interface TableButtonOptions {
-  /** Destructive action (delete, remove): status-critical instead of accent. */
+  /** Destructive action (delete, remove): `danger` instead of `ink` (DS v2 Button.md). */
   danger?: boolean
   /** Accessible name when the label alone is ambiguous in a list ("Copy" which row?). */
   ariaLabel?: string
