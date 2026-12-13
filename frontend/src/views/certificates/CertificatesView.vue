@@ -15,13 +15,18 @@ import {
   NInput,
   NSelect,
   NSpace,
-  NTag,
   NText,
   NTooltip,
   useMessage,
   type SelectOption,
 } from 'naive-ui'
-import { computed, h, onMounted, ref, type VNodeChild } from 'vue'
+import {
+  AlertTriangle,
+  CalendarOff,
+  Certificate as CertificateIcon,
+  Clock,
+} from '@vicons/tabler'
+import { computed, h, onMounted, ref, type Component, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -36,6 +41,8 @@ import {
 } from '@/api/certificates'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import KpiTile from '@/components/KpiTile.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -167,10 +174,25 @@ function clearFilters(): void {
   void load()
 }
 
-function toggleStatus(status: ExpiryStatus): void {
-  filters.value.status = filters.value.status === status ? null : status
+function setStatus(status: ExpiryStatus | null): void {
+  filters.value.status = status
   search()
 }
+
+function toggleStatus(status: ExpiryStatus): void {
+  setStatus(filters.value.status === status ? null : status)
+}
+
+/** The warning KPI tiles (KpiTile.md); 有效 and 待簽回 are in the status drop-down only. */
+const STATUS_KPIS: readonly { status: 'soon' | 'urgent' | 'expired'; icon: Component }[] = [
+  { status: 'soon', icon: Clock },
+  { status: 'urgent', icon: AlertTriangle },
+  { status: 'expired', icon: CalendarOff },
+]
+
+const statusOptions = computed<SelectOption[]>(() =>
+  EXPIRY_STATUSES.map((status) => ({ label: t(`certs.status.${status}`), value: status })),
+)
 
 function statusCount(status: ExpiryStatus): number {
   return counts.value?.[status] ?? 0
@@ -233,6 +255,15 @@ const columnDefs = (): TableColumnDef<Certificate>[] => [
     ellipsis: true,
     render: (row) => tableLink({ name: 'certificate-detail', params: { id: row.id } }, row.name),
   },
+  // Right after the name (W3-Q4), so it is in view without scrolling sideways.
+  {
+    key: 'status',
+    title: t('certs.columns.status'),
+    defaultVisible: true,
+    defaultWidth: 140,
+    className: NO_WRAP,
+    render: statusCell,
+  },
   ...(manyTenants.value
     ? [
         {
@@ -280,14 +311,6 @@ const columnDefs = (): TableColumnDef<Certificate>[] => [
     render: daysText,
   },
   {
-    key: 'status',
-    title: t('certs.columns.status'),
-    defaultVisible: true,
-    defaultWidth: 140,
-    className: NO_WRAP,
-    render: statusCell,
-  },
-  {
     key: 'versions',
     title: t('certs.columns.versions'),
     defaultVisible: true,
@@ -315,7 +338,8 @@ const columnDefs = (): TableColumnDef<Certificate>[] => [
   {
     key: 'fingerprint',
     title: t('certs.columns.fingerprint'),
-    defaultVisible: true,
+    // Hidden by default (W3-Q4); "欄位" shows it.
+    defaultVisible: false,
     defaultWidth: 180,
     render: (row) =>
       row.current_version
@@ -363,73 +387,77 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('certs.title')">
-    <template #header-extra>
-      <n-space
-        :size="8"
-        align="center"
+  <page-header :title="t('certs.title')">
+    <template v-if="canCreate">
+      <n-tooltip
+        v-if="!keyUploadEnabled"
+        key="import-off"
       >
-        <n-text depth="3">
-          {{ t('certs.count', { n: total }) }}
-        </n-text>
-        <template v-if="canCreate">
-          <action-button @click="openCreate('csr')">
-            {{ t('certs.create.titles.csr') }}
-          </action-button>
-          <action-button @click="openCreate('self_signed')">
-            {{ t('certs.create.titles.self_signed') }}
-          </action-button>
-          <n-tooltip
-            v-if="!keyUploadEnabled"
-            key="import-off"
-          >
-            <template #trigger>
-              <!-- A disabled button gets no pointer events; the span carries the tooltip. -->
-              <span>
-                <n-button
-                  type="primary"
-                  disabled
-                >
-                  {{ t('certs.create.importOff') }}
-                </n-button>
-              </span>
-            </template>
-            {{ t('certs.create.keyUploadDisabled') }}
-          </n-tooltip>
-          <n-button
-            v-else
-            key="import"
-            type="primary"
-            @click="openCreate('import')"
-          >
-            {{ t('certs.create.titles.import') }}
-          </n-button>
+        <template #trigger>
+          <!-- A disabled button gets no pointer events; the span carries the tooltip. -->
+          <span>
+            <n-button
+              type="primary"
+              disabled
+            >
+              {{ t('certs.create.importOff') }}
+            </n-button>
+          </span>
         </template>
-      </n-space>
-    </template>
-
-    <n-space
-      class="statuses"
-      :size="8"
-    >
-      <n-tag
-        v-for="status in EXPIRY_STATUSES"
-        :key="status"
-        checkable
-        :checked="filters.status === status"
-        :data-status="status"
-        @update:checked="toggleStatus(status)"
+        {{ t('certs.create.keyUploadDisabled') }}
+      </n-tooltip>
+      <n-button
+        v-else
+        key="import"
+        type="primary"
+        @click="openCreate('import')"
       >
-        <status-badge
-          :status="EXPIRY_BADGE[status]"
-          :label="t(`certs.status.${status}`)"
-          :value="statusCount(status)"
-        />
-      </n-tag>
-    </n-space>
+        {{ t('certs.create.titles.import') }}
+      </n-button>
+      <action-button @click="openCreate('self_signed')">
+        {{ t('certs.create.titles.self_signed') }}
+      </action-button>
+      <action-button @click="openCreate('csr')">
+        {{ t('certs.create.titles.csr') }}
+      </action-button>
+    </template>
+  </page-header>
 
+  <!-- KPI tiles: the counts from /summary (tenant filtered); a tile toggles its status filter. -->
+  <div
+    class="crx-kpi-row"
+    data-testid="cert-kpis"
+  >
+    <kpi-tile
+      :label="t('certs.kpi.total')"
+      :value="counts?.total ?? 0"
+      :meta="t('certs.kpi.totalMeta')"
+      :icon="CertificateIcon"
+      :pressed="filters.status === null"
+      :title="t('certs.kpi.totalHint')"
+      data-status="all"
+      @click="setStatus(null)"
+    />
+    <kpi-tile
+      v-for="kpi in STATUS_KPIS"
+      :key="kpi.status"
+      :label="t(`certs.status.${kpi.status}`)"
+      :value="statusCount(kpi.status)"
+      :meta="t(`certs.kpi.${kpi.status}Meta`)"
+      :tone="kpi.status"
+      :icon="kpi.icon"
+      :pressed="filters.status === kpi.status"
+      :title="t('certs.kpi.filterHint')"
+      :data-status="kpi.status"
+      @click="toggleStatus(kpi.status)"
+    />
+  </div>
+
+  <n-card>
     <n-form
       inline
+      :show-feedback="false"
+      :show-label="false"
       class="filters"
       @submit.prevent="search"
     >
@@ -439,6 +467,17 @@ onMounted(async () => {
           :placeholder="t('certs.searchPlaceholder')"
           clearable
           class="search"
+        />
+      </n-form-item>
+      <n-form-item>
+        <n-select
+          :value="filters.status"
+          :options="statusOptions"
+          :placeholder="t('certs.allStatuses')"
+          clearable
+          class="select"
+          data-testid="status-filter"
+          @update:value="setStatus"
         />
       </n-form-item>
       <n-form-item v-if="manyTenants">
@@ -522,6 +561,12 @@ onMounted(async () => {
     </n-alert>
     <div class="crx-table-tools">
       <table-column-settings :controller="columnsCtl" />
+      <n-text
+        depth="3"
+        class="count"
+      >
+        {{ t('certs.count', { n: total }) }}
+      </n-text>
     </div>
     <n-data-table
       remote
@@ -544,16 +589,15 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.statuses {
-  margin-bottom: 12px;
+.count {
+  align-self: center;
 }
 
-.statuses :deep(.n-tag) {
-  cursor: pointer;
-}
-
+/* No reserved error line under each filter: rows sit a space-3 apart. */
 .filters {
   flex-wrap: wrap;
+  row-gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
 .search {
@@ -569,6 +613,6 @@ onMounted(async () => {
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>
