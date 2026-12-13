@@ -42,6 +42,7 @@ import {
   siteMissing as roleSiteMissing,
 } from '@/auth/roleScopes'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import PasswordRequirements from '@/components/PasswordRequirements.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -589,8 +590,32 @@ onMounted(load)
     <n-card
       v-if="user"
       key="user"
-      :title="user.display_name ? `${user.display_name} (${user.username})` : user.username"
     >
+      <template #header>
+        <card-header :title="user.display_name ? `${user.display_name} (${user.username})` : user.username">
+          <action-button
+            v-if="canManage"
+            :aria-label="t('users.copyUserLabel', { name: user.username })"
+            @click="showCopy = true"
+          >
+            {{ t('users.copyUser') }}
+          </action-button>
+          <template v-if="canSeeAudit">
+            <router-link
+              class="crx-link"
+              :to="{ name: 'audit', query: { actor_user_id: user.id } }"
+            >
+              {{ t('users.auditAsActor') }}
+            </router-link>
+            <router-link
+              class="crx-link"
+              :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }"
+            >
+              {{ t('users.auditAsObject') }}
+            </router-link>
+          </template>
+        </card-header>
+      </template>
       <n-space
         size="small"
         class="gap"
@@ -631,34 +656,6 @@ onMounted(load)
           {{ t('users.self') }}
         </n-tag>
       </n-space>
-
-      <!-- Below the name and status, at the left (Toolbar.md). -->
-      <div
-        v-if="canManage || canSeeAudit"
-        class="crx-toolbar"
-      >
-        <action-button
-          v-if="canManage"
-          :aria-label="t('users.copyUserLabel', { name: user.username })"
-          @click="showCopy = true"
-        >
-          {{ t('users.copyUser') }}
-        </action-button>
-        <template v-if="canSeeAudit">
-          <router-link
-            class="crx-link"
-            :to="{ name: 'audit', query: { actor_user_id: user.id } }"
-          >
-            {{ t('users.auditAsActor') }}
-          </router-link>
-          <router-link
-            class="crx-link"
-            :to="{ name: 'audit', query: { object_type: 'user', object_id: user.id } }"
-          >
-            {{ t('users.auditAsObject') }}
-          </router-link>
-        </template>
-      </div>
 
       <n-tabs
         v-model:value="tab"

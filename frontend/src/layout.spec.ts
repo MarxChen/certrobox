@@ -14,6 +14,8 @@ import { describe, expect, it } from 'vitest'
 
 import appSource from './App.vue?raw'
 import userMenuSource from './components/AppUserMenu.vue?raw'
+import cardHeaderSource from './components/CardHeader.vue?raw'
+import pageHeaderSource from './components/PageHeader.vue?raw'
 import loginSource from './views/LoginView.vue?raw'
 
 // CSS is not served raw under Vitest; read the file itself (as AppBreadcrumb.spec.ts does).
@@ -149,6 +151,23 @@ describe('page frame', () => {
     expect(appCss).not.toMatch(/\.crx-page-title\s*\{/)
     // A toolbar left empty by permissions takes no space under the title.
     expect(declarations(sheet, '.crx-toolbar:empty')).toContain('display: none')
+  })
+
+  it('page and card actions follow their title on one row, from a fixed start (owner 2026-12-13)', () => {
+    expect(declarations(pageHeaderSource, '.page-header')).toEqual(
+      expect.arrayContaining(['display: flex', 'flex-wrap: wrap', 'align-items: center']),
+    )
+    // One anchor for both, so page and card buttons line up.
+    expect(appCss).toMatch(/--crx-action-start:\s*\d+px/)
+    expect(declarations(pageHeaderSource, '.page-header .crx-page-title')).toContain(
+      'min-width: calc(var(--crx-action-start) - var(--space-5))',
+    )
+    expect(declarations(cardHeaderSource, '.card-header')).toEqual(
+      expect.arrayContaining(['display: flex', 'flex-wrap: wrap', 'align-items: center']),
+    )
+    expect(declarations(cardHeaderSource, '.card-header__title')).toContain(
+      'min-width: calc(var(--crx-action-start) - 2 * var(--space-5))',
+    )
   })
 
   it('the login page (no top bar) fills the window by itself', () => {

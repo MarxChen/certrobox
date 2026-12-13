@@ -1406,6 +1406,61 @@ describe('page toolbars (UI v2 WP-3)', () => {
     expect(el.querySelector('.n-card-header__main')).toBeNull()
   })
 
+  it.each([
+    ['/admin/tenants/t1', ['編輯', '刪除']],
+    ['/certificates/c1', ['編輯']],
+  ])(
+    '%s: card actions sit right after the card title, not in the far corner',
+    async (path, labels) => {
+      const el = await open(path)
+      const head = el.querySelector('.n-card-header__main')
+      const tools = head?.querySelector('[data-testid="card-toolbar"]')
+      expect(tools?.classList.contains('crx-toolbar')).toBe(true)
+      expect([...(tools?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim())).toEqual(
+        labels,
+      )
+      expect(head?.querySelector('.card-header__title')?.textContent?.trim()).not.toBe('')
+      expect(el.querySelector('.n-card-header__extra button')).toBeNull()
+    },
+  )
+
+  it.each([
+    ['/certificates', '搜尋', 'cert-filters'],
+    ['/admin/users', '搜尋', 'user-filters'],
+    ['/inspections', '搜尋', 'inspection-filters'],
+    ['/admin/audit', '套用', null],
+  ])(
+    '%s: search and clear sit with 欄位 above the table',
+    async (path, searchLabel, formId) => {
+      const el = await open(path)
+      const tools = el.querySelector('[data-testid="table-tools"]')
+      const labels = [...(tools?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim())
+      expect(labels.slice(0, 3)).toEqual([searchLabel, '清除', '欄位'])
+      // No search / clear left in the filter form itself.
+      const form = el.querySelector('form.filters, form')
+      expect([...(form?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim())).not.toContain(
+        searchLabel,
+      )
+      if (formId) {
+        // The button still submits the filter form (Enter in a field searches too).
+        const button = tools?.querySelector('button')
+        expect(button?.getAttribute('type')).toBe('submit')
+        expect(button?.getAttribute('form')).toBe(formId)
+        expect(el.querySelector(`form#${formId}`)).not.toBeNull()
+      }
+    },
+  )
+
+  it('page forms keep their buttons at the left (only dialog footers stay at the right)', () => {
+    for (const file of [
+      '/src/views/inspection/InspectionNewView.vue',
+      '/src/views/certificates/CertificateCreateView.vue',
+      '/src/views/admin/IdentitySourceDetailView.vue',
+    ]) {
+      expect(vueSources[file], file).not.toMatch(/justify="(end|space-between)"/)
+    }
+  })
+
   it('certificate list: KPI tiles from the summary, a tile toggles its status filter', async () => {
     const el = await open('/certificates')
     const tiles = [...el.querySelectorAll<HTMLButtonElement>('[data-testid="cert-kpis"] button')]

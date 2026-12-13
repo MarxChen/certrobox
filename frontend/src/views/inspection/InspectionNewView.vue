@@ -306,7 +306,8 @@ onMounted(async () => {
         class="gap"
       />
 
-      <n-space justify="end">
+      <!-- Page form buttons start at the left (Toolbar.md). -->
+      <n-space class="form-actions">
         <n-button
           type="primary"
           attr-type="submit"
@@ -321,6 +322,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.form-actions {
+  margin-top: var(--space-3);
+}
+
 .intro {
   display: block;
   margin-bottom: var(--space-3);

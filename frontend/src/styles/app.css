@@ -72,6 +72,16 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * Where page and card actions start, measured from the content edge (owner's request
+ * 2026-12-13): PageHeader and CardHeader give their title a slot of this width, so the first
+ * button sits at the same place on every page and every card. 228px fits the longest zh-TW
+ * page title (6 characters at 24px) and card title (8 characters at 18px).
+ */
+:root {
+  --crx-action-start: 228px;
+}
+
 /* ---------- data tables: density-driven row height ---------- */
 :root {
   --crx-row-height: var(--row-compact);

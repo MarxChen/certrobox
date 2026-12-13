@@ -26,6 +26,7 @@ import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api/client'
 import { PINS_MAX, targetsApi, type PinsFetchResult, type Target } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
@@ -171,7 +172,22 @@ const columnsCtl = useTableColumns<PinRow>('target_pins', columns, (e) =>
 </script>
 
 <template>
-  <n-card :title="t('targets.pins.title')">
+  <n-card>
+    <template #header>
+      <card-header :title="t('targets.pins.title')">
+        <template v-if="canManage">
+          <action-button
+            :disabled="locked"
+            @click="fetchCurrent"
+          >
+            {{ t('targets.pins.fetch') }}
+          </action-button>
+          <action-button @click="openAdd">
+            {{ t('targets.pins.add') }}
+          </action-button>
+        </template>
+      </card-header>
+    </template>
     <n-text
       depth="3"
       class="crx-help intro"
@@ -187,17 +203,6 @@ const columnsCtl = useTableColumns<PinRow>('target_pins', columns, (e) =>
       {{ t('targets.pins.none') }}
     </n-alert>
     <div class="crx-table-tools">
-      <template v-if="canManage">
-        <action-button
-          :disabled="locked"
-          @click="fetchCurrent"
-        >
-          {{ t('targets.pins.fetch') }}
-        </action-button>
-        <action-button @click="openAdd">
-          {{ t('targets.pins.add') }}
-        </action-button>
-      </template>
       <table-column-settings :controller="columnsCtl" />
     </div>
     <n-data-table

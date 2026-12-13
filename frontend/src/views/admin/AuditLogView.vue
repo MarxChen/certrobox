@@ -446,19 +446,10 @@ onMounted(async () => {
     </n-form>
 
     <n-space
+      v-if="form.actor_user_id || form.object_id"
       align="center"
       class="gap"
     >
-      <n-button
-        type="primary"
-        :loading="loading"
-        @click="search"
-      >
-        {{ t('common.apply') }}
-      </n-button>
-      <action-button @click="clearFilters">
-        {{ t('common.reset') }}
-      </action-button>
       <n-tag
         v-if="form.actor_user_id"
         closable
@@ -484,7 +475,21 @@ onMounted(async () => {
       {{ error }}
     </n-alert>
 
-    <div class="crx-table-tools">
+    <!-- Apply / clear sit with 欄位 above the table (owner's request 2026-12-13). -->
+    <div
+      class="crx-table-tools"
+      data-testid="table-tools"
+    >
+      <n-button
+        type="primary"
+        :loading="loading"
+        @click="search"
+      >
+        {{ t('common.apply') }}
+      </n-button>
+      <action-button @click="clearFilters">
+        {{ t('common.reset') }}
+      </action-button>
       <table-column-settings
         :controller="columnsCtl"
         :warnings="exportWarnings"

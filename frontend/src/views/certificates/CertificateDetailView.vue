@@ -43,6 +43,7 @@ import {
 import { inspectionsApi } from '@/api/inspections'
 import { sitesApi, tenantsApi, type Site } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import CertChainDialog from '@/components/certs/CertChainDialog.vue'
 import CertDownloadDialog from '@/components/certs/CertDownloadDialog.vue'
 import CertVersionDialog from '@/components/certs/CertVersionDialog.vue'
@@ -600,16 +601,17 @@ onMounted(load)
     <n-card
       v-if="cert"
       key="basics"
-      :title="cert.name"
     >
-      <div
-        v-if="canWrite"
-        class="crx-toolbar"
-      >
-        <action-button @click="openEdit">
-          {{ t('common.edit') }}
-        </action-button>
-      </div>
+      <template #header>
+        <card-header :title="cert.name">
+          <action-button
+            v-if="canWrite"
+            @click="openEdit"
+          >
+            {{ t('common.edit') }}
+          </action-button>
+        </card-header>
+      </template>
       <n-descriptions
         :column="1"
         label-placement="left"
@@ -678,17 +680,20 @@ onMounted(load)
     <n-card
       v-if="cert"
       key="versions"
-      :title="t('certs.versions')"
     >
+      <template #header>
+        <card-header :title="t('certs.versions')">
+          <template v-if="canWrite">
+            <action-button @click="openDialog('import')">
+              {{ t('certs.version.titlesShort.import') }}
+            </action-button>
+            <action-button @click="openDialog('self_signed')">
+              {{ t('certs.version.titlesShort.self_signed') }}
+            </action-button>
+          </template>
+        </card-header>
+      </template>
       <div class="crx-table-tools">
-        <template v-if="canWrite">
-          <action-button @click="openDialog('import')">
-            {{ t('certs.version.titlesShort.import') }}
-          </action-button>
-          <action-button @click="openDialog('self_signed')">
-            {{ t('certs.version.titlesShort.self_signed') }}
-          </action-button>
-        </template>
         <table-column-settings :controller="versionsCtl" />
       </div>
       <n-data-table
@@ -740,8 +745,17 @@ onMounted(load)
     <n-card
       v-if="cert"
       key="csrs"
-      :title="t('certs.csr.title')"
     >
+      <template #header>
+        <card-header :title="t('certs.csr.title')">
+          <action-button
+            v-if="canWrite && !pendingCsr"
+            @click="openDialog('csr')"
+          >
+            {{ t('certs.version.titlesShort.csr') }}
+          </action-button>
+        </card-header>
+      </template>
       <n-alert
         v-if="pendingCsr"
         type="info"
@@ -751,12 +765,6 @@ onMounted(load)
         {{ t('certs.csr.pendingHint') }}
       </n-alert>
       <div class="crx-table-tools">
-        <action-button
-          v-if="canWrite && !pendingCsr"
-          @click="openDialog('csr')"
-        >
-          {{ t('certs.version.titlesShort.csr') }}
-        </action-button>
         <table-column-settings :controller="csrCtl" />
       </div>
       <n-data-table

@@ -27,6 +27,7 @@ import {
   type InspectionDetail,
 } from '@/api/inspections'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import InspectionAddress from '@/components/inspection/InspectionAddress.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -216,29 +217,34 @@ onMounted(() => poller.start())
 </script>
 
 <template>
-  <n-card :title="t('inspection.resultTitle')">
-    <div class="crx-toolbar crx-no-print">
-      <action-button
-        v-if="detail?.kind === 'version' && detail.certificate_id"
-        @click="openCertificate"
+  <n-card>
+    <template #header>
+      <card-header
+        :title="t('inspection.resultTitle')"
+        no-print
       >
-        {{ t('inspection.openCertificate') }}
-      </action-button>
-      <action-button
-        v-if="canAgain && detail && !isPending(detail.status)"
-        @click="inspectAgain"
-      >
-        {{ t('inspection.inspectAgain') }}
-      </action-button>
-      <template v-if="report && detail">
-        <action-button @click="exportJson(detail)">
-          {{ t('inspection.exportJson') }}
+        <action-button
+          v-if="detail?.kind === 'version' && detail.certificate_id"
+          @click="openCertificate"
+        >
+          {{ t('inspection.openCertificate') }}
         </action-button>
-        <action-button @click="print">
-          {{ t('inspection.print') }}
+        <action-button
+          v-if="canAgain && detail && !isPending(detail.status)"
+          @click="inspectAgain"
+        >
+          {{ t('inspection.inspectAgain') }}
         </action-button>
-      </template>
-    </div>
+        <template v-if="report && detail">
+          <action-button @click="exportJson(detail)">
+            {{ t('inspection.exportJson') }}
+          </action-button>
+          <action-button @click="print">
+            {{ t('inspection.print') }}
+          </action-button>
+        </template>
+      </card-header>
+    </template>
 
     <n-spin :show="loading">
       <n-alert
@@ -312,10 +318,7 @@ onMounted(() => poller.start())
           :show-icon="false"
           class="gap"
         >
-          <n-space
-            align="center"
-            justify="space-between"
-          >
+          <n-space align="center">
             <span>{{ t('inspection.stillRunning') }}</span>
             <action-button @click="poller.start()">
               {{ t('inspection.refresh') }}

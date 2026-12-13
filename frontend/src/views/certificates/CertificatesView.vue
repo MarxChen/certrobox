@@ -14,7 +14,6 @@ import {
   NFormItem,
   NInput,
   NSelect,
-  NSpace,
   NText,
   NTooltip,
   useMessage,
@@ -455,6 +454,7 @@ onMounted(async () => {
 
   <n-card>
     <n-form
+      id="cert-filters"
       inline
       :show-feedback="false"
       :show-label="false"
@@ -536,19 +536,6 @@ onMounted(async () => {
           @update:value="search"
         />
       </n-form-item>
-      <n-form-item>
-        <n-space>
-          <n-button
-            type="primary"
-            attr-type="submit"
-          >
-            {{ t('common.search') }}
-          </n-button>
-          <action-button @click="clearFilters">
-            {{ t('common.reset') }}
-          </action-button>
-        </n-space>
-      </n-form-item>
     </n-form>
 
     <n-alert
@@ -559,7 +546,22 @@ onMounted(async () => {
     >
       {{ error }}
     </n-alert>
-    <div class="crx-table-tools">
+    <!-- Search / clear sit with 欄位 above the table (owner's request 2026-12-13); the
+         search button still submits the filter form, so Enter in a field searches too. -->
+    <div
+      class="crx-table-tools"
+      data-testid="table-tools"
+    >
+      <n-button
+        type="primary"
+        attr-type="submit"
+        form="cert-filters"
+      >
+        {{ t('common.search') }}
+      </n-button>
+      <action-button @click="clearFilters">
+        {{ t('common.reset') }}
+      </action-button>
       <table-column-settings :controller="columnsCtl" />
       <n-text
         depth="3"

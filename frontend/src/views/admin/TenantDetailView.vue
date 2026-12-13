@@ -29,6 +29,7 @@ import {
   type TenantInput,
 } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
@@ -283,26 +284,24 @@ onMounted(load)
     <n-card
       v-if="tenant"
       key="tenant"
-      :title="tenant.name"
     >
-      <div
-        v-if="canEditTenant || canDeleteTenant"
-        class="crx-toolbar"
-      >
-        <action-button
-          v-if="canEditTenant"
-          @click="editTenant"
-        >
-          {{ t('common.edit') }}
-        </action-button>
-        <action-button
-          v-if="canDeleteTenant"
-          danger
-          @click="deleteTenant"
-        >
-          {{ t('common.delete') }}
-        </action-button>
-      </div>
+      <template #header>
+        <card-header :title="tenant.name">
+          <action-button
+            v-if="canEditTenant"
+            @click="editTenant"
+          >
+            {{ t('common.edit') }}
+          </action-button>
+          <action-button
+            v-if="canDeleteTenant"
+            danger
+            @click="deleteTenant"
+          >
+            {{ t('common.delete') }}
+          </action-button>
+        </card-header>
+      </template>
       <n-descriptions
         :column="1"
         label-placement="left"
@@ -328,16 +327,19 @@ onMounted(load)
     <n-card
       v-if="tenant"
       key="sites"
-      :title="t('tenants.sites')"
     >
+      <template #header>
+        <card-header :title="t('tenants.sites')">
+          <n-button
+            v-if="canCreateSite"
+            type="primary"
+            @click="openSite(null)"
+          >
+            {{ t('sites.create') }}
+          </n-button>
+        </card-header>
+      </template>
       <div class="crx-table-tools">
-        <n-button
-          v-if="canCreateSite"
-          type="primary"
-          @click="openSite(null)"
-        >
-          {{ t('sites.create') }}
-        </n-button>
         <table-column-settings :controller="siteColumnsCtl" />
       </div>
       <n-data-table
