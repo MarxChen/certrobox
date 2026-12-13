@@ -31,6 +31,7 @@ from app.api.routes import (
     sso,
     targets,
     tenants,
+    topology,
     trust_stores,
     users,
 )
@@ -159,6 +160,7 @@ def create_app(
         replacement_policies,
         targets,
         push,
+        topology,
     ):
         app.include_router(module.router)
 
