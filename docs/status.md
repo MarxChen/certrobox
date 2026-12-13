@@ -16,7 +16,7 @@
 
 ## Milestone
 
-最後更新：2026-12-13（非 Milestone 工作：UI v2 WP-3 已合併 PR #67 並實測通過；WP-3 後續修正開發中）。之前：2026-12-13（UI v2 WP-2 已合併 PR #66 並實測通過；WP-3 開發中）。更早：2026-12-13（UI v2 WP-1 已合併 PR #65 並實測通過；WP-2 開發中）。更早：2026-12-12（閒置自動登出已合併 PR #64 並實測通過；UI v2 WP-1 開發中）。更早：2026-12-11（M4 收尾：R-d（PR #61）與實機錄下的回應及重播測試（PR #62）已合併，FG-VM 7／7、PVE249 8／8；M4 已驗收（2026-12-11 01:43）；WP-1、WP-2a、WP-2b、WP-5a、WP-5b、WP-4a、WP-4b、WP-4c、WP-7、WP-7 後續修正、WP-6 已合併；Ubuntu／AlmaLinux 移出 M4；FortiGate 實機修正已合併，FG-VM 實機測試 7／7；PVE249 實機測試 8／8（PR #60 後）；M4 驗證 2026-12-10 完成，收尾 R-d 與實機錄下的回應進行中）
+最後更新：2026-12-13（非 Milestone 工作：UI v2 WP-3 後續修正已合併 PR #68 並實測通過；WP-4 憑證拓撲圖開發中）。之前：2026-12-13（非 Milestone 工作：UI v2 WP-3 已合併 PR #67 並實測通過；WP-3 後續修正開發中）。更早：2026-12-13（UI v2 WP-2 已合併 PR #66 並實測通過；WP-3 開發中）。更早：2026-12-13（UI v2 WP-1 已合併 PR #65 並實測通過；WP-2 開發中）。更早：2026-12-12（閒置自動登出已合併 PR #64 並實測通過；UI v2 WP-1 開發中）。更早：2026-12-11（M4 收尾：R-d（PR #61）與實機錄下的回應及重播測試（PR #62）已合併，FG-VM 7／7、PVE249 8／8；M4 已驗收（2026-12-11 01:43）；WP-1、WP-2a、WP-2b、WP-5a、WP-5b、WP-4a、WP-4b、WP-4c、WP-7、WP-7 後續修正、WP-6 已合併；Ubuntu／AlmaLinux 移出 M4；FortiGate 實機修正已合併，FG-VM 實機測試 7／7；PVE249 實機測試 8／8（PR #60 後）；M4 驗證 2026-12-10 完成，收尾 R-d 與實機錄下的回應進行中）
 
 | 項目 | 程式碼是否存在 | 已合併 PR | 發版狀態 | Milestone 驗收 | 規格／排程狀態 |
 | --- | --- | --- | --- | --- | --- |
@@ -46,7 +46,8 @@
 | UI v2 WP-1：Token、主題、路徑導覽（不是 Milestone） | `feat/ui-v2-wp1-tokens` | 已合併 PR #65（2026-12-12）；crx-dev 實測 12 項通過、手動畫面檢查 9 項通過（2026-12-13 00:52） | `docs/ui/` 換成 Design System v2、重新產生 token、Naive UI 主題不再覆寫深色狀態色、路徑導覽改為膠囊。見 decisions.md「UI v2：Design System v2 改版」 |
 | UI v2 WP-2：外框與共用元件（不是 Milestone） | `feat/ui-v2-wp2-shell` | 已合併 PR #66（2026-12-13）；crx-dev 實測 13 項通過（2026-12-13 02:01）、手動畫面檢查通過（2026-12-13 02:04；唯讀帳號一項因尚無唯讀帳號略過，由自動測試涵蓋） | 浮動深色側欄（選取膠囊、底部派送節點／捷徑／版本）、浮動頂欄與頭像、路徑導覽頂層與圖示、狀態徽章圖示、KPI 卡、登入頁；移除 v1 退場 token。WP-3～WP-5 待授權。見 decisions.md「UI v2」的 WP-2 |
 | UI v2 WP-3：頁面工具列、間距、憑證清單 KPI（不是 Milestone） | `feat/ui-v2-wp3-toolbars` | 已合併 PR #67（2026-12-13）；crx-dev 實測 12 項通過（2026-12-13 11:07）；手動檢查時提出後續修正，唯讀帳號一項略過 | 頁面標題與工具列（`PageHeader`）、頁面與區塊卡片的按鈕移到左側、表格工具列靠左、表頭不再全大寫；憑證清單 4 個 KPI 卡取代狀態標籤（點選篩選）、「狀態」欄移到名稱後、指紋欄預設隱藏；表格按鈕改 ink／danger；固定像素間距換成 token；登入頁卡片靠上。見 decisions.md「UI v2」的 WP-3 |
-| UI v2 WP-3 後續修正：按鈕跟在標題後面（不是 Milestone） | `feat/ui-v2-wp3-followup` | 開發中（PR 未合併） | 頁面與卡片的動作按鈕放在標題同一列、標題後面，共用固定起點（`--crx-action-start`）；新元件 `CardHeader`；頁面表單的送出按鈕靠左；清單的搜尋／清除與「欄位」同一列。WP-4、WP-5 待授權。見 decisions.md「UI v2」的 WP-3 後續修正 |
+| UI v2 WP-3 後續修正：按鈕跟在標題後面（不是 Milestone） | `feat/ui-v2-wp3-followup` | 已合併 PR #68（2026-12-13）；crx-dev 實測 11 項通過（2026-12-13 15:34） | 頁面與卡片的動作按鈕放在標題同一列、標題後面，共用固定起點（`--crx-action-start`）；新元件 `CardHeader`；頁面表單的送出按鈕靠左；清單的搜尋／清除與「欄位」同一列。見 decisions.md「UI v2」的 WP-3 後續修正 |
+| UI v2 WP-4：憑證拓撲圖（不是 Milestone） | `feat/ui-v2-wp4-topology` | 開發中（PR 未合併） | 新選單與頁面「憑證拓撲圖」（設計 v5 憑證關聯圖，Q-08）：唯讀畫板（`@xyflow/vue`），從憑證看或從裝置看，畫板下方有同樣資料的清單；兩支唯讀 API `/api/topology/certificates/{id}`、`/api/topology/targets/{id}`（含每個綁定最近一次推送結果）；推送紀錄、憑證與推送目標明細加入口；憑證明細的樹狀影響圖改為入口按鈕。WP-5 待授權。見 decisions.md「UI v2」的 WP-4 |
 
 ## 更新規則
 
