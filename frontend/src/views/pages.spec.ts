@@ -579,6 +579,71 @@ const PUSH_JOB = {
   finished_at: NOW,
 }
 
+const NOTIFICATIONS_EMPTY = {
+  push: { items: [], total: 0, unread: 0 },
+  expiry: { items: [], total: 0, unread: 0 },
+  seen_at: null,
+  limit: 10,
+  push_days: 7,
+}
+
+const NOTIFICATIONS = {
+  push: { items: [PUSH_JOB], total: 3, unread: 1 },
+  expiry: {
+    items: [
+      {
+        certificate_id: 'c1',
+        name: 'www',
+        expiry_status: 'urgent',
+        days_remaining: 3,
+        not_after: NOW,
+        since: NOW,
+      },
+    ],
+    total: 1,
+    unread: 0,
+  },
+  seen_at: null,
+  limit: 10,
+  push_days: 7,
+}
+
+const SEARCH_RESULT = {
+  q: 'www',
+  limit: 5,
+  certificates: {
+    items: [
+      {
+        id: 'c1',
+        name: 'www',
+        tenant_id: 't1',
+        tenant_name: 'Acme',
+        subject_dn: 'CN=www.example.com',
+        expiry_status: 'valid',
+        days_remaining: 80,
+      },
+    ],
+    total: 7,
+  },
+  targets: {
+    items: [
+      {
+        id: 'tg1',
+        name: 'PVE249',
+        kind: 'proxmox',
+        host: '10.16.0.249',
+        port: 8006,
+        tenant_id: 't1',
+        tenant_name: 'Acme',
+        site_id: 's1',
+        site_name: 'DC1',
+      },
+    ],
+    total: 1,
+  },
+  organizations: { items: [], total: 0 },
+}
+
 const PUSH_JOB_DETAIL = {
   ...PUSH_JOB,
   steps: [
@@ -716,6 +781,9 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
     ['GET', /^\/api\/inspections\/options$/, INSPECTION_OPTIONS],
     ['GET', /^\/api\/inspections$/, { items: [INSPECTION], total: 1 }],
     ['GET', /^\/api\/inspections\/[^/]+$/, INSPECTION_DETAIL],
+    ['GET', /^\/api\/notifications$/, NOTIFICATIONS_EMPTY],
+    ['POST', /^\/api\/notifications\/seen$/, { seen_at: '2026-12-14T01:00:00Z' }],
+    ['GET', /^\/api\/search$/, SEARCH_RESULT],
   ]
 }
 
@@ -951,6 +1019,11 @@ describe('buttons', () => {
       reason: '頂欄的主題切換圖示（登入頁右上角也用同一個元件）',
     },
     { file: '/src/components/AppUserMenu.vue', count: 1, reason: '頂欄的使用者選單' },
+    {
+      file: '/src/components/NotificationBell.vue',
+      count: 1,
+      reason: '頂欄的通知鈴（DS v2 AppShell.md、NotificationBell.md；UI v2 W5-Q6）',
+    },
   ]
 
   /** Opening `<n-button …>` tags; attribute values may contain ">" (arrow functions). */
@@ -1867,7 +1940,8 @@ describe('app shell', () => {
     expect(el.textContent).toContain('依據 NIST SP 800-63B')
     // The top bar follows the button rule too (its icon buttons are the whitelisted ones).
     expectButtonsFollowRule(el, 'app shell')
-    expect(el.querySelectorAll('.app-header button.crx-toolbar-button')).toHaveLength(3)
+    // Side menu toggle, theme switch, notification bell, user menu.
+    expect(el.querySelectorAll('.app-header button.crx-toolbar-button')).toHaveLength(4)
   })
 
   it.each([
@@ -2141,5 +2215,118 @@ describe('certificate topology (UI v2 WP-4)', () => {
     button?.click()
     await settle()
     expect(router.currentRoute.value.fullPath).toBe(expected)
+  })
+})
+
+describe('top bar: global search and notification bell (UI v2 WP-5)', () => {
+  type Call = [string, RequestInit | undefined]
+
+  async function openApp(path: string, currentMe: Me, overrides: [string, RegExp, unknown][] = []) {
+    mockApi(currentMe, overrides)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(App), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(unknownCalls).toEqual([])
+    return { el, router, calls: () => vi.mocked(fetch).mock.calls as unknown as Call[] }
+  }
+
+  it('the bell shows a dot for unread items; opening lists them and marks them read', async () => {
+    const { el, calls } = await openApp('/', me(), [
+      ['GET', /^\/api\/notifications$/, NOTIFICATIONS],
+    ])
+    const first = calls().find(([url]) => url === '/api/notifications')
+    // The bell's polling is a background request: it does not extend the idle logout.
+    expect((first?.[1]?.headers as Record<string, string>)['X-CRX-Background']).toBe('1')
+    const bell = el.querySelector<HTMLButtonElement>('button.crx-bell')
+    expect(bell?.getAttribute('aria-label')).toBe('通知（1 則未讀）')
+    expect(el.querySelector('[data-testid="bell-dot"]')).not.toBeNull()
+
+    bell?.click()
+    await settle()
+    expect(calls().some(([url, init]) => url === '/api/notifications/seen' && init?.method === 'POST')).toBe(
+      true,
+    )
+    expect(el.querySelector('[data-testid="bell-dot"]')).toBeNull()
+    const panel = document.body.querySelector('.crx-bell-panel')
+    expect(panel?.textContent).toContain('推送（最近 7 天）')
+    expect(panel?.textContent).toContain('PVE249 · ')
+    expect(panel?.textContent).toContain('回滾失敗')
+    expect(panel?.textContent).toContain('還有 2 則')
+    expect(panel?.textContent).toContain('剩 3 天')
+    const links = [...(panel?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['/push/jobs/j1', '/push/jobs', '/certificates/c1', '/certificates'])
+  })
+
+  it('the search shows grouped results and opens the chosen one with the keyboard', async () => {
+    const { el, router, calls } = await openApp('/', me())
+    const input = el.querySelector<HTMLInputElement>('.crx-search input')
+    expect(input?.placeholder).toBe('全域搜尋憑證、裝置或客戶…')
+    input?.focus()
+    input?.dispatchEvent(new FocusEvent('focus'))
+    if (input) {
+      input.value = 'www'
+      input.dispatchEvent(new Event('input'))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await settle()
+    expect(calls().some(([url]) => url === '/api/search?q=www')).toBe(true)
+    const panel = document.body.querySelector('.crx-search-panel')
+    const options = [...(panel?.querySelectorAll('[role="option"]') ?? [])].map((o) =>
+      o.textContent?.replace(/\s+/g, ' ').trim(),
+    )
+    expect(options).toEqual([
+      'wwwCN=www.example.com有效',
+      '查看全部（7）',
+      'PVE24910.16.0.249:8006 · DC1',
+      '查看全部（1）',
+    ])
+    // The platform account's empty tenant / Site group is left out.
+    expect(panel?.textContent).not.toContain('客戶與 Site')
+
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    await settle()
+    expect(input?.getAttribute('aria-activedescendant')).toBe('crx-search-certificates-all')
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/certificates?q=www')
+  })
+
+  it('"/" focuses the search unless the person is typing elsewhere', async () => {
+    const { el } = await openApp('/', me())
+    const input = el.querySelector<HTMLInputElement>('.crx-search input')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }))
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('an account without cert.read gets neither the search nor the bell', async () => {
+    const auditor = me({
+      tenant_id: 't1',
+      roles: [{ role: 'auditor', tenant_id: 't1', site_id: null, permissions: ['audit.read'] }],
+      permissions: ['audit.read'],
+    })
+    const { el, calls } = await openApp('/', auditor)
+    expect(el.querySelector('.crx-search')).toBeNull()
+    expect(el.querySelector('.crx-bell')).toBeNull()
+    expect(calls().some(([url]) => url.startsWith('/api/notifications'))).toBe(false)
+  })
+
+  it.each([
+    ['/push/targets?q=fw', '/api/targets?q=fw', '名稱、主機或 IP'],
+    ['/admin/tenants?q=DC', '/api/tenants?q=DC', '客戶或 Site 名稱'],
+  ])('%s searches its list with the words from the URL', async (path, request, placeholder) => {
+    const { el, calls } = await openApp(path, me())
+    expect(calls().some(([url]) => url === request)).toBe(true)
+    const search = el.querySelector<HTMLInputElement>(`.app-main input[placeholder="${placeholder}"]`)
+    expect(search?.value).toBe(request.split('=')[1])
+    // Search → clear → columns, left of the table (Toolbar.md).
+    const tools = [...el.querySelectorAll('.app-main .crx-table-tools button')].map((b) =>
+      b.textContent?.trim(),
+    )
+    expect(tools.slice(0, 3)).toEqual(['搜尋', '清除', '欄位'])
   })
 })

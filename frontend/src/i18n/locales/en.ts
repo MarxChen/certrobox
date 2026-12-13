@@ -700,6 +700,7 @@ const en: typeof zhTW = {
   tenants: {
     title:'Customers',
     detail: 'Customer',
+    searchPlaceholder: 'Customer or Site name',
     name: 'Name',
     contact: 'Contact',
     expiryDays: 'Expiry warning (days)',
@@ -1569,6 +1570,7 @@ const en: typeof zhTW = {
   },
   targets: {
     title: 'Push targets',
+    searchPlaceholder: 'Name, host or IP',
     intro:
       'Devices certificates are pushed to. Set each target\'s credential and management fingerprint once, then bind certificates to its services.',
     detail: 'Push target',
@@ -1926,6 +1928,41 @@ const en: typeof zhTW = {
         'The device\'s previous certificate is not in the vault and could not be restored on failure, so nothing was pushed. If you accept that, push again with "Accept no rollback" ticked.',
       retryAccepting: 'Accept no rollback and push again',
     },
+  },
+  search: {
+    label: 'Global search',
+    placeholder: 'Search certificates, devices or customers…',
+    shortcut: 'Press / to search',
+    hint: 'Type at least 2 characters',
+    loading: 'Searching…',
+    failed: 'Search failed, try again later.',
+    empty: 'Nothing matches “{q}”',
+    viewAll: 'View all ({n})',
+    groups: {
+      certificates: 'Certificates',
+      targets: 'Push targets',
+      organizations: 'Customers and Sites',
+    },
+    orgKinds: {
+      tenant: 'Customer',
+      site: 'Site',
+    },
+  },
+  notifications: {
+    label: 'Notifications',
+    unread: '{n} unread',
+    title: 'Notifications',
+    push: 'Push (last {days} days)',
+    expiry: 'Expiry',
+    pushEmpty: 'No push results to look at in the last {days} days.',
+    expiryEmpty: 'No urgent or expired certificates.',
+    more: '{n} more',
+    pushTitle: '{target} · {service}',
+    expiredSince: 'Expired {date}',
+    urgentLeft: '{n} days left',
+    toPushJobs: 'Open push history',
+    toCertificates: 'Open certificates',
+    failed: 'Could not load notifications.',
   },
   topology: {
     title: 'Certificate topology',

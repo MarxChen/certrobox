@@ -113,6 +113,8 @@ export interface UserPreferences {
   /** The side menu shows icons only. */
   sidebar_collapsed: boolean
   tables: Record<string, TableLayout>
+  /** When the notification bell was last opened; set by the server (UI v2 WP-5). */
+  notifications_seen_at?: string | null
 }
 
 /** Partial update; `tables` is merged per list and `null` restores that list's defaults. */

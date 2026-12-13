@@ -20,13 +20,16 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppBreadcrumb from './components/AppBreadcrumb.vue'
 import AppUserMenu from './components/AppUserMenu.vue'
 import BrandMark from './components/BrandMark.vue'
+import GlobalSearch from './components/GlobalSearch.vue'
 import IdleLogoutWatcher from './components/IdleLogoutWatcher.vue'
+import NotificationBell from './components/NotificationBell.vue'
 import SiderFooter from './components/SiderFooter.vue'
 import { renderIcon } from './components/icons'
 import { NARROW_SCREEN_QUERY } from './components/layout'
 import SiderToggle from './components/SiderToggle.vue'
 import ThemeSwitcher from './components/ThemeSwitcher.vue'
 import { useLabels } from './composables/useLabels'
+import { viewReloadKey } from './composables/viewReload'
 import { trailOf } from './router/breadcrumbs'
 import type { Permission } from './auth/permissions'
 import { MENU, MENU_NAMES, groupOf, isGroup } from './router/menu'
@@ -54,6 +57,14 @@ const bare = computed(() => route.name === 'login' || route.name === 'login-sso'
 // --- navigation ------------------------------------------------------------------------
 
 const showNav = computed(() => auth.me !== null && auth.restriction === null)
+// UI v2 WP-5: the search has something to find with cert.read (certificates, targets) or, for
+// platform accounts, tenant.read; the bell's lists all need cert.read.
+const showSearch = computed(
+  () =>
+    showNav.value &&
+    (auth.canAny('cert.read') || (auth.me?.tenant_id === null && auth.canAny('tenant.read'))),
+)
+const showBell = computed(() => showNav.value && auth.canAny('cert.read'))
 // Wide screens: the account's choice (preferences.sidebar_collapsed, saved by SiderToggle).
 // Narrow screens: the menu starts collapsed (icons only) and collapses again after navigating.
 const narrow = window.matchMedia(NARROW_SCREEN_QUERY)
@@ -267,7 +278,9 @@ watch(
               </router-link>
               <span class="app-tagline">{{ t('app.tagline') }}</span>
               <div class="app-actions">
+                <global-search v-if="showSearch" />
                 <theme-switcher />
+                <notification-bell v-if="showBell" />
                 <app-user-menu v-if="auth.me" />
               </div>
             </header>
@@ -289,9 +302,9 @@ watch(
                 </router-link>
               </n-alert>
               <app-breadcrumb v-if="showNav && !bare" />
-              <!-- Keyed by path only: query (list filters) and hash (SSO ticket) changes keep
-                   the page mounted. -->
-              <router-view :key="route.path" />
+              <!-- Keyed by path: query (list filters) and hash (SSO ticket) changes keep the
+                   page mounted; viewReloadKey remounts it on purpose (composables/viewReload). -->
+              <router-view :key="`${route.path}#${viewReloadKey}`" />
             </main>
           </div>
         </div>

@@ -3293,7 +3293,7 @@ DS v2 定義了路徑導覽（膠囊加 chevron 分隔，取代 Powerline 箭頭
 | WP-2 | 外框（側欄、頂列、版本標籤、頭像、側欄底部節點狀態與捷徑）、Card、KPI、狀態徽章圖示、登入頁 | `feat/ui-v2-wp2-shell` |
 | WP-3 | 頁面按鈕移到左側、間距換成 token、憑證清單 KPI（沿用既有 `/api/certificates/summary`，不需要新 API） | `feat/ui-v2-wp3-toolbars` |
 | WP-4 | 憑證拓撲圖選單與頁面（Vue Flow 為新依賴，需另外核准），唯讀 | `feat/ui-v2-wp4-topology` |
-| WP-5 | 全域搜尋 API（依客戶與 Site 過濾）與通知鈴 | 授權時確認 |
+| WP-5 | 全域搜尋 API（依客戶與 Site 過濾）與通知鈴 | `feat/ui-v2-wp5-search-bell` |
 
 ### WP-1：Token、主題、路徑導覽（AUTH-UI-WP1，2026-12-12 17:20）
 
@@ -3443,4 +3443,37 @@ WP-4 已合併（PR #69，2026-12-13 21:46，main `5019e6a`）；crx-dev 實測 
 | 項目 | 內容 |
 | --- | --- |
 | 測試 | 後端 `tests/test_topology_api.py` 加 3 項：全部的內容與排序、Site 與租戶範圍（Site 管理員只看到自己 Site 的、其他客戶看到空的、稽核員 403）、上限（`total` 仍算全部）與讀不到的憑證。前端 `composables/topology.spec.ts` 加 2 項（兩種視角的全部）、`pages.spec.ts` 加 2 項（預設顯示全部並切換視角、超過上限的提示與沒有綁定） |
+
+WP-4 後續修正已合併（PR #70，2026-12-14 00:23，main `ed4ca42`）；crx-dev 實測 15 項通過，手動檢查 7 項通過（2026-12-14 00:55）。
+
+### WP-5：全域搜尋與通知鈴（AUTH-UI-WP5，2026-12-14 00:58）
+
+專案負責人在決定卡上選「照計畫（W5-Q1～Q6 都選 A）」。分支 `feat/ui-v2-wp5-search-bell`，從 main `ed4ca42` 開。計畫見專案檔案 `ui-restyle/WP-5-Plan.md`。依據 V2-Q2（做全域搜尋與通知鈴）與 V2-Q6 A（通知鈴先用既有資料）。
+
+| 編號 | 議題 | 決定 |
+| --- | --- | --- |
+| W5-Q1 | 搜尋 API 的形式 | A：一支彙總的唯讀 API `GET /api/search?q=`（2～200 字，否則 422），一次回三組，每組最多 5 筆並附總數。每組沿用它自己清單的範圍與搜尋條件：憑證經 `read_filter` 與憑證清單的搜尋（名稱、Subject、SAN、指紋、序號），推送目標經 Site 過濾（`site_filter`）與推送目標清單的搜尋（名稱、主機、IP），客戶與 Site 經 `tenant_filter`／`site_filter`。只回顯示用欄位，不回設備參數與帳密。讀取不寫稽核（M1a） |
+| W5-Q2 | 客戶與 Site 那組給誰看 | A：照 DS，只有平台帳號（帳號不屬於任何客戶）；客戶帳號的回應是 `null` |
+| W5-Q3 | 「查看全部」連過去的清單沒有搜尋框 | A：`GET /api/targets`、`GET /api/tenants` 加 `q` 參數；推送目標清單、客戶清單加搜尋框（網址 `?q=`）。客戶清單的 `q` 比對客戶名稱，或它底下呼叫者讀得到的 Site 名稱 |
+| W5-Q4 | 通知鈴要不要列「無法確認」 | A：要。推送組列最近 7 天結果為失敗（設備未變更、未回滾）、未執行、已回滾、回滾失敗、無法確認的工作；DS 已補上 |
+| W5-Q5 | 未讀怎麼算 | A：時間晚於最後查看時間就算未讀。推送用工作結束時間；憑證用進入緊急或過期的時間（過期是到期日；緊急是到期日減「客戶的緊急天數 + 1」天，與清單以整天計算剩餘天數的定義一致），不需要新資料表 |
+| W5-Q6 | 頂欄圖示按鈕的例外清單 | A：`pages.spec.ts` 的 `BUTTON_EXCEPTIONS` 加入 `NotificationBell.vue`（只加這一項），`.claude/rules/frontend.md` 同步改為四個 |
+
+實作時的【判讀】：
+
+| 議題 | 內容 |
+| --- | --- |
+| 已讀怎麼寫入 | 計畫寫「走既有的 `PATCH /api/me/preferences`」。改為專用的 `POST /api/notifications/seen`，由伺服器寫入現在時間：用瀏覽器的時間會因電腦時鐘不準而算錯未讀。欄位仍存在個人偏好（`notifications_seen_at`），`PATCH /api/me/preferences` 不接受這個欄位（422）。個人偏好屬已核准的 M1e 例外，不寫稽核，沒有新增例外 |
+| 偏好存成 JSON | 個人偏好改用 `model_dump(mode="json")` 存入 JSONB，時間存成 ISO 字串；既有欄位都是字串、布林與字典，存法不變 |
+| 權限 | 通知 API 需要 `cert.read`（沒有時 403），兩組再各自依範圍過濾。搜尋 API 不回 403：沒有 `cert.read` 時憑證與推送目標兩組是空的。畫面上沒有 `cert.read` 的帳號不顯示鈴；搜尋框在有 `cert.read`，或平台帳號有 `tenant.read` 時顯示 |
+| 推送組的工作類型 | 不分推送、清理、移除，只看結果；清理或移除失敗同樣需要人處理 |
+| 到期組的排序 | 最近進入緊急或過期的在前，很久以前就過期、可能已經不用的憑證排在後面 |
+| 「查看全部」回到同一頁 | 頁面依路徑重用，只換網址參數不會重新讀取篩選條件。新增 `composables/viewReload.ts`：從搜尋開啟目前所在的清單時，讓頁面重新建立 |
+| 窄螢幕 | DS 沒寫：≤ 640px 時搜尋框平常縮成只有圖示的小膠囊，聚焦時展開蓋住整個頂欄；沒有新增按鈕（所以不必再加例外）。已寫進 `docs/ui/components/GlobalSearch.md` |
+| 鈴的版面 | 狀態徽章固定 96px 一欄，讓標題對齊；副標時間用「yyyy/mm/dd hh:mm」。已寫進 `docs/ui/components/NotificationBell.md` |
+| 背景更新 | 每 2 分鐘以背景請求（`X-CRX-Background`）更新，不延長閒置時間；打開鈴時的那次讀取算使用者操作 |
+
+| 項目 | 內容 |
+| --- | --- |
+| 測試 | 後端 `tests/test_search_api.py`（6 項）：客戶範圍內的分組與排序、主機與 IP、Site 管理員與其他客戶的範圍、平台帳號的客戶與 Site 組、平台稽核員與客戶稽核員得到空結果、每組上限與 422、推送目標與客戶清單的 `q`（含 Site 名稱只比對讀得到的 Site）、讀取不寫稽核。`tests/test_notifications_api.py`（4 項）：兩組內容與排序、7 天邊界、未讀與 `POST /seen`、偏好保留與不可由 PATCH 修改、Site 與客戶範圍、每個帳號各自的已讀、上限、沒有 `cert.read` 時 403、不寫稽核。前端 `composables/globalSearch.spec.ts`（8 項）、`composables/notificationBell.spec.ts`（4 項）、`pages.spec.ts` 加 6 項（鈴的紅點與已讀、搜尋分組與鍵盤、`/` 快捷鍵、稽核員看不到、兩個清單的 `?q=`），頂欄圖示按鈕數改為 4 |
 

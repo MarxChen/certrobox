@@ -24,9 +24,11 @@ from app.api.routes import (
     identity_providers,
     inspections,
     me,
+    notifications,
     password_policies,
     push,
     replacement_policies,
+    search,
     settings,
     sso,
     targets,
@@ -161,6 +163,8 @@ def create_app(
         targets,
         push,
         topology,
+        search,
+        notifications,
     ):
         app.include_router(module.router)
 
