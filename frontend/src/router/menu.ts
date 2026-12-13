@@ -8,6 +8,7 @@
  */
 
 import {
+  Affiliate,
   BuildingSkyscraper,
   Certificate,
   Home,
@@ -54,6 +55,8 @@ export function isGroup(entry: MenuEntry): entry is MenuGroup {
 export const MENU: readonly MenuEntry[] = [
   { name: 'home', icon: Home },
   { name: 'certificates', icon: Certificate, permission: 'cert.read' },
+  // UI v2 V2-Q1 B: the certificate topology (design v5 憑證關聯圖), right after certificates.
+  { name: 'topology', icon: Affiliate, permission: 'cert.read' },
   // Push (M4 W4-a): the targets certificates go to, and the push records.
   {
     key: 'push-group',

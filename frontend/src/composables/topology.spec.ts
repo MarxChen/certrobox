@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest'
+
+import type { Certificate } from '@/api/certificates'
+import type { Target } from '@/api/targets'
+import type { TopologyBinding, TopologyJob } from '@/api/topology'
+
+import {
+  COLUMN_GAP,
+  NODE_WIDTH,
+  certificateGraph,
+  edgeClass,
+  MINIMAP_MIN_CARDS,
+  serviceLevel,
+  showMinimap,
+  targetGraph,
+  targetLevel,
+  viewFromQuery,
+  worstLevel,
+} from './topology'
+
+function cert(overrides: Partial<Certificate> = {}): Certificate {
+  return {
+    id: 'c1',
+    tenant_id: 't1',
+    name: 'www',
+    tags: [],
+    site_ids: [],
+    expiry_notify_days: null,
+    current_version: {
+      id: 'v2',
+      version_no: 2,
+      is_current: true,
+      fingerprint_sha256: 'a'.repeat(64),
+      subject_dn: 'CN=www',
+      issuer_dn: 'CN=CA',
+      serial_number: '01',
+      not_before: '2026-01-01T00:00:00Z',
+      not_after: '2027-01-01T00:00:00Z',
+      san: [],
+      chain_length: 1,
+      source: 'upload',
+      key_reused: false,
+      created_at: '2026-01-01T00:00:00Z',
+    },
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    days_remaining: 200,
+    expiry_status: 'valid',
+    threshold_days: 30,
+    urgent_days: 7,
+    version_count: 2,
+    pending_csr: false,
+    ...overrides,
+  }
+}
+
+function target(overrides: Partial<Target> = {}): Target {
+  return {
+    id: 'tg1',
+    tenant_id: 't1',
+    site_id: 's1',
+    name: 'fw1',
+    kind: 'fortigate',
+    host: '172.16.0.252',
+    port: 443,
+    ip: null,
+    params: {},
+    credential_set: true,
+    credential_set_at: null,
+    credential_public: {},
+    tls_pins: [],
+    ssh_host_key_set: false,
+    locked_at: null,
+    lock_code: null,
+    lock_job_id: null,
+    binding_count: 1,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function job(overrides: Partial<TopologyJob> = {}): TopologyJob {
+  return {
+    id: 'j1',
+    status: 'done',
+    outcome: 'success',
+    code: null,
+    created_at: '2026-12-01T00:00:00Z',
+    finished_at: '2026-12-01T00:01:00Z',
+    ...overrides,
+  }
+}
+
+function binding(overrides: Partial<TopologyBinding> = {}): TopologyBinding {
+  return {
+    id: 'b1',
+    tenant_id: 't1',
+    target_id: 'tg1',
+    target_name: 'fw1',
+    target_kind: 'fortigate',
+    site_id: 's1',
+    service: 'management',
+    certificate_id: 'c1',
+    certificate_name: 'www',
+    confirm: null,
+    check_address: null,
+    check_state: 'not_set',
+    check_result: null,
+    checked_at: null,
+    current_version_id: 'v2',
+    observed_fingerprint: null,
+    observed_at: null,
+    agent_id: null,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    last_job: job(),
+    ...overrides,
+  }
+}
+
+const SITES = [
+  { id: 's1', name: 'DC1' },
+  { id: 's2', name: 'DC2' },
+]
+
+describe('status (W4-Q4 A)', () => {
+  it('a service shows its last push, grey when never pushed', () => {
+    expect(serviceLevel(binding())).toBe('valid')
+    expect(serviceLevel(binding({ last_job: job({ outcome: 'rolled_back' }) }))).toBe('expired')
+    expect(serviceLevel(binding({ last_job: job({ outcome: 'failed_unchanged' }) }))).toBe(
+      'critical',
+    )
+    expect(serviceLevel(binding({ last_job: job({ status: 'running', outcome: null }) }))).toBe(
+      'running',
+    )
+    expect(serviceLevel(binding({ last_job: null }))).toBe('unknown')
+  })
+
+  it('a device shows the worst of its services, or pushing while locked', () => {
+    expect(worstLevel(['valid', 'expired', 'unknown'])).toBe('expired')
+    expect(worstLevel(['valid', 'critical'])).toBe('critical')
+    expect(worstLevel([])).toBe('unknown')
+    const failed = binding({ last_job: job({ outcome: 'rollback_failed' }) })
+    expect(targetLevel(target(), [binding(), failed])).toBe('critical')
+    expect(targetLevel(target({ locked_at: '2026-12-13T00:00:00Z' }), [binding()])).toBe('running')
+  })
+
+  it('failed and rolled back lines take their status color', () => {
+    expect(edgeClass('critical')).toContain('crx-canvas__edge--failed')
+    expect(edgeClass('expired')).toContain('crx-canvas__edge--rolled-back')
+    expect(edgeClass('valid')).toBe('crx-canvas__edge')
+  })
+})
+
+describe('certificate view', () => {
+  const graph = certificateGraph({
+    certificate: cert(),
+    bindings: [
+      binding(),
+      binding({ id: 'b2', service: 'sslvpn', current_version_id: 'v1', last_job: null }),
+      binding({ id: 'b3', target_id: 'tg2', target_name: 'pve', site_id: 's2' }),
+    ],
+    targets: [target(), target({ id: 'tg2', name: 'pve', site_id: 's2', kind: 'proxmox' })],
+    sites: SITES,
+  })
+
+  it('lays out certificate → services → devices in three columns', () => {
+    expect(graph.columns.map((c) => [c.kind, c.count])).toEqual([
+      ['certificate', 1],
+      ['service', 3],
+      ['target', 2],
+    ])
+    expect(graph.columns.map((c) => c.x)).toEqual([0, NODE_WIDTH + COLUMN_GAP, 2 * (NODE_WIDTH + COLUMN_GAP)])
+    const services = graph.nodes.filter((n) => n.kind === 'service')
+    expect(services.map((n) => n.y)).toEqual([...services.map((n) => n.y)].sort((a, b) => a - b))
+    // Shorter columns are centred on the tallest one.
+    const [root] = graph.nodes.filter((n) => n.kind === 'certificate')
+    expect(root?.y).toBeGreaterThan(services[0]?.y ?? 0)
+  })
+
+  it('links each service to the certificate and to its device', () => {
+    expect(graph.edges.map((e) => [e.source, e.target])).toEqual([
+      ['certificate:c1', 'service:b1'],
+      ['service:b1', 'target:tg1'],
+      ['certificate:c1', 'service:b2'],
+      ['service:b2', 'target:tg1'],
+      ['certificate:c1', 'service:b3'],
+      ['service:b3', 'target:tg2'],
+    ])
+  })
+
+  it('tells the version on the device, the site and the links', () => {
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]))
+    expect(byId.get('service:b1')?.versionState).toBe('current')
+    expect(byId.get('service:b2')?.versionState).toBe('older')
+    expect(byId.get('service:b2')?.linkId).toBeNull()
+    expect(byId.get('service:b1')?.linkId).toBe('j1')
+    expect(byId.get('target:tg2')?.siteName).toBe('DC2')
+    expect(byId.get('target:tg1')?.level).toBe('unknown')
+    expect(byId.get('certificate:c1')?.level).toBe('valid')
+  })
+})
+
+describe('device view', () => {
+  it('lays out device → services → certificates; unreadable certificates have a name only', () => {
+    const graph = targetGraph({
+      target: target(),
+      bindings: [
+        binding({ id: 'b2', service: 'sslvpn', certificate_id: 'c9', certificate_name: 'vpn' }),
+        binding(),
+      ],
+      certificates: [cert({ expiry_status: 'urgent' })],
+      sites: SITES,
+    })
+    expect(graph.columns.map((c) => c.kind)).toEqual(['target', 'service', 'certificate'])
+    expect(graph.nodes.filter((n) => n.kind === 'service').map((n) => n.id)).toEqual([
+      'service:b1',
+      'service:b2',
+    ])
+    const certs = graph.nodes.filter((n) => n.kind === 'certificate')
+    expect(certs.map((n) => [n.id, n.level, n.linkId])).toEqual([
+      ['certificate:c1', 'urgent', 'c1'],
+      ['certificate:c9', 'unknown', null],
+    ])
+    expect(certs[1]?.certificateName).toBe('vpn')
+    expect(graph.edges.filter((e) => e.source === 'target:tg1')).toHaveLength(2)
+  })
+})
+
+describe('minimap', () => {
+  it('appears only when there are more than 10 cards', () => {
+    const graph = (cards: number) => ({
+      nodes: Array.from({ length: cards }, (_, i) => ({ id: `n${i}` })),
+      edges: [],
+      columns: [],
+    }) as unknown as Parameters<typeof showMinimap>[0]
+    expect(MINIMAP_MIN_CARDS).toBe(10)
+    expect(showMinimap(graph(3))).toBe(false)
+    expect(showMinimap(graph(10))).toBe(false)
+    expect(showMinimap(graph(11))).toBe(true)
+  })
+})
+
+describe('URL', () => {
+  it('reads the view and the object from the query', () => {
+    expect(viewFromQuery({ certificate: 'c1' })).toEqual({ view: 'certificate', id: 'c1' })
+    expect(viewFromQuery({ target: 'tg1' })).toEqual({ view: 'target', id: 'tg1' })
+    expect(viewFromQuery({ view: 'target' })).toEqual({ view: 'target', id: null })
+    expect(viewFromQuery({})).toEqual({ view: 'certificate', id: null })
+    expect(viewFromQuery({ certificate: ['a', 'b'] })).toEqual({ view: 'certificate', id: null })
+  })
+})

@@ -344,13 +344,14 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 - SSL Check 位址是這個服務對外出示憑證的位址，推送前後連線比對指紋，失敗時回滾。管理服務留空時用目標的「主機（@登錄 IP）:埠」；其他服務留空就不檢查（推送結果「已寫入，未能確認」）。綁定表格有「SSL Check 狀態」（一致／舊版本／不一致／連不到／尚未檢查／未設定），有 `push.execute` 的人可按「SSL Check」立即檢查一次（唯讀 TLS 握手，同一綁定 30 秒一次）。
 - 刪除綁定時，若這種設備的服務有登記原本的憑證（PVE 管理介面：`pve-ssl.pem`），且你同時有 `target.manage` 與 `push.execute`，可勾選「也從設備移除這張憑證」：排一個「從設備移除」工作，先確認設備上的是這張憑證，再換回設備原本的憑證並確認；成功後才刪除綁定，失敗時綁定保留，不回滾。PVE 移除後管理介面的指紋會改變，要重新讀取並釘選。
 - 目標被回滾失敗鎖定時，目標頁上方有紅色提示，有 `target.manage` 的人填理由後可解除。
-- 憑證明細的「綁定」區塊列出這張憑證綁在哪些目標，上方的影響範圍圖依客戶、Site、目標列出每個綁定是否已是目前版本。
+- 憑證明細的「綁定」區塊列出這張憑證綁在哪些目標；標題後面的「在拓撲圖查看」打開憑證拓撲圖。
+- 選單「憑證拓撲圖」（UI v2 WP-4）：唯讀畫板，可「從憑證看」（憑證 → 綁定服務 → 目標裝置）或「從裝置看」（反過來），網址 `/topology?certificate=<id>` 或 `/topology?target=<id>` 可直接開啟。服務節點顯示最近一次推送結果，裝置節點取它底下服務最差的狀態，連線在推送失敗或已回滾時改用狀態色。可縮放、拖曳平移、拖動節點（不儲存位置），卡片超過 10 張時右下出現小地圖；畫板下方的「關聯清單」列出同樣的資料，列印時只印清單。資料來自 `GET /api/topology/certificates/{id}`、`GET /api/topology/targets/{id}`（需要 `cert.read`，依客戶與 Site 過濾）。推送紀錄明細、推送目標明細也有入口。
 - 立即推送：目標頁或憑證明細的綁定表格按「立即推送」（需要 `push.execute`），選版本（預設目前版本）後送出，畫面會跳到這個工作的明細。「接受無法回滾」預設不勾，只在設備上原本的憑證不在憑證庫、推送因此未執行，而且你確認可以接受時才勾。
 - 選單「推送 → 推送紀錄」：所有推送與清理工作，可依結果、狀態、類型篩選。工作明細有推送前後的指紋與步驟時間軸，排隊中或執行中每 3 秒更新。目標頁與憑證明細也有各自的推送紀錄。
 
 ### 介面風格
 
-- 規範在 `docs/ui/`（設計規範的匯出副本，不直接修改）。`npm run tokens` 由 `docs/ui/tokens.json` 與 `components.css` 產生 `src/styles/tokens.css`（`[data-theme="dark"]` / `[data-theme="light"]` 兩組 CSS 變數）、`src/theme/tokens.ts`（給 Naive UI themeOverrides 用）與 `src/styles/components.css`。產物要 commit：Docker build 的 context 不含 `docs/`；測試會檢查產物與 `docs/ui` 一致。
+- 規範在 `docs/ui/`（Design System v2 的正本；修改要經專案負責人核准，在 PR 中改）。`npm run tokens` 由 `docs/ui/tokens.json` 與 `components.css` 產生 `src/styles/tokens.css`（`[data-theme="dark"]` / `[data-theme="light"]` 兩組 CSS 變數）、`src/theme/tokens.ts`（給 Naive UI themeOverrides 用）與 `src/styles/components.css`。產物要 commit：Docker build 的 context 不含 `docs/`；測試會檢查產物與 `docs/ui` 一致。
 - 字型 Noto Sans TC、JetBrains Mono 以 `@fontsource` 打包進前端，不連外部 CDN（正式環境離線也能顯示）。
 - 圖示只用 `@vicons/tabler`。
 - 主題（跟隨系統 / 深色 / 淺色）、表格密度（緊湊 32px / 寬鬆 40px）與側欄收合是個人偏好：登入後存在帳號（`PATCH /api/me/preferences`），主題與密度另記在瀏覽器 localStorage 供登入頁使用。頂欄可切換主題，使用者選單與「我的帳號」可切換密度。

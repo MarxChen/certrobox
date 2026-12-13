@@ -161,4 +161,4 @@ v1 的 `glass-fill`、`glass-border`、`crumb-border`、`glow-brand` 與 `.crx-g
 
 ---
 
-本資料夾是「CertRoboX 設計規範」（Claude 上的設計系統）的匯出副本，正本在外部。要修改設計請先改正本再重新匯出，不要直接改這裡。
+本資料夾就是 CertRoboX 設計規範（Design System v2）的正本，外部沒有另一份（2026-12-13 起，V2-Q5 修訂；v1.3 時正本在外部）。修改設計要先經專案負責人核准，在 PR 中改這裡，並在 `docs/decisions.md` 記錄；改完在前端執行 `npm run tokens`。

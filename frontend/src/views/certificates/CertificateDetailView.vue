@@ -82,7 +82,6 @@ const csrs = ref<Csr[]>([])
 const importOptions = ref<ImportOptions | null>(null)
 const downloadOptions = ref<DownloadOptions | null>(null)
 const sites = ref<Site[]>([])
-const siteNames = computed(() => new Map(sites.value.map((s) => [s.id, s.name])))
 const tenantName = ref<string | null>(null)
 const pushHistoryError = ref<string | null>(null)
 const audit = ref<AuditLog[]>([])
@@ -717,10 +716,7 @@ onMounted(load)
       key="bindings"
       :certificate-id="cert.id"
       :certificate-name="cert.name"
-      :current-version-id="cert.current_version?.id ?? null"
       :versions="versions"
-      :tenant-name="tenantName"
-      :site-names="siteNames"
     />
 
     <n-card

@@ -897,6 +897,7 @@ describe('every table has column settings', () => {
         'targets',
         'tenant_sites',
         'tenants',
+        'topology_bindings',
         'trust_roots',
         'trust_store_versions',
         'trust_stores',
@@ -1997,5 +1998,100 @@ describe('app shell', () => {
     expect(avatar?.textContent?.trim()).toBe('陳')
     expect(avatar?.getAttribute('aria-hidden')).toBe('true')
     expect(avatar?.closest('button')?.getAttribute('aria-label')).toBe('使用者選單: 陳志豪')
+  })
+})
+
+describe('certificate topology (UI v2 WP-4)', () => {
+  const LAST_JOB = {
+    id: 'j1',
+    status: 'done',
+    outcome: 'rolled_back',
+    code: null,
+    created_at: '2026-12-01T00:00:00Z',
+    finished_at: '2026-12-01T00:01:00Z',
+  }
+  const TOPOLOGY_BINDING = { ...BINDING, last_job: LAST_JOB }
+  const SITES = [{ id: 's1', name: 'DC1' }]
+
+  async function open(
+    path: string,
+    overrides: [string, RegExp, unknown][] = [],
+  ): Promise<{ el: HTMLElement; router: Router }> {
+    const currentMe = me()
+    mockApi(currentMe, overrides)
+    const router = newRouter()
+    await router.push(path)
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(errors).toEqual([])
+    expect(unknownCalls).toEqual([])
+    return { el, router }
+  }
+
+  it('is in the menu right after certificates', () => {
+    const names = MENU.map((entry) => ('name' in entry ? entry.name : entry.key))
+    expect(names.indexOf('topology')).toBe(names.indexOf('certificates') + 1)
+  })
+
+  it('opens a certificate from the URL: canvas, legend and the list', async () => {
+    const { el } = await open('/topology?certificate=c1', [
+      [
+        'GET',
+        /^\/api\/topology\/certificates\/c1$/,
+        { certificate: CERTIFICATE, bindings: [TOPOLOGY_BINDING], targets: [TARGET], sites: SITES },
+      ],
+    ])
+    expect(el.textContent).toContain('關聯拓撲：www')
+    expect(el.textContent).toContain('唯讀拓撲視圖 · 憑證視角')
+    expect(el.querySelector('[role="region"]')?.getAttribute('aria-label')).toBe('憑證拓撲圖畫板')
+    const rows = el.querySelectorAll('[data-table-key="topology_bindings"] tbody tr')
+    expect(rows.length).toBe(1)
+    expect(rows[0]?.textContent).toContain('PVE249')
+    expect(rows[0]?.textContent).toContain('已回滾')
+    expectButtonsFollowRule(el, '/topology')
+  })
+
+  it('opens a device from the URL', async () => {
+    const { el } = await open('/topology?target=tg1', [
+      [
+        'GET',
+        /^\/api\/topology\/targets\/tg1$/,
+        { target: TARGET, bindings: [TOPOLOGY_BINDING], certificates: [CERTIFICATE], sites: SITES },
+      ],
+    ])
+    expect(el.textContent).toContain('關聯拓撲：PVE249')
+    expect(el.textContent).toContain('唯讀拓撲視圖 · 裝置視角')
+    expect(el.querySelector('[data-table-key="topology_bindings"] tbody tr')?.textContent).toContain(
+      'www',
+    )
+  })
+
+  it('shows the API error (out of scope is 404)', async () => {
+    const currentMe = me()
+    mockApi(currentMe) // the topology call is unknown here, so it answers 404
+    const router = newRouter()
+    await router.push('/topology?certificate=gone')
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    expect(unknownCalls).toEqual(['GET /api/topology/certificates/gone'])
+    expect(el.querySelector('.n-alert')).not.toBeNull()
+    expect(el.querySelector('[role="region"]')).toBeNull()
+  })
+
+  it.each([
+    ['/certificates/c1', '/topology?certificate=c1'],
+    ['/push/targets/tg1', '/topology?target=tg1'],
+    ['/push/jobs/j1', '/topology?certificate=c1'],
+  ])('%s links to the topology', async (path, expected) => {
+    const { el, router } = await open(path)
+    const button = [...el.querySelectorAll<HTMLButtonElement>('[data-testid="card-toolbar"] button')].find(
+      (b) => ['在拓撲圖查看', '查看憑證拓撲圖'].includes(b.textContent?.trim() ?? ''),
+    )
+    expect(button, path).toBeDefined()
+    button?.click()
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe(expected)
   })
 })

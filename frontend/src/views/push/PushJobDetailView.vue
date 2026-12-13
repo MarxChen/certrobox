@@ -17,7 +17,7 @@ import {
 } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 
 import { pushApi, type PushBinding, type PushJobDetail } from '@/api/pushJobs'
 import ActionButton from '@/components/ActionButton.vue'
@@ -42,6 +42,7 @@ import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
 const props = defineProps<{ id: string }>()
 
 const { t } = useI18n()
+const router = useRouter()
 const auth = useAuthStore()
 const describe = useApiError()
 const labels = useLabels()
@@ -168,6 +169,11 @@ onBeforeUnmount(() => {
           >
             {{ t('push.detail.refreshing') }}
           </n-text>
+          <action-button
+            @click="router.push({ name: 'topology', query: { certificate: job.certificate_id } })"
+          >
+            {{ t('topology.fromJob') }}
+          </action-button>
         </card-header>
       </template>
       <n-descriptions

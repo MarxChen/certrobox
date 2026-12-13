@@ -1,0 +1,156 @@
+"""Certificate topology (UI v2 WP-4, approved 2026-12-13): read-only views for the topology
+canvas, from a certificate (certificate → bindings → targets) or from a push target (target →
+bindings → certificates).
+
+Scope is that of the existing binding lists: ``cert.read``, certificates through
+``read_filter``, targets through their Site (``site_filter``); out of scope is 404. Each binding
+carries its most recent push job, found with one query on ``(binding_id, created_at)`` instead
+of paging through the push history in the browser. Reads are not audited (M1a).
+"""
+
+import uuid
+from collections.abc import Collection, Sequence
+
+from fastapi import APIRouter
+from sqlalchemy import ColumnElement, select
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import DB, CurrentPrincipal
+from app.api.routes.certificates import _certificate_out, _current, _load
+from app.api.routes.targets import (
+    Devices,
+    _binding_counts,
+    _binding_outs,
+    _load_target,
+    _readable,
+    _require,
+    _target_out,
+)
+from app.api.target_schemas import BindingOut
+from app.api.topology_schemas import (
+    CertificateTopology,
+    TargetTopology,
+    TopologyBinding,
+    TopologyJob,
+    TopologySite,
+)
+from app.auth.principal import Principal
+from app.auth.rbac import Permission
+from app.certs.scope import read_filter
+from app.models import Binding, Certificate, Site, Target
+from app.models.push import PushJob, PushJobType
+from app.services import certificates as svc
+
+router = APIRouter(prefix="/api/topology", tags=["topology"])
+
+
+async def _last_jobs(
+    db: AsyncSession, binding_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, PushJob]:
+    """The newest push job of each binding. Cleanup jobs only tidy old objects and remove jobs
+    belong to deleted bindings, so neither says whether the certificate is on the device."""
+    if not binding_ids:
+        return {}
+    jobs = await db.scalars(
+        select(PushJob)
+        .where(PushJob.binding_id.in_(binding_ids), PushJob.job_type == PushJobType.PUSH)
+        .order_by(PushJob.binding_id, PushJob.created_at.desc(), PushJob.id.desc())
+        .ext(distinct_on(PushJob.binding_id))
+    )
+    return {job.binding_id: job for job in jobs}
+
+
+def _with_jobs(outs: Sequence[BindingOut], jobs: dict[uuid.UUID, PushJob]) -> list[TopologyBinding]:
+    result = []
+    for out in outs:
+        job = jobs.get(out.id)
+        last = (
+            None
+            if job is None
+            else TopologyJob(
+                id=job.id,
+                status=job.status,
+                outcome=job.outcome,
+                code=job.code,
+                created_at=job.created_at,
+                finished_at=job.finished_at,
+            )
+        )
+        result.append(TopologyBinding(**out.model_dump(), last_job=last))
+    return result
+
+
+async def _sites(db: AsyncSession, site_ids: Collection[uuid.UUID]) -> list[TopologySite]:
+    if not site_ids:
+        return []
+    rows = await db.execute(
+        select(Site.id, Site.name).where(Site.id.in_(site_ids)).order_by(Site.name)
+    )
+    return [TopologySite(id=site_id, name=name) for site_id, name in rows]
+
+
+async def _rows(
+    db: AsyncSession, principal: Principal, condition: ColumnElement[bool]
+) -> list[tuple[Binding, Target, str]]:
+    result = await db.execute(
+        select(Binding, Target, Certificate.name)
+        .join(Target, Target.id == Binding.target_id)
+        .join(Certificate, Certificate.id == Binding.certificate_id)
+        .where(_readable(principal), condition)
+        .order_by(Target.name, Binding.service)
+    )
+    return [(binding, target, name) for binding, target, name in result]
+
+
+@router.get("/certificates/{certificate_id}", response_model=CertificateTopology)
+async def certificate_topology(
+    certificate_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
+) -> CertificateTopology:
+    _require(principal, Permission.CERT_READ)
+    cert = await _load(db, principal, certificate_id)
+    cert_out = await _certificate_out(
+        db, cert, await svc.site_ids_of(db, cert.id), await _current(db, cert)
+    )
+    rows = await _rows(db, principal, Binding.certificate_id == cert.id)
+    targets: dict[uuid.UUID, Target] = {}
+    for _, target, _ in rows:
+        targets.setdefault(target.id, target)
+    counts = await _binding_counts(db, list(targets))
+    outs = await _binding_outs(db, devices, rows)
+    return CertificateTopology(
+        certificate=cert_out,
+        bindings=_with_jobs(outs, await _last_jobs(db, [o.id for o in outs])),
+        targets=[_target_out(t, counts.get(t.id, 0)) for t in targets.values()],
+        sites=await _sites(db, {t.site_id for t in targets.values()}),
+    )
+
+
+@router.get("/targets/{target_id}", response_model=TargetTopology)
+async def target_topology(
+    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
+) -> TargetTopology:
+    _require(principal, Permission.CERT_READ)
+    target = await _load_target(db, principal, target_id)
+    rows = await _rows(db, principal, Binding.target_id == target.id)
+    outs = await _binding_outs(db, devices, rows)
+    cert_ids = {o.certificate_id for o in outs}
+    certificates = []
+    if cert_ids:
+        readable = await db.scalars(
+            select(Certificate)
+            .where(Certificate.id.in_(cert_ids), read_filter(principal))
+            .order_by(Certificate.name)
+        )
+        for cert in readable:
+            certificates.append(
+                await _certificate_out(
+                    db, cert, await svc.site_ids_of(db, cert.id), await _current(db, cert)
+                )
+            )
+    return TargetTopology(
+        target=_target_out(target, len(outs)),
+        bindings=_with_jobs(outs, await _last_jobs(db, [o.id for o in outs])),
+        certificates=certificates,
+        sites=await _sites(db, {target.site_id}),
+    )

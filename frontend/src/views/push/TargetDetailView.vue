@@ -605,6 +605,13 @@ onMounted(async () => {
           >
             {{ t('bindings.create') }}
           </n-button>
+          <action-button
+            v-if="bindings.length > 0"
+            :aria-label="t('topology.openTargetLabel', { name: target.name })"
+            @click="router.push({ name: 'topology', query: { target: target.id } })"
+          >
+            {{ t('topology.open') }}
+          </action-button>
         </card-header>
       </template>
       <div class="crx-table-tools">
