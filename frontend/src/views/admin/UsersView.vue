@@ -276,6 +276,7 @@ onMounted(async () => {
   </page-header>
   <n-card>
     <n-form
+      id="user-filters"
       inline
       :show-feedback="false"
       :show-label="false"
@@ -308,19 +309,6 @@ onMounted(async () => {
           class="select"
         />
       </n-form-item>
-      <n-form-item>
-        <n-space>
-          <n-button
-            type="primary"
-            attr-type="submit"
-          >
-            {{ t('common.search') }}
-          </n-button>
-          <action-button @click="clearFilters">
-            {{ t('common.reset') }}
-          </action-button>
-        </n-space>
-      </n-form-item>
     </n-form>
 
     <n-alert
@@ -331,7 +319,21 @@ onMounted(async () => {
     >
       {{ error }}
     </n-alert>
-    <div class="crx-table-tools">
+    <!-- Search / clear sit with 欄位 above the table (owner's request 2026-12-13). -->
+    <div
+      class="crx-table-tools"
+      data-testid="table-tools"
+    >
+      <n-button
+        type="primary"
+        attr-type="submit"
+        form="user-filters"
+      >
+        {{ t('common.search') }}
+      </n-button>
+      <action-button @click="clearFilters">
+        {{ t('common.reset') }}
+      </action-button>
       <table-column-settings :controller="columnsCtl" />
     </div>
     <n-data-table

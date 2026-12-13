@@ -21,6 +21,7 @@ import { RouterLink } from 'vue-router'
 
 import { pushApi, type PushBinding, type PushJobDetail } from '@/api/pushJobs'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import PushDialog from '@/components/push/PushDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { colonHex } from '@/composables/certificateList'
@@ -154,20 +155,21 @@ onBeforeUnmount(() => {
     <n-card
       v-if="job"
       key="job"
-      :title="t('push.detail.title')"
     >
-      <div class="crx-toolbar">
-        <status-badge
-          :status="jobLevel(job)"
-          :label="resultLabel"
-        />
-        <n-text
-          v-if="job.status !== 'done'"
-          depth="3"
-        >
-          {{ t('push.detail.refreshing') }}
-        </n-text>
-      </div>
+      <template #header>
+        <card-header :title="t('push.detail.title')">
+          <status-badge
+            :status="jobLevel(job)"
+            :label="resultLabel"
+          />
+          <n-text
+            v-if="job.status !== 'done'"
+            depth="3"
+          >
+            {{ t('push.detail.refreshing') }}
+          </n-text>
+        </card-header>
+      </template>
       <n-descriptions
         :column="1"
         label-placement="left"

@@ -27,6 +27,7 @@ import {
   type TrustStoreVersion,
 } from '@/api/trustStores'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -337,20 +338,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <n-card :title="platformName">
-    <div
-      v-if="valid && canManage"
-      class="crx-toolbar"
-    >
-      <n-button
-        type="primary"
-        :loading="refreshing"
-        :disabled="info?.refresh_pending"
-        @click="refresh"
-      >
-        {{ t('trustStores.refresh') }}
-      </n-button>
-    </div>
+  <n-card>
+    <template #header>
+      <card-header :title="platformName">
+        <n-button
+          v-if="valid && canManage"
+          type="primary"
+          :loading="refreshing"
+          :disabled="info?.refresh_pending"
+          @click="refresh"
+        >
+          {{ t('trustStores.refresh') }}
+        </n-button>
+      </card-header>
+    </template>
     <n-alert
       v-if="!valid"
       type="error"

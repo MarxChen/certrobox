@@ -36,6 +36,7 @@ import {
 } from '@/api/identityProviders'
 import { sitesApi, type Site } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import CopyField from '@/components/CopyField.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useApiError } from '@/composables/useApiError'
@@ -330,32 +331,34 @@ const missingText = computed(() =>
 
     <template v-if="idp">
       <!-- Summary -->
-      <n-card :title="idp.name">
-        <div class="crx-toolbar">
-          <action-button
-            v-if="idp.enabled"
-            :loading="busy"
-            data-testid="toggle-enabled"
-            @click="toggleEnabled"
-          >
-            {{ t('idp.disable') }}
-          </action-button>
-          <n-button
-            v-else-if="idp.configured"
-            type="primary"
-            :loading="busy"
-            data-testid="toggle-enabled"
-            @click="toggleEnabled"
-          >
-            {{ t('idp.enable') }}
-          </n-button>
-          <action-button
-            danger
-            @click="remove"
-          >
-            {{ t('common.delete') }}
-          </action-button>
-        </div>
+      <n-card>
+        <template #header>
+          <card-header :title="idp.name">
+            <action-button
+              v-if="idp.enabled"
+              :loading="busy"
+              data-testid="toggle-enabled"
+              @click="toggleEnabled"
+            >
+              {{ t('idp.disable') }}
+            </action-button>
+            <n-button
+              v-else-if="idp.configured"
+              type="primary"
+              :loading="busy"
+              data-testid="toggle-enabled"
+              @click="toggleEnabled"
+            >
+              {{ t('idp.enable') }}
+            </n-button>
+            <action-button
+              danger
+              @click="remove"
+            >
+              {{ t('common.delete') }}
+            </action-button>
+          </card-header>
+        </template>
         <n-descriptions
           :column="2"
           label-placement="left"
@@ -650,7 +653,7 @@ const missingText = computed(() =>
             </n-form-item>
           </template>
 
-          <n-space justify="end">
+          <n-space>
             <n-button
               type="primary"
               attr-type="submit"
@@ -766,7 +769,7 @@ const missingText = computed(() =>
             </n-form-item>
           </template>
 
-          <n-space justify="end">
+          <n-space>
             <n-button
               type="primary"
               attr-type="submit"

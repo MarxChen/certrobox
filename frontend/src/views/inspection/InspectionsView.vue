@@ -310,10 +310,7 @@ onMounted(async () => {
       :show-icon="false"
       class="gap"
     >
-      <n-space
-        align="center"
-        justify="space-between"
-      >
+      <n-space align="center">
         <span>{{ t('inspection.batchOnly', { n: total }) }}</span>
         <action-button @click="showAll">
           {{ t('inspection.showAll') }}
@@ -322,6 +319,7 @@ onMounted(async () => {
     </n-alert>
 
     <n-form
+      id="inspection-filters"
       inline
       :show-feedback="false"
       :show-label="false"
@@ -364,19 +362,6 @@ onMounted(async () => {
           :end-placeholder="t('inspection.createdTo')"
         />
       </n-form-item>
-      <n-form-item>
-        <n-space>
-          <n-button
-            type="primary"
-            attr-type="submit"
-          >
-            {{ t('common.search') }}
-          </n-button>
-          <action-button @click="clearFilters">
-            {{ t('common.reset') }}
-          </action-button>
-        </n-space>
-      </n-form-item>
     </n-form>
 
     <n-alert
@@ -387,15 +372,30 @@ onMounted(async () => {
     >
       {{ error }}
     </n-alert>
-    <div class="crx-table-tools">
+    <!-- Search / clear sit with 欄位 above the table (owner's request 2026-12-13). -->
+    <div
+      class="crx-table-tools"
+      data-testid="table-tools"
+    >
+      <n-button
+        type="primary"
+        attr-type="submit"
+        form="inspection-filters"
+      >
+        {{ t('common.search') }}
+      </n-button>
+      <action-button @click="clearFilters">
+        {{ t('common.reset') }}
+      </action-button>
+      <table-column-settings :controller="columnsCtl" />
       <n-tag
         v-if="anyPending(items)"
         size="small"
         :bordered="false"
+        class="tools-tag"
       >
         {{ t('inspection.pending') }}
       </n-tag>
-      <table-column-settings :controller="columnsCtl" />
     </div>
     <n-data-table
       remote
@@ -418,6 +418,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.tools-tag {
+  align-self: center;
+}
+
 /* No reserved error line under each filter: rows sit a space-3 apart. */
 .filters {
   flex-wrap: wrap;

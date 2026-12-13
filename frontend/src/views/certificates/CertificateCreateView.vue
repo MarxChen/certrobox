@@ -251,19 +251,17 @@ onMounted(async () => {
           {{ t('certs.csr.nextStep') }}
         </n-text>
       </template>
-      <n-space
-        justify="end"
-        class="actions"
-      >
-        <action-button @click="again">
-          {{ t('certs.create.again') }}
-        </action-button>
+      <!-- Page form buttons start at the left, the main one first (Toolbar.md). -->
+      <n-space class="actions">
         <n-button
           type="primary"
           @click="openCreated"
         >
           {{ t('certs.create.open') }}
         </n-button>
+        <action-button @click="again">
+          {{ t('certs.create.again') }}
+        </action-button>
       </n-space>
     </template>
 
@@ -383,13 +381,7 @@ onMounted(async () => {
         {{ error }}
       </n-alert>
 
-      <n-space
-        justify="end"
-        class="actions"
-      >
-        <action-button @click="cancel">
-          {{ t('common.cancel') }}
-        </action-button>
+      <n-space class="actions">
         <n-button
           type="primary"
           attr-type="submit"
@@ -398,6 +390,9 @@ onMounted(async () => {
         >
           {{ t(`certs.create.submit.${kind}`) }}
         </n-button>
+        <action-button @click="cancel">
+          {{ t('common.cancel') }}
+        </action-button>
       </n-space>
     </n-form>
   </n-card>

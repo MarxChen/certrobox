@@ -30,6 +30,7 @@ import { pushApi } from '@/api/pushJobs'
 import { targetsApi, type Binding, type DeviceKind, type Target } from '@/api/targets'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import BindingDialog from '@/components/push/BindingDialog.vue'
 import CredentialDialog from '@/components/push/CredentialDialog.vue'
 import PushDialog from '@/components/push/PushDialog.vue'
@@ -458,22 +459,22 @@ onMounted(async () => {
     <n-card
       v-if="target"
       key="basics"
-      :title="target.name"
     >
-      <div
-        v-if="canManage"
-        class="crx-toolbar"
-      >
-        <action-button @click="showEdit = true">
-          {{ t('common.edit') }}
-        </action-button>
-        <action-button
-          danger
-          @click="removeTarget"
-        >
-          {{ t('common.delete') }}
-        </action-button>
-      </div>
+      <template #header>
+        <card-header :title="target.name">
+          <template v-if="canManage">
+            <action-button @click="showEdit = true">
+              {{ t('common.edit') }}
+            </action-button>
+            <action-button
+              danger
+              @click="removeTarget"
+            >
+              {{ t('common.delete') }}
+            </action-button>
+          </template>
+        </card-header>
+      </template>
       <n-descriptions
         :column="1"
         label-placement="left"
@@ -527,16 +528,17 @@ onMounted(async () => {
     <n-card
       v-if="target"
       key="credential"
-      :title="t('targets.credential.title')"
     >
-      <div
-        v-if="canManage && kind"
-        class="crx-toolbar"
-      >
-        <action-button @click="showCredential = true">
-          {{ target.credential_set ? t('targets.credential.replace') : t('targets.credential.set') }}
-        </action-button>
-      </div>
+      <template #header>
+        <card-header :title="t('targets.credential.title')">
+          <action-button
+            v-if="canManage && kind"
+            @click="showCredential = true"
+          >
+            {{ target.credential_set ? t('targets.credential.replace') : t('targets.credential.set') }}
+          </action-button>
+        </card-header>
+      </template>
       <status-badge
         v-if="target.credential_set"
         status="valid"
@@ -593,16 +595,19 @@ onMounted(async () => {
     <n-card
       v-if="target"
       key="bindings"
-      :title="t('bindings.title')"
     >
+      <template #header>
+        <card-header :title="t('bindings.title')">
+          <n-button
+            v-if="canAddBinding"
+            type="primary"
+            @click="openBinding(null)"
+          >
+            {{ t('bindings.create') }}
+          </n-button>
+        </card-header>
+      </template>
       <div class="crx-table-tools">
-        <n-button
-          v-if="canAddBinding"
-          type="primary"
-          @click="openBinding(null)"
-        >
-          {{ t('bindings.create') }}
-        </n-button>
         <table-column-settings :controller="bindingsCtl" />
       </div>
       <n-data-table
