@@ -360,11 +360,11 @@ const trustedSource: TrustedIpSource = {
 }
 
 .gap {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .expiry {
   display: block;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

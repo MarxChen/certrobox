@@ -179,7 +179,7 @@ function onDragEnd(): void {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   width: min(380px, calc(100vw - 32px));
   max-height: min(70vh, 560px);
   overflow-y: auto;
@@ -199,9 +199,9 @@ function onDragEnd(): void {
   display: grid;
   grid-template-columns: 20px 1fr 44px 44px 56px;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-height: 30px;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
 }
 

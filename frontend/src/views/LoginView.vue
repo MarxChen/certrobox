@@ -574,7 +574,7 @@ function changeAccount(): void {
 }
 
 .login-error {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .login-wait {
@@ -623,6 +623,6 @@ function changeAccount(): void {
 }
 
 .code-item {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 </style>
