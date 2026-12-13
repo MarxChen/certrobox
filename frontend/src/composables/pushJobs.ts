@@ -1,6 +1,7 @@
 /**
  * Push results on screen (M4 WP-4b): the DS v1.3 status level of each outcome (M4-Q06), when a
- * job page keeps refreshing (W4-g), and the impact tree of a certificate (M4-Q07).
+ * job page keeps refreshing (W4-g), and whether a device has a certificate's current version
+ * (the impact tree of M4-Q07 became the topology page, UI v2 WP-4).
  */
 
 import type { Binding } from '@/api/targets'
@@ -58,7 +59,7 @@ export function warnings(result: Record<string, unknown> | null): string[] {
   return Array.isArray(value) ? value.filter((w): w is string => typeof w === 'string') : []
 }
 
-// --- impact tree (M4-Q07) ---------------------------------------------------------------------
+// --- binding version state --------------------------------------------------------------------
 
 export type BindingState = 'current' | 'older' | 'not_pushed'
 
@@ -66,33 +67,4 @@ export type BindingState = 'current' | 'older' | 'not_pushed'
 export function bindingState(binding: Binding, currentVersionId: string | null): BindingState {
   if (binding.current_version_id === null) return 'not_pushed'
   return binding.current_version_id === currentVersionId ? 'current' : 'older'
-}
-
-export interface ImpactSite {
-  siteId: string
-  bindings: Binding[]
-}
-
-/**
- * A certificate's bindings grouped by Site (sorted by Site name, then target and service). A
- * certificate belongs to one customer, so the tree is certificate → customer → Site → target.
- */
-export function impactSites(
-  bindings: readonly Binding[],
-  siteName: (id: string) => string,
-): ImpactSite[] {
-  const bySite = new Map<string, Binding[]>()
-  for (const binding of bindings) {
-    const list = bySite.get(binding.site_id) ?? []
-    list.push(binding)
-    bySite.set(binding.site_id, list)
-  }
-  return [...bySite.entries()]
-    .map(([siteId, list]) => ({
-      siteId,
-      bindings: [...list].sort(
-        (a, b) => a.target_name.localeCompare(b.target_name) || a.service.localeCompare(b.service),
-      ),
-    }))
-    .sort((a, b) => siteName(a.siteId).localeCompare(siteName(b.siteId)))
 }

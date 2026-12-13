@@ -8,7 +8,6 @@ import {
   OUTCOME_LEVEL,
   bindingState,
   canRetryAcceptingNoRollback,
-  impactSites,
   isActive,
   jobLevel,
   seconds,
@@ -99,24 +98,10 @@ describe('helpers', () => {
   })
 })
 
-describe('M4-Q07 impact tree', () => {
+describe('binding version state', () => {
   it('tells current, older and not pushed bindings apart', () => {
     expect(bindingState(binding(), 'v2')).toBe('not_pushed')
     expect(bindingState(binding({ current_version_id: 'v2' }), 'v2')).toBe('current')
     expect(bindingState(binding({ current_version_id: 'v1' }), 'v2')).toBe('older')
-  })
-
-  it('groups by Site, sorted by Site name, then target and service', () => {
-    const names: Record<string, string> = { s1: 'DC2', s2: 'DC1' }
-    const tree = impactSites(
-      [
-        binding({ id: 'a', site_id: 's1', target_name: 'zeta' }),
-        binding({ id: 'b', site_id: 's2', target_name: 'pve' }),
-        binding({ id: 'c', site_id: 's1', target_name: 'alpha' }),
-      ],
-      (id) => names[id] ?? id,
-    )
-    expect(tree.map((s) => s.siteId)).toEqual(['s2', 's1'])
-    expect(tree[1]?.bindings.map((b) => b.id)).toEqual(['c', 'a'])
   })
 })

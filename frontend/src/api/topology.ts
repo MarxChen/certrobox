@@ -1,0 +1,54 @@
+import type { Certificate } from './certificates'
+import { api } from './client'
+import type { Outcome, PushStatus } from './pushJobs'
+import type { Binding, Target } from './targets'
+
+/**
+ * Certificate topology (UI v2 WP-4): read-only views of one certificate or one push target
+ * with their bindings. Scope is that of the binding lists (cert.read, Site and tenant filtered
+ * by the API; out of scope is 404).
+ */
+
+/** The binding's most recent push job; cleanup and remove jobs are not counted. */
+export interface TopologyJob {
+  id: string
+  status: PushStatus
+  outcome: Outcome | null
+  code: string | null
+  created_at: string
+  finished_at: string | null
+}
+
+export interface TopologyBinding extends Binding {
+  last_job: TopologyJob | null
+}
+
+export interface TopologySite {
+  id: string
+  name: string
+}
+
+/** Certificate → bindings → targets (only the targets the caller can read). */
+export interface CertificateTopology {
+  certificate: Certificate
+  bindings: TopologyBinding[]
+  targets: Target[]
+  sites: TopologySite[]
+}
+
+/** Target → bindings → certificates. `certificates` holds the bound certificates the caller
+ * can read; a binding whose certificate is missing there shows its name only. */
+export interface TargetTopology {
+  target: Target
+  bindings: TopologyBinding[]
+  certificates: Certificate[]
+  sites: TopologySite[]
+}
+
+const id = (value: string) => encodeURIComponent(value)
+
+export const topologyApi = {
+  certificate: (certificateId: string) =>
+    api<CertificateTopology>(`/api/topology/certificates/${id(certificateId)}`),
+  target: (targetId: string) => api<TargetTopology>(`/api/topology/targets/${id(targetId)}`),
+}

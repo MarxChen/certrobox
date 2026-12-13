@@ -1,16 +1,19 @@
 <script setup lang="ts">
 /**
  * Where a certificate is bound (M4 WP-4a): target, service, the version last pushed there and
- * what the device was last seen presenting, with "push now" for each (WP-4b) and the impact
- * tree above (M4-Q07). Bindings are changed on the target's page.
+ * what the device was last seen presenting, with "push now" for each (WP-4b). The impact tree
+ * that sat above it (M4-Q07) became the topology page (UI v2 WP-4, W4-Q3 A): "view in
+ * topology" opens it. Bindings are changed on the target's page.
  */
 import { NAlert, NCard, NDataTable, NSpace, NText, useMessage } from 'naive-ui'
 import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 
 import type { CertVersion } from '@/api/certificates'
 import { targetsApi, type Binding } from '@/api/targets'
-import ImpactTree from '@/components/push/ImpactTree.vue'
+import ActionButton from '@/components/ActionButton.vue'
+import CardHeader from '@/components/CardHeader.vue'
 import PushDialog from '@/components/push/PushDialog.vue'
 import { useBindingCheck } from '@/components/push/useBindingCheck'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -30,13 +33,11 @@ import { useAuthStore } from '@/stores/auth'
 const props = defineProps<{
   certificateId: string
   certificateName: string
-  currentVersionId: string | null
   versions: readonly CertVersion[]
-  tenantName: string | null
-  siteNames: ReadonlyMap<string, string>
 }>()
 
 const { t } = useI18n()
+const router = useRouter()
 const auth = useAuthStore()
 const message = useMessage()
 const describe = useApiError()
@@ -169,7 +170,18 @@ onMounted(async () => {
 </script>
 
 <template>
-  <n-card :title="t('bindings.title')">
+  <n-card>
+    <template #header>
+      <card-header :title="t('bindings.title')">
+        <action-button
+          v-if="bindings.length > 0"
+          :aria-label="t('topology.openCertificateLabel', { name: certificateName })"
+          @click="router.push({ name: 'topology', query: { certificate: certificateId } })"
+        >
+          {{ t('topology.open') }}
+        </action-button>
+      </card-header>
+    </template>
     <n-text
       depth="3"
       class="crx-help intro"
@@ -184,14 +196,6 @@ onMounted(async () => {
     >
       {{ error }}
     </n-alert>
-    <impact-tree
-      v-if="bindings.length > 0"
-      :certificate-name="certificateName"
-      :current-version-id="currentVersionId"
-      :tenant-name="tenantName"
-      :site-names="siteNames"
-      :bindings="bindings"
-    />
     <div class="crx-table-tools">
       <table-column-settings :controller="columnsCtl" />
     </div>

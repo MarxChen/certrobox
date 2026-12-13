@@ -1,0 +1,390 @@
+<script setup lang="ts">
+/**
+ * 憑證拓撲圖 (UI v2 WP-4, V2-Q1 B; design v5 憑證關聯圖, Q-08): a read-only canvas of one
+ * certificate (certificate → services → devices) or one device (device → services →
+ * certificates), opened from the URL (`?certificate=<id>` / `?target=<id>`). The same data is
+ * listed in a table below the canvas for the keyboard, screen readers and printing.
+ */
+import {
+  NAlert,
+  NCard,
+  NDataTable,
+  NEmpty,
+  NRadioButton,
+  NRadioGroup,
+  NSelect,
+  NTag,
+  useMessage,
+  type SelectOption,
+} from 'naive-ui'
+import { computed, h, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+
+import { certificatesApi } from '@/api/certificates'
+import { targetsApi, type Target } from '@/api/targets'
+import { topologyApi } from '@/api/topology'
+import CardHeader from '@/components/CardHeader.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import type { StatusLevel } from '@/components/status'
+import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
+import {
+  useTableColumns,
+  type TableColumnDef,
+} from '@/components/table-columns/useTableColumns'
+import { tableLink } from '@/components/TableLink'
+import TopologyCanvas from '@/components/topology/TopologyCanvas.vue'
+import { useTopologyText } from '@/components/topology/useTopologyText'
+import {
+  certificateGraph,
+  targetGraph,
+  viewFromQuery,
+  type TopologyGraph,
+  type TopologyNode,
+  type TopologyView,
+} from '@/composables/topology'
+import { useApiError } from '@/composables/useApiError'
+import { usePushLabels } from '@/composables/usePushLabels'
+
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const message = useMessage()
+const describe = useApiError()
+const text = useTopologyText()
+const pushLabels = usePushLabels()
+
+const selection = computed(() => viewFromQuery(route.query))
+const view = computed(() => selection.value.view)
+
+const graph = ref<TopologyGraph | null>(null)
+const name = ref('')
+const loading = ref(false)
+const error = ref<string | null>(null)
+
+/** Legend (DS): valid / normal, urgent expiry, abnormal, rolled back. */
+const LEGEND: readonly StatusLevel[] = ['valid', 'urgent', 'critical', 'expired']
+
+// --- pickers ----------------------------------------------------------------------------------
+
+type Option = SelectOption & { label: string; value: string }
+
+const certificateOptions = ref<Option[]>([])
+const certificateSearching = ref(false)
+const targets = ref<Target[]>([])
+const targetOptions = computed<Option[]>(() =>
+  targets.value.map((x) => ({ label: x.name, value: x.id })),
+)
+
+async function searchCertificates(q: string): Promise<void> {
+  certificateSearching.value = true
+  try {
+    const page = await certificatesApi.list({ q: q.trim() || null }, 'name', 50, 0)
+    certificateOptions.value = page.items.map((c) => ({ label: c.name, value: c.id }))
+  } catch (e) {
+    message.error(describe(e))
+  } finally {
+    certificateSearching.value = false
+  }
+}
+
+async function loadTargets(): Promise<void> {
+  if (targets.value.length > 0) return
+  try {
+    targets.value = await targetsApi.list()
+  } catch (e) {
+    message.error(describe(e))
+  }
+}
+
+function setView(next: TopologyView): void {
+  if (next === view.value) return
+  void router.replace({ query: next === 'target' ? { view: 'target' } : {} })
+}
+
+function pick(id: string | null): void {
+  if (!id) return
+  void router.replace({ query: view.value === 'target' ? { target: id } : { certificate: id } })
+}
+
+// --- data -------------------------------------------------------------------------------------
+
+async function load(): Promise<void> {
+  const { view: current, id } = selection.value
+  graph.value = null
+  error.value = null
+  name.value = ''
+  if (current === 'target') void loadTargets()
+  else if (certificateOptions.value.length === 0) void searchCertificates('')
+  if (!id) return
+  loading.value = true
+  try {
+    if (current === 'certificate') {
+      const data = await topologyApi.certificate(id)
+      if (selection.value.id !== id) return
+      graph.value = certificateGraph(data)
+      name.value = data.certificate.name
+      if (!certificateOptions.value.some((o) => o.value === id)) {
+        certificateOptions.value = [{ label: data.certificate.name, value: id }, ...certificateOptions.value]
+      }
+    } else {
+      const data = await topologyApi.target(id)
+      if (selection.value.id !== id) return
+      graph.value = targetGraph(data)
+      name.value = data.target.name
+    }
+  } catch (e) {
+    error.value = describe(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => [selection.value.view, selection.value.id] as const,
+  () => void load(),
+  { immediate: true },
+)
+
+const services = computed<TopologyNode[]>(() =>
+  (graph.value?.nodes ?? []).filter((n) => n.kind === 'service'),
+)
+
+// --- list beside the canvas -------------------------------------------------------------------
+
+function siteOf(node: TopologyNode): string {
+  const target = graph.value?.nodes.find(
+    (n) => n.kind === 'target' && n.target?.id === node.binding?.target_id,
+  )
+  return target?.siteName ?? ''
+}
+
+const columns = (): TableColumnDef<TopologyNode>[] => [
+  {
+    key: 'certificate',
+    title: t('topology.list.certificate'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: (row) => {
+      const b = row.binding
+      if (!b) return ''
+      const readable = view.value === 'certificate' || graph.value?.nodes.some(
+        (n) => n.kind === 'certificate' && n.certificate?.id === b.certificate_id,
+      )
+      return readable
+        ? tableLink({ name: 'certificate-detail', params: { id: b.certificate_id } }, b.certificate_name)
+        : b.certificate_name
+    },
+  },
+  {
+    key: 'target',
+    title: t('topology.list.target'),
+    defaultVisible: true,
+    defaultWidth: 180,
+    ellipsis: true,
+    render: (row) =>
+      row.binding
+        ? tableLink({ name: 'target-detail', params: { id: row.binding.target_id } }, row.binding.target_name)
+        : '',
+  },
+  {
+    key: 'service',
+    title: t('topology.list.service'),
+    defaultVisible: true,
+    defaultWidth: 120,
+    ellipsis: true,
+    render: (row) => (row.binding ? pushLabels.service(row.binding.service) : ''),
+  },
+  {
+    key: 'site',
+    title: t('topology.list.site'),
+    defaultVisible: true,
+    defaultWidth: 120,
+    ellipsis: true,
+    render: (row) => siteOf(row),
+  },
+  {
+    key: 'last_push',
+    title: t('topology.list.lastPush'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    render: (row) => {
+      const job = row.binding?.last_job
+      const badge = h(StatusBadge, { status: row.level, label: text.lastPush(row) })
+      return job
+        ? h(RouterLink, { to: { name: 'push-job-detail', params: { id: job.id } } }, () => badge)
+        : badge
+    },
+  },
+  {
+    key: 'version',
+    title: t('topology.list.version'),
+    defaultVisible: true,
+    defaultWidth: 120,
+    ellipsis: true,
+    render: (row) => text.versionText(row),
+  },
+  {
+    key: 'check',
+    title: t('topology.list.check'),
+    defaultVisible: true,
+    defaultWidth: 140,
+    ellipsis: true,
+    render: (row) => text.checkText(row),
+  },
+]
+
+const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (e) =>
+  message.error(t('preferences.saveFailed', { error: describe(e) })),
+)
+</script>
+
+<template>
+  <div>
+    <page-header :title="t('topology.title')">
+      <n-radio-group
+        :value="view"
+        :aria-label="t('topology.viewLabel')"
+        @update:value="setView"
+      >
+        <n-radio-button value="certificate">
+          {{ t('topology.viewCertificate') }}
+        </n-radio-button>
+        <n-radio-button value="target">
+          {{ t('topology.viewTarget') }}
+        </n-radio-button>
+      </n-radio-group>
+      <label
+        class="picker-label"
+        for="topology-picker"
+      >{{ view === 'target' ? t('topology.pickTarget') : t('topology.pickCertificate') }}</label>
+      <n-select
+        v-if="view === 'certificate'"
+        :key="'certificate'"
+        :input-props="{ id: 'topology-picker' }"
+        class="picker"
+        :value="selection.id"
+        :options="certificateOptions"
+        :loading="certificateSearching"
+        :placeholder="t('topology.certificatePlaceholder')"
+        filterable
+        remote
+        clearable
+        @search="searchCertificates"
+        @update:value="pick"
+      />
+      <n-select
+        v-else
+        :key="'target'"
+        :input-props="{ id: 'topology-picker' }"
+        class="picker"
+        :value="selection.id"
+        :options="targetOptions"
+        :placeholder="t('topology.targetPlaceholder')"
+        filterable
+        clearable
+        @update:value="pick"
+      />
+    </page-header>
+
+    <n-alert
+      v-if="error"
+      type="error"
+      :show-icon="false"
+      class="gap"
+    >
+      {{ error }}
+    </n-alert>
+
+    <n-card v-if="!selection.id && !error">
+      <n-empty :description="view === 'target' ? t('topology.chooseTarget') : t('topology.chooseCertificate')" />
+    </n-card>
+
+    <template v-else-if="graph">
+      <n-card
+        class="topology-card"
+        content-class="topology-content"
+      >
+        <template #header>
+          <card-header :title="t('topology.cardTitle', { name })">
+            <n-tag
+              size="small"
+              :bordered="false"
+              round
+            >
+              {{ view === 'target' ? t('topology.readOnlyTarget') : t('topology.readOnlyCertificate') }}
+            </n-tag>
+            <span
+              class="legend"
+              :aria-label="t('topology.legendLabel')"
+            >
+              <status-badge
+                v-for="level in LEGEND"
+                :key="level"
+                :status="level"
+                :label="t(`topology.legend.${level}`)"
+              />
+            </span>
+          </card-header>
+        </template>
+        <topology-canvas :graph="graph" />
+      </n-card>
+
+      <n-card class="gap-top">
+        <template #header>
+          <card-header :title="t('topology.list.title')" />
+        </template>
+        <div class="crx-table-tools crx-no-print">
+          <table-column-settings :controller="columnsCtl" />
+        </div>
+        <n-data-table
+          size="small"
+          :single-line="true"
+          :columns="columnsCtl.tableColumns.value"
+          :data="services"
+          :loading="loading"
+          :row-key="(row: TopologyNode) => row.id"
+          :scroll-x="columnsCtl.scrollX.value"
+          table-layout="fixed"
+          :data-table-key="columnsCtl.tableKey"
+        >
+          <template #empty>
+            {{ t('topology.empty') }}
+          </template>
+        </n-data-table>
+      </n-card>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+/* The canvas runs to the card's edges (DS: its bottom corners are the card's). */
+.topology-card :deep(.topology-content) {
+  padding: 0;
+}
+
+.picker-label {
+  color: var(--ink-muted);
+}
+
+.picker {
+  width: 320px;
+  max-width: 100%;
+}
+
+.legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.gap {
+  margin-bottom: var(--space-4);
+}
+
+.gap-top {
+  margin-top: var(--space-4);
+}
+</style>

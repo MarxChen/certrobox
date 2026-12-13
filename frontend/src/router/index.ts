@@ -95,6 +95,13 @@ export const routes: RouteRecordRaw[] = [
     props: true,
     meta: { permission: 'cert.read', title: 'certs.detail', parent: 'certificates' },
   },
+  // UI v2 WP-4: read-only canvas; Vue Flow is loaded with this page only.
+  {
+    path: '/topology',
+    name: 'topology',
+    component: () => import('@/views/topology/TopologyView.vue'),
+    meta: { permission: 'cert.read', title: 'nav.topology' },
+  },
   {
     path: '/push/targets',
     name: 'targets',
