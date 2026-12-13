@@ -10,6 +10,7 @@ import {
   certificateGraph,
   edgeClass,
   MINIMAP_MIN_CARDS,
+  overviewGraph,
   serviceLevel,
   showMinimap,
   targetGraph,
@@ -225,6 +226,58 @@ describe('device view', () => {
     ])
     expect(certs[1]?.certificateName).toBe('vpn')
     expect(graph.edges.filter((e) => e.source === 'target:tg1')).toHaveLength(2)
+  })
+})
+
+describe('overview (everything the caller can read)', () => {
+  // Two certificates share fw1; the API sends bindings by certificate name, target, service.
+  const data = {
+    bindings: [
+      binding(),
+      binding({ id: 'b2', target_id: 'tg2', target_name: 'pve', site_id: 's2' }),
+      binding({ id: 'b3', service: 'sslvpn', certificate_id: 'c2', certificate_name: 'vpn' }),
+      binding({ id: 'b4', certificate_id: 'c9', certificate_name: 'hidden', target_id: 'tg2' }),
+    ],
+    certificates: [cert(), cert({ id: 'c2', name: 'vpn', expiry_status: 'expired' })],
+    targets: [target(), target({ id: 'tg2', name: 'pve', site_id: 's2' })],
+    sites: SITES,
+    total: 4,
+    limit: 200,
+  }
+
+  it('from certificates: every certificate, its services grouped, each device once', () => {
+    const graph = overviewGraph(data, 'certificate')
+    expect(graph.columns.map((c) => [c.kind, c.count])).toEqual([
+      ['certificate', 3],
+      ['service', 4],
+      ['target', 2],
+    ])
+    const ids = (kind: string) => graph.nodes.filter((n) => n.kind === kind).map((n) => n.id)
+    expect(ids('certificate')).toEqual(['certificate:c1', 'certificate:c2', 'certificate:c9'])
+    expect(ids('service')).toEqual(['service:b1', 'service:b2', 'service:b3', 'service:b4'])
+    expect(ids('target')).toEqual(['target:tg1', 'target:tg2'])
+    expect(graph.edges.filter((e) => e.target === 'target:tg1').map((e) => e.source)).toEqual([
+      'service:b1',
+      'service:b3',
+    ])
+    // A certificate the caller cannot read: name only, grey, no link.
+    const hidden = graph.nodes.find((n) => n.id === 'certificate:c9')
+    expect([hidden?.certificateName, hidden?.level, hidden?.linkId]).toEqual(['hidden', 'unknown', null])
+    expect(graph.nodes.find((n) => n.id === 'certificate:c2')?.level).toBe('expired')
+  })
+
+  it('from devices: devices by name, services by service, certificates once', () => {
+    const graph = overviewGraph(data, 'target')
+    expect(graph.columns.map((c) => [c.kind, c.count])).toEqual([
+      ['target', 2],
+      ['service', 4],
+      ['certificate', 3],
+    ])
+    const ids = (kind: string) => graph.nodes.filter((n) => n.kind === kind).map((n) => n.id)
+    expect(ids('target')).toEqual(['target:tg1', 'target:tg2'])
+    expect(ids('service')).toEqual(['service:b1', 'service:b3', 'service:b2', 'service:b4'])
+    expect(ids('certificate')).toEqual(['certificate:c1', 'certificate:c2', 'certificate:c9'])
+    expect(graph.edges[0]).toMatchObject({ source: 'target:tg1', target: 'service:b1' })
   })
 })
 

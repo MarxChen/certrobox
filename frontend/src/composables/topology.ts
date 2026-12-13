@@ -7,10 +7,19 @@
  * Status (W4-Q4 A): a certificate shows its expiry status; a service its last push result
  * (M4-Q06 levels, "not pushed" grey); a device the worst level of its services, or "pushing"
  * while a job holds its lock. The SSL Check state is part of the service's caption only.
+ *
+ * With nothing picked the page shows every binding the caller can read (the overview, owner
+ * request 2026-12-13), capped by the API at OVERVIEW_LIMIT bindings.
  */
 
 import type { Certificate } from '@/api/certificates'
-import type { CertificateTopology, TargetTopology, TopologyBinding } from '@/api/topology'
+import type {
+  CertificateTopology,
+  OverviewTopology,
+  TargetTopology,
+  TopologyBinding,
+  TopologySite,
+} from '@/api/topology'
 import type { Target } from '@/api/targets'
 import type { StatusLevel } from '@/components/status'
 
@@ -140,165 +149,146 @@ function place(columns: readonly Placed[]): { columns: TopologyColumn[]; nodes: 
   return { columns: outColumns, nodes: outNodes }
 }
 
-function siteNames(sites: readonly { id: string; name: string }[]): Map<string, string> {
-  return new Map(sites.map((s) => [s.id, s.name]))
+/** What every view is drawn from: bindings plus the certificates and targets they point at. */
+export interface RelationData {
+  bindings: readonly TopologyBinding[]
+  /** Bound certificates the caller can read; others show their name only. */
+  certificates: readonly Certificate[]
+  targets: readonly Target[]
+  sites: readonly TopologySite[]
 }
 
-/** From a certificate: certificate → services (by target name, service) → targets. */
-export function certificateGraph(data: CertificateTopology): TopologyGraph {
-  const sites = siteNames(data.sites)
-  const certificate = data.certificate
-  const currentVersion = certificate.current_version?.id ?? null
-  const targets = new Map(data.targets.map((t) => [t.id, t]))
-  const byTarget = new Map<string, TopologyBinding[]>()
-  for (const binding of data.bindings) {
-    const list = byTarget.get(binding.target_id) ?? []
-    list.push(binding)
-    byTarget.set(binding.target_id, list)
-  }
-  // Targets in the order their first service appears, so lines cross as little as possible.
-  const targetOrder = [...byTarget.keys()].filter((id) => targets.has(id))
+/** Ids in the order they first appear, so lines cross as little as possible. */
+function firstSeen(ids: Iterable<string>): string[] {
+  return [...new Set(ids)]
+}
 
-  const { columns, nodes } = place([
-    {
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const list = groups.get(key(item)) ?? []
+    list.push(item)
+    groups.set(key(item), list)
+  }
+  return groups
+}
+
+/**
+ * Three columns from bindings. From certificates: certificates (in binding order) → their
+ * services (grouped per certificate, binding order inside) → targets (first appearance). From
+ * devices: targets (by name) → their services (by service) → certificates (first appearance).
+ */
+export function relationGraph(data: RelationData, view: TopologyView): TopologyGraph {
+  const sites = new Map(data.sites.map((s) => [s.id, s.name]))
+  const readable = new Map(data.certificates.map((c) => [c.id, c]))
+  const targets = new Map(data.targets.map((t) => [t.id, t]))
+  // A binding whose target is not in the data cannot be drawn (the API never sends one).
+  const bindings = data.bindings.filter((b) => targets.has(b.target_id))
+  const byCertificate = groupBy(bindings, (b) => b.certificate_id)
+  const byTarget = groupBy(bindings, (b) => b.target_id)
+
+  const certificateNode = (id: string): Placed['nodes'][number] => {
+    const certificate = readable.get(id) ?? null
+    return {
+      id: nodeId.certificate(id),
       kind: 'certificate',
-      nodes: [
-        {
-          id: nodeId.certificate(certificate.id),
-          kind: 'certificate',
-          level: certificateLevel(certificate),
-          linkId: certificate.id,
-          certificate,
-        },
-      ],
-    },
-    {
+      level: certificateLevel(certificate),
+      linkId: certificate ? id : null,
+      certificate,
+      certificateName: byCertificate.get(id)?.[0]?.certificate_name ?? '',
+    }
+  }
+  const serviceNode = (binding: TopologyBinding): Placed['nodes'][number] => {
+    const certificate = readable.get(binding.certificate_id) ?? null
+    return {
+      id: nodeId.service(binding.id),
       kind: 'service',
-      nodes: data.bindings.map((binding) => ({
-        id: nodeId.service(binding.id),
-        kind: 'service' as const,
-        level: serviceLevel(binding),
-        linkId: binding.last_job?.id ?? null,
-        binding,
-        versionState: bindingState(binding, currentVersion),
-      })),
-    },
-    {
+      level: serviceLevel(binding),
+      linkId: binding.last_job?.id ?? null,
+      binding,
+      versionState: certificate
+        ? bindingState(binding, certificate.current_version?.id ?? null)
+        : null,
+    }
+  }
+  const targetNode = (id: string): Placed['nodes'][number] => {
+    const target = targets.get(id) as Target
+    return {
+      id: nodeId.target(id),
       kind: 'target',
-      nodes: targetOrder.map((id) => {
-        const target = targets.get(id) as Target
-        return {
-          id: nodeId.target(id),
-          kind: 'target' as const,
-          level: targetLevel(target, byTarget.get(id) ?? []),
-          linkId: id,
-          target,
-          siteName: sites.get(target.site_id) ?? '',
-        }
-      }),
-    },
-  ])
+      level: targetLevel(target, byTarget.get(id) ?? []),
+      linkId: id,
+      target,
+      siteName: sites.get(target.site_id) ?? '',
+    }
+  }
+
+  let ordered: TopologyBinding[]
+  let placed: Placed[]
+  if (view === 'certificate') {
+    const certOrder = firstSeen(bindings.map((b) => b.certificate_id))
+    ordered = certOrder.flatMap((id) => byCertificate.get(id) ?? [])
+    placed = [
+      { kind: 'certificate', nodes: certOrder.map(certificateNode) },
+      { kind: 'service', nodes: ordered.map(serviceNode) },
+      { kind: 'target', nodes: firstSeen(ordered.map((b) => b.target_id)).map(targetNode) },
+    ]
+  } else {
+    const targetOrder = [...byTarget.keys()].sort((a, b) =>
+      (targets.get(a)?.name ?? '').localeCompare(targets.get(b)?.name ?? ''),
+    )
+    ordered = targetOrder.flatMap((id) =>
+      [...(byTarget.get(id) ?? [])].sort((a, b) => a.service.localeCompare(b.service)),
+    )
+    placed = [
+      { kind: 'target', nodes: targetOrder.map(targetNode) },
+      { kind: 'service', nodes: ordered.map(serviceNode) },
+      {
+        kind: 'certificate',
+        nodes: firstSeen(ordered.map((b) => b.certificate_id)).map(certificateNode),
+      },
+    ]
+  }
+
+  const { columns, nodes } = place(placed)
   const edges: TopologyEdge[] = []
-  for (const binding of data.bindings) {
+  for (const binding of ordered) {
     const level = serviceLevel(binding)
-    edges.push({
-      id: `e:${certificate.id}:${binding.id}`,
-      source: nodeId.certificate(certificate.id),
-      target: nodeId.service(binding.id),
-      level,
-    })
-    if (targets.has(binding.target_id)) {
-      edges.push({
-        id: `e:${binding.id}:${binding.target_id}`,
-        source: nodeId.service(binding.id),
-        target: nodeId.target(binding.target_id),
-        level,
-      })
+    const certificate = nodeId.certificate(binding.certificate_id)
+    const service = nodeId.service(binding.id)
+    const target = nodeId.target(binding.target_id)
+    if (view === 'certificate') {
+      edges.push(
+        { id: `e:${binding.certificate_id}:${binding.id}`, source: certificate, target: service, level },
+        { id: `e:${binding.id}:${binding.target_id}`, source: service, target, level },
+      )
+    } else {
+      edges.push(
+        { id: `e:${binding.target_id}:${binding.id}`, source: target, target: service, level },
+        { id: `e:${binding.id}:${binding.certificate_id}`, source: service, target: certificate, level },
+      )
     }
   }
   return { columns, nodes, edges }
 }
 
+/** From a certificate: certificate → services (by target name, service) → targets. */
+export function certificateGraph(data: CertificateTopology): TopologyGraph {
+  return relationGraph({ ...data, certificates: [data.certificate] }, 'certificate')
+}
+
 /** From a device: target → services (by service) → certificates. */
 export function targetGraph(data: TargetTopology): TopologyGraph {
-  const sites = siteNames(data.sites)
-  const target = data.target
-  const readable = new Map(data.certificates.map((c) => [c.id, c]))
-  const bindings = [...data.bindings].sort((a, b) => a.service.localeCompare(b.service))
-  const certOrder: string[] = []
-  for (const binding of bindings) {
-    if (!certOrder.includes(binding.certificate_id)) certOrder.push(binding.certificate_id)
-  }
+  return relationGraph({ ...data, targets: [data.target] }, 'target')
+}
 
-  const { columns, nodes } = place([
-    {
-      kind: 'target',
-      nodes: [
-        {
-          id: nodeId.target(target.id),
-          kind: 'target',
-          level: targetLevel(target, bindings),
-          linkId: target.id,
-          target,
-          siteName: sites.get(target.site_id) ?? '',
-        },
-      ],
-    },
-    {
-      kind: 'service',
-      nodes: bindings.map((binding) => {
-        const certificate = readable.get(binding.certificate_id) ?? null
-        return {
-          id: nodeId.service(binding.id),
-          kind: 'service' as const,
-          level: serviceLevel(binding),
-          linkId: binding.last_job?.id ?? null,
-          binding,
-          versionState: certificate
-            ? bindingState(binding, certificate.current_version?.id ?? null)
-            : null,
-        }
-      }),
-    },
-    {
-      kind: 'certificate',
-      nodes: certOrder.map((id) => {
-        const certificate = readable.get(id) ?? null
-        const name = bindings.find((b) => b.certificate_id === id)?.certificate_name ?? ''
-        return {
-          id: nodeId.certificate(id),
-          kind: 'certificate' as const,
-          level: certificateLevel(certificate),
-          linkId: certificate ? id : null,
-          certificate,
-          certificateName: name,
-        }
-      }),
-    },
-  ])
-  const edges: TopologyEdge[] = []
-  for (const binding of bindings) {
-    const level = serviceLevel(binding)
-    edges.push(
-      {
-        id: `e:${target.id}:${binding.id}`,
-        source: nodeId.target(target.id),
-        target: nodeId.service(binding.id),
-        level,
-      },
-      {
-        id: `e:${binding.id}:${binding.certificate_id}`,
-        source: nodeId.service(binding.id),
-        target: nodeId.certificate(binding.certificate_id),
-        level,
-      },
-    )
-  }
-  return { columns, nodes, edges }
+/** Everything the caller can read, from either side (capped by the API). */
+export function overviewGraph(data: OverviewTopology, view: TopologyView): TopologyGraph {
+  return relationGraph(data, view)
 }
 
 /** The URL query that opens a view: `?certificate=<id>` or `?target=<id>`; `?view=target`
- * is the device view before a device is picked. */
+ * is the device view of the overview. */
 export function viewFromQuery(query: Record<string, unknown>): {
   view: TopologyView
   id: string | null
