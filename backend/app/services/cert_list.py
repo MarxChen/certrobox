@@ -241,6 +241,62 @@ async def page(
     return [(cert, version, _expiry(rest)) for cert, version, *rest in rows], total
 
 
+def _since(cols: _Columns) -> ColumnElement[datetime]:
+    """When the current version entered its status: expired at ``not_after``; urgent once
+    fewer than ``urgent_days + 1`` whole days were left (the list counts whole days, floor)."""
+    return case(
+        (cols.status == ExpiryStatus.EXPIRED.value, CertVersion.not_after),
+        else_=CertVersion.not_after - func.make_interval(0, 0, 0, cols.urgent + 1),
+    )
+
+
+@dataclass(frozen=True)
+class Attention:
+    """Urgent and expired certificates for the notification bell (UI v2 WP-5)."""
+
+    rows: list[tuple[Certificate, CertVersion, Expiry, datetime]]
+    total: int
+    # How many entered their status after ``seen_at`` (all of them without ``seen_at``).
+    unread: int
+
+
+async def attention(
+    db: AsyncSession,
+    principal: Principal,
+    *,
+    limit: int,
+    seen_at: datetime | None,
+    now: datetime | None = None,
+) -> Attention:
+    """Urgent and expired certificates in the caller's scope, newest status change first."""
+    cols = _columns(now or datetime.now(UTC))
+    f = ListFilter(statuses=frozenset({ExpiryStatus.URGENT, ExpiryStatus.EXPIRED}))
+    where = _conditions(principal, f, cols)
+    since = _since(cols)
+    total = await db.scalar(_joined(select(func.count(Certificate.id))).where(*where)) or 0
+    unread = total
+    if seen_at is not None:
+        unread = (
+            await db.scalar(
+                _joined(select(func.count(Certificate.id))).where(
+                    *where, since > literal(seen_at, DateTime(timezone=True))
+                )
+            )
+            or 0
+        )
+    rows = await db.execute(
+        _joined(select(Certificate, CertVersion, *_extras(cols), since))
+        .where(*where)
+        .order_by(since.desc(), Certificate.name, Certificate.id)
+        .limit(limit)
+    )
+    return Attention(
+        rows=[(cert, version, _expiry(rest[:-1]), rest[-1]) for cert, version, *rest in rows],
+        total=total,
+        unread=unread,
+    )
+
+
 async def expiry_of(
     db: AsyncSession, certificate_id: uuid.UUID, now: datetime | None = None
 ) -> Expiry:

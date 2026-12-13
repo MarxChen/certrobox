@@ -1,9 +1,10 @@
 """Tenants (customers) and their sites. Every query is filtered by the caller's scope."""
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, Query, status
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
@@ -68,13 +69,31 @@ def _changes(obj: object, updates: dict[str, object]) -> dict[str, dict[str, obj
 # --- tenants ---------------------------------------------------------------------------
 
 
-@router.get("/tenants", response_model=list[TenantOut])
-async def list_tenants(principal: CurrentPrincipal, db: DB) -> list[Tenant]:
-    rows = await db.scalars(
-        select(Tenant)
-        .where(principal.tenant_filter(P.TENANT_READ, Tenant.id))
-        .order_by(Tenant.name)
+def tenant_search(principal: Principal, q: str) -> ColumnElement[bool]:
+    """The tenant's name, or the name of one of its Sites the caller can read, contains ``q``
+    (the list's search box and the global search, UI v2 WP-5)."""
+    site_match = (
+        select(Site.id)
+        .where(
+            Site.tenant_id == Tenant.id,
+            Site.name.icontains(q, autoescape=True),
+            principal.site_filter(P.SITE_READ, Site.tenant_id, Site.id),
+        )
+        .correlate(Tenant)
     )
+    return or_(Tenant.name.icontains(q, autoescape=True), exists(site_match))
+
+
+@router.get("/tenants", response_model=list[TenantOut])
+async def list_tenants(
+    principal: CurrentPrincipal,
+    db: DB,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+) -> list[Tenant]:
+    query = select(Tenant).where(principal.tenant_filter(P.TENANT_READ, Tenant.id))
+    if q and q.strip():
+        query = query.where(tenant_search(principal, q.strip()))
+    rows = await db.scalars(query.order_by(Tenant.name))
     return list(rows)
 
 

@@ -191,6 +191,9 @@ class UserPreferences(BaseModel):
     # The side menu shows icons only (collapsed); saved from wide screens only.
     sidebar_collapsed: StrictBool = False
     tables: dict[PrefKey, TableLayout] = Field(default_factory=dict, max_length=MAX_TABLE_LAYOUTS)
+    # When the notification bell was last opened (UI v2 WP-5, V2-Q6 A); set by the server only
+    # (POST /api/notifications/seen), not through PATCH /api/me/preferences.
+    notifications_seen_at: datetime | None = None
 
     @classmethod
     def from_stored(cls, stored: dict[str, Any] | None) -> "UserPreferences":

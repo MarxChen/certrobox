@@ -128,7 +128,7 @@ async def update_preferences(
     except ValidationError:
         raise unprocessable("too_many_table_layouts") from None
     # Assign a new dict so SQLAlchemy sees the JSONB change.
-    user.preferences = updated.model_dump()
+    user.preferences = updated.model_dump(mode="json")
     await db.commit()
     return updated
 

@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
@@ -88,6 +88,16 @@ def _require(principal: Principal, perm: Permission) -> None:
 
 def _readable(principal: Principal) -> ColumnElement[bool]:
     return principal.site_filter(P.CERT_READ, Target.tenant_id, Target.site_id)
+
+
+def target_search(q: str) -> ColumnElement[bool]:
+    """Name, host or IP address contains ``q`` (case-insensitive); the list's search box and
+    the global search (UI v2 WP-5) use the same condition."""
+    return or_(
+        Target.name.icontains(q, autoescape=True),
+        Target.host.icontains(q, autoescape=True),
+        func.host(Target.ip).contains(q, autoescape=True),
+    )
 
 
 def _check_manage(principal: Principal, target: Target) -> None:
@@ -396,9 +406,12 @@ async def list_targets(
     tenant_id: uuid.UUID | None = None,
     site_id: uuid.UUID | None = None,
     kind: Annotated[str | None, Query(max_length=32)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
 ) -> list[TargetOut]:
     _require(principal, P.CERT_READ)
     query = select(Target).where(_readable(principal))
+    if q and q.strip():
+        query = query.where(target_search(q.strip()))
     if tenant_id is not None:
         query = query.where(Target.tenant_id == tenant_id)
     if site_id is not None:

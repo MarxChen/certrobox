@@ -16,6 +16,8 @@ DEFAULTS: dict[str, Any] = {
     "table_density": "compact",
     "sidebar_collapsed": False,
     "tables": {},
+    # Set by POST /api/notifications/seen only (UI v2 WP-5).
+    "notifications_seen_at": None,
 }
 AUDIT_LAYOUT: dict[str, Any] = {
     "columns": [
@@ -177,6 +179,7 @@ async def test_only_own_account_changes(
         "table_density": "comfortable",
         "sidebar_collapsed": False,
         "tables": {"audit_log": AUDIT_LAYOUT},
+        "notifications_seen_at": None,
     }
     assert (await bob.get("/api/me")).json()["preferences"] == bob_prefs
     assert (await factory.by_username("bob")).preferences == bob_prefs
@@ -222,6 +225,7 @@ async def test_invalid_stored_values_fall_back_to_defaults(
         "table_density": "comfortable",
         "sidebar_collapsed": False,
         "tables": {"audit_log": AUDIT_LAYOUT},
+        "notifications_seen_at": None,
     }
 
 
