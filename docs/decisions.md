@@ -3355,5 +3355,6 @@ WP-2 已合併（PR #66，2026-12-13 01:26，main `ad02280`）；crx-dev 實測 
 | 間距 | 57 處固定 px 間距中 51 處換成 `space-*` token。保留 6 處不在尺度上的微調：`PasswordRequirements` gap 6px、`CertChainDialog` padding-left 20px 與 margin-top 2px、`ChainGraph` padding 1px、`SettingsView` margin-bottom 20px 與 gap 6px |
 | 篩選列 | 行內篩選表單（憑證、使用者、身分來源、檢測）不保留標籤與錯誤訊息的空間（`show-label`、`show-feedback` 關閉；欄位本來就用 placeholder），換行時列距 `space-3` |
 | 與計畫不同 | `ActionButton` 加 `tone`（`accent`／`ink`），表格按鈕用 `ink`；`danger` 按鈕改用 `danger` token（全站，不只表格）：WP-1 已把 Naive UI 的 `errorColor` 改成 `danger`，統一後危險按鈕與表單錯誤同色。`AccountView` 是區塊卡片組成的設定頁，沒有頁面層級的動作，未改版面。`TargetPinsCard` 抓取指紋對話框內嵌的卡片保留 `#header-extra`（在對話框裡，不是頁面） |
+| 登入頁靠上 | 專案負責人 2026-12-13 10:12 要求（WP-3 計畫外，併入 WP-3）：登入卡片改為水平置中、垂直靠上，上方距離 `10vh`（介於 32～120px），品牌柔光跟著卡片位置。DS 匯出副本 `docs/ui/README.md` 的「置中白卡」同步改寫（V2-Q5），DS 原始檔由專案負責人更新 |
 | 測試 | `pages.spec.ts` 新增「頁面工具列（UI v2 WP-3）」一段：只剩對話框用 `#header-extra`、清單頁標題與左側工具列、憑證清單 KPI 順序與數字、點選篩選與取消、狀態下拉、預設欄位順序、表格按鈕 ink／danger；`layout.spec.ts` 檢查 `.crx-table-tools` 靠左、表頭不轉大寫、沒有舊的 `.crx-page-title`。按鈕規則一段（D5 過渡期）不動 |
 

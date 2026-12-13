@@ -152,7 +152,10 @@ describe('page frame', () => {
   })
 
   it('the login page (no top bar) fills the window by itself', () => {
-    expect(declarations(loginSource, '.login-page')).toContain('min-height: 100vh')  })
+    expect(declarations(loginSource, '.login-page')).toContain('min-height: 100vh')
+    // The card sits near the top, not in the vertical middle (owner's request 2026-12-13).
+    expect(declarations(loginSource, '.login-page')).toContain('justify-content: flex-start')
+  })
 
   it('no height: 100% chain is left (it stopped the background at the first screen)', () => {
     expect(declarations(appSource, '.app-shell')).not.toContain('height: 100%')
