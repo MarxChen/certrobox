@@ -266,8 +266,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
   line-height: 18px;
 }
 
-/* Narrow screens: the input stays a small capsule until it is focused. */
-@media (max-width: 640px) {
+/*
+ * A narrow top bar (App.vue's crx-header container, not the window: the side menu takes room
+ * too): the input stays a small capsule until it is focused.
+ */
+@container crx-header (max-width: 780px) {
   .crx-search {
     width: 40px;
     transition: width 0.15s ease;

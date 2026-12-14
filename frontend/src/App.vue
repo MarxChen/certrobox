@@ -366,6 +366,11 @@ watch(
   box-shadow:
     var(--shadow-card),
     0 calc(-1 * var(--page-gutter)) 0 var(--page-gutter) var(--bg-000);
+  /*
+   * The top bar's own width decides what fits (container queries below and in GlobalSearch),
+   * not the window: with the side menu open, a 1000px window leaves a ~700px top bar.
+   */
+  container: crx-header / inline-size;
 }
 
 /* The side menu: dark in both themes, rounded, the full window height minus the gutters. */
@@ -422,9 +427,34 @@ watch(
 }
 
 .app-tagline {
+  flex: none;
+  white-space: nowrap;
   color: var(--ink-muted);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
+}
+
+/*
+ * A narrow top bar drops the tagline instead of squeezing it into one character per line
+ * (owner 2026-12-14); narrower still, the search becomes a capsule (GlobalSearch.vue) and the
+ * logo loses its word mark, so the buttons always stay inside the bar.
+ */
+@container crx-header (max-width: 920px) {
+  .app-tagline {
+    display: none;
+  }
+}
+
+@container crx-header (max-width: 600px) {
+  .app-brand .brand__text {
+    display: none;
+  }
+}
+
+@container crx-header (max-width: 340px) {
+  .app-header .app-actions {
+    gap: var(--space-1);
+  }
 }
 
 .app-actions {
@@ -495,10 +525,6 @@ watch(
 @media (max-width: 640px) {
   .app-shell {
     --page-gutter: var(--space-3);
-  }
-
-  .app-tagline {
-    display: none;
   }
 
   .app-header {
