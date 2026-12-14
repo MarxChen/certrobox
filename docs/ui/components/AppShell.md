@@ -23,6 +23,11 @@
 ## 頂欄
 
 - `bg-100`、`radius-xl`、`shadow-card`、高 `header-height`（60px）。
-- 左：側欄收合鈕、圖形標誌（32px）+ 文字標誌 CertRobo**X** + 標語「憑證派送與檢測平台」（`caption`、`ink-muted`，窄螢幕隱藏；W2-Q1 維持原標語）。
+- 左：側欄收合鈕、圖形標誌（32px）+ 文字標誌 CertRobo**X** + 標語「憑證派送與檢測平台」（`caption`、`ink-muted`，頂欄窄時隱藏，見下；W2-Q1 維持原標語）。
 - 右：全域搜尋框（膠囊、`bg-200` 底，見 GlobalSearch）、主題切換、通知鈴（見 NotificationBell）、使用者選單（`crx-avatar` 首字頭像 + 名稱 + 箭頭）。
+- 頂欄寬度不夠時依序讓位（依頂欄本身的寬度判斷，不是視窗寬度：側欄展開時頂欄比視窗窄很多；2026-12-14 修訂）：
+  - ≤ 920px：隱藏標語（標語一律單行，不換行）。
+  - ≤ 780px：全域搜尋縮成小膠囊（見 GlobalSearch）。
+  - ≤ 600px：使用者選單只留頭像；只留圖形標誌，不顯示文字標誌。
+  - ≤ 340px：右側按鈕間距縮為 `space-1`，使用者選單不顯示箭頭。
 - 頂欄的圖示按鈕維持「quaternary + tooltip」例外（SiderToggle、ThemeSwitcher、AppUserMenu，再加 NotificationBell）。

@@ -93,13 +93,23 @@ async function select(key: string | number): Promise<void> {
   margin-right: var(--space-2);
 }
 
-/* Phones: the avatar alone; the full name stays in the button's accessible name. */
-@media (max-width: 640px) {
+/*
+ * A narrow top bar (App.vue's crx-header container): the avatar alone; the full name stays in
+ * the button's accessible name.
+ */
+@container crx-header (max-width: 600px) {
   .user-menu__avatar {
     margin-right: 0;
   }
 
   .user-menu__name {
+    display: none;
+  }
+}
+
+/* Narrowest top bar (phones with the icon rail): the avatar without the chevron. */
+@container crx-header (max-width: 340px) {
+  .crx-toolbar-button :deep(.n-button__icon) {
     display: none;
   }
 }

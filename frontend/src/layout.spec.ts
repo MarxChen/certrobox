@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest'
 import appSource from './App.vue?raw'
 import userMenuSource from './components/AppUserMenu.vue?raw'
 import cardHeaderSource from './components/CardHeader.vue?raw'
+import searchSource from './components/GlobalSearch.vue?raw'
 import pageHeaderSource from './components/PageHeader.vue?raw'
 import loginSource from './views/LoginView.vue?raw'
 
@@ -127,10 +128,23 @@ describe('page frame', () => {
     expect(appSource).not.toMatch(/glass|backdrop-filter|radial-gradient|--brand-violet/)
   })
 
-  it('the top bar fits a phone: avatar without the name, then the logo mark alone', () => {
+  it('the top bar fits its own width: tagline, search, name and word mark give way in turn', () => {
     const flat = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ')
+    // The top bar is the container: with the side menu open it is much narrower than the window.
+    expect(declarations(appSource, '.app-header')).toContain('container: crx-header / inline-size')
+    // The tagline stays on one line, and is dropped rather than squeezed (owner 2026-12-14).
+    expect(declarations(appSource, '.app-tagline')).toContain('white-space: nowrap')
+    expect(flat(appSource)).toContain(
+      '@container crx-header (max-width: 920px) { .app-tagline { display: none; } }',
+    )
+    expect(flat(searchSource)).toMatch(
+      /@container crx-header \(max-width: 780px\) \{ \.crx-search \{ width: 40px;/,
+    )
     expect(flat(userMenuSource)).toMatch(
-      /@media \(max-width: 640px\) \{[^@]*\.user-menu__name \{ display: none; \}/,
+      /@container crx-header \(max-width: 600px\) \{[^@]*\.user-menu__name \{ display: none; \}/,
+    )
+    expect(flat(appSource)).toContain(
+      '@container crx-header (max-width: 600px) { .app-brand .brand__text { display: none; } }',
     )
     // The name stays in the button's accessible name.
     expect(userMenuSource).toContain(':aria-label="`${t(\'nav.userMenu\')}: ${name}`"')
