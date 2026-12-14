@@ -2,8 +2,10 @@
 /**
  * The read-only topology canvas (UI v2 WP-4, DS TopologyCanvas.md) on Vue Flow (`@xyflow/vue`,
  * MIT; approved 2026-12-13). Dotted grid, three columns with title pills, node cards, smooth
- * lines, zoom controls bottom left and, for more than 10 cards, a minimap bottom right. Wheel zooms, dragging pans; nodes
- * can be dragged but their positions are not kept, and nothing can be connected or deleted.
+ * lines, zoom controls bottom left and, for more than 10 cards, a minimap bottom right. Dragging
+ * pans; nodes can be dragged but their positions are not kept, and nothing can be connected or
+ * deleted. A plain wheel scrolls the page and never zooms; zoom is Ctrl + wheel, a trackpad
+ * pinch or the +/- controls (WHEEL_ZOOM in composables/topology.ts).
  */
 import { MiniMap, VueFlow, type Edge, type Node } from '@xyflow/vue'
 import '@xyflow/vue/dist/base.css'
@@ -18,6 +20,7 @@ import {
   NODE_WIDTH,
   showMinimap,
   type TopologyColumn,
+  WHEEL_ZOOM,
   type TopologyGraph,
   type TopologyNode,
 } from '@/composables/topology'
@@ -95,6 +98,7 @@ function minimapClass(node: Node): string {
       :selection-key-code="null"
       :multi-selection-key-code="null"
       :zoom-on-double-click="false"
+      v-bind="WHEEL_ZOOM"
       :min-zoom="0.2"
       :max-zoom="2"
       :fit-view="true"

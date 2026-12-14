@@ -237,6 +237,23 @@ onBeforeUnmount(() => bell.stop())
   padding: var(--space-2) 0;
 }
 
+/*
+ * Each group is a two-column grid: the badge column takes the widest badge in the group
+ * (long labels such as 失敗，設備未變更 included), so the titles line up without overlapping.
+ * Rows use subgrid to share the columns; headings, notes and links span both.
+ */
+.crx-bell__group {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-3);
+}
+
+.crx-bell__heading,
+.crx-bell__note,
+.crx-bell__more {
+  grid-column: 1 / -1;
+}
+
 .crx-bell__group + .crx-bell__group {
   border-top: 1px solid var(--input-border);
   margin-top: var(--space-2);
@@ -257,9 +274,10 @@ onBeforeUnmount(() => bell.stop())
 }
 
 .crx-bell__item {
-  display: flex;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
   color: var(--ink);
   text-decoration: none;
@@ -271,17 +289,15 @@ onBeforeUnmount(() => bell.stop())
   outline: none;
 }
 
-/* One badge column, so the titles line up whatever the badge text. */
 .crx-bell__badge {
-  flex: none;
-  width: 96px;
+  display: flex;
+  white-space: nowrap;
 }
 
 .crx-bell__main {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  flex: 1;
 }
 
 .crx-bell__title,
