@@ -3470,10 +3470,33 @@ WP-4 後續修正已合併（PR #70，2026-12-14 00:23，main `ed4ca42`）；crx
 | 到期組的排序 | 最近進入緊急或過期的在前，很久以前就過期、可能已經不用的憑證排在後面 |
 | 「查看全部」回到同一頁 | 頁面依路徑重用，只換網址參數不會重新讀取篩選條件。新增 `composables/viewReload.ts`：從搜尋開啟目前所在的清單時，讓頁面重新建立 |
 | 窄螢幕 | DS 沒寫：≤ 640px 時搜尋框平常縮成只有圖示的小膠囊，聚焦時展開蓋住整個頂欄；沒有新增按鈕（所以不必再加例外）。已寫進 `docs/ui/components/GlobalSearch.md` |
-| 鈴的版面 | 狀態徽章固定 96px 一欄，讓標題對齊；副標時間用「yyyy/mm/dd hh:mm」。已寫進 `docs/ui/components/NotificationBell.md` |
+| 鈴的版面 | 狀態徽章固定 96px 一欄，讓標題對齊；副標時間用「yyyy/mm/dd hh:mm」。已寫進 `docs/ui/components/NotificationBell.md`（96px 已由下方「WP-5 後續修正」取代） |
 | 背景更新 | 每 2 分鐘以背景請求（`X-CRX-Background`）更新，不延長閒置時間；打開鈴時的那次讀取算使用者操作 |
 
 | 項目 | 內容 |
 | --- | --- |
 | 測試 | 後端 `tests/test_search_api.py`（6 項）：客戶範圍內的分組與排序、主機與 IP、Site 管理員與其他客戶的範圍、平台帳號的客戶與 Site 組、平台稽核員與客戶稽核員得到空結果、每組上限與 422、推送目標與客戶清單的 `q`（含 Site 名稱只比對讀得到的 Site）、讀取不寫稽核。`tests/test_notifications_api.py`（4 項）：兩組內容與排序、7 天邊界、未讀與 `POST /seen`、偏好保留與不可由 PATCH 修改、Site 與客戶範圍、每個帳號各自的已讀、上限、沒有 `cert.read` 時 403、不寫稽核。前端 `composables/globalSearch.spec.ts`（8 項）、`composables/notificationBell.spec.ts`（4 項）、`pages.spec.ts` 加 6 項（鈴的紅點與已讀、搜尋分組與鍵盤、`/` 快捷鍵、稽核員看不到、兩個清單的 `?q=`），頂欄圖示按鈕數改為 4 |
+
+WP-5 已合併（PR #71，2026-12-14 01:43，main `ce33728`）。
+
+### WP-5 後續修正：通知鈴狀態欄與拓撲圖滾輪（2026-12-14 12:00）
+
+專案負責人在 crx-dev 使用時反映三點（附截圖）：通知鈴的狀態文字太長時與標題重疊；憑證拓撲圖用滑鼠滾輪就會放大縮小，希望取消；要縮放時 Windows 用按住 Ctrl 加滾輪，macOS 用觸控板的縮放手勢。分支 `feat/ui-v2-wp5-followup`，從 main `ce33728` 開。
+
+| 項目 | 內容 |
+| --- | --- |
+| 通知鈴狀態欄 | 原本徽章欄固定 96px，「失敗，設備未變更」等較長的標籤會超出並蓋到標題。改為每組一個兩欄格線（`grid` + `subgrid`）：徽章欄寬度取該組最寬的徽章，標題欄填滿剩下的寬度並以省略號截斷。面板寬度維持 360px（試過 400px，窄螢幕時面板左側超出畫面） |
+| 拓撲圖滾輪 | 一般滾輪不再縮放，也不被畫板攔下，在畫板上捲動就是捲動頁面。縮放改為 Ctrl + 滾輪（Windows、Linux，Mac 接滑鼠也適用）或觸控板捏合（macOS 的捏合手勢在瀏覽器裡是帶 `ctrlKey` 的滾輪事件），以及左下的 −／+ 按鈕。這兩種縮放都由 Vue Flow 處理，並擋下瀏覽器對整頁的縮放。設定集中在 `composables/topology.ts` 的 `WHEEL_ZOOM`（`zoomOnScroll: false`、`zoomOnPinch: true`、`preventScrolling: false`、`zoomActivationKeyCode: null`） |
+
+【判讀】：
+
+| 議題 | 內容 |
+| --- | --- |
+| 「Ctrl + +/-」的意思 | 解讀為按住 Ctrl 再用滾輪往上／往下縮放。鍵盤的 Ctrl + 加號／減號是瀏覽器整頁縮放，不攔截 |
+| macOS 的 Cmd + 滾輪 | Vue Flow 預設在 macOS 按住 Cmd 時滾輪也會縮放；照專案負責人的描述只保留捏合（與 Ctrl + 滾輪），所以關掉（`zoomActivationKeyCode: null`） |
+| DS | `docs/ui/components/TopologyCanvas.md` 的互動、`NotificationBell.md` 的徽章欄同步修改（專案負責人這次的要求即核准） |
+
+| 項目 | 內容 |
+| --- | --- |
+| 測試 | 前端 `composables/topology.spec.ts` 加 1 項（`WHEEL_ZOOM` 的四個設定）。另在 Chromium 以模擬資料實測（不進 repo）：一般滾輪時畫板的縮放不變、頁面往下捲；Ctrl + 滾輪時縮放改變、頁面不捲動；通知鈴七種徽章（含「失敗，設備未變更」）與標題之間至少 12px，寬螢幕與 480px 皆同 |
 

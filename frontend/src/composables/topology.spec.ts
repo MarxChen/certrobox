@@ -16,6 +16,7 @@ import {
   targetGraph,
   targetLevel,
   viewFromQuery,
+  WHEEL_ZOOM,
   worstLevel,
 } from './topology'
 
@@ -292,6 +293,17 @@ describe('minimap', () => {
     expect(showMinimap(graph(3))).toBe(false)
     expect(showMinimap(graph(10))).toBe(false)
     expect(showMinimap(graph(11))).toBe(true)
+  })
+})
+
+describe('wheel', () => {
+  it('zooms only with Ctrl + wheel or a pinch, and leaves a plain wheel to the page', () => {
+    expect(WHEEL_ZOOM).toEqual({
+      zoomOnScroll: false,
+      zoomOnPinch: true,
+      preventScrolling: false,
+      zoomActivationKeyCode: null,
+    })
   })
 })
 

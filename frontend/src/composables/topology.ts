@@ -309,6 +309,19 @@ export function showMinimap(graph: TopologyGraph): boolean {
   return graph.nodes.length > MINIMAP_MIN_CARDS
 }
 
+/**
+ * Wheel handling of the canvas (owner request 2026-12-14): a plain wheel never zooms and is left
+ * to the page, so scrolling past the canvas keeps scrolling the page. Zoom is Ctrl + wheel or a
+ * trackpad pinch (macOS sends a pinch as a wheel with ctrlKey); Vue Flow handles both through its
+ * pinch path, which also stops the browser zooming the whole page. No Cmd / Meta + wheel on macOS.
+ */
+export const WHEEL_ZOOM = {
+  zoomOnScroll: false,
+  zoomOnPinch: true,
+  preventScrolling: false,
+  zoomActivationKeyCode: null,
+} as const
+
 /** Edge stroke class: failed and rolled back paths in their status color. */
 export function edgeClass(level: StatusLevel): string {
   if (level === 'critical') return 'crx-canvas__edge crx-canvas__edge--failed'
