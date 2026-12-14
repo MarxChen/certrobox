@@ -6,7 +6,7 @@ CertRoboX 的品牌素材：圖形標誌（X 字形 + 軌道 + 勾選圓）與�
 
 - `certrobox-mark-dark.svg`：圖形標誌，深色主題用（較亮的紫 → 桃紅 → 粉紅漸層，在深色底上清楚），610 × 460，透明背景。
 - `certrobox-mark-light.svg`：圖形標誌，淺色主題用（較深的紫 → 桃紅漸層），形狀與深色版相同，只有漸層顏色不同。
-- `certrobox-favicon.svg`：瀏覽器分頁圖示，32 × 32，單一漸層。
+- `certrobox-favicon.svg`：瀏覽器分頁圖示，32 × 32：深桃紅 `#E0177F` 的圓形上放白色圖形標誌，標誌寬 40px、往上移 3px、依圓形裁切（外圈弧線兩端被裁掉），在深色與淺色分頁列都看得清楚（2026-12-14 修訂；原本是透明底的漸層標誌，在分頁列上不明顯）。
 
 前端的 `BrandMark` 依目前主題用 `<img>` 載入對應的標誌（不內嵌 SVG 標記）；favicon 為 `frontend/public/favicon.svg`。前端的副本在 `frontend/src/assets/brand/` 與 `frontend/public/`（Docker build 讀不到 `docs/`），測試會檢查副本與這裡的檔案一致：更新素材時兩邊一起改。
 
