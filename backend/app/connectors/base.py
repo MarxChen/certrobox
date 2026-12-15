@@ -78,6 +78,10 @@ class TargetInfo:
     # that talks to a TLS API refuses any other certificate before sending the credential
     # (``device_trust_failed``). Empty: nothing pinned, so nothing is trusted.
     tls_pins: tuple[str, ...] = ()
+    # The binding's scope (M5-Q01/Q02, approved 2026-12-15): where on the device the service
+    # lives when one device has several of it, for example a FortiGate VDOM or a FortiWeb server
+    # policy. Validated against the device definition's ``scopes``; empty for services without.
+    scope: Mapping[str, ParamValue] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

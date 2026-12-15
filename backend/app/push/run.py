@@ -306,6 +306,7 @@ async def _message(
         params=dict(target.params),
         credential=Secret(credential),
         tls_pins=pins,
+        scope=dict(binding.scope),
     )
     deadline = now + JOB_DEADLINE
     if job.job_type is PushJobType.CLEANUP:
@@ -523,6 +524,7 @@ async def finish_job(
         "target": job.target_name,
         "target_id": str(job.target_id),
         "service": job.service,
+        "scope": job.scope,
         "binding_id": str(job.binding_id),
         "certificate_id": str(job.certificate_id),
         "version_id": str(job.version_id),
@@ -674,6 +676,7 @@ async def _delete_removed_binding(
             details={
                 "target": job.target_name,
                 "service": binding.service,
+                "scope": binding.scope,
                 "certificate_id": str(binding.certificate_id),
                 "remove_from_device": True,
                 "job_id": str(job.id),

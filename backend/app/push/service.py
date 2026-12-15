@@ -120,6 +120,7 @@ async def create_job(
         target_name=target.name,
         target_kind=target.kind,
         service=binding.service,
+        scope=dict(binding.scope),
         certificate_id=binding.certificate_id,
         version_id=version_id,
         status=PushStatus.QUEUED,

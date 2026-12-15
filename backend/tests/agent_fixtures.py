@@ -208,6 +208,8 @@ class FakeConnector:
     # Like Proxmox VE: one certificate, overwritten; ``rollback`` cannot bind the old one.
     single_slot: bool = False
     seen_pins: list[tuple[str, ...]] = field(default_factory=list)
+    # ``TargetInfo.scope`` of each job (M5 WP-1).
+    seen_scopes: list[dict[str, object]] = field(default_factory=list)
     _job_start: int = 0
 
     def _enter(self, name: str) -> None:
@@ -220,6 +222,7 @@ class FakeConnector:
         self._job_start = len(self.calls)
         self._enter("services")
         self.seen_credential.append(target.credential.reveal_text())
+        self.seen_scopes.append(dict(target.scope))
         return list(self.offered)
 
     async def read_binding(self, target: TargetInfo, service: str) -> DeviceBinding:

@@ -336,6 +336,7 @@ class Agent:
                 params=dict(remove.target.params),
                 credential=remove.target.credential,
                 tls_pins=tuple(remove.target.tls_pins),
+                scope=dict(remove.target.scope),
             )
             default = DeviceBinding(
                 service=remove.service,
@@ -489,6 +490,7 @@ class Agent:
                 params=dict(cleanup.target.params),
                 credential=cleanup.target.credential,
                 tls_pins=tuple(cleanup.target.tls_pins),
+                scope=dict(cleanup.target.scope),
             )
             keep = [
                 DeviceBinding(
@@ -576,6 +578,7 @@ class Agent:
             params=dict(push.target.params),
             credential=push.target.credential,
             tls_pins=tuple(push.target.tls_pins),
+            scope=dict(push.target.scope),
         )
         material = _cert_material(push.material)
         new = {material.fingerprint}
