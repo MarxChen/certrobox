@@ -79,6 +79,7 @@ const binding = computed<PushBinding | null>(() =>
         certificate_name: job.value.certificate_name ?? '',
         target_name: job.value.target_name,
         service: job.value.service,
+        scope: job.value.scope,
       }
     : null,
 )
@@ -196,7 +197,7 @@ onBeforeUnmount(() => {
           {{
             t('push.detail.targetSuffix', {
               kind: pushLabels.kind(job.target_kind),
-              service: pushLabels.service(job.service),
+              service: pushLabels.scoped(job.service, job.scope),
             })
           }}
         </n-descriptions-item>

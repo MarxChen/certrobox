@@ -23,6 +23,7 @@ function binding(overrides: Partial<Binding> = {}): Binding {
     target_kind: 'proxmox',
     site_id: 's1',
     service: 'management',
+    scope: {},
     certificate_id: 'c1',
     certificate_name: 'www',
     confirm: null,

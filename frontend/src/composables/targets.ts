@@ -6,7 +6,7 @@
  * the person: the API validates every field again and is the only authority.
  */
 
-import type { ObjectSchema, SchemaProperty, Target } from '@/api/targets'
+import type { DeviceKind, ObjectSchema, SchemaProperty, Target } from '@/api/targets'
 
 export type FieldType = 'string' | 'integer' | 'boolean' | 'select'
 
@@ -63,6 +63,16 @@ export function schemaFields(schema: ObjectSchema | null | undefined): FormField
     maximum: prop.maximum ?? null,
     options: (prop.enum ?? []).map((v) => String(v)),
   }))
+}
+
+/** Whether a service of the kind can take one more binding: a service with a scope (M5 WP-1,
+ * e.g. one per VDOM) always can, the others only once per target. The API checks again. */
+export function serviceAvailable(
+  kind: Pick<DeviceKind, 'scopes'> | null | undefined,
+  service: string,
+  taken: readonly string[],
+): boolean {
+  return Object.hasOwn(kind?.scopes ?? {}, service) || !taken.includes(service)
 }
 
 /** Empty form values: the target's own values when editing, never a secret. */

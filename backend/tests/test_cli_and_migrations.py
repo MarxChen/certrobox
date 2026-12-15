@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import uuid
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -345,6 +346,53 @@ async def test_push_job_type_remove_migration_round_trip(
         await asyncio.to_thread(command.upgrade, cfg, "head")
         async with engine.connect() as conn:
             assert "'remove'" in await conn.scalar(query)
+    finally:
+        await engine.dispose()
+
+
+async def test_binding_scope_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0020 adds binding.scope / push_job.scope and makes (target, service, scope) unique
+    (M5 WP-1); downgrading to 0019 refuses while a binding has a scope, then drops them."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    columns = text(
+        "SELECT count(*) FROM information_schema.columns"
+        " WHERE table_name IN ('binding', 'push_job') AND column_name = 'scope'"
+    )
+    unique = text(
+        "SELECT conname FROM pg_constraint WHERE conrelid = 'binding'::regclass AND contype = 'u'"
+    )
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert await conn.scalar(columns) == 2
+            assert await conn.scalar(unique) == "uq_binding_target_id_service_scope"
+        async with engine.begin() as conn:
+            # Two bindings of one service told apart by their scope. The target and certificate
+            # do not matter here, so foreign keys are not enforced in this transaction.
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            ids = {"t": uuid.uuid4(), "g": uuid.uuid4(), "c": uuid.uuid4()}
+            for vdom in ("root", "dmz"):
+                await conn.execute(
+                    text(
+                        "INSERT INTO binding (id, tenant_id, target_id, service, scope,"
+                        " certificate_id) VALUES (uuidv7(), :t, :g, 'sslvpn',"
+                        " CAST(:scope AS jsonb), :c)"
+                    ),
+                    {**ids, "scope": json.dumps({"vdom": vdom})},
+                )
+        with pytest.raises(RuntimeError, match="scoped rows"):
+            await asyncio.to_thread(command.downgrade, cfg, "0019")
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM binding"))
+        await asyncio.to_thread(command.downgrade, cfg, "0019")
+        async with engine.connect() as conn:
+            assert await conn.scalar(columns) == 0
+            assert await conn.scalar(unique) == "uq_binding_target_id_service"
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert await conn.scalar(columns) == 2
     finally:
         await engine.dispose()
 

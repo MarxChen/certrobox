@@ -110,7 +110,7 @@ const columns = (): TableColumnDef<PushJob>[] => [
     defaultVisible: true,
     defaultWidth: 110,
     ellipsis: true,
-    render: (row) => pushLabels.service(row.service),
+    render: (row) => pushLabels.scoped(row.service, row.scope),
   },
   {
     key: 'certificate',

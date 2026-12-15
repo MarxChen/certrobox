@@ -8,11 +8,22 @@ import { NAlert, NButton, NForm, NFormItem, NInput, NModal, NSelect, NSpace } fr
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { ApiError } from '@/api/client'
 import { certificatesApi, type Certificate } from '@/api/certificates'
 import { targetsApi, type Binding, type DeviceKind, type Target } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
+import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import { targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
+import {
+  initialValues,
+  problems,
+  schemaFields,
+  serviceAvailable,
+  toBody,
+  type FieldValue,
+} from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
+import { usePushLabels } from '@/composables/usePushLabels'
 
 const props = defineProps<{
   target: Target
@@ -44,14 +55,31 @@ const error = ref<string | null>(null)
 
 const serviceLabel = (name: string) =>
   te(`targets.services.${name}`) ? t(`targets.services.${name}`) : name
+const pushLabels = usePushLabels()
 
 const serviceOptions = computed(() =>
   (props.kind?.services ?? []).map((s) => ({
     label: serviceLabel(s),
     value: s,
-    disabled: props.binding === null && props.taken.includes(s),
+    // Services with a scope (M5 WP-1) take one binding per scope, so they stay selectable.
+    disabled: props.binding === null && !serviceAvailable(props.kind, s, props.taken),
   })),
 )
+
+/** The scope form of the chosen service; a binding's scope is fixed once created (W1-c). */
+const scopeFields = computed(() =>
+  service.value === null ? [] : schemaFields(props.kind?.scopes?.[service.value]),
+)
+const scopeValues = ref<Record<string, FieldValue>>({})
+const tried = ref(false)
+const serverFields = ref<string[]>([])
+const scopeProblems = computed(() =>
+  tried.value ? problems(scopeFields.value, scopeValues.value) : {},
+)
+watch(scopeFields, (fields) => {
+  scopeValues.value = initialValues(fields)
+  serverFields.value = []
+})
 
 /** WP-4c: empty on the management service = the target's own address; elsewhere not checked. */
 const targetAddress = computed(() => targetCheckAddress(props.target))
@@ -92,6 +120,8 @@ async function loadCertificates(): Promise<void> {
 watch(show, (open) => {
   if (!open) return
   error.value = null
+  tried.value = false
+  serverFields.value = []
   service.value =
     props.binding?.service ??
     serviceOptions.value.find((o) => !o.disabled)?.value ??
@@ -105,6 +135,9 @@ const ready = computed(() => service.value !== null && certificateId.value !== n
 
 async function save(): Promise<void> {
   if (service.value === null || certificateId.value === null) return
+  tried.value = true
+  serverFields.value = []
+  if (props.binding === null && Object.keys(scopeProblems.value).length > 0) return
   saving.value = true
   error.value = null
   const confirm = confirmAddress.value.trim() || null
@@ -118,13 +151,21 @@ async function save(): Promise<void> {
         })
       : await targetsApi.createBinding(props.target.id, {
           service: service.value,
+          ...(scopeFields.value.length > 0
+            ? { scope: toBody(scopeFields.value, scopeValues.value) }
+            : {}),
           certificate_id: certificateId.value,
           confirm,
         })
     show.value = false
     emit('saved', saved)
   } catch (e) {
-    error.value = describe(e)
+    if (e instanceof ApiError && e.code === 'binding_scope_invalid') {
+      serverFields.value = [...e.items]
+      error.value = t('errors.binding_scope_invalid')
+    } else {
+      error.value = describe(e)
+    }
   } finally {
     saving.value = false
   }
@@ -157,6 +198,20 @@ async function save(): Promise<void> {
           :disabled="binding !== null"
         />
       </n-form-item>
+      <n-form-item
+        v-if="binding && Object.keys(binding.scope).length > 0"
+        :label="t('bindings.scope')"
+        :feedback="t('bindings.scopeHint')"
+      >
+        {{ pushLabels.scope(binding.scope) }}
+      </n-form-item>
+      <device-form-fields
+        v-else-if="!binding && scopeFields.length > 0"
+        v-model="scopeValues"
+        :fields="scopeFields"
+        :problems="scopeProblems"
+        :server-fields="serverFields"
+      />
       <n-form-item
         :label="t('bindings.certificate')"
         required

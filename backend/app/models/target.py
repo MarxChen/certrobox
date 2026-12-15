@@ -114,7 +114,12 @@ class Binding(Base):
 
     __tablename__ = "binding"
     __table_args__ = (
-        UniqueConstraint("target_id", "service", name="uq_binding_target_id_service"),
+        # One binding per service and scope (M5-Q03, W1-b): JSONB compares by content, so the
+        # order of the scope's keys does not matter.
+        UniqueConstraint(
+            "target_id", "service", "scope", name="uq_binding_target_id_service_scope"
+        ),
+        CheckConstraint("jsonb_typeof(scope) = 'object'", name="scope_object"),
         ForeignKeyConstraint(
             ["target_id", "tenant_id"],
             ["target.id", "target.tenant_id"],
@@ -145,6 +150,12 @@ class Binding(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(index=True)
     target_id: Mapped[uuid.UUID] = mapped_column(index=True)
     service: Mapped[str] = mapped_column(String(SERVICE_MAX))
+    # Which of several same services of the device (M5-Q01, approved 2026-12-15), for example
+    # a FortiGate VDOM; validated by the device definition's ``scopes``. Fixed once created
+    # (W1-c): changing it would orphan what was pushed to the old place.
+    scope: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), default=dict
+    )
     certificate_id: Mapped[uuid.UUID] = mapped_column(index=True)
     # Confirmation address in app.probe's format; Linux targets may have none.
     confirm: Mapped[str | None] = mapped_column(String(CONFIRM_MAX))

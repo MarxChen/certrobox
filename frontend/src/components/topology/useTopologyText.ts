@@ -51,7 +51,7 @@ export function useTopologyText() {
       if (node.kind === 'certificate') return certificateName(node)
       if (node.kind === 'target') return node.target?.name ?? ''
       const b = node.binding
-      return b ? `${b.target_name} · ${push.service(b.service)}` : ''
+      return b ? `${b.target_name} · ${push.scoped(b.service, b.scope)}` : ''
     },
     badge(node: TopologyNode): string {
       if (node.kind === 'certificate') {

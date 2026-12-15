@@ -36,6 +36,8 @@ export interface PushJob {
   target_name: string
   target_kind: string
   service: string
+  /** The binding's scope when the job was created (M5 WP-1); empty when it has none. */
+  scope: Record<string, string | number | boolean>
   binding_id: string
   certificate_id: string
   certificate_name: string | null
@@ -90,6 +92,7 @@ export interface PushBinding {
   certificate_name: string
   target_name: string
   service: string
+  scope: Record<string, string | number | boolean>
 }
 
 export interface PushRequest {

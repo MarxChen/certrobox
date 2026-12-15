@@ -30,6 +30,7 @@ from app.probe.target import TargetError, parse_target
 PROTOCOL_VERSION: Literal[1] = 1
 
 ParamValue = str | int | bool
+ScopeValue = Annotated[str, Field(max_length=64)] | int | bool
 Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 ShortText = Annotated[str, Field(max_length=200)]
 # Default wait before the first check after a push, then between checks (W1-f): six checks
@@ -74,6 +75,10 @@ class TargetSpec(_Message):
     # Leaf fingerprints the management API may present (v5 pinning, M4-Q16). During a push to
     # the management service the console adds the new certificate's fingerprint (WP-5a).
     tls_pins: Annotated[list[Fingerprint], Field(max_length=11)] = Field(default_factory=list)
+    # The binding's scope (M5 WP-1, W1-a): which of several same services of the device the job
+    # is for, for example a FortiGate VDOM. Public values; empty when the service has none.
+    # Added in M5 WP-1: messages without it still parse.
+    scope: Annotated[dict[str, ScopeValue], Field(max_length=8)] = Field(default_factory=dict)
 
     @field_validator("ip")
     @classmethod

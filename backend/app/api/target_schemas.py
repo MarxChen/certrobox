@@ -118,13 +118,16 @@ class BindingCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     service: Service
+    # Validated against the kind's ``scopes`` for this service (M5 WP-1); fixed once created.
+    scope: Annotated[dict[str, Any], Field(max_length=8)] = Field(default_factory=dict)
     certificate_id: uuid.UUID
     confirm: Confirm | None = None
 
 
 class BindingUpdate(BaseModel):
     """Absent fields stay; ``confirm: null`` removes the confirmation address. Changing the
-    certificate clears the current version (it was a version of the old certificate)."""
+    certificate clears the current version (it was a version of the old certificate). The
+    service and its scope cannot change (W1-c): delete the binding and create another."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -140,6 +143,7 @@ class BindingOut(BaseModel):
     target_kind: str
     site_id: uuid.UUID
     service: str
+    scope: dict[str, Any]
     certificate_id: uuid.UUID
     certificate_name: str
     # The SSL Check address as entered (None = empty) and as used (WP-4c: an empty one on the
@@ -170,3 +174,5 @@ class DeviceKindOut(BaseModel):
     # Services whose certificate can be taken off the device (factory default registered,
     # WP-7): deleting their binding offers "also remove from the device".
     removable_services: list[str] = []
+    # JSON Schema of each service's scope (M5 WP-1); services not listed take none.
+    scopes: dict[str, dict[str, Any]] = {}

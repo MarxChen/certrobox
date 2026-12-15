@@ -90,7 +90,7 @@ const columns = (): TableColumnDef<Binding>[] => [
     defaultVisible: true,
     defaultWidth: 120,
     ellipsis: true,
-    render: (row) => pushLabels.service(row.service),
+    render: (row) => pushLabels.scoped(row.service, row.scope),
   },
   {
     key: 'version',
@@ -133,7 +133,7 @@ const columns = (): TableColumnDef<Binding>[] => [
             tableButton(t('push.pushNow'), () => openPush(row), {
               ariaLabel: t('push.pushNowLabel', {
                 target: row.target_name,
-                service: pushLabels.service(row.service),
+                service: pushLabels.scoped(row.service, row.scope),
               }),
             }),
             canCheck(row)
@@ -143,7 +143,7 @@ const columns = (): TableColumnDef<Binding>[] => [
                   {
                     ariaLabel: t('bindings.checkNowLabel', {
                       target: row.target_name,
-                      service: pushLabels.service(row.service),
+                      service: pushLabels.scoped(row.service, row.scope),
                     }),
                   },
                 )

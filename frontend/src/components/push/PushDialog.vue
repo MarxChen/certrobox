@@ -98,7 +98,7 @@ async function send(): Promise<void> {
         {{
           t('push.dialog.intro', {
             target: binding.target_name,
-            service: pushLabels.service(binding.service),
+            service: pushLabels.scoped(binding.service, binding.scope),
             certificate: binding.certificate_name,
           })
         }}

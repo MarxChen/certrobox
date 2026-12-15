@@ -1,5 +1,17 @@
 import { useI18n } from 'vue-i18n'
 
+export type ScopeValues = Record<string, string | number | boolean>
+
+/** "label: value" pairs of a binding's scope, in the API's order; empty when it has none. */
+export function scopeText(
+  values: ScopeValues | null | undefined,
+  label: (key: string) => string,
+): string {
+  return Object.entries(values ?? {})
+    .map(([key, value]) => `${label(key)}: ${String(value)}`)
+    .join(', ')
+}
+
 /** Translated labels for push codes (kinds, services, outcomes, steps, codes); unknown codes
  * are shown as they are. */
 export function usePushLabels() {
@@ -9,9 +21,20 @@ export function usePushLabels() {
     return i18n.te(key) ? i18n.t(key) : fallback
   }
 
+  const service = (name: string) => lookup(`targets.services.${name}`, name)
+  /** A binding's scope (M5 WP-1), e.g. "VDOM: root"; empty when it has none. */
+  const scope = (values: ScopeValues | null | undefined) =>
+    scopeText(values, (key) => lookup(`targets.fields.${key}`, key))
+
   return {
     kind: (kind: string) => lookup(`targets.kinds.${kind}`, kind),
-    service: (service: string) => lookup(`targets.services.${service}`, service),
+    service,
+    scope,
+    /** The service with its scope, e.g. "SSL VPN (VDOM: root)", or just the service. */
+    scoped: (name: string, values: ScopeValues | null | undefined) => {
+      const text = scope(values)
+      return text ? i18n.t('bindings.scoped', { service: service(name), scope: text }) : service(name)
+    },
     outcome: (outcome: string) => lookup(`push.outcomes.${outcome}`, outcome),
     status: (status: string) => lookup(`push.statuses.${status}`, status),
     trigger: (trigger: string) => lookup(`push.triggers.${trigger}`, trigger),
