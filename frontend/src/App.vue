@@ -498,9 +498,17 @@ watch(
   color: var(--nav-selected-ink);
 }
 
-/* Sub-items: 34px rows in the muted side bar color, until hovered or selected. */
+/*
+ * Sub-items: 34px rows in the muted side bar color, until hovered or selected. Naive UI sizes
+ * every item content inside a group to the full item height (40px); the content must follow
+ * the 34px row, or the last sub-item's pill is cut by the group's overflow: hidden.
+ */
 .app-sider .n-submenu-children .n-menu-item {
   height: 34px;
+}
+
+.app-sider .n-submenu-children .n-menu-item-content {
+  height: 100%;
 }
 
 .app-sider
