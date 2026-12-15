@@ -117,6 +117,10 @@ class PushJob(Base):
     target_name: Mapped[str] = mapped_column(String(NAME_MAX))
     target_kind: Mapped[str] = mapped_column(String(KIND_MAX))
     service: Mapped[str] = mapped_column(String(SERVICE_MAX))
+    # The binding's scope when the job was created (M5 WP-1, W1-d), kept with the snapshot.
+    scope: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), default=dict
+    )
     certificate_id: Mapped[uuid.UUID] = mapped_column(index=True)
     # The version pushed (cleanup: the version whose objects are kept).
     version_id: Mapped[uuid.UUID] = mapped_column()

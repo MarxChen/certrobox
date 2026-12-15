@@ -26,6 +26,10 @@ KIND_PATTERN = r"^[a-z0-9_-]{1,32}$"
 SERVICE_PATTERN = r"^[a-z0-9_-]{1,32}$"
 # Same limit as the agent protocol's ``TargetSpec.params``.
 PARAMS_MAX = 32
+# A binding's scope (M5 WP-1, W1-e): a few short public values. Same limits as the agent
+# protocol's ``TargetSpec.scope``.
+SCOPE_MAX = 8
+SCOPE_VALUE_MAX = 64
 
 
 class NoParams(BaseModel):
@@ -56,6 +60,32 @@ class DeviceDefinition:
     # ``pve-ssl.pem``). Taking a certificate off a service binds it again through the
     # Connector's ``rollback`` (WP-7, R-a); services not listed here cannot be removed from.
     factory_objects: Mapping[str, str] = field(default_factory=dict)
+    # Services one device can have several of, by the scope that tells them apart (M5-Q01,
+    # approved 2026-12-15): a pydantic model per service, for example a FortiGate VDOM or a
+    # FortiWeb server policy. A binding's scope is fixed when it is created. Services not
+    # listed here take no scope; the management service never has one (one set of pins).
+    scopes: Mapping[str, type[BaseModel]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for service, model in self.scopes.items():
+            if service not in self.services:
+                raise ValueError(f"{self.kind}: scope for unknown service {service}")
+            if service == self.management_service:
+                raise ValueError(f"{self.kind}: the management service cannot have a scope")
+            _check_scope_model(self.kind, service, model)
+
+
+def _check_scope_model(kind: str, service: str, model: type[BaseModel]) -> None:
+    """Scopes are public values: shown, audited and stored in clear (W1-e)."""
+    config = model.model_config
+    if config.get("extra") != "forbid" or not config.get("hide_input_in_errors"):
+        raise ValueError(f"{kind}/{service}: scope model must forbid extra fields and hide inputs")
+    fields = model.model_fields
+    if not fields or len(fields) > SCOPE_MAX:
+        raise ValueError(f"{kind}/{service}: scope needs 1 to {SCOPE_MAX} fields")
+    for name, info in fields.items():
+        if info.annotation not in (str, int, bool):
+            raise ValueError(f"{kind}/{service}: scope field {name} must be str, int or bool")
 
 
 class DefinitionError(ValueError):
@@ -84,6 +114,28 @@ def validate_params(definition: DeviceDefinition, data: dict[str, Any]) -> dict[
         isinstance(v, str | int | bool) for v in values.values()
     ):
         raise DefinitionError(sorted(values))
+    return values
+
+
+def validate_scope(
+    definition: DeviceDefinition, service: str, data: dict[str, Any]
+) -> dict[str, Any]:
+    """The binding's scope as stored and handed to the agent (JSON values, defaults filled).
+    A service without a scope model accepts only an empty scope."""
+    model = definition.scopes.get(service)
+    if model is None:
+        if data:
+            raise DefinitionError(sorted(str(k) for k in data))
+        return {}
+    try:
+        values = model.model_validate(data).model_dump(mode="json")
+    except ValidationError as exc:
+        raise DefinitionError(_fields(exc)) from None
+    too_long = sorted(
+        name for name, v in values.items() if isinstance(v, str) and len(v) > SCOPE_VALUE_MAX
+    )
+    if too_long:
+        raise DefinitionError(too_long)
     return values
 
 
