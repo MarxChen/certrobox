@@ -47,6 +47,8 @@ class PushJobOut(BaseModel):
     target_name: str
     target_kind: str
     service: str
+    # The binding's scope when the job was created (M5 WP-1).
+    scope: dict[str, Any] = {}
     binding_id: uuid.UUID
     certificate_id: uuid.UUID
     # For the push history (WP-4b); null only if the row could not be read.

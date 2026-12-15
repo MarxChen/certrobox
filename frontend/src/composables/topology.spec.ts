@@ -103,6 +103,7 @@ function binding(overrides: Partial<TopologyBinding> = {}): TopologyBinding {
     target_kind: 'fortigate',
     site_id: 's1',
     service: 'management',
+    scope: {},
     certificate_id: 'c1',
     certificate_name: 'www',
     confirm: null,

@@ -10,6 +10,7 @@ import {
   normalizeFingerprint,
   problems,
   schemaFields,
+  serviceAvailable,
   targetGaps,
   toBody,
   withPin,
@@ -209,6 +210,23 @@ describe('targetGaps', () => {
 
   it('needs no pins for a kind without a management API', () => {
     expect(targetGaps(target({ tls_pins: [] }), { management_service: null })).toEqual([])
+  })
+})
+
+describe('M5 WP-1 serviceAvailable', () => {
+  const kind = { scopes: { sslvpn: { properties: { vdom: { type: 'string' } } } } }
+
+  it('offers a service without a scope once per target', () => {
+    expect(serviceAvailable(kind, 'management', [])).toBe(true)
+    expect(serviceAvailable(kind, 'management', ['management'])).toBe(false)
+  })
+
+  it('always offers a service with a scope (one binding per scope)', () => {
+    expect(serviceAvailable(kind, 'sslvpn', ['sslvpn', 'sslvpn'])).toBe(true)
+  })
+
+  it('treats an unknown kind as having no scopes', () => {
+    expect(serviceAvailable(null, 'sslvpn', ['sslvpn'])).toBe(false)
   })
 })
 

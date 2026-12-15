@@ -40,7 +40,13 @@ export interface DeviceKind {
   /** Services whose certificate can be taken off the device when the binding is deleted
    * (a factory default is registered, WP-7). */
   removable_services: string[]
+  /** Services one device can have several of, with the format of the scope that tells them
+   * apart (M5 WP-1), e.g. a VDOM. Services not listed take no scope. */
+  scopes: Record<string, ObjectSchema>
 }
+
+/** A binding's scope (M5 WP-1): public values, fixed once the binding is created. */
+export type BindingScope = Record<string, string | number | boolean>
 
 export interface Target {
   id: string
@@ -131,6 +137,8 @@ export interface Binding {
   target_kind: string
   site_id: string
   service: string
+  /** Empty for services without a scope. */
+  scope: BindingScope
   certificate_id: string
   certificate_name: string
   /** The SSL Check address as entered (`host`, `host:port`, `host@ip:port`); null = empty. */
@@ -152,6 +160,7 @@ export interface Binding {
 
 export interface BindingCreate {
   service: string
+  scope?: Record<string, unknown>
   certificate_id: string
   confirm?: string | null
 }

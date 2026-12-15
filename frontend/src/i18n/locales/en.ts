@@ -1715,6 +1715,9 @@ const en: typeof zhTW = {
     edit: 'Edit binding',
     empty: 'No bindings yet',
     service: 'Service',
+    scope: 'Location',
+    scoped: '{service} ({scope})',
+    scopeHint: 'Cannot be changed later; to use another place, delete this binding and add a new one',
     certificate: 'Certificate',
     certificateHint:
       'Only certificates of this customer that are shared tenant-wide or with this site are listed.',
@@ -2202,6 +2205,7 @@ const en: typeof zhTW = {
       'This certificate belongs to another customer, or is not shared with this site',
     binding_service_unsupported: 'This kind of device has no such service',
     binding_service_taken: 'This service already has a certificate bound',
+    binding_scope_invalid: 'The service location is not valid; check the marked fields',
     push_in_progress: 'A push job is queued or running on this target; wait for it to finish',
     target_locked:
       'This target is locked after a failed rollback; check the device by hand, then unlock it on the push target\'s page',

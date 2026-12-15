@@ -48,10 +48,11 @@ import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { canCheck } from '@/composables/bindingCheck'
 import { colonHex, shortHex } from '@/composables/certificateList'
-import { canRemoveFromDevice, targetGaps } from '@/composables/targets'
+import { canRemoveFromDevice, serviceAvailable, targetGaps } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
+import { usePushLabels } from '@/composables/usePushLabels'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
 
@@ -101,8 +102,10 @@ const siteLabel = computed(() => {
   return tenant ? `${tenant} / ${site}` : site
 })
 
-const serviceLabel = (name: string) =>
-  te(`targets.services.${name}`) ? t(`targets.services.${name}`) : name
+const pushLabels = usePushLabels()
+/** The binding's service with its scope (M5 WP-1), e.g. "SSL VPN (VDOM: root)". */
+const serviceLabel = (binding: Pick<Binding, 'service' | 'scope'>) =>
+  pushLabels.scoped(binding.service, binding.scope)
 const paramLabel = (name: string) =>
   te(`targets.fields.${name}`) ? t(`targets.fields.${name}`) : name
 const lockLabel = (code: string | null) =>
@@ -217,7 +220,7 @@ const takenServices = computed(() => bindings.value.map((b) => b.service))
 const canAddBinding = computed(
   () =>
     canManage.value &&
-    (kind.value?.services ?? []).some((s) => !takenServices.value.includes(s)),
+    (kind.value?.services ?? []).some((s) => serviceAvailable(kind.value, s, takenServices.value)),
 )
 
 function openBinding(binding: Binding | null): void {
@@ -241,7 +244,7 @@ function removeBinding(binding: Binding): void {
   const fromDevice = ref(false)
   const text = () =>
     t(fromDevice.value ? 'bindings.deleteConfirmRemove' : 'bindings.deleteConfirm', {
-      service: serviceLabel(binding.service),
+      service: serviceLabel(binding),
       certificate: binding.certificate_name,
     })
   const dialog = confirm({
@@ -304,7 +307,7 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     defaultWidth: 130,
     pin: 'start',
     ellipsis: true,
-    render: (row) => serviceLabel(row.service),
+    render: (row) => serviceLabel(row),
   },
   {
     key: 'certificate',
@@ -349,7 +352,7 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
               ? tableButton(t('push.pushNow'), () => openPush(row), {
                   ariaLabel: t('push.pushNowLabel', {
                     target: row.target_name,
-                    service: serviceLabel(row.service),
+                    service: serviceLabel(row),
                   }),
                 })
               : null,
@@ -360,7 +363,7 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
                   {
                     ariaLabel: t('bindings.checkNowLabel', {
                       target: row.target_name,
-                      service: serviceLabel(row.service),
+                      service: serviceLabel(row),
                     }),
                   },
                 )
@@ -374,11 +377,11 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
 function manageButtons(row: Binding) {
   return [
     tableButton(t('common.edit'), () => openBinding(row), {
-      ariaLabel: t('bindings.editLabel', { service: serviceLabel(row.service) }),
+      ariaLabel: t('bindings.editLabel', { service: serviceLabel(row) }),
     }),
     tableButton(t('common.delete'), () => removeBinding(row), {
       danger: true,
-      ariaLabel: t('bindings.deleteLabel', { service: serviceLabel(row.service) }),
+      ariaLabel: t('bindings.deleteLabel', { service: serviceLabel(row) }),
     }),
   ]
 }

@@ -162,6 +162,7 @@ async def push_now(
             "target": target.name,
             "target_id": str(target.id),
             "service": binding.service,
+            "scope": binding.scope,
             "certificate_id": str(binding.certificate_id),
         }
         if not principal.can_site(P.PUSH_EXECUTE, target.tenant_id, target.site_id):
@@ -288,6 +289,7 @@ async def remove_from_device(
             "target": target.name,
             "target_id": str(target.id),
             "service": binding.service,
+            "scope": binding.scope,
             "certificate_id": str(binding.certificate_id),
         }
         if not (

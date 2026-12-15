@@ -22,7 +22,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
@@ -49,6 +50,7 @@ from app.connectors.devices import (
     credential_bytes,
     credential_public,
     validate_params,
+    validate_scope,
 )
 from app.core.context import AppResources
 from app.egress.errors import EgressError
@@ -309,6 +311,7 @@ def _binding_out(
         target_kind=target.kind,
         site_id=target.site_id,
         service=binding.service,
+        scope=binding.scope,
         certificate_id=binding.certificate_id,
         certificate_name=certificate_name,
         confirm=binding.confirm,
@@ -390,6 +393,7 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             credential=d.credential.model_json_schema(),
             management_service=d.management_service,
             removable_services=sorted(d.factory_objects),
+            scopes={s: m.model_json_schema() for s, m in d.scopes.items()},
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
         if d is not None
@@ -726,11 +730,19 @@ async def create_binding(
         definition = _definition(devices, target.kind)
         if body.service not in definition.services:
             raise unprocessable("binding_service_unsupported")
+        try:
+            scope = validate_scope(definition, body.service, body.scope)
+        except DefinitionError as exc:
+            raise _invalid("binding_scope_invalid", exc.fields) from None
+        rec.details["scope"] = scope
         cert = await _certificate_for(db, principal, target, body.certificate_id)
         confirm = None if body.confirm is None else _confirm(body.confirm)
         taken = await db.scalar(
             select(Binding.id).where(
-                Binding.target_id == target.id, Binding.service == body.service
+                Binding.target_id == target.id,
+                Binding.service == body.service,
+                # JSONB equality: the same scope whatever the order of its keys (W1-b).
+                Binding.scope == cast(scope, JSONB),
             )
         )
         if taken is not None:
@@ -739,6 +751,7 @@ async def create_binding(
             tenant_id=target.tenant_id,
             target_id=target.id,
             service=body.service,
+            scope=scope,
             certificate_id=cert.id,
             confirm=confirm,
         )
@@ -770,6 +783,7 @@ async def update_binding(
         rec.details = {
             "target": target.name,
             "service": binding.service,
+            "scope": binding.scope,
             "certificate_id": str(binding.certificate_id),
         }
         _check_manage(principal, target)
@@ -805,6 +819,7 @@ async def delete_binding(
         rec.details = {
             "target": target.name,
             "service": binding.service,
+            "scope": binding.scope,
             "certificate_id": str(binding.certificate_id),
         }
         _check_manage(principal, target)
@@ -841,6 +856,7 @@ async def check_binding(
         rec.details = {
             "target": target.name,
             "service": binding.service,
+            "scope": binding.scope,
             "certificate_id": str(binding.certificate_id),
         }
         if not principal.can_site(P.PUSH_EXECUTE, target.tenant_id, target.site_id):

@@ -19,6 +19,7 @@ const KIND: DeviceKind = {
   credential: {},
   management_service: 'management',
   removable_services: ['management'],
+  scopes: {},
 }
 
 describe('WP-4c SSL Check', () => {
