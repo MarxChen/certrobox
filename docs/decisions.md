@@ -3530,3 +3530,75 @@ WP-5 後續修正已合併（PR #72，2026-12-14 12:39，main `a6790f7`）。
 | --- | --- |
 | 測試 | 前端 `layout.spec.ts`「頂欄放得下」改為檢查新的 container 規則（container 名稱、標語單行與 920px、搜尋框 780px、頭像名稱與文字標誌 600px）。另在 Chromium 以模擬資料量測（不進 repo）：視窗 1440～390px 時右側按鈕都不超出頂欄，聚焦的搜尋框仍蓋住整個頂欄 |
 
+## M5 業務服務（2026-12-15）
+
+時間為台北時間。M5 開工計畫（`/start-milestone M5`，外部檔案 `M5-Start-Plan.md`，2026-12-11 依 main `3f11c1e` 撰寫）由專案負責人 2026-12-15 11:39 核准（AUTH-M5，卡片「依建議核准」）。依專案負責人 2026-12-11 的排序，閒置登出（PR #64）與 UI v2（PR #65～#73）先完成，M5 從 main `926099f` 開始。
+
+### 範圍與順序
+
+- 依 04 §3 M5：FortiGate SSL VPN／captive portal、Palo Alto（單機與 Panorama）、FortiWeb、FortiADC，以及模式 B 客戶端 crx-agent；另加指定由哪個 agent 檢測（M4-Q04）與評估 crx-agent 獨立 package（D3）。
+- 先做：WP-1 綁定的範圍參數 → WP-2 FortiWeb（專案負責人指定第一優先）→ WP-3 FortiGate SSL VPN／認證憑證與 VDOM。Palo Alto、FortiADC、模式 B 留在 WP-3 之後；Aruba（M6）是否提前，在 WP-3 完成後決定（M5-Q13）。
+- 不做：Aruba MM／MD、FortiAnalyzer、ClearPass（M6）；Ubuntu／AlmaLinux、F5、Check Point、Windows IIS（整個系統完成後）；模式 C、推送計畫與自動推送（M7）。
+
+### 前置決策（AUTH-M5）
+
+| 編號 | 決定 |
+| --- | --- |
+| M5-Q01 VDOM、Server Policy 放在哪裡 | **放在綁定**（範圍參數），依設備與服務定義格式。一台設備＝一個目標，帳密、指紋釘選、鎖定與「同一目標同時只跑一個工作」都只有一份。★ 設計 v5 L132 把「VDOM / vsys / 節點等參數」放在目標上，與本決定不同，需同步回設計文件 |
+| M5-Q02 範圍參數怎麼交給 Connector | `TargetInfo` 加欄位 `scope`（預設空）。**Connector 的方法與簽章不變**（M4-Q01）；這是介面的資料欄位變更，經專案負責人核准 |
+| M5-Q03 綁定唯一鍵 | `(target_id, service)` 改為 `(target_id, service, scope)` |
+
+其餘待決事項（M5-Q04～Q14：FortiWeb 帳密與服務、同名物件沿用、從設備移除、FortiGate VDOM 匯入位置、實驗室設備等）在各 WP 開始前決定，見開工計畫。
+
+## M5 WP-1：綁定的範圍參數（2026-12-15）
+
+範圍：M5 的第一個工作包。專案負責人 2026-12-15 11:42 授權（AUTH-WP-1，W1-a～W1-f 依建議，外部檔案 `WP-1-Plan.md`）。分支 `feat/m5-wp1-binding-scope`，從 main `926099f` 開。只有共用機制：**沒有登記任何有範圍的服務**，Proxmox VE 與 FortiGate `management` 的行為不變；第一個有範圍的服務是 WP-2 的 FortiWeb。
+
+### 決定（AUTH-WP-1）
+
+| 編號 | 決定 |
+| --- | --- |
+| W1-a | 範圍放在工作協定的 `TargetSpec.scope`：push、cleanup、remove 三種工作都經它帶到 agent，agent 交給 Connector 的 `TargetInfo.scope` |
+| W1-b | 唯一鍵直接用 `(target_id, service, scope)`：PostgreSQL 的 JSONB 依內容比較，鍵的順序不影響。【與開工計畫的差異】開工計畫寫另存 `scope_key` 欄位，這樣做不需要 |
+| W1-c | 範圍建立後不能修改；要換位置就刪除綁定再新增（同服務的規則）。改了範圍，設備上舊位置的憑證與延後清理會對不上 |
+| W1-d | 推送紀錄存工作當時的範圍（`push_job.scope`），綁定刪除後仍看得出推到哪裡 |
+| W1-e | 最多 8 個鍵；值只能是字串（最長 64）、整數、布林；不能有機密欄位；管理介面服務不能有範圍（指紋釘選只有一份） |
+| W1-f | 沒有設備用到時，自動測試以只在測試中使用的設備定義驗證 |
+
+### 內容
+
+| 位置 | 變更 |
+| --- | --- |
+| migration `0020`（`0019` 已用於閒置登出） | `binding.scope` JSONB NOT NULL 預設 `'{}'`，CHECK 必須是物件；唯一鍵改 `uq_binding_target_id_service_scope`；`push_job.scope` JSONB NOT NULL 預設 `'{}'`。downgrade：有非空範圍的綁定時拒絕 |
+| `app/connectors/base.py`（**介面，M5-Q02**） | `TargetInfo.scope`，預設空 |
+| `app/connectors/devices.py` | `DeviceDefinition.scopes`（每個服務的 pydantic 格式），登記時檢查 W1-e；`validate_scope()`（沒有格式的服務只接受空範圍） |
+| `app/agent/protocol.py`（**工作協定 v1 擴充，相容**） | `TargetSpec.scope`（最多 8 個鍵，字串最長 64）；沒有這個欄位的舊訊息照常解析 |
+| `app/agent/runner.py` | 組 `TargetInfo` 時帶入範圍（三種工作）；回滾邏輯不變 |
+| `app/push/run.py`、`service.py`、`sweep.py` | 工作訊息帶綁定的範圍；建立工作時存 `scope`；`push.complete`、重試、延後清理的稽核加 `scope` |
+| API | `POST /api/targets/{id}/bindings` 收 `scope`，格式錯誤 422 `binding_scope_invalid`（只列欄位名，不回顯輸入）；同服務同範圍 409 `binding_service_taken`；`PATCH` 帶 `scope` 422（W1-c）；綁定、推送紀錄、通知、拓撲圖回傳 `scope`；`GET /api/device-kinds` 多 `scopes`（每個服務的 JSON Schema） |
+| 稽核 | `binding.create`／`update`／`delete`／`check`、`push.request`、`push.complete` 的 details 加 `scope`（公開值） |
+| 畫面 | 新增綁定時，有範圍的服務依 JSON Schema 顯示欄位（沿用 `DeviceFormFields`，標籤用 `targets.fields.<名稱>`）；有範圍的服務可以重複選；修改綁定時範圍唯讀並說明不能改；推送目標的綁定、憑證明細的綁定、推送紀錄、工作明細、立即推送對話框、通知鈴、拓撲圖在服務後面顯示範圍，例如「SSL VPN（VDOM: root）」 |
+
+### 與計畫的差異【判讀】
+
+- W1-b 不另存 `scope_key`（見上表）。
+- 計畫寫範圍欄位的翻譯放 `targets.scopeFields.<名稱>`；實作沿用 `targets.fields.<名稱>`，因為共用的 `DeviceFormFields` 用這個位置，範圍與參數同名時（例如 `vdom`）用同一個翻譯。
+
+### 測試
+
+- `tests/test_binding_scope.py`（6 項）：
+  - `validate_scope`：多餘欄位、型別、必填、超長、沒有格式的服務帶範圍，錯誤只列欄位名；
+  - 設備定義登記時拒絕：管理介面服務有範圍、不存在的服務、`SecretStr`、沒有禁止多餘欄位、選填 `None`、沒有欄位；
+  - 工作協定：`TargetSpec.scope` 與舊訊息、上限；
+  - API：`/api/device-kinds` 的 `scopes`；同服務不同範圍並存、相同範圍 409、格式錯誤 422 不回顯、PATCH 不能改範圍、另一客戶 404、稽核（成功與失敗，不含被拒的值）；
+  - 端到端：立即推送後 Connector 收到的 `TargetInfo.scope`、`push_job.scope`、推送紀錄 API、`push.request`／`push.complete` 稽核。
+- `tests/test_cli_and_migrations.py`：`0020` 的 upgrade／downgrade，有範圍的綁定時 downgrade 拒絕；模型與 migration 沒有差異。
+- `tests/agent_fixtures.py`：假 Connector 記下每個工作的 `TargetInfo.scope`。
+- 前端：`serviceAvailable`（有範圍的服務不會用完）、`scopeText`；既有測試的假資料補 `scope`／`scopes`。
+- 結果：`pytest -m "not lab"` 1431 項通過；另有 2 項在雲端開發容器失敗，main `926099f` 上同樣失敗，與本 WP 無關（容器用 PostgreSQL 16 加上 `uuidv7()` 替代函式，排序規則與 CI 的 PostgreSQL 18 不同）。前端 lint、typecheck、build 通過，測試 421 項通過。
+
+### 已知限制
+
+- 沒有任何設備用到範圍，畫面上看不到範圍欄位；WP-2 FortiWeb 登記第一個有範圍的服務後，才能在 crx-dev 實際操作。
+- 範圍的值是公開資料（稽核、推送紀錄、畫面都會顯示），設備定義不能把機密放進範圍。
+
