@@ -1,0 +1,562 @@
+"""An in-process FortiWeb for the Connector tests (M5 WP-2).
+
+Two HTTPS listeners on 127.0.0.1: the management API and GUI, which presents the GUI
+certificate (``https-certificate``, from the next connection on; the factory
+``defaulthttpscert`` at first), and one server policy's HTTPS service, which presents the
+policy's certificate, or an SNI entry's when the policy has SNI on and the client's server name
+matches the entry's domain.
+
+Read paths and fields follow the lab diagnostics on FortiWeb 7.6.11 / 8.0.8 (2026-12-17); write
+paths follow Fortinet's documentation (``app/connectors/fortiweb.py``). ``return_pem`` switches
+between 8.0.8 (``system/certificate.local`` gives the PEM) and 7.6.11 (serial number only).
+
+- ``GET  cmdb/server-policy/policy``, ``PUT ...?mkey=<policy>`` (``{"data": {...}}``)
+- ``GET  cmdb/system/certificate.sni``, ``GET/PUT .../members?mkey=<sni>[&sub_mkey=<id>]``
+- ``GET  system/certificate.local``; ``GET cmdb/system/certificate.local``,
+  ``PUT/DELETE ...?mkey=<name>``; ``POST system/certificate.local.json_cert``
+- ``GET  system/certificate.intermediateca``, ``POST`` (multipart ``uploadedFile``,
+  ``type=localPC``; a certificate already in the store is refused with HTTP 500)
+- ``GET/POST/DELETE cmdb/system/certificate.intermediate-certificate-group`` and
+  ``GET/POST .../members?mkey=<group>``
+- ``GET/PUT cmdb/system/global`` (``https-certificate``, ``https-intermediate-certificate``)
+- ``GET/POST cmdb/system/admin-certificate.local``, ``PUT/DELETE ...?mkey=<name>``
+- ``GET/POST cmdb/system/admin-certificate.intermediate-ca`` (``name``, ``certificate``)
+- ``GET/POST/DELETE cmdb/system/admin-certificate.intermediate-ca-group`` and its members
+
+Every request is recorded (method, path, query, whether it carried the right login); a TLS
+handshake without a request records nothing.
+"""
+
+import asyncio
+import base64
+import contextlib
+import json
+import re
+import ssl
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from email.parser import BytesParser
+from email.policy import HTTP
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+from app.certs.parse import fingerprint
+from tests import cert_fixtures as cf
+
+USER = "crx"
+# Test value, deliberately low-entropy (not a real password; keeps secret scanners quiet).
+PASSWORD = "pw" * 6
+HOST = "fortiweb.example"
+SERVICE_HOST = "www.example.com"
+FACTORY = "defaulthttpscert"
+MARKER = "Managed by CertRoboX"
+POLICY = "crx-lab-policy"
+SNI_NAME = "crx-lab-sni"
+
+
+def credential_json(user: str = USER, password: str = PASSWORD) -> str:
+    return json.dumps({"username": user, "password": password})
+
+
+def login_header(user: str = USER, password: str = PASSWORD) -> str:
+    login = json.dumps({"username": user, "password": password, "vdom": "root"})
+    return base64.b64encode(login.encode()).decode("ascii")
+
+
+def _key_pem(key: Any) -> str:
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+
+
+def _serial_text(serial: int) -> str:
+    hexed = f"{serial:x}"
+    hexed = "0" * (len(hexed) % 2) + hexed
+    return ":".join(hexed[i : i + 2] for i in range(0, len(hexed), 2)) + " "
+
+
+@dataclass
+class _Local:
+    leaf: x509.Certificate
+    context: ssl.SSLContext
+    comment: str = ""
+
+    @property
+    def fingerprint(self) -> str:
+        return fingerprint(self.leaf)
+
+
+@dataclass
+class FakeFortiWeb:
+    tmp: Path
+    # 8.0.8 hands out the PEM of local certificates; 7.6.11 does not.
+    return_pem: bool = True
+    # Paths (after /api/v2.0/) answered with 421, as for a profile without permission.
+    forbidden: set[str] = field(default_factory=set)
+    # Accept a binding change but leave the configuration as it was.
+    bind_noop: bool = False
+    # Change the GUI certificate, then drop the connection without an answer.
+    drop_on_bind: bool = False
+    requests: list[tuple[str, str, str, bool]] = field(default_factory=list)
+    imported: list[dict[str, Any]] = field(default_factory=list)
+    port: int = 0
+    service_port: int = 0
+    # The policy store (hidden ``defaulthttpscert`` stands for the policy's first certificate).
+    local: dict[str, _Local] = field(default_factory=dict)
+    intermediates: list[tuple[str, x509.Certificate]] = field(default_factory=list)
+    groups: dict[str, list[str]] = field(default_factory=dict)
+    policies: dict[str, dict[str, Any]] = field(default_factory=dict)
+    sni: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # The GUI store.
+    admin_local: dict[str, _Local] = field(default_factory=dict)
+    admin_cas: dict[str, x509.Certificate] = field(default_factory=dict)
+    admin_groups: dict[str, list[str]] = field(default_factory=dict)
+    https_certificate: str = FACTORY
+    https_intermediate: str = ""
+    gui: _Local = field(init=False)
+
+    def __post_init__(self) -> None:
+        key = cf.ec_key()
+        leaf = cf.make_cert("FortiWeb", key.public_key(), issuer_key=key, san=(HOST,), ca=False)
+        self.admin_local[FACTORY] = self._local(leaf, key)
+        self.gui = self.admin_local[FACTORY]
+        key = cf.ec_key()
+        leaf = cf.make_cert("policy", key.public_key(), issuer_key=key, san=(HOST,), ca=False)
+        self.local[FACTORY] = self._local(leaf, key)
+        self.policies[POLICY] = {
+            "name": POLICY,
+            "ssl": "enable",
+            "certificate": FACTORY,
+            "intermediate-certificate-group": "",
+            "multi-certificate": "disable",
+            "certificate-type": "disable",
+            "sni": "disable",
+            "sni-certificate": "",
+            "deployment-mode": "server-pool",
+        }
+
+    # --- state ----------------------------------------------------------------------------
+
+    def _local(self, leaf: x509.Certificate, key: Any, comment: str = "") -> _Local:
+        stem = self.tmp / uuid.uuid4().hex
+        cert_file, key_file = stem.with_suffix(".crt"), stem.with_suffix(".key")
+        cert_file.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+        key_file.write_text(_key_pem(key))
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert_file, key_file)
+        return _Local(leaf, ctx, comment)
+
+    def add_local(self, name: str, leaf: x509.Certificate, key: Any, comment: str = "") -> None:
+        self.local[name] = self._local(leaf, key, comment)
+
+    @property
+    def factory(self) -> _Local:
+        return self.admin_local[FACTORY]
+
+    @property
+    def management(self) -> _Local:
+        """What the management API presents now."""
+        return self.gui
+
+    def add_admin(self, name: str, leaf: x509.Certificate, key: Any, comment: str = "") -> None:
+        self.admin_local[name] = self._local(leaf, key, comment)
+
+    def bind_gui(self, name: str, group: str = "") -> None:
+        self.https_certificate, self.https_intermediate = name, group
+        self.gui = self.admin_local[name]
+
+    def add_intermediate(self, cert: x509.Certificate) -> str:
+        name = f"Inter_Cert_{len(self.intermediates) + 1}"
+        self.intermediates.append((name, cert))
+        return name
+
+    def add_sni(self, domain: str, local_cert: str, inter_group: str = "") -> None:
+        """An SNI configuration with one entry, used by the policy."""
+        self.sni[SNI_NAME] = [
+            {
+                "id": "1",
+                "domain": domain,
+                "domain-type": "plain",
+                "local-cert": local_cert,
+                "inter-group": inter_group,
+                "multi-local-cert": "disable",
+                "certificate-type": "disable",
+            }
+        ]
+        self.policies[POLICY].update({"sni": "enable", "sni-certificate": SNI_NAME})
+
+    @property
+    def policy(self) -> dict[str, Any]:
+        return self.policies[POLICY]
+
+    def member(self) -> dict[str, Any]:
+        return self.sni[SNI_NAME][0]
+
+    def q_ref(self, name: str) -> int:
+        refs = sum(p.get("certificate") == name for p in self.policies.values())
+        return refs + sum(m.get("local-cert") == name for ms in self.sni.values() for m in ms)
+
+    def group_q_ref(self, name: str) -> int:
+        refs = sum(p.get("intermediate-certificate-group") == name for p in self.policies.values())
+        return refs + sum(m.get("inter-group") == name for ms in self.sni.values() for m in ms)
+
+    def serving(self, server_name: str | None) -> _Local:
+        """What the policy's HTTPS service presents for this server name."""
+        policy = self.policy
+        if policy.get("sni") == "enable" and server_name:
+            for member in self.sni.get(policy.get("sni-certificate", ""), []):
+                domain = member["domain"]
+                matched = (
+                    re.fullmatch(domain, server_name)
+                    if member["domain-type"] == "regular"
+                    else domain.lower() == server_name.lower()
+                )
+                if matched and member["local-cert"] in self.local:
+                    return self.local[member["local-cert"]]
+        return self.local[policy["certificate"]]
+
+    def confirm(self, server_name: str = SERVICE_HOST) -> str:
+        return f"{server_name}@127.0.0.1:{self.service_port}"
+
+    # --- HTTP -----------------------------------------------------------------------------
+
+    def _info(self, name: str, cert: x509.Certificate) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "_id": name,
+            "name": name,
+            "serialNumber": _serial_text(cert.serial_number),
+            "issuer": cert.issuer.rfc4514_string(),
+            "subject": cert.subject.rfc4514_string(),
+            "status": "OK",
+        }
+        if self.return_pem:
+            entry["certificate"] = cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        return entry
+
+    def _json_cert(self, body: Any) -> tuple[int, Any]:
+        if not isinstance(body, dict) or body.get("type") != "certificate":
+            return 400, None
+        name = body.get("name")
+        if not isinstance(name, str) or name in self.local or len(name) > 63:
+            return 500, None
+        try:
+            leaf = x509.load_pem_x509_certificate(body["certificate"].encode("ascii"))
+            key = serialization.load_pem_private_key(
+                body["private-key"].encode("ascii"), body["passwd"].encode("ascii") or None
+            )
+        except (KeyError, ValueError, TypeError):
+            return 500, None
+        self.imported.append({k: v for k, v in body.items() if k not in ("private-key", "passwd")})
+        self.imported[-1]["encrypted"] = "ENCRYPTED" in body["private-key"]
+        self.add_local(name, leaf, key)
+        return 200, {"_id": name}
+
+    def _upload_intermediate(self, form: dict[str, bytes]) -> tuple[int, Any]:
+        if form.get("type") != b"localPC" or "uploadedFile" not in form:
+            return 400, None
+        try:
+            cert = x509.load_pem_x509_certificate(form["uploadedFile"])
+        except ValueError:
+            return 500, None
+        if any(fingerprint(c) == fingerprint(cert) for _, c in self.intermediates):
+            return 500, None
+        return 200, {"_id": self.add_intermediate(cert)}
+
+    def _route(
+        self, method: str, path: str, body: Any, query: dict[str, str], form: dict[str, bytes]
+    ) -> tuple[int, Any]:
+        """(status, results); ``status`` -1 = drop the connection without an answer."""
+        if path in self.forbidden:
+            return 421, None
+        mkey = query.get("mkey", "")
+        data = body.get("data") if isinstance(body, dict) else None
+        group_path = "cmdb/system/certificate.intermediate-certificate-group"
+        match (method, path):
+            case ("GET", "cmdb/server-policy/policy"):
+                return 200, [dict(p) for p in self.policies.values()]
+            case ("PUT", "cmdb/server-policy/policy"):
+                policy = self.policies.get(mkey)
+                if policy is None or not isinstance(data, dict):
+                    return 500, None
+                cert = data.get("certificate", policy["certificate"])
+                group = data.get("intermediate-certificate-group", "")
+                if cert not in self.local or (group and group not in self.groups):
+                    return 500, None
+                if not self.bind_noop:
+                    policy.update({"certificate": cert, "intermediate-certificate-group": group})
+                return 200, None
+            case ("GET", "cmdb/system/certificate.sni"):
+                return 200, [{"name": n, "sz_members": len(m)} for n, m in self.sni.items()]
+            case ("GET", "cmdb/system/certificate.sni/members"):
+                if mkey not in self.sni:
+                    return 500, None
+                return 200, [dict(m) for m in self.sni[mkey]]
+            case ("PUT", "cmdb/system/certificate.sni/members"):
+                members = self.sni.get(mkey, [])
+                member = next((m for m in members if m["id"] == query.get("sub_mkey")), None)
+                if member is None or not isinstance(data, dict):
+                    return 500, None
+                cert = data.get("local-cert", member["local-cert"])
+                group = data.get("inter-group", "")
+                if cert not in self.local or (group and group not in self.groups):
+                    return 500, None
+                if not self.bind_noop:
+                    member.update({"local-cert": cert, "inter-group": group})
+                return 200, None
+            case ("GET", "system/certificate.local"):
+                return 200, [self._info(n, c.leaf) for n, c in self.local.items() if n != FACTORY]
+            case ("GET", "cmdb/system/certificate.local"):
+                return 200, [
+                    {"name": n, "comment": c.comment, "certificate": "", "q_ref": self.q_ref(n)}
+                    for n, c in self.local.items()
+                    if n != FACTORY
+                ]
+            case ("PUT", "cmdb/system/certificate.local"):
+                entry = self.local.get(mkey)
+                if entry is None or not isinstance(data, dict):
+                    return 500, None
+                entry.comment = str(data.get("comment", entry.comment))
+                return 200, None
+            case ("DELETE", "cmdb/system/certificate.local"):
+                if mkey not in self.local or mkey == FACTORY or self.q_ref(mkey):
+                    return 500, None
+                del self.local[mkey]
+                return 200, None
+            case ("POST", "system/certificate.local.json_cert"):
+                return self._json_cert(body)
+            case ("GET", "system/certificate.intermediateca"):
+                return 200, [self._info(n, c) for n, c in self.intermediates]
+            case ("POST", "system/certificate.intermediateca"):
+                return self._upload_intermediate(form)
+            case ("GET", "cmdb/system/global"):
+                return 200, {
+                    "https-certificate": self.https_certificate,
+                    "https-intermediate-certificate": self.https_intermediate,
+                    "hostname": "FortiWeb-808",
+                }
+            case ("PUT", "cmdb/system/global"):
+                if not isinstance(data, dict):
+                    return 500, None
+                cert = data.get("https-certificate", self.https_certificate)
+                group = data.get("https-intermediate-certificate", "")
+                if cert not in self.admin_local or (group and group not in self.admin_groups):
+                    return 500, None
+                if self.bind_noop:
+                    return 200, None
+                self.bind_gui(cert, group)
+                return (-1, None) if self.drop_on_bind else (200, None)
+            case ("GET", "cmdb/system/admin-certificate.local"):
+                return 200, [
+                    {
+                        "name": n,
+                        "comment": c.comment,
+                        "certificate": "",
+                        "q_ref": int(n == self.https_certificate),
+                    }
+                    for n, c in self.admin_local.items()
+                ]
+            case ("POST", "cmdb/system/admin-certificate.local"):
+                return self._admin_import(data)
+            case ("PUT", "cmdb/system/admin-certificate.local"):
+                entry = self.admin_local.get(mkey)
+                if entry is None or not isinstance(data, dict):
+                    return 500, None
+                entry.comment = str(data.get("comment", entry.comment))
+                return 200, None
+            case ("DELETE", "cmdb/system/admin-certificate.local"):
+                if mkey not in self.admin_local or mkey in (FACTORY, self.https_certificate):
+                    return 500, None
+                del self.admin_local[mkey]
+                return 200, None
+            case ("GET", "cmdb/system/admin-certificate.intermediate-ca"):
+                return 200, [{"name": n, "certificate": ""} for n in self.admin_cas]
+            case ("POST", "cmdb/system/admin-certificate.intermediate-ca"):
+                name = data.get("name") if isinstance(data, dict) else None
+                if not isinstance(name, str) or name in self.admin_cas or len(name) > 35:
+                    return 500, None
+                try:
+                    cert = x509.load_pem_x509_certificate(data["certificate"].encode("ascii"))
+                except (KeyError, ValueError, AttributeError):
+                    return 500, None
+                self.admin_cas[name] = cert
+                return 200, None
+        for groups_path, groups, known, refs in (
+            (group_path, self.groups, {n for n, _ in self.intermediates}, self.group_q_ref),
+            (
+                "cmdb/system/admin-certificate.intermediate-ca-group",
+                self.admin_groups,
+                set(self.admin_cas),
+                lambda n: int(n == self.https_intermediate),
+            ),
+        ):
+            if path in (groups_path, f"{groups_path}/members"):
+                return self._group_route(
+                    method, path.endswith("/members"), mkey, data, groups, known, refs
+                )
+        return 404, None
+
+    @staticmethod
+    def _group_route(
+        method: str,
+        members: bool,
+        mkey: str,
+        data: Any,
+        groups: dict[str, list[str]],
+        known: set[str],
+        refs: Any,
+    ) -> tuple[int, Any]:
+        name = data.get("name") if isinstance(data, dict) else None
+        match (method, members):
+            case ("GET", False):
+                return 200, [{"name": n, "q_ref": refs(n)} for n in groups]
+            case ("POST", False):
+                if not isinstance(name, str) or name in groups:
+                    return 500, None
+                groups[name] = []
+                return 200, None
+            case ("DELETE", False):
+                if mkey not in groups or refs(mkey):
+                    return 500, None
+                del groups[mkey]
+                return 200, None
+            case ("GET", True):
+                if mkey not in groups:
+                    return 500, None
+                return 200, [{"id": str(i + 1), "name": n} for i, n in enumerate(groups[mkey])]
+            case ("POST", True):
+                if mkey not in groups or name not in known or name in groups[mkey]:
+                    return 500, None
+                groups[mkey].append(name)
+                return 200, None
+        return 404, None
+
+    def _admin_import(self, data: Any) -> tuple[int, Any]:
+        if not isinstance(data, dict) or data.get("type") != "certificate":
+            return 400, None
+        name = data.get("name")
+        if not isinstance(name, str) or name in self.admin_local or len(name) > 63:
+            return 500, None
+        try:
+            leaf = x509.load_pem_x509_certificate(data["certificate"].encode("ascii"))
+            key = serialization.load_pem_private_key(
+                data["private-key"].encode("ascii"), data["passwd"].encode("ascii") or None
+            )
+        except (KeyError, ValueError, TypeError):
+            return 500, None
+        self.imported.append({k: v for k, v in data.items() if k not in ("private-key", "passwd")})
+        self.imported[-1]["encrypted"] = "ENCRYPTED" in data["private-key"]
+        self.add_admin(name, leaf, key)
+        return 200, None
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, OSError):
+            writer.close()
+            return
+        lines = head.decode("latin-1").split("\r\n")
+        method, target, _ = lines[0].split(" ", 2)
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        raw = b""
+        if "content-length" in headers:
+            raw = await reader.readexactly(int(headers["content-length"]))
+        url = urlsplit(target)
+        path = unquote(url.path)
+        authorized = headers.get("authorization") == login_header()
+        self.requests.append((method, path, url.query, authorized))
+        prefix = "/api/v2.0/"
+        if not authorized:
+            status, results = 401, None
+        elif not path.startswith(prefix):
+            status, results = 404, None
+        else:
+            body: Any = None
+            form: dict[str, bytes] = {}
+            content_type = headers.get("content-type", "")
+            if content_type.startswith("multipart/form-data"):
+                message = BytesParser(policy=HTTP).parsebytes(
+                    f"Content-Type: {content_type}\r\n\r\n".encode() + raw
+                )
+                for part in message.iter_parts():
+                    name = part.get_param("name", header="content-disposition")
+                    payload = part.get_payload(decode=True)
+                    if isinstance(name, str) and isinstance(payload, bytes):
+                        form[name] = payload
+            else:
+                try:
+                    body = json.loads(raw) if raw else {}
+                except ValueError:
+                    body = None
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            status, results = self._route(method, path[len(prefix) :], body, query, form)
+        if status == -1:
+            writer.close()
+            return
+        ok = status == 200
+        payload = json.dumps(
+            {"results": results if results is not None else {}}
+            if ok
+            else {"results": {"errcode": -1, "message": "error"}}
+        ).encode()
+        writer.write(
+            f"HTTP/1.1 {status} {'OK' if ok else 'Error'}\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            + payload
+        )
+        with contextlib.suppress(OSError):
+            await writer.drain()
+        writer.close()
+
+    async def _service(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        # The agent's TLS check only needs the handshake.
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(reader.read(1), 2)
+        writer.close()
+
+    def _front(self) -> ssl.SSLContext:
+        front = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        stem = self.tmp / uuid.uuid4().hex
+        cert_file, key_file = stem.with_suffix(".crt"), stem.with_suffix(".key")
+        # Any certificate: the SNI callback swaps in the right one before the handshake ends.
+        key = cf.ec_key()
+        leaf = cf.make_cert("front", key.public_key(), issuer_key=key, san=(HOST,), ca=False)
+        cert_file.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+        key_file.write_text(_key_pem(key))
+        front.load_cert_chain(cert_file, key_file)
+        return front
+
+    @contextlib.asynccontextmanager
+    async def serve(self) -> AsyncIterator["FakeFortiWeb"]:
+        api = self._front()
+
+        def management(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
+            sslobj.context = self.gui.context
+
+        def service(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
+            sslobj.context = self.serving(name).context
+
+        api.sni_callback = management
+        https = self._front()
+        https.sni_callback = service
+        server = await asyncio.start_server(self._handle, "127.0.0.1", 0, ssl=api)
+        policy_server = await asyncio.start_server(self._service, "127.0.0.1", 0, ssl=https)
+        self.port = server.sockets[0].getsockname()[1]
+        self.service_port = policy_server.sockets[0].getsockname()[1]
+        try:
+            yield self
+        finally:
+            for s in (server, policy_server):
+                s.close()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(s.wait_closed(), 2)

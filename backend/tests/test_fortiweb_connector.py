@@ -1,0 +1,745 @@
+"""FortiWeb Connector (M5 WP-2) against the in-process fake (``tests.fortiweb_fake``).
+
+The four scenarios of ``.claude/rules/connectors.md`` (success, rolled back, rollback failed,
+unreachable before the push) run through the real agent for both services (``server_policy``,
+``sni``); so do the pins (the login is sent only to a pinned certificate) and the scopes. The
+password and the one-time key password never show up in results, errors or details.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from app.agent.confirm import CheckTools
+from app.agent.policy import AgentPolicy
+from app.agent.protocol import (
+    BindingRecord,
+    Fault,
+    JobMessage,
+    Material,
+    Outcome,
+    PostcheckPlan,
+    PushPayload,
+    RemoveJobMessage,
+    RemovePayload,
+    ResultMessage,
+    TargetSpec,
+)
+from app.agent.runner import REMOVE_NOT_OURS, Agent, AgentDeps
+from app.agent.secrets import Secret
+from app.connectors.base import (
+    DEFAULT_FINGERPRINT_DETAIL,
+    DEVICE_AUTH_FAILED,
+    DEVICE_INVALID_PARAMS,
+    DEVICE_REJECTED,
+    DEVICE_TRUST_FAILED,
+    DEVICE_UNREACHABLE,
+    DEVICE_UNSUPPORTED,
+    CertMaterial,
+    ConnectorError,
+    ConnectorRegistry,
+    DeviceBinding,
+    TargetInfo,
+)
+from app.connectors.devices import (
+    DefinitionError,
+    credential_bytes,
+    credential_public,
+    default_connectors,
+    default_devices,
+    validate_params,
+    validate_scope,
+)
+from app.connectors.fortiweb import (
+    ADMIN_CA_PREFIX,
+    DEFINITION,
+    FACTORY_CERT,
+    GROUP_DETAIL,
+    MARKER,
+    FortiWebConnector,
+    object_name,
+)
+from tests.agent_fixtures import Versions, allow_all, no_sleep, resolve_local
+from tests.fortiweb_fake import (
+    FACTORY,
+    HOST,
+    PASSWORD,
+    POLICY,
+    SERVICE_HOST,
+    SNI_NAME,
+    FakeFortiWeb,
+    credential_json,
+)
+
+POLICY_SCOPE = {"policy": POLICY}
+SNI_SCOPE = {"sni": SNI_NAME, "domain": SERVICE_HOST}
+
+
+@pytest.fixture(scope="module")
+def versions() -> Versions:
+    return Versions.make()
+
+
+@pytest.fixture
+async def fw(tmp_path: Path) -> AsyncIterator[FakeFortiWeb]:
+    fake = FakeFortiWeb(tmp_path)
+    async with fake.serve():
+        yield fake
+
+
+@pytest.fixture
+async def fw76(tmp_path: Path) -> AsyncIterator[FakeFortiWeb]:
+    """FortiWeb 7.6.11: no PEM in ``system/certificate.local``."""
+    fake = FakeFortiWeb(tmp_path, return_pem=False)
+    async with fake.serve():
+        yield fake
+
+
+def connector() -> FortiWebConnector:
+    return FortiWebConnector(connect_timeout=2.0, timeout=5.0)
+
+
+def target(
+    fw: FakeFortiWeb,
+    scope: Mapping[str, str] | None = None,
+    *,
+    pins: Sequence[str] | None = None,
+    credential: str | None = None,
+    port: int | None = None,
+) -> TargetInfo:
+    return TargetInfo(
+        kind="fortiweb",
+        host=HOST,
+        port=port or fw.port,
+        address="127.0.0.1",
+        params={},
+        credential=Secret(credential or credential_json()),
+        tls_pins=tuple(pins if pins is not None else (fw.management.fingerprint,)),
+        scope=dict(POLICY_SCOPE if scope is None else scope),
+    )
+
+
+def cert_material(m: Material) -> CertMaterial:
+    return CertMaterial(
+        leaf_pem=m.leaf_pem,
+        chain_pem=tuple(m.chain_pem),
+        key=m.key,
+        fingerprint=m.fingerprint,
+        short_name=m.short_name,
+        not_after=m.not_after,
+    )
+
+
+def agent() -> Agent:
+    policy = AgentPolicy(blocked=allow_all, fault_injection=True)
+    return Agent(
+        AgentDeps(
+            connectors=ConnectorRegistry([connector()]),
+            policy=policy,
+            resolver=resolve_local,
+            connect_timeout=2.0,
+            check_tools=CheckTools(policy, resolve_local, 2.0, sleep=no_sleep),
+        )
+    )
+
+
+def job(
+    versions: Versions,
+    fw: FakeFortiWeb,
+    service: str = "server_policy",
+    *,
+    faults: Sequence[Fault] = (),
+    port: int | None = None,
+) -> JobMessage:
+    now = datetime.now(UTC)
+    material = versions.material()
+    management = service == "management"
+    scopes = {"management": {}, "server_policy": POLICY_SCOPE, "sni": SNI_SCOPE}
+    return JobMessage(
+        job_id=uuid.uuid4(),
+        trace_id="trace-fortiweb",
+        issued_at=now,
+        deadline=now + timedelta(minutes=10),
+        push=PushPayload(
+            target=TargetSpec(
+                kind="fortiweb",
+                host=HOST,
+                port=port or fw.port,
+                ip="127.0.0.1",
+                params={},
+                credential=Secret(credential_json()),
+                # As the worker does for the management service: the pins plus the new
+                # fingerprint. Other services keep the management API's own.
+                tls_pins=[fw.management.fingerprint]
+                + ([material.fingerprint] if management else []),
+                scope=scopes[service],
+            ),
+            service=service,
+            confirm=f"{HOST}@127.0.0.1:{port or fw.port}" if management else fw.confirm(),
+            material=material,
+            postcheck=PostcheckPlan(first_wait=0, intervals=[0, 0]),
+            faults=list(faults),
+        ),
+    )
+
+
+def remove_job(fw: FakeFortiWeb, fingerprints: Sequence[str]) -> RemoveJobMessage:
+    now = datetime.now(UTC)
+    return RemoveJobMessage(
+        job_id=uuid.uuid4(),
+        trace_id="trace-fortiweb-remove",
+        issued_at=now,
+        deadline=now + timedelta(minutes=10),
+        remove=RemovePayload(
+            target=TargetSpec(
+                kind="fortiweb",
+                host=HOST,
+                port=fw.port,
+                ip="127.0.0.1",
+                params={},
+                credential=Secret(credential_json()),
+                tls_pins=[fw.management.fingerprint],
+            ),
+            service="management",
+            confirm=f"{HOST}@127.0.0.1:{fw.port}",
+            fingerprints=list(fingerprints),
+            default=BindingRecord(service="management", object_name=FACTORY_CERT),
+            postcheck=PostcheckPlan(first_wait=0, intervals=[0, 0]),
+        ),
+    )
+
+
+def secrets_absent(text: str) -> None:
+    assert PASSWORD not in text
+
+
+def no_secrets(result: ResultMessage) -> None:
+    secrets_absent(result.model_dump_json())
+
+
+def install_old(fw: FakeFortiWeb, versions: Versions, *, sni: bool = False) -> str:
+    """The policy (and SNI entry) already use a certificate imported by hand, with its
+    intermediate group."""
+    fw.add_local("www-old", versions.old, versions.old_key)
+    inter = fw.add_intermediate(versions.pki.inter)
+    fw.groups["old-group"] = [inter]
+    fw.policy.update({"certificate": "www-old", "intermediate-certificate-group": "old-group"})
+    if sni:
+        fw.add_sni(SERVICE_HOST, "www-old", "old-group")
+    return "www-old"
+
+
+# --- registration and formats ---------------------------------------------------------------
+
+
+def test_registered_with_its_definition() -> None:
+    assert default_devices().get("fortiweb") is DEFINITION
+    assert default_connectors().get("fortiweb") is not None
+    assert DEFINITION.default_port == 443
+    assert DEFINITION.services == ("management", "server_policy", "sni")
+    assert DEFINITION.management_service == "management"
+    # W2-f: only the GUI certificate can be taken off, back to the factory one.
+    assert DEFINITION.factory_objects == {"management": FACTORY_CERT}
+    assert not DEFINITION.rollback_by_reupload
+    # The management service has no scope; the others need one.
+    assert set(DEFINITION.scopes) == {"server_policy", "sni"}
+
+
+def test_params_credential_and_scopes() -> None:
+    assert validate_params(DEFINITION, {}) == {}
+    plain = credential_bytes(DEFINITION, {"username": "crx", "password": PASSWORD})
+    assert bytes(plain) == credential_json().replace(" ", "").encode()
+    # The user name is public (shown and prefilled); the password never.
+    assert credential_public(DEFINITION, {"username": "crx", "password": PASSWORD}) == {
+        "username": "crx"
+    }
+    for bad in (
+        {"username": "crx"},
+        {"username": "bad user", "password": PASSWORD},
+        {"username": "crx", "password": ""},
+        {"username": "crx", "password": "x\r\nInjected: 1"},
+        {"username": "crx", "password": PASSWORD, "vdom": "root"},
+    ):
+        with pytest.raises(DefinitionError) as exc:
+            credential_bytes(DEFINITION, bad)
+        assert PASSWORD not in str(exc.value.fields)
+
+    assert validate_scope(DEFINITION, "server_policy", POLICY_SCOPE) == POLICY_SCOPE
+    # Domains are kept as configured: a regular expression is matched exactly, too.
+    assert validate_scope(DEFINITION, "sni", {"sni": SNI_NAME, "domain": ".*"})["domain"] == ".*"
+    for service, bad in (
+        ("server_policy", {}),
+        ("server_policy", {"policy": 'a"b'}),
+        ("server_policy", {"policy": POLICY, "vdom": "root"}),
+        ("sni", {"sni": SNI_NAME}),
+        ("sni", {"sni": SNI_NAME, "domain": "has space"}),
+        ("sni", {"sni": SNI_NAME, "domain": "x" * 65}),
+    ):
+        with pytest.raises(DefinitionError):
+            validate_scope(DEFINITION, service, bad)
+
+
+def test_object_names_are_short(versions: Versions) -> None:
+    m = cert_material(versions.material())
+    assert object_name(m) == m.object_name()
+    long = CertMaterial(
+        leaf_pem=m.leaf_pem,
+        chain_pem=m.chain_pem,
+        key=m.key,
+        fingerprint=m.fingerprint,
+        short_name="star.very-long-department-name.example.com.tw",
+        not_after=m.not_after,
+    )
+    assert len(object_name(long)) <= 35
+    assert object_name(long).endswith(f"-{m.not_after:%Y%m%d}")
+
+
+# --- read_binding ---------------------------------------------------------------------------
+
+
+async def test_read_binding_policy_and_sni(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    install_old(fw, versions, sni=True)
+    old_fp = fw.local["www-old"].fingerprint
+    for scope, service in ((POLICY_SCOPE, "server_policy"), (SNI_SCOPE, "sni")):
+        binding = await c.read_binding(target(fw, scope), service)
+        assert binding == DeviceBinding(
+            service=service,
+            object_name="www-old",
+            fingerprint=old_fp,
+            details={GROUP_DETAIL: "old-group"},
+        )
+    assert await c.services(target(fw)) == ["management", "server_policy", "sni"]
+    assert all(authorized for _, _, _, authorized in fw.requests)
+
+
+async def test_read_binding_without_pem(fw76: FakeFortiWeb, versions: Versions) -> None:
+    install_old(fw76, versions)
+    binding = await connector().read_binding(target(fw76), "server_policy")
+    # 7.6.11 reports no PEM: the agent's TLS check tells which certificate is served.
+    assert (binding.object_name, binding.fingerprint) == ("www-old", None)
+
+
+async def test_scope_must_exist_and_be_supported(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    install_old(fw, versions, sni=True)
+    for scope, service in (
+        ({"policy": "missing"}, "server_policy"),
+        ({"sni": "missing", "domain": SERVICE_HOST}, "sni"),
+        ({"sni": SNI_NAME, "domain": "other.example"}, "sni"),
+        ({}, "server_policy"),
+    ):
+        with pytest.raises(ConnectorError) as exc:
+            await c.read_binding(target(fw, scope), service)
+        assert exc.value.code == DEVICE_INVALID_PARAMS, scope
+    with pytest.raises(ConnectorError) as exc:
+        await c.read_binding(target(fw), "sslvpn")
+    assert exc.value.code == DEVICE_UNSUPPORTED
+    # W2-b: Let's Encrypt and multiple certificates are left alone, before any write.
+    for field, value in (
+        ("certificate-type", "enable"),
+        ("multi-certificate", "enable"),
+        ("ssl", "disable"),
+    ):
+        fw.policy[field] = value
+        with pytest.raises(ConnectorError) as exc:
+            await c.upload(target(fw), "server_policy", cert_material(versions.material()))
+        assert exc.value.code == DEVICE_UNSUPPORTED, field
+        fw.policy[field] = "enable" if field == "ssl" else "disable"
+    fw.member()["multi-local-cert"] = "enable"
+    with pytest.raises(ConnectorError) as exc:
+        await c.read_binding(target(fw, SNI_SCOPE), "sni")
+    assert exc.value.code == DEVICE_UNSUPPORTED
+    assert not any(method != "GET" for method, _, _, _ in fw.requests)
+
+
+# --- upload, bind, rollback -------------------------------------------------------------------
+
+
+async def test_upload_imports_marks_groups_and_binds(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    new = cert_material(versions.material())
+    t = target(fw)
+    obj = await c.upload(t, "server_policy", new)
+    name = new.object_name()
+    assert obj.object_name == name
+    assert obj.details == {GROUP_DETAIL: name}
+    stored = fw.local[name]
+    assert stored.fingerprint == new.fingerprint
+    assert stored.comment == MARKER
+    # The key travels encrypted with a one-time password, which is not kept anywhere.
+    (imported,) = fw.imported
+    assert imported["encrypted"] is True
+    # The intermediate goes to the store (not the self-signed root), into a group of the
+    # object's name (W2-c).
+    assert [cert for _, cert in fw.intermediates] == [versions.pki.inter]
+    assert fw.groups[name] == ["Inter_Cert_1"]
+    # Not bound yet.
+    assert fw.policy["certificate"] == FACTORY
+    await c.bind(t, "server_policy", obj)
+    assert fw.policy["certificate"] == name
+    assert fw.policy["intermediate-certificate-group"] == name
+    assert fw.serving(SERVICE_HOST).fingerprint == new.fingerprint
+    await c.commit(t)
+
+
+async def test_sni_entry_is_bound(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    install_old(fw, versions, sni=True)
+    new = cert_material(versions.material())
+    t = target(fw, SNI_SCOPE)
+    obj = await c.upload(t, "sni", new)
+    await c.bind(t, "sni", obj)
+    assert (fw.member()["local-cert"], fw.member()["inter-group"]) == (obj.object_name,) * 2
+    # The policy's own certificate is untouched.
+    assert fw.policy["certificate"] == "www-old"
+    assert fw.serving(SERVICE_HOST).fingerprint == new.fingerprint
+    assert fw.serving("other.example").fingerprint == fw.local["www-old"].fingerprint
+    assert any(q.endswith("&sub_mkey=1") for m, _, q, _ in fw.requests if m == "PUT")
+
+
+async def test_known_intermediate_is_not_imported_again(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    c = connector()
+    install_old(fw, versions)
+    obj = await c.upload(target(fw), "server_policy", cert_material(versions.material()))
+    # Already in the store (as Inter_Cert_1): reused, not uploaded.
+    assert len(fw.intermediates) == 1
+    assert not any(
+        method == "POST" and path.endswith("certificate.intermediateca")
+        for method, path, _, _ in fw.requests
+    )
+    assert fw.groups[obj.object_name] == ["Inter_Cert_1"]
+
+
+async def test_works_without_pem(fw76: FakeFortiWeb, versions: Versions) -> None:
+    """FortiWeb 7.6.11: certificates are told apart by serial number, issuer and subject."""
+    c = connector()
+    install_old(fw76, versions)
+    new = cert_material(versions.material())
+    obj = await c.upload(target(fw76), "server_policy", new)
+    await c.bind(target(fw76), "server_policy", obj)
+    assert len(fw76.intermediates) == 1
+    assert fw76.serving(SERVICE_HOST).fingerprint == new.fingerprint
+
+
+async def test_same_name_is_reused_only_when_ours_and_identical(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    """W2-e: a second binding (another policy or SNI entry) pushing the same version reuses
+    the object; an object of that name made by someone else, or holding another certificate,
+    is refused and never overwritten."""
+    c = connector()
+    new = cert_material(versions.material())
+    first = await c.upload(target(fw), "server_policy", new)
+    again = await c.upload(target(fw), "server_policy", new)
+    assert again == first
+    assert len(fw.imported) == 1
+
+    fw.local[first.object_name].comment = "by hand"
+    with pytest.raises(ConnectorError) as exc:
+        await c.upload(target(fw), "server_policy", new)
+    assert exc.value.code == DEVICE_REJECTED
+    fw.local[first.object_name] = fw._local(versions.other, versions.other_key, MARKER)
+    with pytest.raises(ConnectorError) as exc:
+        await c.upload(target(fw), "server_policy", new)
+    assert exc.value.code == DEVICE_REJECTED
+    assert len(fw.imported) == 1
+
+
+async def test_rollback_binds_the_previous_certificate_and_group(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    c = connector()
+    install_old(fw, versions)
+    t = target(fw)
+    previous = await c.read_binding(t, "server_policy")
+    await c.bind(
+        t, "server_policy", await c.upload(t, "server_policy", cert_material(versions.material()))
+    )
+    await c.rollback(t, "server_policy", previous)
+    assert fw.policy["certificate"] == "www-old"
+    assert fw.policy["intermediate-certificate-group"] == "old-group"
+    with pytest.raises(ConnectorError) as exc:
+        await c.rollback(t, "server_policy", DeviceBinding(service="server_policy"))
+    assert exc.value.code == DEVICE_UNSUPPORTED
+    with pytest.raises(ConnectorError) as exc:
+        await c.rollback(
+            t, "server_policy", DeviceBinding(service="server_policy", object_name="missing")
+        )
+    assert exc.value.code == DEVICE_REJECTED
+
+
+async def test_bind_without_effect_is_an_error(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    obj = await c.upload(target(fw), "server_policy", cert_material(versions.material()))
+    fw.bind_noop = True
+    with pytest.raises(ConnectorError) as exc:
+        await c.bind(target(fw), "server_policy", obj)
+    assert exc.value.code == "device_api_error"
+
+
+async def test_cleanup_deletes_only_its_own_unreferenced_objects(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    c = connector()
+    install_old(fw, versions)
+    # By hand: unmarked, must stay.
+    fw.add_local("manual", versions.other, versions.other_key)
+    # Imported by CertRoboX earlier: marked; one still used by another policy.
+    fw.add_local("www-a-20260101", versions.old, versions.old_key, MARKER)
+    fw.groups["www-a-20260101"] = ["Inter_Cert_1"]
+    fw.add_local("www-used-20260301", versions.old, versions.old_key, MARKER)
+    fw.policies["other"] = {**fw.policy, "name": "other", "certificate": "www-used-20260301"}
+    t = target(fw)
+    obj = await c.upload(t, "server_policy", cert_material(versions.material()))
+    await c.bind(t, "server_policy", obj)
+    keep = [DeviceBinding(service="server_policy", object_name=obj.object_name)]
+    assert await c.cleanup(t, "server_policy", keep) == ["www-a-20260101"]
+    assert set(fw.local) == {FACTORY, "www-old", "manual", "www-used-20260301", obj.object_name}
+    # Its group went with it; the bound one stays.
+    assert set(fw.groups) == {"old-group", obj.object_name}
+
+
+# --- pins and errors ----------------------------------------------------------------------------
+
+
+async def test_pins_are_checked_before_the_login_is_sent(fw: FakeFortiWeb) -> None:
+    c = connector()
+    for pins in (("ab" * 32,), ()):
+        with pytest.raises(ConnectorError) as exc:
+            await c.read_binding(target(fw, pins=pins), "server_policy")
+        assert exc.value.code == DEVICE_TRUST_FAILED
+    assert fw.requests == []
+
+
+async def test_errors(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    cases = [
+        (target(fw, credential=credential_json(password="wrong" * 3)), DEVICE_AUTH_FAILED),
+        (target(fw, credential="not json"), DEVICE_AUTH_FAILED),
+        (target(fw, credential='{"username": "crx"}'), DEVICE_AUTH_FAILED),
+        (target(fw, port=1), DEVICE_UNREACHABLE),
+    ]
+    for t, code in cases:
+        with pytest.raises(ConnectorError) as exc:
+            await c.read_binding(t, "server_policy")
+        assert exc.value.code == code, t
+        for text in (str(exc.value), exc.value.detail or ""):
+            secrets_absent(text)
+            assert "wrong" not in text
+    # A profile without the permission: FortiWeb answers 421.
+    fw.forbidden.add("system/certificate.local.json_cert")
+    with pytest.raises(ConnectorError) as exc:
+        await c.upload(target(fw), "server_policy", cert_material(versions.material()))
+    assert exc.value.code == DEVICE_REJECTED
+    assert exc.value.detail == (
+        "permission denied or source not a trusted host: POST system/certificate.local.json_cert"
+    )
+
+
+# --- through the agent: the four scenarios, both services ---------------------------------------
+
+
+@pytest.mark.parametrize("service", ["server_policy", "sni"])
+async def test_success(fw: FakeFortiWeb, versions: Versions, service: str) -> None:
+    # With an SNI entry for the checked name, the entry's certificate is what clients get:
+    # the policy's own one is checked without SNI configured.
+    install_old(fw, versions, sni=service == "sni")
+    result = await agent().run(job(versions, fw, service))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert fw.serving(SERVICE_HOST).fingerprint == versions.material().fingerprint
+    assert result.previous is not None
+    assert result.previous.object_name == "www-old"
+    no_secrets(result)
+
+
+@pytest.mark.parametrize("service", ["server_policy", "sni"])
+async def test_rolled_back(fw: FakeFortiWeb, versions: Versions, service: str) -> None:
+    install_old(fw, versions, sni=service == "sni")
+    result = await agent().run(job(versions, fw, service, faults=[Fault.POSTCHECK_MISMATCH]))
+    assert result.outcome is Outcome.ROLLED_BACK, result
+    bound = fw.policy if service == "server_policy" else fw.member()
+    cert_key, group_key = (
+        ("certificate", "intermediate-certificate-group")
+        if service == "server_policy"
+        else ("local-cert", "inter-group")
+    )
+    assert (bound[cert_key], bound[group_key]) == ("www-old", "old-group")
+    assert fw.serving(SERVICE_HOST).fingerprint == fw.local["www-old"].fingerprint
+    no_secrets(result)
+
+
+@pytest.mark.parametrize("service", ["server_policy", "sni"])
+async def test_rollback_failed(fw: FakeFortiWeb, versions: Versions, service: str) -> None:
+    install_old(fw, versions, sni=service == "sni")
+    result = await agent().run(
+        job(versions, fw, service, faults=[Fault.POSTCHECK_MISMATCH, Fault.SKIP_ROLLBACK])
+    )
+    assert result.outcome is Outcome.ROLLBACK_FAILED, result
+    no_secrets(result)
+
+
+async def test_unreachable_before_the_push(fw: FakeFortiWeb, versions: Versions) -> None:
+    result = await agent().run(job(versions, fw, port=1))
+    assert result.outcome is Outcome.FAILED_UNCHANGED, result
+    assert fw.requests == []
+
+
+async def test_bind_without_effect_is_rolled_back_or_failed(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    install_old(fw, versions)
+    fw.bind_noop = True
+    result = await agent().run(job(versions, fw))
+    assert result.outcome is not Outcome.SUCCESS, result
+    assert fw.policy["certificate"] == "www-old"
+
+
+# --- the administrative GUI certificate (W2-j) ----------------------------------------------------
+
+
+def install_old_gui(fw: FakeFortiWeb, versions: Versions) -> str:
+    """The GUI already uses a certificate imported by hand."""
+    fw.add_admin("gui-old", versions.old, versions.old_key)
+    fw.bind_gui("gui-old")
+    return "gui-old"
+
+
+async def test_management_read_binding(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    binding = await c.read_binding(target(fw, {}), "management")
+    # The API presents the GUI certificate: its fingerprint comes from the pinned connection.
+    # R-d: while it is the factory one, it is reported for the cleanup after a removal.
+    assert binding == DeviceBinding(
+        service="management",
+        object_name=FACTORY_CERT,
+        fingerprint=fw.factory.fingerprint,
+        details={DEFAULT_FINGERPRINT_DETAIL: fw.factory.fingerprint, GROUP_DETAIL: ""},
+    )
+    install_old_gui(fw, versions)
+    binding = await c.read_binding(target(fw, {}), "management")
+    assert (binding.object_name, binding.fingerprint) == ("gui-old", fw.gui.fingerprint)
+    assert binding.details == {GROUP_DETAIL: ""}
+
+
+async def test_management_upload_and_bind(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    new = cert_material(versions.material())
+    t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
+    obj = await c.upload(t, "management", new)
+    name = new.object_name()
+    assert obj.details == {GROUP_DETAIL: name}
+    # The GUI store, not the policy store.
+    assert name in fw.admin_local
+    assert name not in fw.local
+    assert fw.admin_local[name].comment == MARKER
+    assert fw.imported[0]["encrypted"] is True
+    # The intermediate goes to the GUI's own store, named from its SHA-256, into the group.
+    [ca_name] = fw.admin_cas
+    assert ca_name.startswith(ADMIN_CA_PREFIX)
+    assert fw.admin_cas[ca_name] == versions.pki.inter
+    assert fw.admin_groups == {name: [ca_name]}
+    assert fw.intermediates == []
+    # A second upload of another version finds the intermediate by its name.
+    await c.upload(t, "management", cert_material(versions.material(cert=versions.old)))
+    assert len(fw.admin_cas) == 1
+
+    await c.bind(t, "management", obj)
+    assert (fw.https_certificate, fw.https_intermediate) == (name, name)
+    assert fw.gui.fingerprint == new.fingerprint
+
+
+async def test_management_bind_when_the_connection_drops(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    c = connector()
+    new = cert_material(versions.material())
+    t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
+    obj = await c.upload(t, "management", new)
+    fw.drop_on_bind = True
+    # The answer is lost; the setting is read again and names the new object.
+    await c.bind(t, "management", obj)
+    assert fw.https_certificate == obj.object_name
+    # Rolled back to the factory certificate, which this job does not pin: reading again fails
+    # the pins, which means the setting changed (the agent's TLS check tells the rest).
+    await c.rollback(
+        target(fw, {}, pins=(new.fingerprint,)),
+        "management",
+        DeviceBinding(service="management", object_name=FACTORY_CERT),
+    )
+    assert fw.https_certificate == FACTORY_CERT
+
+
+async def test_management_cleanup(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    fw.add_admin("manual", versions.other, versions.other_key)
+    fw.add_admin("gui-a-20260101", versions.old, versions.old_key, MARKER)
+    fw.admin_groups["gui-a-20260101"] = []
+    new = cert_material(versions.material())
+    t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
+    obj = await c.upload(t, "management", new)
+    await c.bind(t, "management", obj)
+    keep = [DeviceBinding(service="management", object_name=obj.object_name)]
+    assert await c.cleanup(t, "management", keep) == ["gui-a-20260101"]
+    assert set(fw.admin_local) == {FACTORY_CERT, "manual", obj.object_name}
+    assert set(fw.admin_groups) == {obj.object_name}
+
+
+async def test_management_success(fw: FakeFortiWeb, versions: Versions) -> None:
+    result = await agent().run(job(versions, fw, "management"))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert fw.gui.fingerprint == versions.material().fingerprint
+    assert result.previous is not None
+    assert result.previous.object_name == FACTORY_CERT
+    no_secrets(result)
+
+
+async def test_management_rolled_back(fw: FakeFortiWeb, versions: Versions) -> None:
+    result = await agent().run(job(versions, fw, "management", faults=[Fault.POSTCHECK_MISMATCH]))
+    assert result.outcome is Outcome.ROLLED_BACK, result
+    assert fw.https_certificate == FACTORY_CERT
+    assert fw.gui is fw.factory
+    no_secrets(result)
+
+
+async def test_management_rollback_failed(fw: FakeFortiWeb, versions: Versions) -> None:
+    result = await agent().run(
+        job(versions, fw, "management", faults=[Fault.POSTCHECK_MISMATCH, Fault.SKIP_ROLLBACK])
+    )
+    assert result.outcome is Outcome.ROLLBACK_FAILED, result
+    no_secrets(result)
+
+
+async def test_management_unreachable_before_the_push(fw: FakeFortiWeb, versions: Versions) -> None:
+    result = await agent().run(job(versions, fw, "management", port=1))
+    assert result.outcome is Outcome.FAILED_UNCHANGED, result
+    assert fw.requests == []
+
+
+async def test_remove_binds_the_factory_certificate(fw: FakeFortiWeb, versions: Versions) -> None:
+    """WP-7 / W2-f: back to ``defaulthttpscert``. The factory fingerprint was reported while
+    it was bound (before the first push), but a removal reads the binding afresh: the cleanup
+    cannot connect to the factory certificate it does not trust, so the object stays (a
+    warning only), as for a FortiGate whose factory certificate cannot be read."""
+    assert (await agent().run(job(versions, fw, "management"))).outcome is Outcome.SUCCESS
+    pushed = versions.material().fingerprint
+    result = await agent().run_remove(remove_job(fw, [pushed]))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert fw.https_certificate == FACTORY_CERT
+    assert fw.gui is fw.factory
+    assert result.warnings == ["cleanup_failed"]
+    no_secrets(result)
+
+
+async def test_remove_refuses_someone_elses_certificate(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    install_old_gui(fw, versions)
+    result = await agent().run_remove(remove_job(fw, [versions.material().fingerprint]))
+    assert (result.outcome, result.code) == (Outcome.REJECTED, REMOVE_NOT_OURS)
+    assert fw.https_certificate == "gui-old"
