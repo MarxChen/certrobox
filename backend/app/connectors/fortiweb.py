@@ -13,8 +13,9 @@ supported: ``vdom`` is always ``root`` (W2-d). Every FortiWeb VM presents the sa
 management certificate (lab, 2026-12-16), so pinning it does not tell two devices apart.
 
 Read paths confirmed by the read-only lab diagnostics on FortiWeb 7.6.11 and 8.0.8
-(2026-12-17); write paths are from Fortinet's documentation and technical tips and are
-confirmed by the lab test (``docs/connectors/fortiweb.md`` keeps the list):
+(2026-12-17); write paths are from Fortinet's configuration API specification (``/api/v2.0/cmdb``,
+FortiWeb 7.6.0 and 8.0.0, supplied by the project owner on 2026-12-17) and are confirmed by the
+lab test (``docs/connectors/fortiweb.md`` keeps the list):
 
 - ``GET cmdb/server-policy/policy``: ``certificate``, ``intermediate-certificate-group``,
   ``ssl``, ``multi-certificate``, ``certificate-type`` (Let's Encrypt).
@@ -29,17 +30,21 @@ confirmed by the lab test (``docs/connectors/fortiweb.md`` keeps the list):
 - ``GET system/certificate.intermediateca``: the intermediate CA store (names assigned by
   FortiWeb, ``Inter_Cert_<n>``; serial number, issuer, subject, no PEM).
 
-Two certificate stores, each with its own intermediates and groups (W2-c):
+Two certificate stores, each with its own intermediates and groups (W2-c), written the same
+way:
 
-- server policies and SNI: ``POST system/certificate.intermediateca`` (multipart
-  ``uploadedFile``, ``type=localPC``) for an intermediate the store does not hold yet;
-  ``POST system/certificate.local.json_cert`` for the certificate, the key encrypted (PKCS#8,
-  AES-256) with a random one-time password in ``passwd``; groups in
+- server policies and SNI: ``cmdb/system/certificate.local``,
+  ``cmdb/system/certificate.intermediate-certificate`` and
   ``cmdb/system/certificate.intermediate-certificate-group``;
-- the administrative GUI: ``POST cmdb/system/admin-certificate.intermediate-ca`` with a name
-  made from the intermediate's SHA-256 (so a known one is found by name), ``POST
-  cmdb/system/admin-certificate.local`` for the certificate (same key handling); groups in
+- the administrative GUI: ``cmdb/system/admin-certificate.local``,
+  ``cmdb/system/admin-certificate.intermediate-ca`` and
   ``cmdb/system/admin-certificate.intermediate-ca-group``.
+
+An intermediate is added as ``POST <cas> {"data": {"name": "crx-ca-<SHA-256>", "certificate"}}``
+when missing (so a known one is found by name; in the policy store one already there under
+another name is found by serial number, issuer and subject). The certificate is ``POST <local>
+{"data": {"name", "type", "status", "certificate", "private-key", "passwd", ...}}``, the key
+encrypted (PKCS#8, AES-256) with a random one-time password in ``passwd``.
 
 Then ``PUT ...?mkey=<name>`` writes the marker in ``comment``, and the group of the object's
 name gets the chain's intermediates. An object of the same name is reused only when it carries
@@ -115,8 +120,8 @@ MARKER = "Managed by CertRoboX"
 NAME_MAX = 35
 # ``DeviceBinding.details`` key: the intermediate group bound with the certificate (W2-c).
 GROUP_DETAIL = "intermediate_group"
-# Names of the intermediates this Connector adds to the GUI store: prefix + SHA-256 (start).
-ADMIN_CA_PREFIX = "crx-ca-"
+# Names of the intermediates this Connector adds to either store: prefix + SHA-256 (start).
+CA_PREFIX = "crx-ca-"
 PASSWORD_MAX = 128
 
 _USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
@@ -216,18 +221,27 @@ class _Store:
     """One of FortiWeb's two certificate stores."""
 
     local: str
+    cas: str
     groups: str
+    # Extra fields of a certificate import, as typed in the configuration API specification
+    # (``flag`` is an integer in one store and a string in the other).
+    import_fields: Mapping[str, Any]
 
 
 _POLICY_STORE = _Store(
     local="cmdb/system/certificate.local",
+    cas="cmdb/system/certificate.intermediate-certificate",
     groups="cmdb/system/certificate.intermediate-certificate-group",
+    import_fields={"flag": 0, "is-hsm": "no"},
 )
 _ADMIN_STORE = _Store(
     local="cmdb/system/admin-certificate.local",
+    cas="cmdb/system/admin-certificate.intermediate-ca",
     groups="cmdb/system/admin-certificate.intermediate-ca-group",
+    import_fields={"flag": "0"},
 )
-_ADMIN_CAS = "cmdb/system/admin-certificate.intermediate-ca"
+# The policy store's intermediates with their serial number, issuer and subject (no PEM).
+_POLICY_CA_INFOS = "system/certificate.intermediateca"
 
 
 def _store(service: str) -> _Store:
@@ -332,6 +346,19 @@ def _enabled(value: Any) -> bool:
     return _text(value).lower() == "enable"
 
 
+def _secondary(body: Any) -> bool:
+    """Whether an HA status answer names this unit an HA secondary (``cfg_sync_state``
+    ``Secondary``, wherever it sits in the answer)."""
+    if isinstance(body, Mapping):
+        state = body.get("cfg_sync_state")
+        if isinstance(state, str) and state.strip().lower() == "secondary":
+            return True
+        return any(_secondary(value) for value in body.values())
+    if isinstance(body, list):
+        return any(_secondary(value) for value in body)
+    return False
+
+
 def _unreferenced(entry: Mapping[str, Any]) -> bool:
     return entry.get("q_ref") in (None, 0, "0")
 
@@ -380,8 +407,6 @@ class FortiWebConnector:
         path: str,
         *,
         body: Mapping[str, Any] | None = None,
-        files: Mapping[str, tuple[str, bytes, str]] | None = None,
-        form: Mapping[str, str] | None = None,
         leaf: list[str] | None = None,
     ) -> Any:
         """One API call; returns the JSON body (and appends the presented certificate's
@@ -400,8 +425,6 @@ class FortiWebConnector:
                     method,
                     url,
                     json=dict(body) if body is not None else None,
-                    files=dict(files) if files is not None else None,
-                    data=dict(form) if form is not None else None,
                     headers=headers,
                 )
                 presented = _leaf(response)
@@ -585,57 +608,35 @@ class FortiWebConnector:
         path = self._mkey(f"{store.groups}/members", group)
         return [_text(m.get("name")) for m in await self._list(target, path)]
 
-    async def _policy_intermediates(
-        self, target: TargetInfo, chain: Sequence[x509.Certificate]
+    async def _intermediates(
+        self, target: TargetInfo, service: str, chain: Sequence[x509.Certificate]
     ) -> list[str]:
-        """The policy store's names of ``chain``, each imported only when the store does not
-        hold it yet (names are assigned by FortiWeb)."""
+        """The store's names of ``chain``. In the policy store an intermediate already there
+        (imported by hand, say) is found by serial number, issuer and subject; otherwise each
+        is ``crx-ca-<SHA-256>``, added when missing (W2-c)."""
+        store = _store(service)
+        present = _by_name(await self._list(target, store.cas))
+        infos = (
+            list(_by_name(await self._list(target, _POLICY_CA_INFOS)).items())
+            if store is _POLICY_STORE
+            else []
+        )
         names: list[str] = []
         for cert in chain:
-            store = list(
-                _by_name(await self._list(target, "system/certificate.intermediateca")).items()
-            )
-            found = next((n for n, e in store if _holds(e, cert)), None)
-            if found is None:
-                before = {n for n, _ in store}
-                await self._request(
-                    target,
-                    "POST",
-                    "system/certificate.intermediateca",
-                    files={
-                        "uploadedFile": (
-                            "intermediate.crt",
-                            _pem(cert).encode("ascii"),
-                            "application/x-x509-ca-cert",
-                        )
-                    },
-                    form={"type": "localPC"},
-                )
-                after = _by_name(await self._list(target, "system/certificate.intermediateca"))
-                added = [(n, e) for n, e in after.items() if n not in before]
-                found = next((n for n, e in added if _holds(e, cert)), None)
-                if found is None:
-                    raise ConnectorError(DEVICE_API_ERROR, "imported intermediate not found")
-            names.append(found)
-        return names
-
-    async def _admin_intermediates(
-        self, target: TargetInfo, chain: Sequence[x509.Certificate]
-    ) -> list[str]:
-        """The GUI store's names of ``chain``: ``crx-ca-<SHA-256>``, added when missing."""
-        present = _by_name(await self._list(target, _ADMIN_CAS))
-        names: list[str] = []
-        for cert in chain:
-            name = ADMIN_CA_PREFIX + _fingerprint(cert)[: NAME_MAX - len(ADMIN_CA_PREFIX)]
+            known = next((n for n, e in infos if _holds(e, cert)), None)
+            if known is not None:
+                names.append(known)
+                continue
+            name = CA_PREFIX + _fingerprint(cert)[: NAME_MAX - len(CA_PREFIX)]
             if name not in present:
                 await self._request(
                     target,
                     "POST",
-                    _ADMIN_CAS,
+                    store.cas,
                     body={"data": {"name": name, "certificate": _pem(cert)}},
                 )
             names.append(name)
-        if not set(names) <= set(_by_name(await self._list(target, _ADMIN_CAS))):
+        if not set(names) <= set(_by_name(await self._list(target, store.cas))):
             raise ConnectorError(DEVICE_API_ERROR, "imported intermediate not found")
         return names
 
@@ -672,15 +673,10 @@ class FortiWebConnector:
             "certificate": material.leaf_pem,
         }
         del password
-        if service == MANAGEMENT:
-            await self._request(target, "POST", _ADMIN_STORE.local, body={"data": fields})
-        else:
-            await self._request(
-                target,
-                "POST",
-                "system/certificate.local.json_cert",
-                body={**fields, "flag": 0, "is-hsm": "no"},
-            )
+        store = _store(service)
+        await self._request(
+            target, "POST", store.local, body={"data": {**fields, **store.import_fields}}
+        )
         fields.clear()
 
     # --- the interface ------------------------------------------------------------------------
@@ -688,8 +684,28 @@ class FortiWebConnector:
     async def services(self, target: TargetInfo) -> list[str]:
         return list(SERVICES)
 
+    async def _ha_guard(self, target: TargetInfo) -> None:
+        """Refuse an HA secondary (HA guard, 2026-12-17): only the primary takes configuration
+        changes and syncs them, certificates included, to the other members. FortiWeb reports
+        ``cfg_sync_state`` ``Secondary`` on a secondary. A FortiWeb without the status (404)
+        is taken as a standalone unit."""
+        try:
+            body = await self._request(target, "GET", "system/status.hastatus")
+        except ConnectorError as error:
+            if error.code == DEVICE_UNSUPPORTED:
+                return
+            raise
+        if _secondary(body):
+            raise ConnectorError(
+                DEVICE_REJECTED,
+                "this FortiWeb is an HA secondary: set the target to the primary's management"
+                " address",
+            )
+
     async def read_binding(self, target: TargetInfo, service: str) -> DeviceBinding:
         self._service(service)
+        # Every job (push, remove, cleanup) reads the binding before it writes anything.
+        await self._ha_guard(target)
         details = {}
         if service == MANAGEMENT:
             certificate, group, fingerprint = await self._global(target)
@@ -736,10 +752,7 @@ class FortiWebConnector:
             for pem in material.chain_pem
             if (c := _load(pem)) is not None and not _is_self_signed(c)
         ]
-        if service == MANAGEMENT:
-            intermediates = await self._admin_intermediates(target, chain)
-        else:
-            intermediates = await self._policy_intermediates(target, chain)
+        intermediates = await self._intermediates(target, service, chain)
         if config is None:
             await self._import(target, service, name, material)
             if name not in _by_name(await self._list(target, store.local)):

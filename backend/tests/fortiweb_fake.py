@@ -12,10 +12,10 @@ between 8.0.8 (``system/certificate.local`` gives the PEM) and 7.6.11 (serial nu
 
 - ``GET  cmdb/server-policy/policy``, ``PUT ...?mkey=<policy>`` (``{"data": {...}}``)
 - ``GET  cmdb/system/certificate.sni``, ``GET/PUT .../members?mkey=<sni>[&sub_mkey=<id>]``
-- ``GET  system/certificate.local``; ``GET cmdb/system/certificate.local``,
-  ``PUT/DELETE ...?mkey=<name>``; ``POST system/certificate.local.json_cert``
-- ``GET  system/certificate.intermediateca``, ``POST`` (multipart ``uploadedFile``,
-  ``type=localPC``; a certificate already in the store is refused with HTTP 500)
+- ``GET  system/certificate.local``; ``GET/POST cmdb/system/certificate.local``,
+  ``PUT/DELETE ...?mkey=<name>``
+- ``GET  system/certificate.intermediateca`` (serial number, issuer, subject);
+  ``GET/POST cmdb/system/certificate.intermediate-certificate`` (``name``, ``certificate``)
 - ``GET/POST/DELETE cmdb/system/certificate.intermediate-certificate-group`` and
   ``GET/POST .../members?mkey=<group>``
 - ``GET/PUT cmdb/system/global`` (``https-certificate``, ``https-intermediate-certificate``)
@@ -36,8 +36,6 @@ import ssl
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from email.parser import BytesParser
-from email.policy import HTTP
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -104,13 +102,16 @@ class FakeFortiWeb:
     bind_noop: bool = False
     # Change the GUI certificate, then drop the connection without an answer.
     drop_on_bind: bool = False
+    # HA: ``cfg_sync_state`` of system/status.hastatus ("In sync" on the primary, "Secondary"
+    # on a secondary); None answers 404, as for a unit without the status.
+    ha_state: str | None = None
     requests: list[tuple[str, str, str, bool]] = field(default_factory=list)
     imported: list[dict[str, Any]] = field(default_factory=list)
     port: int = 0
     service_port: int = 0
     # The policy store (hidden ``defaulthttpscert`` stands for the policy's first certificate).
     local: dict[str, _Local] = field(default_factory=dict)
-    intermediates: list[tuple[str, x509.Certificate]] = field(default_factory=list)
+    intermediates: dict[str, x509.Certificate] = field(default_factory=dict)
     groups: dict[str, list[str]] = field(default_factory=dict)
     policies: dict[str, dict[str, Any]] = field(default_factory=dict)
     sni: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
@@ -173,8 +174,9 @@ class FakeFortiWeb:
         self.gui = self.admin_local[name]
 
     def add_intermediate(self, cert: x509.Certificate) -> str:
+        """As imported through the GUI: FortiWeb names it."""
         name = f"Inter_Cert_{len(self.intermediates) + 1}"
-        self.intermediates.append((name, cert))
+        self.intermediates[name] = cert
         return name
 
     def add_sni(self, domain: str, local_cert: str, inter_group: str = "") -> None:
@@ -240,38 +242,18 @@ class FakeFortiWeb:
             entry["certificate"] = cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
         return entry
 
-    def _json_cert(self, body: Any) -> tuple[int, Any]:
-        if not isinstance(body, dict) or body.get("type") != "certificate":
-            return 400, None
-        name = body.get("name")
-        if not isinstance(name, str) or name in self.local or len(name) > 63:
+    def _add_ca(self, data: Any, store: dict[str, x509.Certificate]) -> tuple[int, Any]:
+        name = data.get("name") if isinstance(data, dict) else None
+        if not isinstance(name, str) or name in store or len(name) > 63:
             return 500, None
         try:
-            leaf = x509.load_pem_x509_certificate(body["certificate"].encode("ascii"))
-            key = serialization.load_pem_private_key(
-                body["private-key"].encode("ascii"), body["passwd"].encode("ascii") or None
-            )
-        except (KeyError, ValueError, TypeError):
+            cert = x509.load_pem_x509_certificate(data["certificate"].encode("ascii"))
+        except (KeyError, ValueError, AttributeError):
             return 500, None
-        self.imported.append({k: v for k, v in body.items() if k not in ("private-key", "passwd")})
-        self.imported[-1]["encrypted"] = "ENCRYPTED" in body["private-key"]
-        self.add_local(name, leaf, key)
-        return 200, {"_id": name}
+        store[name] = cert
+        return 200, None
 
-    def _upload_intermediate(self, form: dict[str, bytes]) -> tuple[int, Any]:
-        if form.get("type") != b"localPC" or "uploadedFile" not in form:
-            return 400, None
-        try:
-            cert = x509.load_pem_x509_certificate(form["uploadedFile"])
-        except ValueError:
-            return 500, None
-        if any(fingerprint(c) == fingerprint(cert) for _, c in self.intermediates):
-            return 500, None
-        return 200, {"_id": self.add_intermediate(cert)}
-
-    def _route(
-        self, method: str, path: str, body: Any, query: dict[str, str], form: dict[str, bytes]
-    ) -> tuple[int, Any]:
+    def _route(self, method: str, path: str, body: Any, query: dict[str, str]) -> tuple[int, Any]:
         """(status, results); ``status`` -1 = drop the connection without an answer."""
         if path in self.forbidden:
             return 421, None
@@ -279,6 +261,10 @@ class FakeFortiWeb:
         data = body.get("data") if isinstance(body, dict) else None
         group_path = "cmdb/system/certificate.intermediate-certificate-group"
         match (method, path):
+            case ("GET", "system/status.hastatus"):
+                if self.ha_state is None:
+                    return 404, None
+                return 200, {"cfg_sync_state": self.ha_state}
             case ("GET", "cmdb/server-policy/policy"):
                 return 200, [dict(p) for p in self.policies.values()]
             case ("PUT", "cmdb/server-policy/policy"):
@@ -329,12 +315,14 @@ class FakeFortiWeb:
                     return 500, None
                 del self.local[mkey]
                 return 200, None
-            case ("POST", "system/certificate.local.json_cert"):
-                return self._json_cert(body)
+            case ("POST", "cmdb/system/certificate.local"):
+                return self._import(data, self.local, self.add_local, flag=0)
             case ("GET", "system/certificate.intermediateca"):
-                return 200, [self._info(n, c) for n, c in self.intermediates]
-            case ("POST", "system/certificate.intermediateca"):
-                return self._upload_intermediate(form)
+                return 200, [self._info(n, c) for n, c in self.intermediates.items()]
+            case ("GET", "cmdb/system/certificate.intermediate-certificate"):
+                return 200, [{"name": n, "certificate": ""} for n in self.intermediates]
+            case ("POST", "cmdb/system/certificate.intermediate-certificate"):
+                return self._add_ca(data, self.intermediates)
             case ("GET", "cmdb/system/global"):
                 return 200, {
                     "https-certificate": self.https_certificate,
@@ -363,7 +351,7 @@ class FakeFortiWeb:
                     for n, c in self.admin_local.items()
                 ]
             case ("POST", "cmdb/system/admin-certificate.local"):
-                return self._admin_import(data)
+                return self._import(data, self.admin_local, self.add_admin, flag="0")
             case ("PUT", "cmdb/system/admin-certificate.local"):
                 entry = self.admin_local.get(mkey)
                 if entry is None or not isinstance(data, dict):
@@ -378,17 +366,9 @@ class FakeFortiWeb:
             case ("GET", "cmdb/system/admin-certificate.intermediate-ca"):
                 return 200, [{"name": n, "certificate": ""} for n in self.admin_cas]
             case ("POST", "cmdb/system/admin-certificate.intermediate-ca"):
-                name = data.get("name") if isinstance(data, dict) else None
-                if not isinstance(name, str) or name in self.admin_cas or len(name) > 35:
-                    return 500, None
-                try:
-                    cert = x509.load_pem_x509_certificate(data["certificate"].encode("ascii"))
-                except (KeyError, ValueError, AttributeError):
-                    return 500, None
-                self.admin_cas[name] = cert
-                return 200, None
+                return self._add_ca(data, self.admin_cas)
         for groups_path, groups, known, refs in (
-            (group_path, self.groups, {n for n, _ in self.intermediates}, self.group_q_ref),
+            (group_path, self.groups, set(self.intermediates), self.group_q_ref),
             (
                 "cmdb/system/admin-certificate.intermediate-ca-group",
                 self.admin_groups,
@@ -437,11 +417,17 @@ class FakeFortiWeb:
                 return 200, None
         return 404, None
 
-    def _admin_import(self, data: Any) -> tuple[int, Any]:
+    def _import(
+        self, data: Any, store: dict[str, _Local], add: Any, *, flag: int | str
+    ) -> tuple[int, Any]:
+        """``POST <store>`` of a certificate with its (encrypted) key; ``flag`` is typed as in
+        the configuration API specification of that store."""
         if not isinstance(data, dict) or data.get("type") != "certificate":
             return 400, None
+        if data.get("flag", flag) != flag:
+            return 400, None
         name = data.get("name")
-        if not isinstance(name, str) or name in self.admin_local or len(name) > 63:
+        if not isinstance(name, str) or name in store or len(name) > 63:
             return 500, None
         try:
             leaf = x509.load_pem_x509_certificate(data["certificate"].encode("ascii"))
@@ -452,7 +438,7 @@ class FakeFortiWeb:
             return 500, None
         self.imported.append({k: v for k, v in data.items() if k not in ("private-key", "passwd")})
         self.imported[-1]["encrypted"] = "ENCRYPTED" in data["private-key"]
-        self.add_admin(name, leaf, key)
+        add(name, leaf, key)
         return 200, None
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -481,25 +467,13 @@ class FakeFortiWeb:
         elif not path.startswith(prefix):
             status, results = 404, None
         else:
-            body: Any = None
-            form: dict[str, bytes] = {}
-            content_type = headers.get("content-type", "")
-            if content_type.startswith("multipart/form-data"):
-                message = BytesParser(policy=HTTP).parsebytes(
-                    f"Content-Type: {content_type}\r\n\r\n".encode() + raw
-                )
-                for part in message.iter_parts():
-                    name = part.get_param("name", header="content-disposition")
-                    payload = part.get_payload(decode=True)
-                    if isinstance(name, str) and isinstance(payload, bytes):
-                        form[name] = payload
-            else:
-                try:
-                    body = json.loads(raw) if raw else {}
-                except ValueError:
-                    body = None
+            body: Any
+            try:
+                body = json.loads(raw) if raw else {}
+            except ValueError:
+                body = None
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
-            status, results = self._route(method, path[len(prefix) :], body, query, form)
+            status, results = self._route(method, path[len(prefix) :], body, query)
         if status == -1:
             writer.close()
             return

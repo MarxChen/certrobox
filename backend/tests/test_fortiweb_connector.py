@@ -54,7 +54,7 @@ from app.connectors.devices import (
     validate_scope,
 )
 from app.connectors.fortiweb import (
-    ADMIN_CA_PREFIX,
+    CA_PREFIX,
     DEFINITION,
     FACTORY_CERT,
     GROUP_DETAIL,
@@ -375,8 +375,16 @@ async def test_upload_imports_marks_groups_and_binds(fw: FakeFortiWeb, versions:
     assert imported["encrypted"] is True
     # The intermediate goes to the store (not the self-signed root), into a group of the
     # object's name (W2-c).
-    assert [cert for _, cert in fw.intermediates] == [versions.pki.inter]
-    assert fw.groups[name] == ["Inter_Cert_1"]
+    [ca_name] = fw.intermediates
+    assert ca_name.startswith(CA_PREFIX)
+    assert fw.intermediates[ca_name] == versions.pki.inter
+    assert fw.groups[name] == [ca_name]
+    # Both written as the configuration API specification has them.
+    posts = [path for method, path, _, _ in fw.requests if method == "POST"]
+    assert "/api/v2.0/cmdb/system/certificate.intermediate-certificate" in posts
+    assert "/api/v2.0/cmdb/system/certificate.local" in posts
+    assert imported["flag"] == 0
+    assert imported["is-hsm"] == "no"
     # Not bound yet.
     assert fw.policy["certificate"] == FACTORY
     await c.bind(t, "server_policy", obj)
@@ -407,13 +415,23 @@ async def test_known_intermediate_is_not_imported_again(
     c = connector()
     install_old(fw, versions)
     obj = await c.upload(target(fw), "server_policy", cert_material(versions.material()))
-    # Already in the store (as Inter_Cert_1): reused, not uploaded.
-    assert len(fw.intermediates) == 1
+    # Already in the store (imported by hand as Inter_Cert_1): reused, not uploaded.
+    assert list(fw.intermediates) == ["Inter_Cert_1"]
     assert not any(
-        method == "POST" and path.endswith("certificate.intermediateca")
+        method == "POST" and path.endswith("certificate.intermediate-certificate")
         for method, path, _, _ in fw.requests
     )
     assert fw.groups[obj.object_name] == ["Inter_Cert_1"]
+
+
+async def test_own_intermediate_is_found_by_name(fw: FakeFortiWeb, versions: Versions) -> None:
+    c = connector()
+    first = await c.upload(target(fw), "server_policy", cert_material(versions.material()))
+    second = await c.upload(
+        target(fw), "server_policy", cert_material(versions.material(cert=versions.old))
+    )
+    assert len(fw.intermediates) == 1
+    assert fw.groups[first.object_name] == fw.groups[second.object_name]
 
 
 async def test_works_without_pem(fw76: FakeFortiWeb, versions: Versions) -> None:
@@ -533,12 +551,13 @@ async def test_errors(fw: FakeFortiWeb, versions: Versions) -> None:
             secrets_absent(text)
             assert "wrong" not in text
     # A profile without the permission: FortiWeb answers 421.
-    fw.forbidden.add("system/certificate.local.json_cert")
+    fw.forbidden.add("cmdb/system/certificate.intermediate-certificate")
     with pytest.raises(ConnectorError) as exc:
         await c.upload(target(fw), "server_policy", cert_material(versions.material()))
     assert exc.value.code == DEVICE_REJECTED
     assert exc.value.detail == (
-        "permission denied or source not a trusted host: POST system/certificate.local.json_cert"
+        "permission denied or source not a trusted host:"
+        " GET cmdb/system/certificate.intermediate-certificate"
     )
 
 
@@ -600,6 +619,37 @@ async def test_bind_without_effect_is_rolled_back_or_failed(
     assert fw.policy["certificate"] == "www-old"
 
 
+# --- HA guard: only the primary takes changes (2026-12-17) ----------------------------------------
+
+
+@pytest.mark.parametrize("state", [None, "In sync"])
+async def test_standalone_or_ha_primary_is_written(
+    fw: FakeFortiWeb, versions: Versions, state: str | None
+) -> None:
+    fw.ha_state = state
+    install_old(fw, versions)
+    result = await agent().run(job(versions, fw))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert any(p.endswith("/system/status.hastatus") for m, p, _, _ in fw.requests if m == "GET")
+
+
+@pytest.mark.parametrize("service", ["server_policy", "sni", "management"])
+async def test_ha_secondary_is_refused_before_any_change(
+    fw: FakeFortiWeb, versions: Versions, service: str
+) -> None:
+    fw.ha_state = "Secondary"
+    install_old(fw, versions, sni=service == "sni")
+    result = await agent().run(job(versions, fw, service))
+    assert result.outcome is Outcome.FAILED_UNCHANGED, result
+    assert result.code == DEVICE_REJECTED
+    assert not any(method != "GET" for method, _, _, _ in fw.requests)
+    # Push, remove and cleanup jobs all read the binding first.
+    with pytest.raises(ConnectorError) as exc:
+        await connector().read_binding(target(fw), "server_policy")
+    assert exc.value.code == DEVICE_REJECTED
+    assert "HA secondary" in (exc.value.detail or "")
+
+
 # --- the administrative GUI certificate (W2-j) ----------------------------------------------------
 
 
@@ -641,10 +691,11 @@ async def test_management_upload_and_bind(fw: FakeFortiWeb, versions: Versions) 
     assert fw.imported[0]["encrypted"] is True
     # The intermediate goes to the GUI's own store, named from its SHA-256, into the group.
     [ca_name] = fw.admin_cas
-    assert ca_name.startswith(ADMIN_CA_PREFIX)
+    assert ca_name.startswith(CA_PREFIX)
     assert fw.admin_cas[ca_name] == versions.pki.inter
     assert fw.admin_groups == {name: [ca_name]}
-    assert fw.intermediates == []
+    assert fw.intermediates == {}
+    assert fw.imported[0]["flag"] == "0"
     # A second upload of another version finds the intermediate by its name.
     await c.upload(t, "management", cert_material(versions.material(cert=versions.old)))
     assert len(fw.admin_cas) == 1

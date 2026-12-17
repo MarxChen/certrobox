@@ -3661,7 +3661,7 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 - 中繼 CA 不刪除；群組不寫標記（診斷沒有看到註解欄位），清理只刪與有標記的憑證同名、`q_ref` 為 0 的群組。cleanup 只刪有標記、沒被參照、不在保留清單也不是目前綁定的憑證。
 - `sni` 的 `domain` 要與 SNI 成員的網域完全相同（含正規表示式的寫法），不做比對展開；成員重複或找不到回 `device_invalid_params`。
 - policy 沒開 SSL 回 `device_unsupported`。
-- 管理介面庫的匯入路徑（`POST cmdb/system/admin-certificate.local`、`.../admin-certificate.intermediate-ca`）沒有文件，是推測；已請專案負責人從 GUI 抓請求比對，實機測試前修正。
+- 管理介面庫的匯入路徑（`POST cmdb/system/admin-certificate.local`、`.../admin-certificate.intermediate-ca`）沒有文件，是推測；已請專案負責人從 GUI 抓請求比對，實機測試前修正。（PR #76 之後：設定 API 規格證實這兩個路徑，見下方「依設定 API 規格修正」。）
 
 ### 內容
 
@@ -3686,4 +3686,33 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 - 寫入路徑尚未實機驗證；`pytest -m lab tests/test_fortiweb_lab.py` 等專案負責人執行。實機錄製的 fixtures 與重播測試另開 PR；去敏腳本要補 `serialNumber` 鍵名。
 - 帳密是管理員密碼；`management` 服務需要 `admingrp` 讀寫（W2-j）。
 - 出廠管理憑證各台相同。
+
+### 合併
+
+- 已合併 PR #76（2026-12-17 15:19，main `9f69b3b`），CI 全部通過。crx-dev 實測與手動檢查待專案負責人執行。
+
+### HA 保護（2026-12-17）
+
+專案負責人 2026-12-17 15:02 提出：FortiWeb 要考量 HA 架構（兩台設備的管理位址各自獨立、服務 IP 共用、憑證會同步）。Fortinet 文件：設定（含憑證、私鑰、server policy、SNI）由主機同步到其他成員，設定只能在主機改，送到次機的 API 可能失敗或被蓋掉；`GET system/status.hastatus` 的 `cfg_sync_state` 主機為 `In sync`、次機為 `Secondary`。分支 `feat/m5-wp2-fortiweb-ha`，從 main `9f69b3b` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| W2-k HA（2026-12-17 15:53，卡片「先加保護，完整 HA 另開 WP」） | WP-2 只加保護：Connector 在 `read_binding`（推送、移除、清理工作都先讀綁定，之後才寫入）先查 `system/status.hastatus`，是次機就 `device_rejected`，設備不變；回 404 視為單機。一組 HA＝一個目標，位址填主機的管理位址，主備切換後手動改位址並重新釘選。完整 HA（目標記多個管理位址、自動找主機、推送後確認同步、管理介面憑證是否同步）另開 WP，與 FortiGate、FortiADC、Palo Alto 的 HA 一起設計；要改 Connector 介面與工作協定，需要核准，也需要同版本的 HA 實驗室 |
+
+測試：`tests/fortiweb_fake.py` 加 `ha_state`；`test_fortiweb_connector.py` 加 5 項（單機與主機照常推送；`server_policy`、`sni`、`management` 在次機都 `failed_unchanged`、`device_rejected`，沒有任何寫入）。實機：實驗室沒有 HA；單機時 `system/status.hastatus` 的回應待唯讀診斷 v6 確認。
+
+### 依設定 API 規格修正（2026-12-17）
+
+專案負責人 2026-12-17 15:56 提供 Fortinet 的設定 API 規格（Swagger 2.0，`/api/v2.0/cmdb`；FortiWeb 7.6.0 與 8.0.0 各三個檔：system、waf、wad），存在專案檔案，不放進 repo。比對結果與修正（同一分支 `feat/m5-wp2-fortiweb-ha`）：
+
+| 項目 | 規格 | 修正 |
+| --- | --- | --- |
+| 管理介面庫匯入 | 兩版都有 `POST cmdb/system/admin-certificate.local`（`data`：`name`、`type`、`status`、`comment`、`flag` 字串、`certificate`、`private-key`、`passwd`）與 `POST cmdb/system/admin-certificate.intermediate-ca`（`name`、`certificate`） | 與 PR #76 的做法相同，不再需要 GUI 抓請求；`flag` 補上 `"0"` |
+| policy 庫的憑證 | 兩版都有 `POST cmdb/system/certificate.local`（欄位同上，`flag` 是整數、另有 `is-hsm`）；`json_cert` 只在 7.6.0 規格出現，欄位寫 `password`，與技術文章的 `passwd` 不同，8.0.0 規格沒有 | 【判讀】改用兩版都有的 `cmdb/system/certificate.local`，兩個憑證庫寫法一致 |
+| policy 庫的中繼 | 兩版都有 `POST cmdb/system/certificate.intermediate-certificate`（`name`、`certificate`）；7.6.0 另有 `json_inter_ca` | 【判讀】不再用 multipart 上傳與前後清單比對，改成與管理介面庫相同：自己命名 `crx-ca-<SHA-256 前段>`，用名稱找已存在的；已有同一張（例如手動匯入的 `Inter_Cert_1`）仍以序號＋主體比對後沿用 |
+| `system/global` | `https-certificate`、`https-intermediate-certificate` | 不變 |
+| HA | `cmdb/system/ha`（`mode`、`priority`、`override`、`ha-mgmt-interface`、`ha-mgmt-status` 等）；`system/status.hastatus` 是監控 API，不在設定規格內 | 不變；完整 HA 的 WP 再用 |
+| server policy、SNI 成員 | 規格檔沒有 server-policy 模組；SNI 成員路徑沒有列出 | 不變（讀取已經唯讀診斷驗證） |
+
+測試：模擬 FortiWeb 改用上面的路徑（移除 multipart）；`test_fortiweb_connector.py` 改寫中繼與匯入的檢查並加 1 項（自己的中繼以名稱找到，不重複上傳），共 40 項。
 
