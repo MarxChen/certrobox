@@ -110,11 +110,11 @@ async def new_target(client: AsyncClient, site: Site, name: str = "fw1", **extra
 
 
 async def test_only_registered_kinds_are_accepted(make_client: ClientFactory, world: World) -> None:
-    """The build's own registry (Proxmox VE from WP-5b, FortiGate from WP-6): other kinds are
-    refused."""
+    """The build's own registry (Proxmox VE from WP-5b, FortiGate from WP-6, FortiWeb from M5
+    WP-2): other kinds are refused."""
     root = await as_user(make_client, "root")
     kinds = [k["kind"] for k in (await root.get("/api/device-kinds")).json()]
-    assert kinds == ["fortigate", "proxmox"]
+    assert kinds == ["fortigate", "fortiweb", "proxmox"]
     response = await root.post(TARGETS, json=target_body(world.site1))
     assert response.status_code == 422
     assert response.json()["detail"] == "target_kind_unknown"

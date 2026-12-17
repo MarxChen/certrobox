@@ -277,7 +277,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 規則見 [docs/decisions.md](docs/decisions.md) 的「M4 WP-2a：推送目標與綁定」章節。
 
-- **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前有 `proxmox`（M4 WP-5b）與 `fortigate`（M4 WP-6）。
+- **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前有 `proxmox`（M4 WP-5b）、`fortigate`（M4 WP-6）與 `fortiweb`（M5 WP-2）。
 - **帳密**：`PUT /api/targets/{id}/credential`，經 vault 加密，**只能寫不能讀**；API 只回「已設定／未設定」與時間。
 - **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全客戶共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。
 - **權限**：`target.manage`（系統管理員、客戶管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
@@ -293,7 +293,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`）自動清理更舊的物件，永遠保留目前與前一版。
 - **設備網段**：`deploy/.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）。**空值＝不連任何設備**。開發與實驗室設 `10.16.0.0/24,172.16.0.0/24`，改完重建 worker。
 - **稽核**：Site 管理員可以看自己 Site 的稽核 Log。
-- 支援的設備：Proxmox VE、FortiGate 管理介面（見下面兩節）。Ubuntu／AlmaLinux 在 WP-3。
+- 支援的設備：Proxmox VE、FortiGate 管理介面、FortiWeb（見下面三節）。Ubuntu／AlmaLinux 等整個系統完成後再做。
 
 ### 管理介面指紋釘選與重傳回滾（M4 WP-5a）
 
@@ -318,6 +318,15 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 推送 = 中繼匯入 CA 庫 → 憑證與私鑰以 PKCS#12 匯入（標記為 CertRoboX 匯入）→ 設定 `admin-server-cert` → TLS 確認；失敗時綁回推送前的物件。延後清理只刪有標記、沒在使用的舊憑證。
 - 從設備移除時換回出廠的 `Fortinet_GUI_Server`。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortigate_lab.py -s`（只在需要時手動執行）。
+
+### FortiWeb（M5 WP-2）
+
+說明、權限與專用管理員建立步驟見 [docs/connectors/fortiweb.md](docs/connectors/fortiweb.md)（讀取路徑經唯讀診斷驗證，**寫入尚未實機驗證**）。
+
+- 種類 `fortiweb`，一台 FortiWeb 一個目標：沒有參數，帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
+- 服務：`management`（管理介面，需要 `admingrp` 讀寫）、`server_policy`（範圍 `policy`）、`sni`（範圍 `sni`＋`domain`）。
+- 推送 = 中繼匯入中繼 CA 庫並建立同名群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。只有 `management` 可以從設備移除（換回出廠 `defaulthttpscert`）。
+- 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiweb_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 

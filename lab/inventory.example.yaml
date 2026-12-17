@@ -25,3 +25,27 @@ fortigate:
     port: 9443
     # REST API administrator's token (docs/connectors/fortigate.md); trusted hosts = crx-dev.
     api_token: "<fill in by hand>"
+
+# One entry per FortiWeb; the lab test uses the first, or CRX_LAB_FORTIWEB=<name>.
+fortiweb:
+  - name: FortiWeb-808
+    # Management API / GUI (net0). Host name sent as SNI / Host: the address itself if none.
+    host: 10.16.0.162
+    address: 10.16.0.162
+    port: 443
+    # The dedicated administrator (docs/connectors/fortiweb.md): profile with read-write on
+    # system configuration, server policy and admingrp (GUI certificate); trusted host = crx-dev.
+    username: crx
+    password: "<fill in by hand>"
+    # The server policy whose certificate the test replaces, and where its HTTPS service
+    # answers (net1). check_name must not match any SNI entry the policy uses.
+    policy: policy_162
+    service_address: 172.16.0.162
+    service_port: 443
+    check_name: policy.lab.example
+    # Optional: an SNI configuration the policy uses (SNI enabled on the policy) and the domain
+    # of one of its entries (a plain domain, not domain type "regular"). Leave out to skip.
+    sni: SNI_172.16.0.162
+    sni_domain: a.lab.example
+    # Also replace the GUI certificate (and take it off again). Leave out or false to skip.
+    management: true

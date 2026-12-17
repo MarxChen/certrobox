@@ -3542,6 +3542,8 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 | 修正 | `App.vue` 讓子項目內容跟著列高（`.app-sider .n-submenu-children .n-menu-item-content { height: 100%; }`），膠囊高度 34px，文字也回到垂直置中。收合成圖示時子項目在浮出選單裡，不受這條規則影響 |
 | 測試 | 前端 lint、build 通過，測試 421 項通過（樣式修正，沒有新增測試）。另在 Chromium 以模擬資料量測（不進 repo）：修正前「推送紀錄」內容 40px、列與群組 34px，下緣超出群組 6px；修正後內容、列與群組底線一致，淺色與深色主題的膠囊與外框都完整 |
 
+合併與實測：已合併 PR #75（2026-12-16 01:09，main `13d6de7`）；crx-dev `crx-dev-ui-v2-sider-fix-check.sh` 5 項通過、手動檢查 4 項通過（專案負責人 2026-12-16 01:16 回報）。
+
 ## M5 業務服務（2026-12-15）
 
 時間為台北時間。M5 開工計畫（`/start-milestone M5`，外部檔案 `M5-Start-Plan.md`，2026-12-11 依 main `3f11c1e` 撰寫）由專案負責人 2026-12-15 11:39 核准（AUTH-M5，卡片「依建議核准」）。依專案負責人 2026-12-11 的排序，閒置登出（PR #64）與 UI v2（PR #65～#73）先完成，M5 從 main `926099f` 開始。
@@ -3619,4 +3621,69 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 - 沒有任何設備用到範圍，畫面上看不到範圍欄位；WP-2 FortiWeb 登記第一個有範圍的服務後，才能在 crx-dev 實際操作。
 - 範圍的值是公開資料（稽核、推送紀錄、畫面都會顯示），設備定義不能把機密放進範圍。
+
+## M5 WP-2：FortiWeb Connector（2026-12-16）
+
+範圍：M5 的第二個工作包，專案負責人指定的第一個設備。專案負責人 2026-12-16 09:12 授權（AUTH-WP-2，卡片「依建議授權」，W2-a～W2-i 依建議，外部檔案 `WP-2-Plan.md`）；W2-j 於 2026-12-17 13:09 決定。分支 `feat/m5-wp2-fortiweb`，從 main `13d6de7` 開。設備說明、API 清單與驗證狀態見 `docs/connectors/fortiweb.md`。
+
+### 決定（AUTH-WP-2）
+
+| 編號 | 決定 |
+| --- | --- |
+| W2-a（M5-Q04）帳密 | FortiWeb REST API 沒有 API Token，每個請求帶 `{"username","password","vdom"}` 的 Base64。帳密格式 `username`＋`password`（`SecretStr`）；專用管理員、最小權限設定檔、信任主機只填 agent 位址；先比對釘選的指紋才送帳密。外洩的是密碼而不是可撤銷的 Token，列在說明檔 |
+| W2-b（M5-Q05）服務與範圍 | `management`（無範圍）、`server_policy`（`policy`）、`sni`（`sni`＋`domain`）。多憑證與 Let's Encrypt 的 policy／SNI 成員回 `device_unsupported`，不改設備 |
+| W2-c 中繼 CA | 中繼匯入設備的中繼 CA 庫；每個上傳的物件建一個同名的中繼 CA 群組，綁定時與憑證一起換 |
+| W2-d（M5-Q06）ADOM | 不支援，`vdom` 固定 `root` |
+| W2-e（M5-Q07）同名物件 | 同名物件有 CertRoboX 標記、而且是同一張憑證就沿用，不重新上傳；否則拒絕。WP-3 FortiGate 也套用 |
+| W2-f（M5-Q08）從設備移除 | 只有 `management`（換回 `defaulthttpscert`）；`server_policy`、`sni` 沒有出廠憑證，刪綁定只刪平台紀錄 |
+| W2-g 管理介面憑證 | 匯入管理介面憑證庫再改用；指紋釘選沿用 M4-Q16（工作期間接受新舊指紋，成功後換釘新指紋） |
+| W2-h 部署模式 | 只驗證反向代理模式 |
+| W2-i 實驗室準備 | 兩台各一條測試 policy 與一個 SNI 設定（外部檔案 `FortiWeb-Lab-Prep.md`；專案負責人用自己的名稱建立，例如 `policy_162`、`SNI_172.16.0.162`） |
+| W2-j 管理介面服務的權限（2026-12-17 13:09，卡片「三項都做」） | 唯讀診斷發現管理介面憑證庫（`system admin-certificate`）要 `admingrp` 讀寫，這個權限也能管理管理員帳號。決定：保留 `management` 服務，`crx-api` 設定檔加 `admingrp` 讀寫，風險由專案負責人接受；不用 `management` 服務的設備可以不給 |
+
+### 唯讀診斷結果（D-0，2026-12-16～17）
+
+`fwb-lab-diag.py`（只送 GET，先確認管理憑證指紋才送帳密）在 FortiWeb 7.6.11（10.16.0.161）與 8.0.8（10.16.0.162）跑了 v1～v5：
+
+- 認證標頭照 W2-a 可用；權限不足回 HTTP 421。
+- 管理介面憑證是 `cmdb/system/global` 的 `https-certificate`，出廠名稱 `defaulthttpscert`（不是 CLI 文件的 `defaultcert`）；中繼群組在 `https-intermediate-certificate`。
+- 兩台 VM 出示的出廠管理憑證完全相同（SHA-256 `B0:DB:FF:67:…:66:FF:5E`）：釘選出廠憑證無法分辨設備，列在說明檔。
+- `system/certificate.local` 的 PEM 只有 8.0.8 回傳；7.6.11 只有序號、簽發者、主體。中繼 CA 庫（`system/certificate.intermediateca`）也沒有 PEM，名稱由設備指定（`Inter_Cert_<n>`）。
+- cmdb 清單有 `q_ref`（被參照次數）；`cmdb/system/certificate.local`、`admin-certificate.local` 的回應含 `private-key`、`passwd` 欄位（遮罩值）。
+- `admingrp` 讀寫之後，`cmdb/system/admin-certificate.local`／`.intermediate-ca`／`.intermediate-ca-group` 都可讀；`system/admin-certificate.*` 回 500。
+
+### 實作判讀【判讀】
+
+- 憑證以 `json_cert` 匯入時，私鑰以 PKCS#8 加上隨機一次性密碼（AES-256）加密後送出，密碼放 `passwd`；不送未加密的私鑰。
+- 判斷某個名稱是不是同一張憑證：有 PEM 用 SHA-256，沒有（7.6.11）用序號＋CN 出現在主體／簽發者。推送後的 TLS 確認仍是最後判準。
+- `management` 的 `read_binding` 指紋取自已釘選連線上設備出示的憑證（管理介面庫不提供憑證內容）；綁的是出廠憑證時 `details` 帶 `default_fingerprint`（R-d）。
+- 管理介面庫的中繼 CA 自己命名 `crx-ca-<SHA-256 前段>`，以名稱找已存在的；policy 庫的中繼 CA 名稱由設備指定，以上傳前後清單的差異與序號找出。
+- 中繼 CA 不刪除；群組不寫標記（診斷沒有看到註解欄位），清理只刪與有標記的憑證同名、`q_ref` 為 0 的群組。cleanup 只刪有標記、沒被參照、不在保留清單也不是目前綁定的憑證。
+- `sni` 的 `domain` 要與 SNI 成員的網域完全相同（含正規表示式的寫法），不做比對展開；成員重複或找不到回 `device_invalid_params`。
+- policy 沒開 SSL 回 `device_unsupported`。
+- 管理介面庫的匯入路徑（`POST cmdb/system/admin-certificate.local`、`.../admin-certificate.intermediate-ca`）沒有文件，是推測；已請專案負責人從 GUI 抓請求比對，實機測試前修正。
+
+### 內容
+
+| 位置 | 變更 |
+| --- | --- |
+| `app/connectors/fortiweb.py`（新增） | Connector 與設備定義（`DEFINITION`：帳密、預設埠 443、三種服務、`scopes`、`management_service`、出廠物件 `defaulthttpscert`）。介面方法不變 |
+| `app/connectors/devices.py` | 登記 `fortiweb` |
+| 前端 i18n | `targets.kinds.fortiweb`、服務 `server_policy`／`sni`、欄位 `username`／`password`／`policy`／`sni`／`domain` 與說明。畫面由 `/api/device-kinds` 產生，不用改 |
+| `lab/inventory.example.yaml` | `fortiweb` 範例（不含帳密） |
+| `docs/connectors/fortiweb.md`（新增）、`.claude/rules/connectors.md` | 設備說明；Connector 清單加 FortiWeb |
+
+### 測試
+
+- `tests/fortiweb_fake.py`：模擬 FortiWeb（管理埠與 policy 的 HTTPS 服務兩個 TLS 監聽、兩個憑證庫、中繼 CA、群組、policy、SNI、權限不足 421、綁定不生效、換憑證時斷線）。
+- `tests/test_fortiweb_connector.py`（34 項）：登記與格式；`read_binding`（含 7.6.11 沒有 PEM）；範圍不存在或不支援時不寫設備；上傳、標記、群組、同名沿用與拒絕、已知中繼不重送；綁定、回滾、綁定不生效；清理；先釘選才登入；錯誤對照；agent 四種情境（`server_policy`、`sni` 各一次）；`management` 的讀取、上傳與綁定、斷線、四種情境、從設備移除、拒絕移除不是自己的物件。
+- `tests/test_push_fortiweb.py`：經中控台 API 建立目標與帳密、讀取指紋、範圍格式錯誤 422、`server_policy` 與 `sni` 綁定推送（`sni` 沿用同名物件）、`management` 推送後釘選換成新指紋、從設備移除後回到出廠、稽核不含密碼。
+- `tests/test_fortiweb_lab.py`（`@pytest.mark.lab`，8 項，未執行）：四種情境、SNI、管理介面（含從設備移除）；只接受實驗室網段；支援 `CRX_LAB_RECORD`。
+- 既有測試：設備種類清單加 `fortiweb`。
+
+### 已知限制
+
+- 寫入路徑尚未實機驗證；`pytest -m lab tests/test_fortiweb_lab.py` 等專案負責人執行。實機錄製的 fixtures 與重播測試另開 PR；去敏腳本要補 `serialNumber` 鍵名。
+- 帳密是管理員密碼；`management` 服務需要 `admingrp` 讀寫（W2-j）。
+- 出廠管理憑證各台相同。
 

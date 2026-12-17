@@ -86,5 +86,5 @@ def test_defaults_and_registry() -> None:
     assert registry.kinds() == {"example"}
     with pytest.raises(ValueError, match="already registered"):
         registry.register(DEVICE)
-    # This build's devices: Proxmox VE from M4 WP-5b, FortiGate from WP-6.
-    assert default_devices().kinds() == {"proxmox", "fortigate"}
+    # This build's devices: Proxmox VE from M4 WP-5b, FortiGate from WP-6, FortiWeb from M5 WP-2.
+    assert default_devices().kinds() == {"proxmox", "fortigate", "fortiweb"}
