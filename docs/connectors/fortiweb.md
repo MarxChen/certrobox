@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/fortiweb.py`（M5 WP-2）。設計與決定見 `docs/decisions.md`「M5 WP-2：FortiWeb Connector」（W2-a～W2-j）。
 
-> **實機驗證狀態：讀取路徑已驗證，寫入路徑待實機驗證。** 2026-12-16～17 在實驗室 FortiWeb 7.6.11（FortiWeb-7611）與 8.0.8（FortiWeb-808）跑唯讀診斷（只有 GET，`fwb-lab-diag.py` v1～v5，使用者 `crx`），確認了下方「讀取」的路徑與欄位。寫入路徑來自 Fortinet 文件與技術文章，`pytest -m lab tests/test_fortiweb_lab.py` 還沒在實機跑過。自動測試用程式內的模擬 FortiWeb（`backend/tests/fortiweb_fake.py`），依診斷結果撰寫。實機錄製的 fixtures 之後另開 PR（見「實驗室測試」）。
+> **實機驗證狀態：讀取路徑已驗證，寫入路徑待實機驗證。** 2026-12-16～17 在實驗室 FortiWeb 7.6.11（FortiWeb-7611）與 8.0.8（FortiWeb-808）跑唯讀診斷（只有 GET，`fwb-lab-diag.py` v1～v5，使用者 `crx`），確認了下方「讀取」的路徑與欄位。寫入路徑依 Fortinet 的設定 API 規格（Swagger，`/api/v2.0/cmdb`，FortiWeb 7.6.0 與 8.0.0 的 system／waf／wad，專案負責人 2026-12-17 提供），`pytest -m lab tests/test_fortiweb_lab.py` 還沒在實機跑過。自動測試用程式內的模擬 FortiWeb（`backend/tests/fortiweb_fake.py`），依診斷結果撰寫。實機錄製的 fixtures 之後另開 PR（見「實驗室測試」）。
 
 ## 範圍
 
@@ -15,7 +15,8 @@
 | `server_policy` | 一條 server policy 的 HTTPS 憑證 | `policy`：policy 名稱 | 不提供（沒有出廠憑證；W2-f） |
 | `sni` | SNI 設定中一個網域的憑證 | `sni`：SNI 設定名稱；`domain`：成員的網域（完全相同，含正規表示式寫法） | 不提供（W2-f） |
 
-- 不含：HA 叢集、Let's Encrypt 憑證（`certificate-type enable` 的 policy／成員回 `device_unsupported`）、多憑證（`multi-certificate` 或 `multi-local-cert` 開啟時回 `device_unsupported`）、沒開 SSL 的 policy（`device_unsupported`）、憑證群組（`certificate-group`）。
+- HA 叢集：只做保護，見下方「HA」。
+- 不含：Let's Encrypt 憑證（`certificate-type enable` 的 policy／成員回 `device_unsupported`）、多憑證（`multi-certificate` 或 `multi-local-cert` 開啟時回 `device_unsupported`）、沒開 SSL 的 policy（`device_unsupported`）、憑證群組（`certificate-group`）。
 
 ## 目標設定
 
@@ -54,7 +55,7 @@ FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `
 
 ## 使用的 API
 
-狀態：**已驗證**＝唯讀診斷在 7.6.11 與 8.0.8 都看到；**文件**＝Fortinet 文件或技術文章，待實驗室測試確認；**推測**＝沒有文件，等 GUI 請求比對。
+狀態：**已驗證**＝唯讀診斷在 7.6.11 與 8.0.8 都看到；**規格**＝7.6.0 與 8.0.0 的設定 API 規格都有，待實驗室測試確認；**文件**＝Fortinet 技術文章，規格沒有列出（監控類 API 不在設定 API 規格內）。
 
 ### 讀取
 
@@ -68,20 +69,19 @@ FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `
 | `GET system/certificate.intermediateca` | `name`（FortiWeb 自動命名 `Inter_Cert_<n>`）、`serialNumber`、`issuer`、`subject`，沒有 PEM | 已驗證 |
 | `GET cmdb/system/certificate.intermediate-certificate-group`（及 `/members`） | 群組與成員 `name` | 已驗證 |
 | `GET cmdb/system/admin-certificate.intermediate-ca`、`.../admin-certificate.intermediate-ca-group` | 清單（實驗室為空） | 已驗證（`admingrp` 讀寫後） |
+| `GET system/status.hastatus` | `cfg_sync_state`（主機 `In sync`、次機 `Secondary`）；HA 保護用 | 文件 |
 
 ### 寫入
 
 | 步驟 | 呼叫 | 狀態 |
 | --- | --- | --- |
-| `upload`（policy／SNI 庫）中繼 | `POST system/certificate.intermediateca`，multipart `uploadedFile` + `type=localPC`；名稱由 FortiWeb 指定，以前後清單差異與序號／簽發者找出新名稱。已有相同憑證（序號＋主體）就不再上傳 | 文件 |
-| `upload`（policy／SNI 庫）憑證 | `POST system/certificate.local.json_cert`（本體**沒有** `data` 外層）：`name`、`certificate`、`private-key`（PKCS#8，以隨機一次性密碼 AES-256 加密）、`passwd` | 文件 |
-| `upload`（管理介面庫）中繼 | `POST cmdb/system/admin-certificate.intermediate-ca` `{"data": {"name": "crx-ca-<SHA-256 前段>", "certificate": PEM}}`；同名已存在就跳過 | 推測 |
-| `upload`（管理介面庫）憑證 | `POST cmdb/system/admin-certificate.local` `{"data": {…}}`（同上的金鑰處理） | 推測 |
-| `upload` 標記 | `PUT cmdb/system/{certificate.local｜admin-certificate.local}?mkey={名稱}` `{"data": {"comment": "Managed by CertRoboX"}}` | 文件 |
-| `upload` 群組 | 有中繼時建立與物件同名的群組並加入成員（`cmdb/system/certificate.intermediate-certificate-group` 或 `.../admin-certificate.intermediate-ca-group`，成員 `/members?mkey=`） | 文件 |
-| `bind`／`rollback` | `PUT cmdb/server-policy/policy?mkey={policy}` `{"data": {"certificate", "intermediate-certificate-group"}}`；`PUT cmdb/system/certificate.sni/members?mkey={sni}&sub_mkey={id}` `{"data": {"local-cert", "inter-group"}}`；`PUT cmdb/system/global` `{"data": {"https-certificate", "https-intermediate-certificate"}}`。之後重新讀取，不是新物件就 `device_api_error`（「the device did not take the certificate」） | 文件 |
+| `upload` 中繼 | `POST cmdb/system/certificate.intermediate-certificate`（policy／SNI 庫）或 `POST cmdb/system/admin-certificate.intermediate-ca`（管理介面庫），`{"data": {"name": "crx-ca-<SHA-256 前段>", "certificate": PEM}}`；同名已存在就跳過。policy 庫裡已有同一張（例如手動匯入的 `Inter_Cert_1`，以 `system/certificate.intermediateca` 的序號＋主體比對）就直接用 | 規格 |
+| `upload` 憑證 | `POST cmdb/system/certificate.local` 或 `POST cmdb/system/admin-certificate.local`，`{"data": {"name", "type": "certificate", "status": "ok", "certificate", "private-key", "passwd", "flag"}}`：私鑰以 PKCS#8、隨機一次性密碼 AES-256 加密，密碼放 `passwd`；`flag` 在 policy 庫是整數 `0`（另加 `is-hsm: no`），在管理介面庫是字串 `"0"`（照規格） | 規格 |
+| `upload` 標記 | `PUT cmdb/system/{certificate.local｜admin-certificate.local}?mkey={名稱}` `{"data": {"comment": "Managed by CertRoboX"}}` | 規格 |
+| `upload` 群組 | 有中繼時建立與物件同名的群組並加入成員（`cmdb/system/certificate.intermediate-certificate-group` 或 `.../admin-certificate.intermediate-ca-group`，成員 `/members?mkey=`） | 規格（管理介面庫群組的成員路徑規格沒有列出，照 policy 庫的寫法） |
+| `bind`／`rollback` | `PUT cmdb/server-policy/policy?mkey={policy}` `{"data": {"certificate", "intermediate-certificate-group"}}`；`PUT cmdb/system/certificate.sni/members?mkey={sni}&sub_mkey={id}` `{"data": {"local-cert", "inter-group"}}`；`PUT cmdb/system/global` `{"data": {"https-certificate", "https-intermediate-certificate"}}`。之後重新讀取，不是新物件就 `device_api_error`（「the device did not take the certificate」） | `system/global` 規格；server policy 與 SNI 成員是技術文章（server-policy 模組的規格沒有提供） |
 | `commit` | — （設定即時生效） | |
-| `cleanup` | `DELETE cmdb/system/{…local}?mkey={名稱}`，同名群組也刪 | 文件 |
+| `cleanup` | `DELETE cmdb/system/{…local}?mkey={名稱}`，同名群組也刪 | 規格 |
 
 物件名稱：`<憑證簡稱>-<到期日 yyyymmdd>`，最多 35 字。同名物件只有「有 CertRoboX 標記、而且（設備能告訴時）是同一張憑證」才沿用（W2-e），否則拒絕，不覆蓋。
 
@@ -99,6 +99,14 @@ FortiWeb 的 policy 開啟 SNI 時，用戶端連線的 SNI 名稱符合某個 S
 
 - `server_policy` 綁定的 SSL Check 名稱不能符合同一 policy 的 SNI 成員，否則推送後確認會不符並回滾。
 - `sni` 綁定要求 policy 已開啟 SNI（`sni enable`），SSL Check 名稱要符合該成員。
+
+## HA
+
+FortiWeb HA 的兩台設備管理位址各自獨立、服務 IP 共用；設定（含憑證、私鑰、server policy、SNI）由主機同步到其他成員，**設定只能在主機改**，送到次機的 API 可能失敗或被主機蓋掉（[Fortinet 技術文章](https://community.fortinet.com/fortiweb-40/technical-tip-managing-fortiweb-server-pools-through-rest-api-in-ha-deployments-227754)、[同步範圍](https://docs.fortinet.com/document/fortiweb/7.4.1/administration-guide/435480)）。
+
+- 保護（2026-12-17）：每個工作（推送、移除、清理）一開始讀取綁定時先查 `GET system/status.hastatus`；`cfg_sync_state` 是 `Secondary` 就以 `device_rejected`（「this FortiWeb is an HA secondary」）拒絕，設備不變。回 404 視為單機。**未實機驗證**：實驗室沒有 HA，單機時這個路徑的回應待唯讀診斷 v6 確認。
+- 目標設定：一組 HA＝一個目標，位址填主機的管理位址。主備切換後要手動改成新主機的位址，並重新釘選管理憑證指紋。
+- 不含：自動找主機、目標記多個管理位址、推送後確認次機已同步、管理介面憑證（`system global`）是否同步到次機。這些另案設計（跨 FortiGate、FortiADC、Palo Alto 的 HA）。
 
 ## 從設備移除（`management`）
 
@@ -125,10 +133,11 @@ uv run pytest -m lab tests/test_fortiweb_lab.py -s
 
 ## 已知限制
 
-- 寫入路徑尚未實機驗證；管理介面庫的匯入路徑是推測，等 GUI 請求比對。
+- 寫入路徑尚未實機驗證（依設定 API 規格）。
 - 帳密是管理員密碼，不是 Token（見「認證與帳密」）。
 - 出廠管理憑證各台相同，釘選出廠憑證無法分辨設備。
 - 7.6.11 讀不到 policy／SNI 憑證的 PEM，`read_binding` 的指紋留空，以序號／主體判斷是否同一張。
 - 中繼 CA 不會被刪除（可能有其他群組使用）；群組不寫標記（診斷沒有看到群組的註解欄位），清理只刪與有標記的憑證同名、而且沒有被參照的群組。
 - 只驗證反向代理模式。
+- HA 只有「次機拒絕寫入」的保護，主備切換後要手動改目標位址（見「HA」）。
 - 私鑰在 Python 記憶體中會有無法覆寫的副本（與其他 Connector 相同）。
