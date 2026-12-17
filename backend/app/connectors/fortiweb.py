@@ -1,0 +1,801 @@
+"""FortiWeb Connector (M5 WP-2, approved with AUTH-WP-2 on 2026-12-16).
+
+Services (W2-b): ``management`` (the administrative GUI certificate, which the REST API also
+presents), ``server_policy`` (the HTTPS certificate of one server policy, scope ``policy``) and
+``sni`` (the certificate of one domain of an SNI configuration, scope ``sni`` + ``domain``).
+The management service needs the ``admingrp`` write permission, which also manages
+administrator accounts: accepted by the project owner for W2-j (2026-12-17).
+
+FortiWeb's REST API (``/api/v2.0``) has no API token: every request carries
+``Authorization: base64({"username", "password", "vdom": "root"})`` (W2-a). The credential is
+sent only to a pinned management certificate, like the FortiGate Connector. ADOMs are not
+supported: ``vdom`` is always ``root`` (W2-d). Every FortiWeb VM presents the same factory
+management certificate (lab, 2026-12-16), so pinning it does not tell two devices apart.
+
+Read paths confirmed by the read-only lab diagnostics on FortiWeb 7.6.11 and 8.0.8
+(2026-12-17); write paths are from Fortinet's documentation and technical tips and are
+confirmed by the lab test (``docs/connectors/fortiweb.md`` keeps the list):
+
+- ``GET cmdb/server-policy/policy``: ``certificate``, ``intermediate-certificate-group``,
+  ``ssl``, ``multi-certificate``, ``certificate-type`` (Let's Encrypt).
+- ``GET cmdb/system/certificate.sni`` and ``.../certificate.sni/members?mkey=<sni>``:
+  ``id``, ``domain``, ``local-cert``, ``inter-group``, ``multi-local-cert``,
+  ``certificate-type``.
+- ``GET cmdb/system/global``: ``https-certificate`` (an ``admin-certificate local``) and
+  ``https-intermediate-certificate`` (an ``admin-certificate intermediate-ca-group``).
+- ``GET system/certificate.local``: ``name``, ``serialNumber``, ``issuer``, ``subject``, and
+  the PEM in ``certificate`` on 8.0.8 only; ``GET cmdb/system/certificate.local`` and
+  ``cmdb/system/admin-certificate.local``: ``name``, ``comment``, ``q_ref`` (references).
+- ``GET system/certificate.intermediateca``: the intermediate CA store (names assigned by
+  FortiWeb, ``Inter_Cert_<n>``; serial number, issuer, subject, no PEM).
+
+Two certificate stores, each with its own intermediates and groups (W2-c):
+
+- server policies and SNI: ``POST system/certificate.intermediateca`` (multipart
+  ``uploadedFile``, ``type=localPC``) for an intermediate the store does not hold yet;
+  ``POST system/certificate.local.json_cert`` for the certificate, the key encrypted (PKCS#8,
+  AES-256) with a random one-time password in ``passwd``; groups in
+  ``cmdb/system/certificate.intermediate-certificate-group``;
+- the administrative GUI: ``POST cmdb/system/admin-certificate.intermediate-ca`` with a name
+  made from the intermediate's SHA-256 (so a known one is found by name), ``POST
+  cmdb/system/admin-certificate.local`` for the certificate (same key handling); groups in
+  ``cmdb/system/admin-certificate.intermediate-ca-group``.
+
+Then ``PUT ...?mkey=<name>`` writes the marker in ``comment``, and the group of the object's
+name gets the chain's intermediates. An object of the same name is reused only when it carries
+the marker and (where the device tells) holds the same certificate (W2-e); any other is
+refused, never overwritten. Intermediates are never deleted afterwards.
+
+- ``bind``: ``PUT cmdb/server-policy/policy?mkey=<policy>``,
+  ``PUT .../certificate.sni/members?mkey=<sni>&sub_mkey=<id>`` or ``PUT cmdb/system/global``
+  with the certificate and the group, then read again. The GUI may drop the connection while it
+  switches certificates: the setting is read again over the job's pins (which include the new
+  certificate).
+- ``commit``: nothing (FortiWeb applies configuration at once).
+- ``rollback``: the previous certificate and group are still on the device: bind them again.
+  Taking the GUI certificate off (WP-7, W2-f) is a rollback to the factory
+  ``defaulthttpscert``; a server policy or SNI entry has no factory certificate.
+- ``cleanup``: deletes marked certificates (and their groups) that nothing references.
+
+Which certificate a name holds: the PEM's SHA-256 where the device returns it (8.0.8); on
+7.6.11, the serial number, issuer and subject. The GUI store tells nothing about its
+certificates, but the management service's binding is what the API presents, read from the
+pinned connection itself. The agent's TLS check after the push tells for sure either way.
+"""
+
+import base64
+import contextlib
+import hashlib
+import json
+import re
+import secrets
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, ClassVar
+from urllib.parse import quote
+
+import httpx
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.x509.oid import NameOID
+from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+
+from app.agent.protocol import DEFAULT_INTERVALS
+from app.connectors.base import (
+    DEFAULT_FINGERPRINT_DETAIL,
+    DEVICE_API_ERROR,
+    DEVICE_AUTH_FAILED,
+    DEVICE_INVALID_PARAMS,
+    DEVICE_REJECTED,
+    DEVICE_TIMEOUT,
+    DEVICE_TRUST_FAILED,
+    DEVICE_UNREACHABLE,
+    DEVICE_UNSUPPORTED,
+    CertMaterial,
+    ConnectorError,
+    DeviceBinding,
+    TargetInfo,
+    UploadedObject,
+)
+from app.connectors.devices import DeviceDefinition, NoParams
+from app.connectors.pinned_http import PinMismatch, PinnedTransport, url_host
+
+KIND = "fortiweb"
+MANAGEMENT = "management"
+SERVER_POLICY = "server_policy"
+SNI = "sni"
+SERVICES = (MANAGEMENT, SERVER_POLICY, SNI)
+DEFAULT_PORT = 443
+# The factory certificate of the administrative GUI: ``cmdb/system/global`` ``https-certificate``
+# on FortiWeb 7.6.11 and 8.0.8 (lab diagnostics, 2026-12-16).
+FACTORY_CERT = "defaulthttpscert"
+# Written in ``comment`` of every certificate this Connector imports (W2-e).
+MARKER = "Managed by CertRoboX"
+# Kept short like FortiOS's 35 characters: FortiWeb's limit is not documented.
+NAME_MAX = 35
+# ``DeviceBinding.details`` key: the intermediate group bound with the certificate (W2-c).
+GROUP_DETAIL = "intermediate_group"
+# Names of the intermediates this Connector adds to the GUI store: prefix + SHA-256 (start).
+ADMIN_CA_PREFIX = "crx-ca-"
+PASSWORD_MAX = 128
+
+_USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,34}$")
+# FortiWeb object names (server policies, SNI configurations): no quotes or control characters.
+_OBJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9 _.()-]{0,62}$")
+# A domain of an SNI entry, as configured: a host name, a wildcard or, with ``domain-type
+# regular``, a regular expression (the lab has ``.*``). Only compared, exactly, with the
+# configured domains; never sent to the device.
+_DOMAIN_RE = re.compile(r"^[!-~]{1,64}$")
+
+
+class FortiWebCredential(BaseModel):
+    """A FortiWeb administrator (W2-a). The password never leaves the vault except into the
+    job; the user name is public (shown and prefilled, WP-4c)."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    username: str
+    password: SecretStr
+
+    @field_validator("username")
+    @classmethod
+    def _user(cls, value: str) -> str:
+        if not _USER_RE.fullmatch(value):
+            raise ValueError("invalid user name")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, value: SecretStr) -> SecretStr:
+        secret = value.get_secret_value()
+        if not 1 <= len(secret) <= PASSWORD_MAX or not secret.isprintable():
+            raise ValueError("invalid password")
+        return value
+
+
+class ServerPolicyScope(BaseModel):
+    """Which server policy (W2-b)."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    policy: str
+
+    @field_validator("policy")
+    @classmethod
+    def _policy(cls, value: str) -> str:
+        if not _OBJECT_RE.fullmatch(value):
+            raise ValueError("invalid policy name")
+        return value
+
+
+class SniScope(BaseModel):
+    """Which domain of which SNI configuration (W2-b)."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    sni: str
+    domain: str
+
+    @field_validator("sni")
+    @classmethod
+    def _sni(cls, value: str) -> str:
+        if not _OBJECT_RE.fullmatch(value):
+            raise ValueError("invalid SNI configuration name")
+        return value
+
+    @field_validator("domain")
+    @classmethod
+    def _domain(cls, value: str) -> str:
+        if not _DOMAIN_RE.fullmatch(value):
+            raise ValueError("invalid domain")
+        return value
+
+
+DEFINITION = DeviceDefinition(
+    kind=KIND,
+    default_port=DEFAULT_PORT,
+    services=SERVICES,
+    credential=FortiWebCredential,
+    params=NoParams,
+    # The GUI and the policy's HTTPS service may take a few seconds to present a new certificate.
+    postcheck_first_wait=5.0,
+    postcheck_intervals=DEFAULT_INTERVALS,
+    management_service=MANAGEMENT,
+    # The previous certificate stays on the device and can be bound again.
+    rollback_by_reupload=False,
+    # WP-7 / W2-f: only the GUI certificate can be taken off (back to the factory one); a
+    # server policy or an SNI entry has no factory certificate.
+    factory_objects={MANAGEMENT: FACTORY_CERT},
+    scopes={SERVER_POLICY: ServerPolicyScope, SNI: SniScope},
+)
+
+
+@dataclass(frozen=True)
+class _Store:
+    """One of FortiWeb's two certificate stores."""
+
+    local: str
+    groups: str
+
+
+_POLICY_STORE = _Store(
+    local="cmdb/system/certificate.local",
+    groups="cmdb/system/certificate.intermediate-certificate-group",
+)
+_ADMIN_STORE = _Store(
+    local="cmdb/system/admin-certificate.local",
+    groups="cmdb/system/admin-certificate.intermediate-ca-group",
+)
+_ADMIN_CAS = "cmdb/system/admin-certificate.intermediate-ca"
+
+
+def _store(service: str) -> _Store:
+    return _ADMIN_STORE if service == MANAGEMENT else _POLICY_STORE
+
+
+def object_name(material: CertMaterial) -> str:
+    """``CertMaterial.object_name()`` within ``NAME_MAX``: the short name is cut, the
+    ``-<yyyymmdd>`` suffix kept."""
+    suffix = f"-{material.not_after:%Y%m%d}"
+    short = material.short_name[: NAME_MAX - len(suffix)].rstrip("-._") or "cert"
+    return short + suffix
+
+
+def _load(pem: str) -> x509.Certificate | None:
+    try:
+        return x509.load_pem_x509_certificate(pem.encode("ascii"))
+    except ValueError:
+        return None
+
+
+def _fingerprint(cert: x509.Certificate) -> str:
+    return hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+def _fingerprint_pem(pem: object) -> str | None:
+    if not isinstance(pem, str) or "BEGIN CERTIFICATE" not in pem:
+        return None
+    cert = _load(pem)
+    return None if cert is None else _fingerprint(cert)
+
+
+def _serial(value: object) -> int | None:
+    """FortiWeb's ``serialNumber``: hex bytes with colons (``08:5c:...:35 ``)."""
+    if not isinstance(value, str):
+        return None
+    digits = value.replace(":", "").strip()
+    try:
+        return int(digits, 16) if digits else None
+    except ValueError:
+        return None
+
+
+def _common_name(name: x509.Name) -> str | None:
+    values = name.get_attributes_for_oid(NameOID.COMMON_NAME)
+    value = values[0].value if values else None
+    return value if isinstance(value, str) else None
+
+
+def _holds(entry: Mapping[str, Any], cert: x509.Certificate) -> bool:
+    """The device's entry holds ``cert``: same SHA-256 when it returns the PEM; otherwise the
+    same serial number, and the common names in ``issuer`` / ``subject`` where reported."""
+    reported = _fingerprint_pem(entry.get("certificate"))
+    if reported is not None:
+        return reported == _fingerprint(cert)
+    if _serial(entry.get("serialNumber")) != cert.serial_number:
+        return False
+    for key, name in (("issuer", cert.issuer), ("subject", cert.subject)):
+        text, cn = entry.get(key), _common_name(name)
+        if isinstance(text, str) and text and cn and cn not in text:
+            return False
+    return True
+
+
+def _is_self_signed(cert: x509.Certificate) -> bool:
+    return cert.subject == cert.issuer
+
+
+def _pem(cert: x509.Certificate) -> str:
+    return cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+
+
+def _encrypted_key(material: CertMaterial, password: bytes) -> str:
+    """The private key as encrypted PKCS#8 PEM (PBES2, AES-256-CBC)."""
+    key = serialization.load_der_private_key(material.key.reveal(), None)
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(password),
+    ).decode("ascii")
+
+
+def _results(body: Any) -> list[Mapping[str, Any]]:
+    results = body.get("results") if isinstance(body, Mapping) else None
+    if isinstance(results, Mapping):
+        return [results]
+    if isinstance(results, list):
+        return [r for r in results if isinstance(r, Mapping)]
+    raise ConnectorError(DEVICE_API_ERROR, "unexpected response")
+
+
+def _by_name(entries: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    named = ((e.get("name") or e.get("_id"), e) for e in entries)
+    return {name: e for name, e in named if isinstance(name, str) and name}
+
+
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _enabled(value: Any) -> bool:
+    return _text(value).lower() == "enable"
+
+
+def _unreferenced(entry: Mapping[str, Any]) -> bool:
+    return entry.get("q_ref") in (None, 0, "0")
+
+
+def _leaf(response: httpx.Response) -> str | None:
+    """SHA-256 of the certificate the server presented on this response's connection."""
+    stream = response.extensions.get("network_stream")
+    sslobj = stream.get_extra_info("ssl_object") if stream is not None else None
+    der = sslobj.getpeercert(binary_form=True) if sslobj is not None else None
+    return hashlib.sha256(der).hexdigest() if der else None
+
+
+class _LostResponse(Exception):
+    """The request was sent but the connection dropped before the answer."""
+
+
+class FortiWebConnector:
+    kind: ClassVar[str] = KIND
+
+    def __init__(self, *, connect_timeout: float = 10.0, timeout: float = 30.0) -> None:
+        self._timeout = httpx.Timeout(timeout, connect=connect_timeout)
+
+    # --- plumbing -----------------------------------------------------------------------------
+
+    @staticmethod
+    def _authorization(target: TargetInfo) -> str:
+        try:
+            data = json.loads(target.credential.reveal())
+            user, password = data["username"], data["password"]
+        except (ValueError, KeyError, TypeError):
+            raise ConnectorError(DEVICE_AUTH_FAILED, "credential is not a FortiWeb login") from None
+        if (
+            not isinstance(user, str)
+            or not _USER_RE.fullmatch(user)
+            or not isinstance(password, str)
+            or not 1 <= len(password) <= PASSWORD_MAX
+        ):
+            raise ConnectorError(DEVICE_AUTH_FAILED, "credential is not a FortiWeb login")
+        login = json.dumps({"username": user, "password": password, "vdom": "root"})
+        return base64.b64encode(login.encode()).decode("ascii")
+
+    async def _call(
+        self,
+        target: TargetInfo,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any] | None = None,
+        files: Mapping[str, tuple[str, bytes, str]] | None = None,
+        form: Mapping[str, str] | None = None,
+        leaf: list[str] | None = None,
+    ) -> Any:
+        """One API call; returns the JSON body (and appends the presented certificate's
+        SHA-256 to ``leaf`` when given). Errors never carry response text. Raises
+        ``_LostResponse`` when the request went out but no answer came back."""
+        if not target.tls_pins:
+            raise ConnectorError(DEVICE_TRUST_FAILED, "no management certificate pinned")
+        url = f"https://{url_host(target.host)}:{target.port}/api/v2.0/{path}"
+        transport = PinnedTransport(target.address, target.port, target.tls_pins)
+        headers = {"Authorization": self._authorization(target), "Accept": "application/json"}
+        try:
+            async with httpx.AsyncClient(
+                transport=transport, timeout=self._timeout, trust_env=False
+            ) as client:
+                response = await client.request(
+                    method,
+                    url,
+                    json=dict(body) if body is not None else None,
+                    files=dict(files) if files is not None else None,
+                    data=dict(form) if form is not None else None,
+                    headers=headers,
+                )
+                presented = _leaf(response)
+                if leaf is not None and presented is not None:
+                    leaf.append(presented)
+        except PinMismatch:
+            raise ConnectorError(
+                DEVICE_TRUST_FAILED, "management certificate is not pinned"
+            ) from None
+        except httpx.ConnectTimeout:
+            raise ConnectorError(DEVICE_TIMEOUT) from None
+        except httpx.ConnectError:
+            raise ConnectorError(DEVICE_UNREACHABLE) from None
+        except (httpx.ReadError, httpx.RemoteProtocolError, httpx.ReadTimeout):
+            raise _LostResponse from None
+        except httpx.HTTPError:
+            raise ConnectorError(DEVICE_API_ERROR, "connection failed during the request") from None
+        finally:
+            del headers
+        where = f"{method} {path.split('?')[0]}"
+        status = response.status_code
+        if status == 401:
+            raise ConnectorError(DEVICE_AUTH_FAILED, "login rejected")
+        # FortiWeb answers 421 to a call the administrator's profile does not allow (lab).
+        if status in (403, 421):
+            raise ConnectorError(
+                DEVICE_REJECTED, f"permission denied or source not a trusted host: {where}"
+            )
+        if status == 404:
+            raise ConnectorError(DEVICE_UNSUPPORTED, f"not available: {where}")
+        if status in (400, 405, 500):
+            raise ConnectorError(DEVICE_REJECTED, f"request rejected (HTTP {status}): {where}")
+        if status != 200:
+            raise ConnectorError(DEVICE_API_ERROR, f"HTTP {status}: {where}")
+        try:
+            data = response.json()
+        except ValueError:
+            raise ConnectorError(DEVICE_API_ERROR, "response is not JSON") from None
+        results = data.get("results") if isinstance(data, Mapping) else None
+        if isinstance(results, Mapping) and results.get("errcode") not in (None, 0, "0"):
+            raise ConnectorError(DEVICE_REJECTED, f"request rejected: {where}")
+        return data
+
+    async def _request(self, target: TargetInfo, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            return await self._call(target, method, path, **kwargs)
+        except _LostResponse:
+            raise ConnectorError(DEVICE_API_ERROR, "connection dropped before the answer") from None
+
+    async def _list(self, target: TargetInfo, path: str) -> list[Mapping[str, Any]]:
+        return _results(await self._request(target, "GET", path))
+
+    @staticmethod
+    def _mkey(path: str, name: str) -> str:
+        return f"{path}?mkey={quote(name, safe='')}"
+
+    @staticmethod
+    def _service(service: str) -> None:
+        if service not in SERVICES:
+            raise ConnectorError(DEVICE_UNSUPPORTED, "service not offered for FortiWeb")
+
+    @staticmethod
+    def _policy_scope(target: TargetInfo) -> ServerPolicyScope:
+        try:
+            return ServerPolicyScope.model_validate(dict(target.scope))
+        except ValueError:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid scope") from None
+
+    @staticmethod
+    def _sni_scope(target: TargetInfo) -> SniScope:
+        try:
+            return SniScope.model_validate(dict(target.scope))
+        except ValueError:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid scope") from None
+
+    # --- where the certificate is bound -------------------------------------------------------
+
+    async def _global(self, target: TargetInfo) -> tuple[str, str, str | None]:
+        """(GUI certificate, its intermediate group, SHA-256 of what the API presents)."""
+        presented: list[str] = []
+        body = await self._request(target, "GET", "cmdb/system/global", leaf=presented)
+        entries = _results(body)
+        if not entries or not _text(entries[0].get("https-certificate")):
+            raise ConnectorError(DEVICE_API_ERROR, "https-certificate not reported")
+        entry = entries[0]
+        return (
+            _text(entry.get("https-certificate")),
+            _text(entry.get("https-intermediate-certificate")),
+            presented[0] if presented else None,
+        )
+
+    async def _policy(self, target: TargetInfo) -> Mapping[str, Any]:
+        scope = self._policy_scope(target)
+        for entry in await self._list(target, "cmdb/server-policy/policy"):
+            if entry.get("name") == scope.policy:
+                return entry
+        raise ConnectorError(DEVICE_INVALID_PARAMS, "server policy not found")
+
+    async def _sni_member(self, target: TargetInfo) -> tuple[str, Mapping[str, Any]]:
+        scope = self._sni_scope(target)
+        if scope.sni not in _by_name(await self._list(target, "cmdb/system/certificate.sni")):
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "SNI configuration not found")
+        members = [
+            m
+            for m in await self._list(
+                target, self._mkey("cmdb/system/certificate.sni/members", scope.sni)
+            )
+            if m.get("domain") == scope.domain
+        ]
+        if not members:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "domain not found in the SNI configuration")
+        if len(members) > 1:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "domain appears more than once")
+        return scope.sni, members[0]
+
+    async def _bound(self, target: TargetInfo, service: str) -> tuple[str, str]:
+        """(certificate, intermediate group) the service uses now. Refuses what this
+        Connector does not handle (W2-b): Let's Encrypt, multiple certificates, no HTTPS."""
+        if service == MANAGEMENT:
+            certificate, group, _ = await self._global(target)
+            return certificate, group
+        if service == SERVER_POLICY:
+            entry = await self._policy(target)
+            if not _enabled(entry.get("ssl")):
+                raise ConnectorError(DEVICE_UNSUPPORTED, "the server policy has no HTTPS")
+            if _enabled(entry.get("multi-certificate")):
+                raise ConnectorError(DEVICE_UNSUPPORTED, "the policy uses multiple certificates")
+            if _enabled(entry.get("certificate-type")):
+                raise ConnectorError(DEVICE_UNSUPPORTED, "the policy uses Let's Encrypt")
+            return _text(entry.get("certificate")), _text(
+                entry.get("intermediate-certificate-group")
+            )
+        _, member = await self._sni_member(target)
+        if _enabled(member.get("multi-local-cert")):
+            raise ConnectorError(DEVICE_UNSUPPORTED, "the SNI entry uses multiple certificates")
+        if _enabled(member.get("certificate-type")):
+            raise ConnectorError(DEVICE_UNSUPPORTED, "the SNI entry uses Let's Encrypt")
+        return _text(member.get("local-cert")), _text(member.get("inter-group"))
+
+    async def _set(self, target: TargetInfo, service: str, certificate: str, group: str) -> None:
+        if service == MANAGEMENT:
+            path = "cmdb/system/global"
+            data = {"https-certificate": certificate, "https-intermediate-certificate": group}
+        elif service == SERVER_POLICY:
+            path = self._mkey("cmdb/server-policy/policy", self._policy_scope(target).policy)
+            data = {"certificate": certificate, "intermediate-certificate-group": group}
+        else:
+            sni, member = await self._sni_member(target)
+            member_id = member.get("id")
+            if not isinstance(member_id, str | int) or not str(member_id).isdigit():
+                raise ConnectorError(DEVICE_API_ERROR, "SNI entry id not reported")
+            path = (
+                self._mkey("cmdb/system/certificate.sni/members", sni)
+                + f"&sub_mkey={quote(str(member_id), safe='')}"
+            )
+            data = {"local-cert": certificate, "inter-group": group}
+        # The answer may be lost (the GUI switching certificates); reading again tells.
+        with contextlib.suppress(_LostResponse):
+            await self._call(target, "PUT", path, body={"data": data})
+        try:
+            now = await self._bound(target, service)
+        except ConnectorError as error:
+            if service == MANAGEMENT and error.code == DEVICE_TRUST_FAILED:
+                # The GUI now presents a certificate the job does not pin: the setting
+                # changed, to something the agent's TLS check will tell.
+                return
+            raise
+        if now != (certificate, group):
+            raise ConnectorError(DEVICE_API_ERROR, "the device did not take the certificate")
+
+    # --- certificates -------------------------------------------------------------------------
+
+    async def _infos(self, target: TargetInfo, service: str) -> dict[str, Mapping[str, Any]]:
+        """What the device tells about each certificate (serial, issuer, subject, PEM on 8.0.8);
+        nothing for the GUI store."""
+        if service == MANAGEMENT:
+            return {}
+        return _by_name(await self._list(target, "system/certificate.local"))
+
+    async def _group_members(self, target: TargetInfo, store: _Store, group: str) -> list[str]:
+        path = self._mkey(f"{store.groups}/members", group)
+        return [_text(m.get("name")) for m in await self._list(target, path)]
+
+    async def _policy_intermediates(
+        self, target: TargetInfo, chain: Sequence[x509.Certificate]
+    ) -> list[str]:
+        """The policy store's names of ``chain``, each imported only when the store does not
+        hold it yet (names are assigned by FortiWeb)."""
+        names: list[str] = []
+        for cert in chain:
+            store = list(
+                _by_name(await self._list(target, "system/certificate.intermediateca")).items()
+            )
+            found = next((n for n, e in store if _holds(e, cert)), None)
+            if found is None:
+                before = {n for n, _ in store}
+                await self._request(
+                    target,
+                    "POST",
+                    "system/certificate.intermediateca",
+                    files={
+                        "uploadedFile": (
+                            "intermediate.crt",
+                            _pem(cert).encode("ascii"),
+                            "application/x-x509-ca-cert",
+                        )
+                    },
+                    form={"type": "localPC"},
+                )
+                after = _by_name(await self._list(target, "system/certificate.intermediateca"))
+                added = [(n, e) for n, e in after.items() if n not in before]
+                found = next((n for n, e in added if _holds(e, cert)), None)
+                if found is None:
+                    raise ConnectorError(DEVICE_API_ERROR, "imported intermediate not found")
+            names.append(found)
+        return names
+
+    async def _admin_intermediates(
+        self, target: TargetInfo, chain: Sequence[x509.Certificate]
+    ) -> list[str]:
+        """The GUI store's names of ``chain``: ``crx-ca-<SHA-256>``, added when missing."""
+        present = _by_name(await self._list(target, _ADMIN_CAS))
+        names: list[str] = []
+        for cert in chain:
+            name = ADMIN_CA_PREFIX + _fingerprint(cert)[: NAME_MAX - len(ADMIN_CA_PREFIX)]
+            if name not in present:
+                await self._request(
+                    target,
+                    "POST",
+                    _ADMIN_CAS,
+                    body={"data": {"name": name, "certificate": _pem(cert)}},
+                )
+            names.append(name)
+        if not set(names) <= set(_by_name(await self._list(target, _ADMIN_CAS))):
+            raise ConnectorError(DEVICE_API_ERROR, "imported intermediate not found")
+        return names
+
+    async def _ensure_group(
+        self, target: TargetInfo, store: _Store, group: str, members: Sequence[str]
+    ) -> None:
+        """The intermediate group ``group`` holds ``members`` (W2-c). An existing group of that
+        name is only completed, never emptied: it is reused with its marked certificate."""
+        if group not in _by_name(await self._list(target, store.groups)):
+            await self._request(target, "POST", store.groups, body={"data": {"name": group}})
+        present = set(await self._group_members(target, store, group))
+        for member in members:
+            if member not in present:
+                await self._request(
+                    target,
+                    "POST",
+                    self._mkey(f"{store.groups}/members", group),
+                    body={"data": {"name": member}},
+                )
+        if not set(members) <= set(await self._group_members(target, store, group)):
+            raise ConnectorError(DEVICE_API_ERROR, "intermediate group not complete")
+
+    async def _import(
+        self, target: TargetInfo, service: str, name: str, material: CertMaterial
+    ) -> None:
+        # One-time password for this import only; never stored or logged.
+        password = secrets.token_urlsafe(24)
+        fields = {
+            "name": name,
+            "type": "certificate",
+            "status": "ok",
+            "passwd": password,
+            "private-key": _encrypted_key(material, password.encode("ascii")),
+            "certificate": material.leaf_pem,
+        }
+        del password
+        if service == MANAGEMENT:
+            await self._request(target, "POST", _ADMIN_STORE.local, body={"data": fields})
+        else:
+            await self._request(
+                target,
+                "POST",
+                "system/certificate.local.json_cert",
+                body={**fields, "flag": 0, "is-hsm": "no"},
+            )
+        fields.clear()
+
+    # --- the interface ------------------------------------------------------------------------
+
+    async def services(self, target: TargetInfo) -> list[str]:
+        return list(SERVICES)
+
+    async def read_binding(self, target: TargetInfo, service: str) -> DeviceBinding:
+        self._service(service)
+        details = {}
+        if service == MANAGEMENT:
+            certificate, group, fingerprint = await self._global(target)
+            # What the API presents is the GUI certificate. R-d: when it is the factory one,
+            # report it, so the cleanup after a removal can trust it.
+            if certificate == FACTORY_CERT and fingerprint is not None:
+                details[DEFAULT_FINGERPRINT_DETAIL] = fingerprint
+        else:
+            certificate, group = await self._bound(target, service)
+            info = (await self._infos(target, service)).get(certificate) if certificate else None
+            fingerprint = None if info is None else _fingerprint_pem(info.get("certificate"))
+        details[GROUP_DETAIL] = group
+        return DeviceBinding(
+            service=service,
+            object_name=certificate or None,
+            fingerprint=fingerprint,
+            details=details,
+        )
+
+    async def upload(
+        self, target: TargetInfo, service: str, material: CertMaterial
+    ) -> UploadedObject:
+        self._service(service)
+        # The scope must exist and be one this Connector handles before anything is written.
+        await self._bound(target, service)
+        leaf = _load(material.leaf_pem)
+        if leaf is None or _fingerprint(leaf) != material.fingerprint:
+            raise ConnectorError(DEVICE_API_ERROR, "certificate material is not consistent")
+        name = object_name(material)
+        if not _NAME_RE.fullmatch(name):
+            raise ConnectorError(DEVICE_REJECTED, "certificate name not accepted by FortiWeb")
+        store = _store(service)
+        config = _by_name(await self._list(target, store.local)).get(name)
+        if config is not None:
+            # W2-e: reuse only our own object holding this very certificate (where the device
+            # tells; the GUI store does not, and the agent's TLS check decides).
+            info = (await self._infos(target, service)).get(name)
+            if _text(config.get("comment")) != MARKER or (
+                service != MANAGEMENT and (info is None or not _holds(info, leaf))
+            ):
+                raise ConnectorError(DEVICE_REJECTED, "an object with this name already exists")
+        chain = [
+            c
+            for pem in material.chain_pem
+            if (c := _load(pem)) is not None and not _is_self_signed(c)
+        ]
+        if service == MANAGEMENT:
+            intermediates = await self._admin_intermediates(target, chain)
+        else:
+            intermediates = await self._policy_intermediates(target, chain)
+        if config is None:
+            await self._import(target, service, name, material)
+            if name not in _by_name(await self._list(target, store.local)):
+                raise ConnectorError(DEVICE_API_ERROR, "imported certificate not found")
+            info = (await self._infos(target, service)).get(name)
+            if service != MANAGEMENT and (info is None or not _holds(info, leaf)):
+                raise ConnectorError(DEVICE_API_ERROR, "the device reports another certificate")
+            await self._request(
+                target, "PUT", self._mkey(store.local, name), body={"data": {"comment": MARKER}}
+            )
+        group = ""
+        if intermediates:
+            group = name
+            await self._ensure_group(target, store, group, intermediates)
+        return UploadedObject(object_name=name, details={GROUP_DETAIL: group})
+
+    async def bind(self, target: TargetInfo, service: str, obj: UploadedObject) -> None:
+        self._service(service)
+        await self._set(target, service, obj.object_name, obj.details.get(GROUP_DETAIL, ""))
+
+    async def commit(self, target: TargetInfo) -> None:
+        return None
+
+    async def rollback(self, target: TargetInfo, service: str, previous: DeviceBinding) -> None:
+        self._service(service)
+        if not previous.object_name:
+            raise ConnectorError(DEVICE_UNSUPPORTED, "previous certificate unknown")
+        await self._set(
+            target, service, previous.object_name, previous.details.get(GROUP_DETAIL, "")
+        )
+
+    async def cleanup(
+        self, target: TargetInfo, service: str, keep: Sequence[DeviceBinding]
+    ) -> list[str]:
+        self._service(service)
+        store = _store(service)
+        kept = {k.object_name for k in keep if k.object_name}
+        kept.add((await self._bound(target, service))[0])
+        groups = _by_name(await self._list(target, store.groups))
+        deleted: list[str] = []
+        for name, entry in _by_name(await self._list(target, store.local)).items():
+            if name in kept or _text(entry.get("comment")) != MARKER or not _unreferenced(entry):
+                # Not ours, kept, or still used by some policy, SNI entry or setting.
+                continue
+            try:
+                await self._request(target, "DELETE", self._mkey(store.local, name))
+            except ConnectorError as error:
+                if error.code == DEVICE_REJECTED:
+                    continue
+                raise
+            deleted.append(name)
+            group = groups.get(name)
+            if group is not None and _unreferenced(group):
+                try:
+                    await self._request(target, "DELETE", self._mkey(store.groups, name))
+                except ConnectorError as error:
+                    if error.code != DEVICE_REJECTED:
+                        raise
+        return deleted
