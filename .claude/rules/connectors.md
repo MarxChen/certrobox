@@ -9,7 +9,7 @@ paths:
 
 # Connector、crx-agent、TLS Probe 規則
 
-讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/agent` 與 `app/connectors/base.py` 在 M4 WP-1 建立；各設備的 Connector 已有 Proxmox VE（`app/connectors/proxmox.py`，M4 WP-5b）與 FortiGate 管理介面（`app/connectors/fortigate.py`，M4 WP-6）；Ubuntu／AlmaLinux（原 WP-3）移出 M4，等整個系統完成後再補（專案負責人 2026-12-10 決定）。
+讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/agent` 與 `app/connectors/base.py` 在 M4 WP-1 建立；各設備的 Connector 已有 Proxmox VE（`app/connectors/proxmox.py`，M4 WP-5b）、FortiGate 管理介面（`app/connectors/fortigate.py`，M4 WP-6）與 FortiWeb（`app/connectors/fortiweb.py`，M5 WP-2；管理介面、Server Policy、SNI）；Ubuntu／AlmaLinux（原 WP-3）移出 M4，等整個系統完成後再補（專案負責人 2026-12-10 決定）。
 
 ## 分工（治理決策 D2、D3）
 - crx-agent 協調推送、Precheck、Postcheck。Postcheck 是 crx-agent 工作流程的步驟，不要求每個 Connector 實作 `postcheck()`。
@@ -41,5 +41,5 @@ paths:
 
 ## 設備與帳密
 - 只對實驗室設備開發與測試，不連正式環境。
-- 每種設備寫說明檔 `docs/connectors/<設備>.md`（已有 `proxmox.md`、`fortigate.md`）：版本、使用的 API、所需權限。API 路徑要在實機驗證過才算數。
+- 每種設備寫說明檔 `docs/connectors/<設備>.md`（已有 `proxmox.md`、`fortigate.md`、`fortiweb.md`）：版本、使用的 API、所需權限。API 路徑要在實機驗證過才算數。
 - 實驗室帳號採最小權限；帳密只放在 `lab/inventory.yaml`，由人工填寫，Claude 不讀取（見 `security.md`）。
