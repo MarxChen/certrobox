@@ -27,7 +27,13 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import { pushApi } from '@/api/pushJobs'
-import { targetsApi, type Binding, type DeviceKind, type Target } from '@/api/targets'
+import {
+  targetsApi,
+  type Binding,
+  type DeviceKind,
+  type RemovalCheck,
+  type Target,
+} from '@/api/targets'
 import { sitesApi, tenantsApi, type Site, type Tenant } from '@/api/tenants'
 import ActionButton from '@/components/ActionButton.vue'
 import CardHeader from '@/components/CardHeader.vue'
@@ -36,6 +42,7 @@ import CredentialDialog from '@/components/push/CredentialDialog.vue'
 import PushDialog from '@/components/push/PushDialog.vue'
 import PushJobsTable from '@/components/push/PushJobsTable.vue'
 import TargetDialog from '@/components/push/TargetDialog.vue'
+import TargetInventoryCard from '@/components/push/TargetInventoryCard.vue'
 import TargetPinsCard from '@/components/push/TargetPinsCard.vue'
 import { useBindingCheck } from '@/components/push/useBindingCheck'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -48,9 +55,17 @@ import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { canCheck } from '@/composables/bindingCheck'
 import { colonHex, shortHex } from '@/composables/certificateList'
-import { canRemoveFromDevice, serviceAvailable, targetGaps } from '@/composables/targets'
+import {
+  canRemoveFromDevice,
+  removalState,
+  removalUsers,
+  serviceAvailable,
+  targetGaps,
+  type RemovalState,
+} from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
 import { useAuthStore } from '@/stores/auth'
@@ -235,18 +250,99 @@ async function onBindingSaved(): Promise<void> {
   target.value = found
 }
 
+/** Changed after the delete dialog read the device, so the inventory card shows it too. */
+const inventoryVersion = ref(0)
+const describeRead = useInventoryReadError()
+
 function removeBinding(binding: Binding): void {
   const offerRemove = canRemoveFromDevice(kind.value, binding.service, {
     manage: canManage.value,
     push: canPush.value,
   })
+  // M5 WP-2b (W2b-b): a service without a factory object removes the certificate only when
+  // nothing on the device uses it; the dialog checks the last read first.
+  const unused = offerRemove && (kind.value?.remove_when_unused ?? []).includes(binding.service)
   // WP-7: unticked by default; ticked = a remove job, the binding goes once it succeeds.
   const fromDevice = ref(false)
+  const check = ref<RemovalCheck | null>(null)
+  const checking = ref(unused)
+  const rereading = ref(false)
+  const checkError = ref<string | null>(null)
+  const state = computed<RemovalState>(() => (unused ? removalState(check.value) : 'factory'))
   const text = () =>
     t(fromDevice.value ? 'bindings.deleteConfirmRemove' : 'bindings.deleteConfirm', {
       service: serviceLabel(binding),
       certificate: binding.certificate_name,
     })
+  const setFromDevice = (value: boolean) => {
+    fromDevice.value = value
+    // The title and the confirming button say what will happen (WP-7 check 2).
+    dialog.title = t(value ? 'bindings.deleteTitleRemove' : 'bindings.deleteTitle')
+    dialog.positiveText = t(value ? 'bindings.removeAction' : 'common.delete')
+  }
+  const loadCheck = async () => {
+    checking.value = true
+    checkError.value = null
+    try {
+      check.value = await targetsApi.removalCheck(binding.id)
+    } catch (e) {
+      check.value = null
+      checkError.value = describe(e)
+    } finally {
+      checking.value = false
+    }
+    if (state.value === 'blocked' && fromDevice.value) setFromDevice(false)
+  }
+  const reread = async () => {
+    rereading.value = true
+    checkError.value = null
+    try {
+      await targetsApi.readInventory(binding.target_id)
+      inventoryVersion.value += 1
+    } catch (e) {
+      checkError.value = describeRead(e)
+      return
+    } finally {
+      rereading.value = false
+    }
+    await loadCheck()
+  }
+  const removalText = (): string | null => {
+    if (checking.value) return t('bindings.removal.checking')
+    const time = labels.dateTime(check.value?.read_at)
+    switch (state.value) {
+      case 'unknown':
+        return t('bindings.removal.unknown')
+      case 'removable':
+        return t('bindings.removal.removable', { time })
+      case 'blocked':
+        return check.value?.reason === 'still_used'
+          ? t('bindings.removal.still_used', {
+              time,
+              users: removalUsers(check.value).join(t('common.listSeparator')) || t('common.none'),
+            })
+          : t('bindings.removal.still_bound', { time })
+      default:
+        return null
+    }
+  }
+  const unusedPart = () => {
+    const note = removalText()
+    return [
+      note
+        ? h(NText, { type: state.value === 'blocked' ? 'warning' : undefined, depth: state.value === 'blocked' ? undefined : 3 }, () => note)
+        : null,
+      checkError.value ? h(NText, { type: 'error' }, () => checkError.value) : null,
+      !checking.value && target.value?.credential_set
+        ? h(
+            'div',
+            h(ActionButton, { loading: rereading.value, onClick: () => void reread() }, () =>
+              t('bindings.removal.reread'),
+            ),
+          )
+        : null,
+    ]
+  }
   const dialog = confirm({
     danger: true,
     title: t('bindings.deleteTitle'),
@@ -258,17 +354,16 @@ function removeBinding(binding: Binding): void {
               NCheckbox,
               {
                 checked: fromDevice.value,
-                'onUpdate:checked': (value: boolean) => {
-                  fromDevice.value = value
-                  // The title and the confirming button say what will happen (WP-7 check 2).
-                  dialog.title = t(value ? 'bindings.deleteTitleRemove' : 'bindings.deleteTitle')
-                  dialog.positiveText = t(value ? 'bindings.removeAction' : 'common.delete')
-                },
+                disabled: unused && (checking.value || state.value === 'blocked'),
+                'onUpdate:checked': setFromDevice,
               },
-              () => t('bindings.removeFromDevice'),
+              () => t(unused ? 'bindings.removeFromDeviceUnused' : 'bindings.removeFromDevice'),
             ),
+            ...(unused ? unusedPart() : []),
             fromDevice.value
-              ? h(NText, { depth: 3 }, () => t('bindings.removeFromDeviceHint'))
+              ? h(NText, { depth: 3 }, () =>
+                  t(unused ? 'bindings.removeFromDeviceUnusedHint' : 'bindings.removeFromDeviceHint'),
+                )
               : null,
           ])
       : text(),
@@ -297,6 +392,7 @@ function removeBinding(binding: Binding): void {
       }
     },
   })
+  if (unused) void loadCheck()
 }
 
 const bindingColumns = (): TableColumnDef<Binding>[] => [
@@ -636,6 +732,14 @@ onMounted(async () => {
         </template>
       </n-data-table>
     </n-card>
+
+    <target-inventory-card
+      v-if="target && kind?.inventory"
+      key="inventory"
+      :target="target"
+      :can-manage="canManage"
+      :version="inventoryVersion"
+    />
 
     <n-card
       v-if="target"

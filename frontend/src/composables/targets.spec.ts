@@ -1,18 +1,30 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ObjectSchema, Target } from '@/api/targets'
+import type {
+  InventoryRecord,
+  ObjectSchema,
+  RemovalCheck,
+  ScopeOption,
+  Target,
+} from '@/api/targets'
 
 import {
   canRemoveFromDevice,
   clearValues,
   fieldProblem,
   initialValues,
+  inventoryOptions,
   normalizeFingerprint,
   problems,
+  removalState,
+  removalUsers,
+  sameScope,
   schemaFields,
+  scopeKey,
   serviceAvailable,
   targetGaps,
   toBody,
+  unusedSni,
   withPin,
   withoutPin,
 } from './targets'
@@ -246,5 +258,80 @@ describe('WP-7 canRemoveFromDevice', () => {
   it('does not offer it for other services or an unknown kind', () => {
     expect(canRemoveFromDevice(pve, 'web', both)).toBe(false)
     expect(canRemoveFromDevice(null, 'management', both)).toBe(false)
+  })
+})
+
+describe('M5 WP-2b what the device offers', () => {
+  const policy: ScopeOption = {
+    scope: { policy: 'policy_161' },
+    details: { certificate: 'crx-a', sni: 'SNI_A' },
+    used_by: [],
+    unsupported: null,
+  }
+  const usedSni: ScopeOption = {
+    scope: { sni: 'SNI_A', domain: 'a.lab.example' },
+    details: { certificate: 'crx-b' },
+    used_by: ['policy_161'],
+    unsupported: null,
+  }
+  const idleSni: ScopeOption = { ...usedSni, scope: { sni: 'SNI_B', domain: 'b' }, used_by: [] }
+  const inventory: InventoryRecord = {
+    scopes: { server_policy: [policy], sni: [usedSni, idleSni] },
+    objects: [],
+    truncated: false,
+  }
+
+  it('compares scopes by keys and values, in any order', () => {
+    expect(sameScope({ sni: 'A', domain: 'a' }, { domain: 'a', sni: 'A' })).toBe(true)
+    expect(sameScope({ sni: 'A' }, { sni: 'A', domain: 'a' })).toBe(false)
+    expect(sameScope({ sni: 'A', domain: 'a' }, { sni: 'A', domain: 'b' })).toBe(false)
+    expect(sameScope({ port: 1 }, { port: '1' })).toBe(false)
+  })
+
+  it('gives a stable key whatever the order of the keys', () => {
+    expect(scopeKey({ sni: 'A', domain: 'a' })).toBe(scopeKey({ domain: 'a', sni: 'A' }))
+    expect(scopeKey({ sni: 'A', domain: 'a' })).not.toBe(scopeKey({ sni: 'A', domain: 'b' }))
+  })
+
+  it('lists the read options of a service, empty when never read', () => {
+    expect(inventoryOptions(inventory, 'sni')).toEqual([usedSni, idleSni])
+    expect(inventoryOptions(inventory, 'management')).toEqual([])
+    expect(inventoryOptions(null, 'sni')).toEqual([])
+    expect(inventoryOptions(inventory, null)).toEqual([])
+  })
+
+  it('warns only about an SNI entry no server policy uses', () => {
+    expect(unusedSni('sni', idleSni)).toBe(true)
+    expect(unusedSni('sni', usedSni)).toBe(false)
+    expect(unusedSni('server_policy', policy)).toBe(false)
+    expect(unusedSni('sni', null)).toBe(false)
+  })
+
+  const check = (over: Partial<RemovalCheck>): RemovalCheck => ({
+    mode: 'unused',
+    read_at: '2026-12-18T02:00:00Z',
+    removable: true,
+    reason: null,
+    scope_found: true,
+    objects: [],
+    ...over,
+  })
+
+  it('maps the removal check to what the delete dialog offers', () => {
+    expect(removalState(null)).toBe('none')
+    expect(removalState(check({ mode: 'unsupported' }))).toBe('none')
+    expect(removalState(check({ mode: 'factory' }))).toBe('factory')
+    expect(removalState(check({ removable: null, read_at: null }))).toBe('unknown')
+    expect(removalState(check({}))).toBe('removable')
+    expect(removalState(check({ removable: false, reason: 'still_used' }))).toBe('blocked')
+  })
+
+  it('names each user of the objects once', () => {
+    const objects = [
+      { name: 'crx-1', present: true, references: 2, used_by: ['policy_161', 'SNI_A / a'] },
+      { name: 'crx-ca-1', present: true, references: 1, used_by: ['policy_161'] },
+    ]
+    expect(removalUsers(check({ objects }))).toEqual(['policy_161', 'SNI_A / a'])
+    expect(removalUsers(null)).toEqual([])
   })
 })
