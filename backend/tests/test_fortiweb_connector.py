@@ -379,12 +379,14 @@ async def test_upload_imports_marks_groups_and_binds(fw: FakeFortiWeb, versions:
     assert ca_name.startswith(CA_PREFIX)
     assert fw.intermediates[ca_name] == versions.pki.inter
     assert fw.groups[name] == [ca_name]
-    # Both written as the configuration API specification has them.
+    # Both through the JSON upload calls the lab devices accept (write probe 2026-12-18): the
+    # cmdb creates are refused there, and the fake refuses them too.
     posts = [path for method, path, _, _ in fw.requests if method == "POST"]
-    assert "/api/v2.0/cmdb/system/certificate.intermediate-certificate" in posts
-    assert "/api/v2.0/cmdb/system/certificate.local" in posts
-    assert imported["flag"] == 0
-    assert imported["is-hsm"] == "no"
+    assert "/api/v2.0/system/certificate.json_inter_ca" in posts
+    assert "/api/v2.0/system/certificate.local.json_cert" in posts
+    assert "/api/v2.0/cmdb/system/certificate.local" not in posts
+    assert "/api/v2.0/cmdb/system/certificate.intermediate-certificate" not in posts
+    assert set(imported) == {"name", "certificate", "encrypted"}
     # Not bound yet.
     assert fw.policy["certificate"] == FACTORY
     await c.bind(t, "server_policy", obj)

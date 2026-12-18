@@ -315,14 +315,21 @@ class FakeFortiWeb:
                     return 500, None
                 del self.local[mkey]
                 return 200, None
-            case ("POST", "cmdb/system/certificate.local"):
-                return self._import(data, self.local, self.add_local, flag=0)
+            case ("POST", "cmdb/system/certificate.local") | (
+                "POST",
+                "cmdb/system/certificate.intermediate-certificate",
+            ):
+                # Lab write probe 2026-12-18 (7.6.11, 8.0.8): errcode -7721 "This certificate
+                # is invalid", whatever the body.
+                return 500, None
+            case ("POST", "system/certificate.local.json_cert"):
+                return self._import_json(body)
+            case ("POST", "system/certificate.json_inter_ca"):
+                return self._add_ca(body, self.intermediates)
             case ("GET", "system/certificate.intermediateca"):
                 return 200, [self._info(n, c) for n, c in self.intermediates.items()]
             case ("GET", "cmdb/system/certificate.intermediate-certificate"):
                 return 200, [{"name": n, "certificate": ""} for n in self.intermediates]
-            case ("POST", "cmdb/system/certificate.intermediate-certificate"):
-                return self._add_ca(data, self.intermediates)
             case ("GET", "cmdb/system/global"):
                 return 200, {
                     "https-certificate": self.https_certificate,
@@ -416,6 +423,30 @@ class FakeFortiWeb:
                 groups[mkey].append(name)
                 return 200, None
         return 404, None
+
+    def _import_json(self, body: Any) -> tuple[int, Any]:
+        """``POST system/certificate.local.json_cert``: a plain body, the key's password in
+        ``password`` (the lab probe: ``passwd`` is refused with HTTP 500)."""
+        if not isinstance(body, dict) or "passwd" in body:
+            return 500, None
+        name = body.get("name")
+        if not isinstance(name, str) or name in self.local or len(name) > 63:
+            return 500, None
+        try:
+            leaf = x509.load_pem_x509_certificate(body["certificate"].encode("ascii"))
+            password = body.get("password")
+            key = serialization.load_pem_private_key(
+                body["private-key"].encode("ascii"),
+                password.encode("ascii") if isinstance(password, str) and password else None,
+            )
+        except (KeyError, ValueError, TypeError, AttributeError):
+            return 500, None
+        self.imported.append(
+            {k: v for k, v in body.items() if k not in ("private-key", "password")}
+        )
+        self.imported[-1]["encrypted"] = "ENCRYPTED" in body["private-key"]
+        self.add_local(name, leaf, key)
+        return 200, None
 
     def _import(
         self, data: Any, store: dict[str, _Local], add: Any, *, flag: int | str
