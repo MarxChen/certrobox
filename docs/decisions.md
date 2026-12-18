@@ -3755,6 +3755,21 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：模擬 FortiWeb 的管理介面庫 `cmdb` 建立改為回 500，新增 `system/admin.certlocal`（解開 PFX、名稱取自檔名、同名回 500）與 `system/admin.inter_cert`（自動命名 `Inter_Cert_<n>`），中繼清單帶 `q_ref`、可以刪除；`test_fortiweb_connector.py` 改寫管理介面上傳的檢查（走 GUI 的兩個上傳、不送 `cmdb` 建立、第二個版本再上傳一份中繼），加沿用時用群組成員、匯入失敗時刪除剛上傳的中繼、清理時刪除孤兒中繼但保留仍被使用的（51 項）。實機：寫入測試 v3 驗證了各個呼叫；換上 GUI 憑證與完整推送流程待實機推送確認（手動檢查見 PR）。
 
+合併：PR #80 2026-12-18 17:36 由專案負責人合併，main `21d5310`。crx-dev `crx-dev-m5-wp2-admin-import-check.sh`（2026-12-19 00:51）：6 項全部通過。手動檢查（2026-12-19 01:38）：1、2、4 項通過（FortiWeb-7611 推送成功，`Inter_Cert_2` 與同名群組正確）；第 3 項 FortiWeb-808 的推送其實是「回滾失敗」並鎖定目標，見下一節；第 5 項換回 `defaulthttpscert` 成功，但清理因指紋不符停下，物件留在設備上，原因是 WP-2 已知的限制（FortiWeb 只有在出廠憑證本來就綁著時才回報它的指紋，R-d），修正待查出 GUI 讀取管理介面憑證內容的請求。
+
+### 換管理介面憑證後等 HTTPS 服務恢復（2026-12-19）
+
+專案負責人 2026-12-19 01:12 對 FortiWeb-808 的 `management` 推送：上傳成功，「套用憑證」送出後 1.3 秒重新讀設定被拒（`device_unreachable`），2 秒後的確認連線被切斷，5 秒後的回滾也連不上，回滾後確認不符（設備上其實已是新憑證），目標鎖定。原因：換 GUI 憑證後 FortiWeb 重啟 HTTPS 服務，連線被拒或被切斷一段時間；Connector 沒有等。專案負責人提出可能與 Fortinet 換憑證後踢掉登入 session 有關；Connector 每個請求都帶帳密、不用 session，真正的影響是服務重啟。分支 `feat/m5-wp2-fortiweb-gui-restart`，從 main `21d5310` 開。
+
+| 項目 | 做法 |
+| --- | --- |
+| 送出後 | `management` 的 `bind`／`rollback` 先等 10 秒，再每 2 秒讀一次 `cmdb/system/global`，連續兩次都有回應才比對；最多再等 90 秒，逾時 `device_timeout`（「management interface did not answer after the change」）。連不上、逾時、連線被切斷都視為還在重啟 |
+| 送出時 | 連線建立不起來（什麼都沒送出）時在 90 秒內重試，涵蓋綁定失敗後馬上回滾 |
+| 不變 | 讀到不在釘選中的憑證（`device_trust_failed`）仍視為設定已換掉；`server_policy`、`sni` 不受影響（不會重啟管理介面）|
+| 【判讀】時間 | 10 秒、2 秒、90 秒是建構參數（`gui_settle`、`gui_poll`、`gui_wait`），依 Proxmox 重新載入的做法（M4，PR #59、#60）；實機只觀察到至少 7 秒，之後依實機推送調整 |
+
+測試：模擬 FortiWeb 加 `restart_on_bind`（換 GUI 憑證後丟掉接下來幾個請求）；`test_fortiweb_connector.py` 加 4 項（推送等服務恢復後成功、回滾等服務恢復後成功、送出設定時連不上會重試、一直沒恢復時 `device_timeout`）。實機：待 FortiWeb-808 重新推送確認。
+
 ## M5 WP-2b：FortiWeb 讀取設備與移除（2026-12-18）
 
 範圍：專案負責人 2026-12-18 10:02 確認 PR #76 的手動檢查全部通過後提出四項：N1 Server Policy 從設備讀取後用下拉清單選、N2 SNI 也是、N3 顯示每個 SNI 有沒有被 Server Policy 套用、被哪個套用、N4 刪除 Server Policy／SNI 綁定時也能「從設備移除這張憑證」，但要先確認沒有被使用。專案負責人 2026-12-18 10:12 核准計畫（AUTH-WP-2b，卡片「照計畫做 WP-2b」，外部檔案 `WP-2b-Plan.md`），包含 Connector 介面的變更。分支 `feat/m5-wp2b-fortiweb-discovery`，從 main `ecf1025` 開。
