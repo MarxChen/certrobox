@@ -19,9 +19,13 @@ between 8.0.8 (``system/certificate.local`` gives the PEM) and 7.6.11 (serial nu
 - ``GET/POST/DELETE cmdb/system/certificate.intermediate-certificate-group`` and
   ``GET/POST .../members?mkey=<group>``
 - ``GET/PUT cmdb/system/global`` (``https-certificate``, ``https-intermediate-certificate``)
-- ``GET/POST cmdb/system/admin-certificate.local``, ``PUT/DELETE ...?mkey=<name>``
-- ``GET/POST cmdb/system/admin-certificate.intermediate-ca`` (``name``, ``certificate``)
+- ``GET cmdb/system/admin-certificate.local``, ``PUT/DELETE ...?mkey=<name>``; ``POST
+  system/admin.certlocal`` (the GUI's multipart PFX upload, named after the file)
+- ``GET cmdb/system/admin-certificate.intermediate-ca`` (``name``, ``q_ref``), ``DELETE
+  ...?mkey=<name>``; ``POST system/admin.inter_cert`` (multipart, named ``Inter_Cert_<n>``)
 - ``GET/POST/DELETE cmdb/system/admin-certificate.intermediate-ca-group`` and its members
+
+Every ``cmdb`` create of a certificate answers HTTP 500, as on the lab devices (2026-12-18).
 
 Every request is recorded (method, path, query, whether it carried the right login); a TLS
 handshake without a request records nothing.
@@ -30,18 +34,21 @@ handshake without a request records nothing.
 import asyncio
 import base64
 import contextlib
+import email.policy
 import json
 import re
 import ssl
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import pkcs12
 
 from app.certs.parse import fingerprint
 from tests import cert_fixtures as cf
@@ -78,6 +85,35 @@ def _serial_text(serial: int) -> str:
     hexed = f"{serial:x}"
     hexed = "0" * (len(hexed) % 2) + hexed
     return ":".join(hexed[i : i + 2] for i in range(0, len(hexed), 2)) + " "
+
+
+@dataclass
+class _Multipart:
+    """A ``multipart/form-data`` body: its fields and its files (file name, content)."""
+
+    form: dict[str, str]
+    files: dict[str, tuple[str, bytes]]
+
+
+def _multipart(content_type: str, raw: bytes) -> _Multipart | None:
+    message = BytesParser(policy=email.policy.HTTP).parsebytes(
+        f"Content-Type: {content_type}\r\n\r\n".encode("latin-1") + raw
+    )
+    if not message.is_multipart():
+        return None
+    form: dict[str, str] = {}
+    files: dict[str, tuple[str, bytes]] = {}
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        content = part.get_payload(decode=True)
+        if not isinstance(name, str) or not isinstance(content, bytes):
+            return None
+        filename = part.get_filename()
+        if filename is None:
+            form[name] = content.decode("utf-8")
+        else:
+            files[name] = (filename, content)
+    return _Multipart(form, files)
 
 
 @dataclass
@@ -119,6 +155,8 @@ class FakeFortiWeb:
     admin_local: dict[str, _Local] = field(default_factory=dict)
     admin_cas: dict[str, x509.Certificate] = field(default_factory=dict)
     admin_groups: dict[str, list[str]] = field(default_factory=dict)
+    # The number FortiWeb gives the next intermediate uploaded through the GUI.
+    admin_ca_next: int = 1
     https_certificate: str = FACTORY
     https_intermediate: str = ""
     gui: _Local = field(init=False)
@@ -357,8 +395,16 @@ class FakeFortiWeb:
                     }
                     for n, c in self.admin_local.items()
                 ]
-            case ("POST", "cmdb/system/admin-certificate.local"):
-                return self._import(data, self.admin_local, self.add_admin, flag="0")
+            case ("POST", "cmdb/system/admin-certificate.local") | (
+                "POST",
+                "cmdb/system/admin-certificate.intermediate-ca",
+            ):
+                # Refused like the policy store's cmdb creates (lab write probe 2026-12-18).
+                return 500, None
+            case ("POST", "system/admin.certlocal"):
+                return self._import_pfx(body)
+            case ("POST", "system/admin.inter_cert"):
+                return self._upload_ca(body)
             case ("PUT", "cmdb/system/admin-certificate.local"):
                 entry = self.admin_local.get(mkey)
                 if entry is None or not isinstance(data, dict):
@@ -371,9 +417,15 @@ class FakeFortiWeb:
                 del self.admin_local[mkey]
                 return 200, None
             case ("GET", "cmdb/system/admin-certificate.intermediate-ca"):
-                return 200, [{"name": n, "certificate": ""} for n in self.admin_cas]
-            case ("POST", "cmdb/system/admin-certificate.intermediate-ca"):
-                return self._add_ca(data, self.admin_cas)
+                return 200, [
+                    {"name": n, "certificate": "", "q_ref": self.admin_ca_q_ref(n)}
+                    for n in self.admin_cas
+                ]
+            case ("DELETE", "cmdb/system/admin-certificate.intermediate-ca"):
+                if mkey not in self.admin_cas or self.admin_ca_q_ref(mkey):
+                    return 500, None
+                del self.admin_cas[mkey]
+                return 200, None
         for groups_path, groups, known, refs in (
             (group_path, self.groups, set(self.intermediates), self.group_q_ref),
             (
@@ -448,28 +500,44 @@ class FakeFortiWeb:
         self.add_local(name, leaf, key)
         return 200, None
 
-    def _import(
-        self, data: Any, store: dict[str, _Local], add: Any, *, flag: int | str
-    ) -> tuple[int, Any]:
-        """``POST <store>`` of a certificate with its (encrypted) key; ``flag`` is typed as in
-        the configuration API specification of that store."""
-        if not isinstance(data, dict) or data.get("type") != "certificate":
-            return 400, None
-        if data.get("flag", flag) != flag:
-            return 400, None
-        name = data.get("name")
-        if not isinstance(name, str) or name in store or len(name) > 63:
+    def admin_ca_q_ref(self, name: str) -> int:
+        """GUI-store groups holding the intermediate."""
+        return sum(name in members for members in self.admin_groups.values())
+
+    def _import_pfx(self, body: Any) -> tuple[int, Any]:
+        """``POST system/admin.certlocal``: the GUI's PFX upload (``type=PKCS12Certificate``,
+        ``password``, file ``certificateWithKeyFile``); the object is named after the file."""
+        if not isinstance(body, _Multipart) or body.form.get("type") != "PKCS12Certificate":
+            return 500, None
+        filename, content = body.files.get("certificateWithKeyFile", ("", b""))
+        name = filename.removesuffix(".pfx")
+        password = body.form.get("password", "")
+        if not filename.endswith(".pfx") or not name or name in self.admin_local or len(name) > 63:
             return 500, None
         try:
-            leaf = x509.load_pem_x509_certificate(data["certificate"].encode("ascii"))
-            key = serialization.load_pem_private_key(
-                data["private-key"].encode("ascii"), data["passwd"].encode("ascii") or None
+            key, leaf, _ = pkcs12.load_key_and_certificates(
+                content, password.encode("utf-8") or None
             )
-        except (KeyError, ValueError, TypeError):
+        except ValueError:
             return 500, None
-        self.imported.append({k: v for k, v in data.items() if k not in ("private-key", "passwd")})
-        self.imported[-1]["encrypted"] = "ENCRYPTED" in data["private-key"]
-        add(name, leaf, key)
+        if key is None or leaf is None:
+            return 500, None
+        self.imported.append({"name": name, "type": body.form["type"], "encrypted": bool(password)})
+        self.add_admin(name, leaf, key)
+        return 200, None
+
+    def _upload_ca(self, body: Any) -> tuple[int, Any]:
+        """``POST system/admin.inter_cert``: the GUI's upload (``type=localPC``, file
+        ``uploadedFile``); FortiWeb names the object ``Inter_Cert_<n>``, not after the file."""
+        if not isinstance(body, _Multipart) or body.form.get("type") != "localPC":
+            return 500, None
+        _, content = body.files.get("uploadedFile", ("", b""))
+        try:
+            cert = x509.load_pem_x509_certificate(content)
+        except ValueError:
+            return 500, None
+        self.admin_cas[f"Inter_Cert_{self.admin_ca_next}"] = cert
+        self.admin_ca_next += 1
         return 200, None
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -499,10 +567,14 @@ class FakeFortiWeb:
             status, results = 404, None
         else:
             body: Any
-            try:
-                body = json.loads(raw) if raw else {}
-            except ValueError:
-                body = None
+            content_type = headers.get("content-type", "")
+            if content_type.startswith("multipart/form-data"):
+                body = _multipart(content_type, raw)
+            else:
+                try:
+                    body = json.loads(raw) if raw else {}
+                except ValueError:
+                    body = None
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
             status, results = self._route(method, path[len(prefix) :], body, query)
         if status == -1:

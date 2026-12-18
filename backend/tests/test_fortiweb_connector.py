@@ -704,17 +704,22 @@ async def test_management_upload_and_bind(fw: FakeFortiWeb, versions: Versions) 
     assert name in fw.admin_local
     assert name not in fw.local
     assert fw.admin_local[name].comment == MARKER
-    assert fw.imported[0]["encrypted"] is True
-    # The intermediate goes to the GUI's own store, named from its SHA-256, into the group.
-    [ca_name] = fw.admin_cas
-    assert ca_name.startswith(CA_PREFIX)
-    assert fw.admin_cas[ca_name] == versions.pki.inter
-    assert fw.admin_groups == {name: [ca_name]}
+    # The GUI's own uploads (lab write probe v3, 2026-12-18): a PFX with a one-time password,
+    # named after its file, and the intermediate, named by FortiWeb, into the group.
+    assert fw.imported == [{"name": name, "type": "PKCS12Certificate", "encrypted": True}]
+    assert fw.admin_cas == {"Inter_Cert_1": versions.pki.inter}
+    assert fw.admin_groups == {name: ["Inter_Cert_1"]}
     assert fw.intermediates == {}
-    assert fw.imported[0]["flag"] == "0"
-    # A second upload of another version finds the intermediate by its name.
-    await c.upload(t, "management", cert_material(versions.material(cert=versions.old)))
-    assert len(fw.admin_cas) == 1
+    writes = [(m, p) for m, p, _, _ in fw.requests if m == "POST"]
+    assert ("POST", "/api/v2.0/system/admin.certlocal") in writes
+    assert ("POST", "/api/v2.0/system/admin.inter_cert") in writes
+    assert not any(p.startswith("/api/v2.0/cmdb/system/admin-certificate.local") for _, p in writes)
+    # The store tells nothing about an intermediate's content: another version uploads its
+    # chain again, into its own group.
+    other = cert_material(versions.material(cert=versions.old))
+    await c.upload(t, "management", other)
+    assert set(fw.admin_cas) == {"Inter_Cert_1", "Inter_Cert_2"}
+    assert fw.admin_groups[other.object_name()] == ["Inter_Cert_2"]
 
     await c.bind(t, "management", obj)
     assert (fw.https_certificate, fw.https_intermediate) == (name, name)
@@ -746,7 +751,10 @@ async def test_management_cleanup(fw: FakeFortiWeb, versions: Versions) -> None:
     c = connector()
     fw.add_admin("manual", versions.other, versions.other_key)
     fw.add_admin("gui-a-20260101", versions.old, versions.old_key, MARKER)
-    fw.admin_groups["gui-a-20260101"] = []
+    # Uploaded with the old version, and one that a group set up by hand also holds.
+    fw.admin_cas.update({"Inter_Cert_7": versions.pki.inter, "Inter_Cert_8": versions.pki.inter})
+    fw.admin_groups["gui-a-20260101"] = ["Inter_Cert_7", "Inter_Cert_8"]
+    fw.admin_groups["by-hand"] = ["Inter_Cert_8"]
     new = cert_material(versions.material())
     t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
     obj = await c.upload(t, "management", new)
@@ -754,7 +762,42 @@ async def test_management_cleanup(fw: FakeFortiWeb, versions: Versions) -> None:
     keep = [DeviceBinding(service="management", object_name=obj.object_name)]
     assert await c.cleanup(t, "management", keep) == ["gui-a-20260101"]
     assert set(fw.admin_local) == {FACTORY_CERT, "manual", obj.object_name}
-    assert set(fw.admin_groups) == {obj.object_name}
+    assert set(fw.admin_groups) == {obj.object_name, "by-hand"}
+    # The old group's intermediates went with it, except the one still in use.
+    assert set(fw.admin_cas) == {"Inter_Cert_8", *fw.admin_groups[obj.object_name]}
+
+
+async def test_management_reuse_keeps_its_group(fw: FakeFortiWeb, versions: Versions) -> None:
+    """Our object of that name is reused with the intermediates its group already holds."""
+    c = connector()
+    new = cert_material(versions.material())
+    t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
+    first = await c.upload(t, "management", new)
+    again = await c.upload(t, "management", new)
+    assert again == first
+    assert len(fw.imported) == 1
+    assert fw.admin_cas == {"Inter_Cert_1": versions.pki.inter}
+    # Without the group (deleted by hand), the chain is uploaded again.
+    del fw.admin_groups[first.object_name]
+    await c.upload(t, "management", new)
+    assert fw.admin_groups == {first.object_name: ["Inter_Cert_2"]}
+
+
+async def test_management_failed_import_drops_its_intermediates(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    c = connector()
+    new = cert_material(versions.material())
+    t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
+    fw.forbidden.add("system/admin.certlocal")
+    with pytest.raises(ConnectorError) as exc:
+        await c.upload(t, "management", new)
+    assert exc.value.code == DEVICE_REJECTED
+    assert fw.admin_cas == {}
+    assert fw.admin_groups == {}
+    assert ("DELETE", "/api/v2.0/cmdb/system/admin-certificate.intermediate-ca") in {
+        (m, p) for m, p, _, _ in fw.requests
+    }
 
 
 async def test_management_success(fw: FakeFortiWeb, versions: Versions) -> None:
