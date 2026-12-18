@@ -9,9 +9,11 @@ machine with the console.
 - Validation errors never contain the input (``hide_input_in_errors``): it may hold a secret.
 - Job types: ``push`` (``JobMessage``), ``cleanup`` (``CleanupJobMessage``, delayed cleanup
   of old objects, M4-Q09, added in WP-2b) and ``remove`` (``RemoveJobMessage``, take the
-  certificate off a service when its binding is deleted, WP-7). M5 may add others, for
-  example inspections run by a customer's agent (M4-Q04); an agent refuses a type it does not
-  know or its policy does not allow.
+  certificate off a service when its binding is deleted, WP-7; in M5 WP-2b also "delete the
+  certificate when nothing uses it" for services with no factory object) and ``discover``
+  (``DiscoverJobMessage``, read the device's scope options and certificate objects, M5 WP-2b).
+  M5 may add others, for example inspections run by a customer's agent (M4-Q04); an agent
+  refuses a type it does not know or its policy does not allow.
 - The result carries no secret: fingerprints, object names, step codes and short public
   details only.
 """
@@ -48,6 +50,8 @@ class JobType(StrEnum):
     CLEANUP = "cleanup"
     # Take the certificate off a service: bind the device's factory default again (WP-7).
     REMOVE = "remove"
+    # Read what the device offers for bindings with a scope (M5 WP-2b): read-only.
+    DISCOVER = "discover"
 
 
 class Fault(StrEnum):
@@ -198,6 +202,8 @@ class Step(StrEnum):
     CLEANUP = "cleanup"
     # Remove jobs: bind the factory default object (WP-7).
     REMOVE = "remove"
+    # Discover jobs, and remove jobs that delete an unused certificate (M5 WP-2b).
+    INVENTORY = "inventory"
 
 
 class Verdict(StrEnum):
@@ -248,6 +254,42 @@ class BindingRecord(_Message):
     details: dict[str, ShortText] = Field(default_factory=dict)
 
 
+ScopeKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+ServiceName = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
+# Same limits as ``app.connectors.base.INVENTORY_MAX`` / ``USED_BY_MAX``.
+INVENTORY_MAX = 500
+USED_BY_MAX = 20
+
+
+class ScopeOptionRecord(_Message):
+    """One scope a binding may take, as the device reported it (M5 WP-2b)."""
+
+    scope: Annotated[dict[ScopeKey, ScopeValue], Field(min_length=1, max_length=8)]
+    details: Annotated[dict[ScopeKey, ShortText], Field(max_length=8)] = Field(default_factory=dict)
+    used_by: Annotated[list[ShortText], Field(max_length=USED_BY_MAX)] = Field(default_factory=list)
+    unsupported: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,32}$")] | None = None
+
+
+class InventoryObjectRecord(_Message):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    managed: bool
+    references: Annotated[int, Field(ge=0)] | None = None
+    used_by: Annotated[list[ShortText], Field(max_length=USED_BY_MAX)] = Field(default_factory=list)
+
+
+class InventoryRecord(_Message):
+    """What the device offers (``Connector.inventory``): public names only."""
+
+    scopes: Annotated[
+        dict[ServiceName, Annotated[list[ScopeOptionRecord], Field(max_length=INVENTORY_MAX)]],
+        Field(max_length=16),
+    ] = Field(default_factory=dict)
+    objects: Annotated[list[InventoryObjectRecord], Field(max_length=INVENTORY_MAX)] = Field(
+        default_factory=list
+    )
+    truncated: bool = False
+
+
 class ResultMessage(_Message):
     protocol_version: Literal[1] = PROTOCOL_VERSION
     job_id: uuid.UUID
@@ -269,6 +311,9 @@ class ResultMessage(_Message):
     faults: list[Fault] = Field(default_factory=list)
     # Cleanup jobs: the names of the objects deleted.
     deleted: Annotated[list[ShortText], Field(max_length=100)] = Field(default_factory=list)
+    # Discover jobs, and remove jobs that delete an unused certificate (M5 WP-2b): what the
+    # device reported (before anything was deleted).
+    inventory: InventoryRecord | None = None
 
 
 # --- cleanup (M4-Q09, WP-2b) ------------------------------------------------------------------
@@ -306,14 +351,22 @@ class RemovePayload(_Message):
     (``cleanup`` keeping ``default``).
 
     The agent refuses when the device shows a certificate that is not one of
-    ``fingerprints`` (someone else's): it only removes what the console pushed."""
+    ``fingerprints`` (someone else's): it only removes what the console pushed.
+
+    Without ``default`` (services with no factory object, M5 WP-2b, W2b-b): nothing is bound.
+    The agent checks that the service no longer uses the certificate and that nothing on the
+    device uses ``objects`` (the binding's objects, read with ``Connector.inventory``), then
+    lets the Connector delete its unused objects (``cleanup`` keeping nothing). Refused before
+    any change when either is not so."""
 
     target: TargetSpec
     service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
     confirm: str | None = None
     # Every version of the binding's certificate.
     fingerprints: Annotated[list[Fingerprint], Field(min_length=1, max_length=100)]
-    default: BindingRecord
+    default: BindingRecord | None = None
+    # Without ``default``: the names of the objects pushes of this binding uploaded.
+    objects: Annotated[list[ShortText], Field(max_length=100)] = Field(default_factory=list)
     postcheck: PostcheckPlan = Field(default_factory=PostcheckPlan)
 
     @field_validator("confirm")
@@ -328,8 +381,8 @@ class RemovePayload(_Message):
 
     @field_validator("default")
     @classmethod
-    def _default(cls, value: BindingRecord) -> BindingRecord:
-        if not value.object_name:
+    def _default(cls, value: BindingRecord | None) -> BindingRecord | None:
+        if value is not None and not value.object_name:
             raise ValueError("the default object needs a name")
         return value
 
@@ -347,4 +400,27 @@ class RemoveJobMessage(_Message):
         self.remove.target.credential.wipe()
 
 
-AnyJob = JobMessage | CleanupJobMessage | RemoveJobMessage
+# --- discover (M5 WP-2b, approved 2026-12-18) -----------------------------------------------
+
+
+class DiscoverPayload(_Message):
+    """Read what the device offers for bindings with a scope (``Connector.inventory``).
+    Read-only: nothing on the device changes."""
+
+    target: TargetSpec
+
+
+class DiscoverJobMessage(_Message):
+    protocol_version: Literal[1] = PROTOCOL_VERSION
+    job_id: uuid.UUID
+    trace_id: Annotated[str, Field(max_length=64)] | None = None
+    job_type: Literal[JobType.DISCOVER] = JobType.DISCOVER
+    issued_at: AwareDatetime
+    deadline: AwareDatetime
+    discover: DiscoverPayload
+
+    def wipe(self) -> None:
+        self.discover.target.credential.wipe()
+
+
+AnyJob = JobMessage | CleanupJobMessage | RemoveJobMessage | DiscoverJobMessage

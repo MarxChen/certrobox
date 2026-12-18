@@ -15,12 +15,16 @@ Rules for every Connector:
   ``CertMaterial.object_name()`` (``<short name>-<yyyymmdd of expiry>``).
 - ``rollback()`` binds the previous object again and commits / reloads; the agent then checks
   over TLS that the old certificate is back.
+
+M5 WP-2b (approved 2026-12-18) adds one optional method, ``inventory()`` (below the interface):
+read-only, for picking a binding's scope from a list and for removing a certificate only when
+nothing on the device uses it.
 """
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import ClassVar, Protocol
+from typing import ClassVar, Protocol, cast
 
 from app.agent.secrets import Secret
 
@@ -164,6 +168,67 @@ class Connector(Protocol):
     ) -> list[str]:
         """Delayed cleanup: delete objects older than ``keep``; return the names deleted."""
         ...
+
+
+# --- reading what the device offers (M5 WP-2b, approved 2026-12-18, W2b-a) -----------------
+#
+# An optional method beside the interface above: Connectors without it keep manual entry of a
+# binding's scope, and their services cannot have a certificate removed by "delete it when
+# nothing uses it" (W2b-b). Like everything a Connector returns, the values are public names
+# from the device's configuration, never response text, credentials or key material.
+
+# At most this many options per service, and objects, are returned; the rest is cut and
+# ``DeviceInventory.truncated`` set.
+INVENTORY_MAX = 500
+# Names listed in ``used_by``, at most.
+USED_BY_MAX = 20
+
+
+@dataclass(frozen=True)
+class ScopeOption:
+    """One scope a binding of ``service`` may take, for example one FortiWeb server policy."""
+
+    scope: Mapping[str, ParamValue]
+    # Short public facts shown beside the option, for example the certificate it uses now.
+    details: Mapping[str, str] = field(default_factory=dict)
+    # Where this option is in use (for example the server policies that use an SNI
+    # configuration); empty when unused or when the device does not tell.
+    used_by: tuple[str, ...] = ()
+    # Why a binding here would be refused (multiple certificates, no HTTPS ...); None if not.
+    unsupported: str | None = None
+
+
+@dataclass(frozen=True)
+class InventoryObject:
+    """One certificate object in the store the services with scopes use."""
+
+    name: str
+    # Imported by CertRoboX (carries its marker).
+    managed: bool
+    # The device's reference count, when it tells.
+    references: int | None = None
+    # The policies, SNI entries ... using it, as far as the Connector can tell.
+    used_by: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DeviceInventory:
+    scopes: Mapping[str, Sequence[ScopeOption]] = field(default_factory=dict)
+    objects: Sequence[InventoryObject] = ()
+    truncated: bool = False
+
+
+class SupportsInventory(Protocol):
+    async def inventory(self, target: TargetInfo) -> DeviceInventory:
+        """What the device offers for bindings with a scope, and its certificate objects with
+        their references. Read-only."""
+        ...
+
+
+def inventory_of(connector: Connector) -> SupportsInventory | None:
+    """The Connector's optional ``inventory`` method, if it has one."""
+    method = getattr(connector, "inventory", None)
+    return cast(SupportsInventory, connector) if callable(method) else None
 
 
 class ConnectorRegistry:

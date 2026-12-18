@@ -65,8 +65,20 @@ class DeviceDefinition:
     # FortiWeb server policy. A binding's scope is fixed when it is created. Services not
     # listed here take no scope; the management service never has one (one set of pins).
     scopes: Mapping[str, type[BaseModel]] = field(default_factory=dict)
+    # The Connector has the optional ``inventory()`` (M5 WP-2b, W2b-a): the console can have
+    # the agent read the device's scope options and certificate objects.
+    inventory: bool = False
+    # Services with no factory object whose certificate is removed by deleting it from the
+    # device, only when nothing there uses it any more (W2b-b): the binding is never changed.
+    # Needs ``inventory``.
+    remove_when_unused: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        for service in self.remove_when_unused:
+            if service not in self.services or service in self.factory_objects:
+                raise ValueError(f"{self.kind}: remove_when_unused names {service}")
+        if self.remove_when_unused and not self.inventory:
+            raise ValueError(f"{self.kind}: remove_when_unused needs inventory")
         for service, model in self.scopes.items():
             if service not in self.services:
                 raise ValueError(f"{self.kind}: scope for unknown service {service}")
