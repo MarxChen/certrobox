@@ -30,8 +30,8 @@ lab test (``docs/connectors/fortiweb.md`` keeps the list):
 - ``GET system/certificate.intermediateca``: the intermediate CA store (names assigned by
   FortiWeb, ``Inter_Cert_<n>``; serial number, issuer, subject, no PEM).
 
-Two certificate stores, each with its own intermediates and groups (W2-c), written the same
-way:
+Two certificate stores, each with its own intermediates and groups (W2-c), listed, marked,
+grouped and deleted the same way (imported differently, below):
 
 - server policies and SNI: ``cmdb/system/certificate.local``,
   ``cmdb/system/certificate.intermediate-certificate`` and
@@ -40,24 +40,28 @@ way:
   ``cmdb/system/admin-certificate.intermediate-ca`` and
   ``cmdb/system/admin-certificate.intermediate-ca-group``.
 
-An intermediate named ``crx-ca-<SHA-256>`` is added when missing (so a known one is found by
-name; in the policy store one already there under another name is found by serial number,
-issuer and subject). The key is encrypted (PKCS#8, AES-256) with a random one-time password.
+The key is encrypted with a random one-time password. The lab write probes (2026-12-18, 7.6.11
+and 8.0.8) found every ``cmdb`` create of a certificate refused with errcode -7721 "This
+certificate is invalid", in both stores; the calls below are the ones that work:
 
-- Policy store (lab write probe 2026-12-18, 7.6.11 and 8.0.8: every ``cmdb`` create of a
-  certificate is refused with errcode -7721 "This certificate is invalid"):
-  ``POST system/certificate.json_inter_ca {"name", "certificate"}`` and
+- Policy store: ``POST system/certificate.json_inter_ca {"name", "certificate"}`` and
   ``POST system/certificate.local.json_cert {"name", "certificate", "private-key",
-  "password"}`` (``password``; ``passwd`` is refused).
-- GUI store: ``POST <cas> {"data": {"name", "certificate"}}`` and ``POST <local> {"data":
-  {"name", "type", "status", "certificate", "private-key", "passwd", "flag"}}`` as in the
-  configuration API specification. **Refused the same way on the lab devices: no working
-  import is known yet.**
+  "password"}`` (key as PKCS#8, AES-256; ``passwd`` is refused). An intermediate is named
+  ``crx-ca-<SHA-256>`` and added when missing (a known one is found by name, one already there
+  under another name by serial number, issuer and subject).
+- GUI store, as the GUI does it: ``POST system/admin.inter_cert`` (multipart ``type=localPC``,
+  file ``uploadedFile``; FortiWeb names it ``Inter_Cert_<n>``, found as the one new name) and
+  ``POST system/admin.certlocal`` (multipart ``type=PKCS12Certificate``, ``password``, file
+  ``certificateWithKeyFile``: a PFX, AES-256; the object is named after the file,
+  ``<name>.pfx``). This store tells nothing about an intermediate's content: each upload adds
+  the chain again, except when our object of that name is reused with its group.
 
 Then ``PUT ...?mkey=<name>`` writes the marker in ``comment``, and the group of the object's
 name gets the chain's intermediates. An object of the same name is reused only when it carries
 the marker and (where the device tells) holds the same certificate (W2-e); any other is
-refused, never overwritten. Intermediates are never deleted afterwards.
+refused, never overwritten. Policy-store intermediates are never deleted afterwards; in the GUI
+store the cleanup deletes the members of a group it deletes once nothing refers to them (they
+were added for that object only).
 
 - ``bind``: ``PUT cmdb/server-policy/policy?mkey=<policy>``,
   ``PUT .../certificate.sni/members?mkey=<sni>&sub_mkey=<id>`` or ``PUT cmdb/system/global``
@@ -94,6 +98,7 @@ from urllib.parse import quote
 import httpx
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
@@ -252,8 +257,9 @@ class _Store:
     local: str
     cas: str
     groups: str
-    # Where an import is sent. ``json_import``: the JSON upload calls (plain body, key
-    # password in ``password``); otherwise the cmdb create (``{"data": ...}``, ``passwd``).
+    # Where an import is sent. ``json_import``: the JSON upload calls (we name the objects);
+    # otherwise the GUI's multipart uploads (FortiWeb names intermediates, a PFX is named after
+    # its file).
     local_import: str
     ca_import: str
     json_import: bool
@@ -271,8 +277,8 @@ _ADMIN_STORE = _Store(
     local="cmdb/system/admin-certificate.local",
     cas="cmdb/system/admin-certificate.intermediate-ca",
     groups="cmdb/system/admin-certificate.intermediate-ca-group",
-    local_import="cmdb/system/admin-certificate.local",
-    ca_import="cmdb/system/admin-certificate.intermediate-ca",
+    local_import="system/admin.certlocal",
+    ca_import="system/admin.inter_cert",
     json_import=False,
 )
 # The policy store's intermediates with their serial number, issuer and subject (no PEM).
@@ -347,6 +353,25 @@ def _is_self_signed(cert: x509.Certificate) -> bool:
 
 def _pem(cert: x509.Certificate) -> str:
     return cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+
+
+def _ca_name(cert: x509.Certificate) -> str:
+    """``crx-ca-<SHA-256>``: the policy store's name of an intermediate (the GUI store's file
+    name; FortiWeb names the object there itself)."""
+    return CA_PREFIX + _fingerprint(cert)[: NAME_MAX - len(CA_PREFIX)]
+
+
+def _pfx(material: CertMaterial, name: str, password: bytes) -> bytes:
+    """The certificate and key as a PFX (PKCS#12, AES-256), for the GUI store's import."""
+    key = serialization.load_der_private_key(material.key.reveal(), None)
+    leaf = x509.load_pem_x509_certificate(material.leaf_pem.encode("ascii"))
+    return pkcs12.serialize_key_and_certificates(
+        name.encode("ascii"),
+        key,  # type: ignore[arg-type]
+        leaf,
+        None,
+        serialization.BestAvailableEncryption(password),
+    )
 
 
 def _encrypted_key(material: CertMaterial, password: bytes) -> str:
@@ -477,10 +502,13 @@ class FortiWebConnector:
         path: str,
         *,
         body: Mapping[str, Any] | None = None,
+        form: Mapping[str, str] | None = None,
+        files: Mapping[str, tuple[str, bytes, str]] | None = None,
         leaf: list[str] | None = None,
     ) -> Any:
         """One API call; returns the JSON body (and appends the presented certificate's
-        SHA-256 to ``leaf`` when given). Errors never carry response text. Raises
+        SHA-256 to ``leaf`` when given). ``body`` is sent as JSON, ``form`` with ``files`` as
+        a multipart upload (the GUI's import calls). Errors never carry response text. Raises
         ``_LostResponse`` when the request went out but no answer came back."""
         if not target.tls_pins:
             raise ConnectorError(DEVICE_TRUST_FAILED, "no management certificate pinned")
@@ -495,6 +523,8 @@ class FortiWebConnector:
                     method,
                     url,
                     json=dict(body) if body is not None else None,
+                    data=dict(form) if form is not None else None,
+                    files=dict(files) if files is not None else None,
                     headers=headers,
                 )
                 presented = _leaf(response)
@@ -683,8 +713,10 @@ class FortiWebConnector:
     ) -> list[str]:
         """The store's names of ``chain``. In the policy store an intermediate already there
         (imported by hand, say) is found by serial number, issuer and subject; otherwise each
-        is ``crx-ca-<SHA-256>``, added when missing (W2-c)."""
+        is ``crx-ca-<SHA-256>``, added when missing (W2-c). The GUI store uploads each."""
         store = _store(service)
+        if not store.json_import:
+            return await self._upload_intermediates(target, store, chain)
         present = _by_name(await self._list(target, store.cas))
         infos = (
             list(_by_name(await self._list(target, _POLICY_CA_INFOS)).items())
@@ -697,19 +729,56 @@ class FortiWebConnector:
             if known is not None:
                 names.append(known)
                 continue
-            name = CA_PREFIX + _fingerprint(cert)[: NAME_MAX - len(CA_PREFIX)]
+            name = _ca_name(cert)
             if name not in present:
-                fields = {"name": name, "certificate": _pem(cert)}
                 await self._request(
                     target,
                     "POST",
                     store.ca_import,
-                    body=fields if store.json_import else {"data": fields},
+                    body={"name": name, "certificate": _pem(cert)},
                 )
             names.append(name)
         if not set(names) <= set(_by_name(await self._list(target, store.cas))):
             raise ConnectorError(DEVICE_API_ERROR, "imported intermediate not found")
         return names
+
+    async def _upload_intermediates(
+        self, target: TargetInfo, store: _Store, chain: Sequence[x509.Certificate]
+    ) -> list[str]:
+        """The GUI store's upload, one intermediate at a time: FortiWeb names each itself
+        (``Inter_Cert_<n>``), so the one name that was not there before is the new one. Should a
+        later one fail, those already added are deleted again (they are not in a group yet)."""
+        names: list[str] = []
+        try:
+            for cert in chain:
+                before = set(_by_name(await self._list(target, store.cas)))
+                await self._request(
+                    target,
+                    "POST",
+                    store.ca_import,
+                    form={"type": "localPC"},
+                    files={
+                        "uploadedFile": (
+                            f"{_ca_name(cert)}.crt",
+                            _pem(cert).encode("ascii"),
+                            "application/x-x509-ca-cert",
+                        )
+                    },
+                )
+                added = set(_by_name(await self._list(target, store.cas))) - before
+                if len(added) != 1:
+                    raise ConnectorError(DEVICE_API_ERROR, "imported intermediate not found")
+                names.append(added.pop())
+        except ConnectorError:
+            await self._discard(target, store.cas, names)
+            raise
+        return names
+
+    async def _discard(self, target: TargetInfo, path: str, names: Sequence[str]) -> None:
+        """Best effort: delete objects this job has just added, after a later step failed."""
+        for name in names:
+            with contextlib.suppress(ConnectorError):
+                await self._request(target, "DELETE", self._mkey(path, name))
 
     async def _ensure_group(
         self, target: TargetInfo, store: _Store, group: str, members: Sequence[str]
@@ -736,21 +805,32 @@ class FortiWebConnector:
         # One-time password for this import only; never stored or logged.
         password = secrets.token_urlsafe(24)
         store = _store(service)
+        if not store.json_import:
+            # The GUI's upload: a PFX, named after its file.
+            form = {"type": "PKCS12Certificate", "password": password}
+            pfx = _pfx(material, name, password.encode("ascii"))
+            del password
+            try:
+                await self._request(
+                    target,
+                    "POST",
+                    store.local_import,
+                    form=form,
+                    files={"certificateWithKeyFile": (f"{name}.pfx", pfx, "application/x-pkcs12")},
+                )
+            finally:
+                form.clear()
+                del pfx
+            return
         fields: dict[str, Any] = {
             "name": name,
             "certificate": material.leaf_pem,
             "private-key": _encrypted_key(material, password.encode("ascii")),
+            "password": password,
         }
-        if store.json_import:
-            fields["password"] = password
-            body: dict[str, Any] = fields
-        else:
-            # The cmdb create, typed as in the configuration API specification.
-            fields.update({"type": "certificate", "status": "ok", "passwd": password, "flag": "0"})
-            body = {"data": fields}
         del password
         try:
-            await self._request(target, "POST", store.local_import, body=body)
+            await self._request(target, "POST", store.local_import, body=fields)
         finally:
             fields.clear()
 
@@ -827,21 +907,41 @@ class FortiWebConnector:
             for pem in material.chain_pem
             if (c := _load(pem)) is not None and not _is_self_signed(c)
         ]
-        intermediates = await self._intermediates(target, service, chain)
-        if config is None:
-            await self._import(target, service, name, material)
-            if name not in _by_name(await self._list(target, store.local)):
-                raise ConnectorError(DEVICE_API_ERROR, "imported certificate not found")
-            info = (await self._infos(target, service)).get(name)
-            if service != MANAGEMENT and (info is None or not _holds(info, leaf)):
-                raise ConnectorError(DEVICE_API_ERROR, "the device reports another certificate")
-            await self._request(
-                target, "PUT", self._mkey(store.local, name), body={"data": {"comment": MARKER}}
-            )
-        group = ""
-        if intermediates:
-            group = name
-            await self._ensure_group(target, store, group, intermediates)
+        reused: list[str] = []
+        # The GUI store cannot tell an intermediate's content: our object's group already holds
+        # the ones uploaded with it.
+        if (
+            config is not None
+            and chain
+            and not store.json_import
+            and name in _by_name(await self._list(target, store.groups))
+        ):
+            reused = await self._group_members(target, store, name)
+        intermediates = reused or await self._intermediates(target, service, chain)
+        # GUI-store intermediates just uploaded belong to this object only: dropped again when a
+        # later step fails (one a group already holds is refused by the device, and stays).
+        fresh = [] if store.json_import or reused else intermediates
+        try:
+            if config is None:
+                await self._import(target, service, name, material)
+                if name not in _by_name(await self._list(target, store.local)):
+                    raise ConnectorError(DEVICE_API_ERROR, "imported certificate not found")
+                info = (await self._infos(target, service)).get(name)
+                if service != MANAGEMENT and (info is None or not _holds(info, leaf)):
+                    raise ConnectorError(DEVICE_API_ERROR, "the device reports another certificate")
+                await self._request(
+                    target,
+                    "PUT",
+                    self._mkey(store.local, name),
+                    body={"data": {"comment": MARKER}},
+                )
+            group = ""
+            if intermediates:
+                group = name
+                await self._ensure_group(target, store, group, intermediates)
+        except ConnectorError:
+            await self._discard(target, store.cas, fresh)
+            raise
         return UploadedObject(object_name=name, details={GROUP_DETAIL: group})
 
     async def bind(self, target: TargetInfo, service: str, obj: UploadedObject) -> None:
@@ -887,12 +987,35 @@ class FortiWebConnector:
             deleted.append(name)
             group = groups.get(name)
             if group is not None and _unreferenced(group):
+                # GUI store: its members were uploaded for this object only (no dedupe there).
+                members = (
+                    [] if store.json_import else await self._group_members(target, store, name)
+                )
                 try:
                     await self._request(target, "DELETE", self._mkey(store.groups, name))
                 except ConnectorError as error:
                     if error.code != DEVICE_REJECTED:
                         raise
+                    continue
+                if members:
+                    await self._drop_orphans(target, store, members)
         return deleted
+
+    async def _drop_orphans(
+        self, target: TargetInfo, store: _Store, members: Sequence[str]
+    ) -> None:
+        """Delete the GUI-store intermediates of a group just deleted that nothing else uses
+        (``q_ref`` 0 where the device tells; one still in use is refused and stays)."""
+        cas = _by_name(await self._list(target, store.cas))
+        for member in members:
+            entry = cas.get(member)
+            if entry is None or (_count(entry.get("q_ref")) or 0) > 0:
+                continue
+            try:
+                await self._request(target, "DELETE", self._mkey(store.cas, member))
+            except ConnectorError as error:
+                if error.code != DEVICE_REJECTED:
+                    raise
 
     # --- what the device offers (M5 WP-2b, W2b-a) ----------------------------------------------
 
