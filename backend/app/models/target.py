@@ -175,3 +175,29 @@ class Binding(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class TargetInventory(Base):
+    """The last successful read of what a target offers (M5 WP-2b, W2b-c, migration 0021):
+    its scope options and certificate objects, as ``app.agent.protocol.InventoryRecord``.
+    Public names only. One row per target, replaced by each successful read; deleted with
+    the target."""
+
+    __tablename__ = "target_inventory"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["target_id", "tenant_id"],
+            ["target.id", "target.tenant_id"],
+            name="fk_target_inventory_target_tenant",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("jsonb_typeof(data) = 'object'", name="data_object"),
+    )
+
+    target_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # No foreign key (audit_log style): the account may be deleted later. NULL = the system
+    # (a removal job's read).
+    read_by: Mapped[uuid.UUID | None] = mapped_column()

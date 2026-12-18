@@ -319,13 +319,14 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 從設備移除時換回出廠的 `Fortinet_GUI_Server`。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortigate_lab.py -s`（只在需要時手動執行）。
 
-### FortiWeb（M5 WP-2）
+### FortiWeb（M5 WP-2、WP-2b）
 
 說明、權限與專用管理員建立步驟見 [docs/connectors/fortiweb.md](docs/connectors/fortiweb.md)（讀取路徑經唯讀診斷驗證，**寫入尚未實機驗證**）。
 
 - 種類 `fortiweb`，一台 FortiWeb 一個目標：沒有參數，帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
 - 服務：`management`（管理介面，需要 `admingrp` 讀寫）、`server_policy`（範圍 `policy`）、`sni`（範圍 `sni`＋`domain`）。
-- 推送 = 中繼匯入中繼 CA 庫並建立同名群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。只有 `management` 可以從設備移除（換回出廠 `defaulthttpscert`）。
+- 推送 = 中繼匯入中繼 CA 庫並建立同名群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。`management` 從設備移除時換回出廠 `defaulthttpscert`；`server_policy`、`sni` 只在設備上沒有任何地方使用這張憑證時刪除，不改動 policy／SNI 的設定（M5 WP-2b）。
+- 讀取設備（M5 WP-2b）：`POST /api/targets/{id}/inventory`（權限 `target.manage`，寫稽核）經 agent 讀取 server policy、SNI 成員（含使用它的 policy）與憑證，`GET` 取最後一次讀取；新增綁定時可從下拉清單選範圍。`GET /api/bindings/{id}/removal` 回答刪除綁定時能不能從設備刪除憑證。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiweb_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。

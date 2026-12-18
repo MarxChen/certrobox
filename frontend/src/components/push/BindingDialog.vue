@@ -3,6 +3,10 @@
  * Create or edit a binding: one certificate on one service of a target, with its SSL Check
  * address (where the service presents the certificate; checked before and after a push). Only certificates of the target's tenant that are shared by
  * the whole tenant or linked to the target's Site are offered (W2-b; the API checks again).
+ *
+ * M5 WP-2b (W2b-a): for a device that can be read, a new binding's scope can be picked from the
+ * last read of the device (server policies, SNI entries with the policies using them); the
+ * picked scope fills the fields below, which stay editable (manual entry still works).
  */
 import { NAlert, NButton, NForm, NFormItem, NInput, NModal, NSelect, NSpace } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
@@ -10,19 +14,31 @@ import { useI18n } from 'vue-i18n'
 
 import { ApiError } from '@/api/client'
 import { certificatesApi, type Certificate } from '@/api/certificates'
-import { targetsApi, type Binding, type DeviceKind, type Target } from '@/api/targets'
+import {
+  targetsApi,
+  type Binding,
+  type DeviceKind,
+  type ScopeOption,
+  type Target,
+  type TargetInventory,
+} from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import { targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
 import {
   initialValues,
+  inventoryOptions,
   problems,
   schemaFields,
+  scopeKey,
   serviceAvailable,
   toBody,
+  unusedSni,
   type FieldValue,
 } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
+import { useInventoryReadError } from '@/composables/useInventoryReadError'
+import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
 
 const props = defineProps<{
@@ -81,6 +97,90 @@ watch(scopeFields, (fields) => {
   serverFields.value = []
 })
 
+// --- picking the scope from the device (M5 WP-2b) ---------------------------------------------
+
+const labels = useLabels()
+const inventory = ref<TargetInventory | null>(null)
+const reading = ref(false)
+const picked = ref<string | null>(null)
+const offersInventory = computed(
+  () => props.binding === null && props.kind?.inventory === true && scopeFields.value.length > 0,
+)
+const options = computed(() => inventoryOptions(inventory.value?.inventory, service.value))
+const pickedOption = computed(
+  () => options.value.find((o) => scopeKey(o.scope) === picked.value) ?? null,
+)
+const unsupportedLabel = (code: string) =>
+  te(`bindings.inventory.unsupported.${code}`) ? t(`bindings.inventory.unsupported.${code}`) : code
+
+function optionLabel(option: ScopeOption): string {
+  const parts = [pushLabels.scope(option.scope)]
+  if (option.details.certificate) {
+    parts.push(t('bindings.inventory.uses', { certificate: option.details.certificate }))
+  }
+  if (service.value === 'sni') {
+    parts.push(
+      option.used_by.length > 0
+        ? t('bindings.inventory.usedBy', {
+            names: option.used_by.join(t('common.listSeparator')),
+          })
+        : t('bindings.inventory.unused'),
+    )
+  }
+  if (option.unsupported) parts.push(unsupportedLabel(option.unsupported))
+  return parts.join(' · ')
+}
+
+const pickOptions = computed(() =>
+  options.value.map((o) => ({
+    label: optionLabel(o),
+    value: scopeKey(o.scope),
+    disabled: o.unsupported !== null,
+  })),
+)
+const pickFeedback = computed(() => {
+  const read = inventory.value?.read_at
+  if (!read) return t('bindings.inventory.never')
+  const parts = [t('bindings.inventory.readAt', { time: labels.dateTime(read) })]
+  if (inventory.value?.inventory?.truncated) parts.push(t('bindings.inventory.truncated'))
+  parts.push(t('bindings.inventory.pickHint'))
+  return parts.join(' ')
+})
+const pickedUnusedSni = computed(() => unusedSni(service.value, pickedOption.value))
+
+watch(service, () => {
+  picked.value = null
+})
+watch(pickedOption, (option) => {
+  if (option) scopeValues.value = { ...scopeValues.value, ...option.scope }
+})
+
+/** A failed read of the device: its code in words (a 502 carries the Connector's code). */
+const describeRead = useInventoryReadError()
+
+async function loadInventory(): Promise<void> {
+  inventory.value = null
+  if (props.kind?.inventory !== true || props.binding !== null) return
+  try {
+    inventory.value = await targetsApi.inventory(props.target.id)
+  } catch {
+    // Manual entry still works.
+    inventory.value = null
+  }
+}
+
+async function readNow(): Promise<void> {
+  reading.value = true
+  error.value = null
+  try {
+    inventory.value = await targetsApi.readInventory(props.target.id)
+  } catch (e) {
+    error.value = describeRead(e)
+  } finally {
+    reading.value = false
+  }
+}
+
 /** WP-4c: empty on the management service = the target's own address; elsewhere not checked. */
 const targetAddress = computed(() => targetCheckAddress(props.target))
 const confirmHint = computed(() =>
@@ -128,7 +228,9 @@ watch(show, (open) => {
     null
   certificateId.value = props.binding?.certificate_id ?? null
   confirmAddress.value = props.binding?.confirm ?? ''
+  picked.value = null
   void loadCertificates()
+  void loadInventory()
 })
 
 const ready = computed(() => service.value !== null && certificateId.value !== null)
@@ -205,6 +307,36 @@ async function save(): Promise<void> {
       >
         {{ pushLabels.scope(binding.scope) }}
       </n-form-item>
+      <n-form-item
+        v-if="offersInventory"
+        :label="t('bindings.inventory.pick')"
+        :feedback="pickFeedback"
+      >
+        <div class="pick-row">
+          <n-select
+            v-model:value="picked"
+            :options="pickOptions"
+            :placeholder="t('bindings.inventory.pickPlaceholder')"
+            filterable
+            clearable
+            class="pick-select"
+          />
+          <action-button
+            :loading="reading"
+            @click="readNow"
+          >
+            {{ t('bindings.inventory.read') }}
+          </action-button>
+        </div>
+      </n-form-item>
+      <n-alert
+        v-if="offersInventory && pickedUnusedSni"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('bindings.inventory.unusedWarning') }}
+      </n-alert>
       <device-form-fields
         v-else-if="!binding && scopeFields.length > 0"
         v-model="scopeValues"
@@ -255,5 +387,16 @@ async function save(): Promise<void> {
 <style scoped>
 .gap {
   margin-bottom: var(--space-3);
+}
+
+.pick-row {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.pick-select {
+  flex: 1;
+  min-width: 0;
 }
 </style>

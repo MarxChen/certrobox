@@ -172,7 +172,48 @@ class DeviceKindOut(BaseModel):
     # The service whose certificate the management API presents (pins follow it, M4-Q16).
     management_service: str | None = None
     # Services whose certificate can be taken off the device (factory default registered,
-    # WP-7): deleting their binding offers "also remove from the device".
+    # WP-7, or deleted when nothing uses it, M5 WP-2b): deleting their binding offers "also
+    # remove from the device".
     removable_services: list[str] = []
+    # Of those, the services removed by deleting the certificate only when nothing on the
+    # device uses it (M5 WP-2b, W2b-b).
+    remove_when_unused: list[str] = []
     # JSON Schema of each service's scope (M5 WP-1); services not listed take none.
     scopes: dict[str, dict[str, Any]] = {}
+    # The device's scope options can be read from it (M5 WP-2b, W2b-a).
+    inventory: bool = False
+
+
+class InventoryOut(BaseModel):
+    """The target's last read of what it offers (M5 WP-2b): ``inventory`` is
+    ``app.agent.protocol.InventoryRecord`` as JSON, None when never read."""
+
+    supported: bool
+    read_at: datetime | None = None
+    inventory: dict[str, Any] | None = None
+
+
+class RemovalObjectOut(BaseModel):
+    name: str
+    # Found in the last read.
+    present: bool
+    references: int | None = None
+    used_by: list[str] = []
+
+
+class RemovalCheckOut(BaseModel):
+    """Whether deleting the binding can also remove its certificate from the device, as far
+    as the last read tells (M5 WP-2b, W2b-b). The removal job checks again on the device.
+
+    ``mode``: ``factory`` (bind the factory object again, WP-7), ``unused`` (delete the
+    certificate when nothing uses it) or ``unsupported``. For ``unused``: ``removable`` is
+    None until the device has been read."""
+
+    mode: str
+    read_at: datetime | None = None
+    removable: bool | None = None
+    # Why not removable: ``still_bound`` (the policy / SNI entry still uses it) or
+    # ``still_used`` (something else on the device uses one of its objects).
+    reason: str | None = None
+    scope_found: bool | None = None
+    objects: list[RemovalObjectOut] = []

@@ -38,11 +38,58 @@ export interface DeviceKind {
   /** The service whose certificate the management API presents (pins follow it). */
   management_service: string | null
   /** Services whose certificate can be taken off the device when the binding is deleted
-   * (a factory default is registered, WP-7). */
+   * (a factory default is registered, WP-7, or it is deleted when unused, M5 WP-2b). */
   removable_services: string[]
+  /** Of those, the services whose certificate is deleted only when nothing on the device
+   * uses it (M5 WP-2b, W2b-b). */
+  remove_when_unused?: string[]
   /** Services one device can have several of, with the format of the scope that tells them
    * apart (M5 WP-1), e.g. a VDOM. Services not listed take no scope. */
   scopes: Record<string, ObjectSchema>
+  /** The scope options can be read from the device (M5 WP-2b, W2b-a). */
+  inventory?: boolean
+}
+
+/** One scope a binding may take, as the device reported it (M5 WP-2b). */
+export interface ScopeOption {
+  scope: BindingScope
+  /** Public facts, e.g. `certificate` (in use now), `sni` (the policy's SNI configuration). */
+  details: Record<string, string>
+  /** Where the option is used, e.g. the server policies using an SNI configuration. */
+  used_by: string[]
+  /** Why a binding here would be refused (`no_https`, `multiple_certificates` ...). */
+  unsupported: string | null
+}
+
+export interface InventoryObject {
+  name: string
+  managed: boolean
+  references: number | null
+  used_by: string[]
+}
+
+export interface InventoryRecord {
+  scopes: Record<string, ScopeOption[]>
+  objects: InventoryObject[]
+  truncated: boolean
+}
+
+/** A target's last read of what it offers; `inventory` null = never read. */
+export interface TargetInventory {
+  supported: boolean
+  read_at: string | null
+  inventory: InventoryRecord | null
+}
+
+/** Whether deleting a binding can also remove its certificate from the device (M5 WP-2b). */
+export interface RemovalCheck {
+  mode: 'factory' | 'unused' | 'unsupported'
+  read_at: string | null
+  /** For `unused`: null until the device has been read. */
+  removable: boolean | null
+  reason: 'still_bound' | 'still_used' | null
+  scope_found: boolean | null
+  objects: { name: string; present: boolean; references: number | null; used_by: string[] }[]
 }
 
 /** A binding's scope (M5 WP-1): public values, fixed once the binding is created. */
@@ -207,4 +254,11 @@ export const targetsApi = {
   /** "SSL Check now" (WP-4c): one read-only TLS handshake; returns the updated binding. */
   checkBinding: (bindingId: string) =>
     api<Binding>(`/api/bindings/${id(bindingId)}/check`, { method: 'POST' }),
+  /** The target's last read of its scope options and certificates (M5 WP-2b). */
+  inventory: (targetId: string) => api<TargetInventory>(`/api/targets/${id(targetId)}/inventory`),
+  /** Read the device now (the agent logs in; read-only). A device failure is a 502. */
+  readInventory: (targetId: string) =>
+    api<TargetInventory>(`/api/targets/${id(targetId)}/inventory`, { method: 'POST' }),
+  removalCheck: (bindingId: string) =>
+    api<RemovalCheck>(`/api/bindings/${id(bindingId)}/removal`),
 }

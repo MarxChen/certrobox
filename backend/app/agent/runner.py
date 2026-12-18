@@ -46,8 +46,11 @@ from app.agent.protocol import (
     BindingRecord,
     CheckRecord,
     CleanupJobMessage,
+    DiscoverJobMessage,
     Envelope,
     Fault,
+    InventoryObjectRecord,
+    InventoryRecord,
     JobMessage,
     JobType,
     Material,
@@ -55,24 +58,32 @@ from app.agent.protocol import (
     PostcheckPlan,
     RemoveJobMessage,
     ResultMessage,
+    ScopeOptionRecord,
     Step,
     StepRecord,
+    TargetSpec,
     Verdict,
 )
 from app.certs.parse import fingerprint
 from app.checker.certs import is_self_signed
 from app.connectors.base import (
     DEFAULT_FINGERPRINT_DETAIL,
+    DEVICE_INVALID_PARAMS,
     DEVICE_UNREACHABLE,
+    INVENTORY_MAX,
     ROLLBACK_DETAIL,
     ROLLBACK_REUPLOAD,
+    USED_BY_MAX,
     CertMaterial,
     Connector,
     ConnectorError,
     ConnectorRegistry,
     DeviceBinding,
+    DeviceInventory,
+    InventoryObject,
     TargetInfo,
     UploadedObject,
+    inventory_of,
 )
 from app.probe import Target, parse_target
 from app.probe.result import OK
@@ -103,6 +114,16 @@ REMOVE_STILL_SERVED = "remove_still_served"
 REMOVE_NOT_CONFIRMED = "remove_not_confirmed"
 REMOVE_UNVERIFIED_BEFORE = "remove_unverified_before"
 CLEANUP_FAILED = "cleanup_failed"
+# M5 WP-2b: the Connector has no ``inventory()``.
+INVENTORY_UNSUPPORTED = "inventory_unsupported"
+# Remove jobs without a factory object (W2b-b): refused while the service still uses the
+# certificate, or while anything on the device uses one of its objects; not every object could
+# be deleted; nothing of the binding was left on the device; the binding's scope is gone.
+REMOVE_STILL_BOUND = "remove_still_bound"
+REMOVE_STILL_USED = "remove_still_used"
+REMOVE_NOT_DELETED = "remove_not_deleted"
+REMOVE_NOTHING_LEFT = "remove_nothing_left"
+REMOVE_SCOPE_GONE = "remove_scope_gone"
 
 Clock = Callable[[], datetime]
 
@@ -240,6 +261,8 @@ class Agent:
                 job = CleanupJobMessage.model_validate_json(raw)
             elif envelope.job_type == JobType.REMOVE:
                 job = RemoveJobMessage.model_validate_json(raw)
+            elif envelope.job_type == JobType.DISCOVER:
+                job = DiscoverJobMessage.model_validate_json(raw)
             else:
                 job = JobMessage.model_validate_json(raw)
         except ValidationError:
@@ -248,6 +271,8 @@ class Agent:
             result = await self.run_cleanup(job)
         elif isinstance(job, RemoveJobMessage):
             result = await self.run_remove(job)
+        elif isinstance(job, DiscoverJobMessage):
+            result = await self.run_discover(job)
         else:
             result = await self.run(job)
         return result.model_dump_json()
@@ -274,6 +299,7 @@ class Agent:
         precheck: CheckRecord | None = None
         postcheck: CheckRecord | None = None
         deleted: list[str] = []
+        inventory: InventoryRecord | None = None
         touched = False
         absent = set(remove.fingerprints)
 
@@ -304,6 +330,7 @@ class Agent:
                 steps=steps,
                 warnings=warnings,
                 deleted=deleted[:100],
+                inventory=inventory,
             )
 
         try:
@@ -328,16 +355,56 @@ class Agent:
             record(Step.POLICY, started, True)
             if deps.clock() >= job.deadline:
                 return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
-            target = TargetInfo(
-                kind=remove.target.kind,
-                host=remove.target.host,
-                port=remove.target.port,
-                address=str(address),
-                params=dict(remove.target.params),
-                credential=remove.target.credential,
-                tls_pins=tuple(remove.target.tls_pins),
-                scope=dict(remove.target.scope),
-            )
+            target = _target_info(remove.target, address)
+
+            if remove.default is None:
+                # W2b-b: no factory object; delete the certificate only when nothing uses it.
+                started = deps.clock()
+                objects = set(remove.objects)
+                try:
+                    current = await connector.read_binding(target, remove.service)
+                except ConnectorError as error:
+                    if error.code != DEVICE_INVALID_PARAMS:
+                        record(Step.READ_BINDING, started, False, error.code)
+                        return result(Outcome.FAILED_UNCHANGED, error.code)
+                    # The policy or SNI entry is gone: it uses nothing any more.
+                    record(Step.READ_BINDING, started, True, REMOVE_SCOPE_GONE)
+                else:
+                    if current.object_name in objects or current.fingerprint in absent:
+                        record(Step.READ_BINDING, started, False, REMOVE_STILL_BOUND)
+                        return result(Outcome.REJECTED, REMOVE_STILL_BOUND)
+                    record(Step.READ_BINDING, started, True)
+                started = deps.clock()
+                reader = inventory_of(connector)
+                if reader is None:
+                    record(Step.INVENTORY, started, False, INVENTORY_UNSUPPORTED)
+                    return result(Outcome.REJECTED, INVENTORY_UNSUPPORTED)
+                try:
+                    found = await reader.inventory(target)
+                except ConnectorError as error:
+                    record(Step.INVENTORY, started, False, error.code)
+                    return result(Outcome.FAILED_UNCHANGED, error.code)
+                inventory = _inventory_record(found)
+                present = {o.name for o in found.objects if o.name in objects}
+                if any(_in_use(o) for o in found.objects if o.name in present):
+                    record(Step.INVENTORY, started, False, REMOVE_STILL_USED)
+                    return result(Outcome.REJECTED, REMOVE_STILL_USED)
+                record(Step.INVENTORY, started, True)
+                if not present:
+                    return result(Outcome.SUCCESS, REMOVE_NOTHING_LEFT)
+                started = deps.clock()
+                touched = True
+                try:
+                    deleted = list(await connector.cleanup(target, remove.service, []))
+                except ConnectorError as error:
+                    record(Step.CLEANUP, started, False, error.code)
+                    return result(Outcome.FAILED_UNCHANGED, error.code)
+                if present - set(deleted):
+                    record(Step.CLEANUP, started, False, REMOVE_NOT_DELETED)
+                    return result(Outcome.FAILED_UNCHANGED, REMOVE_NOT_DELETED)
+                record(Step.CLEANUP, started, True)
+                return result(Outcome.SUCCESS)
+
             default = DeviceBinding(
                 service=remove.service,
                 object_name=remove.default.object_name,
@@ -521,6 +588,69 @@ class Agent:
             return result(Outcome.SUCCESS)
         except Exception as exc:
             logger.error("cleanup job %s failed: %s", job.job_id, type(exc).__name__)
+            return result(Outcome.FAILED_UNCHANGED, AGENT_ERROR)
+        finally:
+            job.wipe()
+
+    async def run_discover(self, job: DiscoverJobMessage) -> ResultMessage:
+        """Read what the device offers (M5 WP-2b): policy -> ``Connector.inventory``.
+        Read-only; a failure is ``failed_unchanged`` with the Connector's code."""
+        deps = self._deps
+        spec = job.discover.target
+        started_at = deps.clock()
+        steps: list[StepRecord] = []
+        inventory: InventoryRecord | None = None
+
+        def record(step: Step, started: datetime, ok: bool, code: str | None = None) -> None:
+            steps.append(
+                StepRecord(
+                    step=step, started_at=started, finished_at=deps.clock(), ok=ok, code=code
+                )
+            )
+
+        def result(outcome: Outcome, code: str | None = None) -> ResultMessage:
+            return ResultMessage(
+                job_id=job.job_id,
+                outcome=outcome,
+                code=code,
+                started_at=started_at,
+                finished_at=deps.clock(),
+                steps=steps,
+                inventory=inventory,
+            )
+
+        try:
+            started = deps.clock()
+            connector = deps.connectors.get(spec.kind)
+            if connector is None:
+                record(Step.POLICY, started, False, CONNECTOR_UNKNOWN)
+                return result(Outcome.REJECTED, CONNECTOR_UNKNOWN)
+            reader = inventory_of(connector)
+            if reader is None:
+                record(Step.POLICY, started, False, INVENTORY_UNSUPPORTED)
+                return result(Outcome.REJECTED, INVENTORY_UNSUPPORTED)
+            try:
+                address = await self._management_address(spec.host, spec.port, spec.ip)
+            except ConnectorError as error:
+                record(Step.POLICY, started, False, error.code)
+                return result(Outcome.FAILED_UNCHANGED, error.code)
+            except _Rejected as rejected:
+                record(Step.POLICY, started, False, rejected.code)
+                return result(Outcome.REJECTED, rejected.code)
+            record(Step.POLICY, started, True)
+            if deps.clock() >= job.deadline:
+                return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
+            started = deps.clock()
+            try:
+                found = await reader.inventory(_target_info(spec, address))
+            except ConnectorError as error:
+                record(Step.INVENTORY, started, False, error.code)
+                return result(Outcome.FAILED_UNCHANGED, error.code)
+            inventory = _inventory_record(found)
+            record(Step.INVENTORY, started, True)
+            return result(Outcome.SUCCESS)
+        except Exception as exc:
+            logger.error("discover job %s failed: %s", job.job_id, type(exc).__name__)
             return result(Outcome.FAILED_UNCHANGED, AGENT_ERROR)
         finally:
             job.wipe()
@@ -800,6 +930,66 @@ def _cert_material(material: Material) -> CertMaterial:
 
 
 _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _target_info(spec: TargetSpec, address: IPAddress) -> TargetInfo:
+    return TargetInfo(
+        kind=spec.kind,
+        host=spec.host,
+        port=spec.port,
+        address=str(address),
+        params=dict(spec.params),
+        credential=spec.credential,
+        tls_pins=tuple(spec.tls_pins),
+        scope=dict(spec.scope),
+    )
+
+
+def _in_use(obj: InventoryObject) -> bool:
+    """Something on the device uses the object (or the device reports references)."""
+    return bool(obj.used_by) or obj.references not in (None, 0)
+
+
+def _inventory_record(found: DeviceInventory) -> InventoryRecord:
+    """The protocol's copy of what the Connector read. An option or object the protocol does
+    not accept (a name too long, say) is left out and the record marked truncated."""
+    truncated = found.truncated
+    scopes: dict[str, list[ScopeOptionRecord]] = {}
+    for service, options in found.scopes.items():
+        kept: list[ScopeOptionRecord] = []
+        for option in options:
+            if len(kept) >= INVENTORY_MAX:
+                truncated = True
+                break
+            try:
+                kept.append(
+                    ScopeOptionRecord(
+                        scope=dict(option.scope),
+                        details=dict(option.details),
+                        used_by=list(option.used_by[:USED_BY_MAX]),
+                        unsupported=option.unsupported,
+                    )
+                )
+            except ValidationError:
+                truncated = True
+        scopes[service] = kept
+    objects: list[InventoryObjectRecord] = []
+    for obj in found.objects:
+        if len(objects) >= INVENTORY_MAX:
+            truncated = True
+            break
+        try:
+            objects.append(
+                InventoryObjectRecord(
+                    name=obj.name,
+                    managed=obj.managed,
+                    references=obj.references,
+                    used_by=list(obj.used_by[:USED_BY_MAX]),
+                )
+            )
+        except ValidationError:
+            truncated = True
+    return InventoryRecord(scopes=scopes, objects=objects, truncated=truncated)
 
 
 def _with_default_pin(target: TargetInfo, current: DeviceBinding) -> TargetInfo:

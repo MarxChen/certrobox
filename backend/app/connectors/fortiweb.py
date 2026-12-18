@@ -61,6 +61,9 @@ refused, never overwritten. Intermediates are never deleted afterwards.
   Taking the GUI certificate off (WP-7, W2-f) is a rollback to the factory
   ``defaulthttpscert``; a server policy or SNI entry has no factory certificate.
 - ``cleanup``: deletes marked certificates (and their groups) that nothing references.
+- ``inventory`` (optional method, M5 WP-2b): the server policies, the SNI entries with the
+  policies that use each SNI configuration, and the policy store's certificates with
+  ``q_ref``; GET only, on the paths above.
 
 Which certificate a name holds: the PEM's SHA-256 where the device returns it (8.0.8); on
 7.6.11, the serial number, issuer and subject. The GUI store tells nothing about its
@@ -74,6 +77,7 @@ import hashlib
 import json
 import re
 import secrets
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar
@@ -96,9 +100,14 @@ from app.connectors.base import (
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
+    INVENTORY_MAX,
+    USED_BY_MAX,
     CertMaterial,
     ConnectorError,
     DeviceBinding,
+    DeviceInventory,
+    InventoryObject,
+    ScopeOption,
     TargetInfo,
     UploadedObject,
 )
@@ -123,6 +132,13 @@ GROUP_DETAIL = "intermediate_group"
 # Names of the intermediates this Connector adds to either store: prefix + SHA-256 (start).
 CA_PREFIX = "crx-ca-"
 PASSWORD_MAX = 128
+# Inventory (M5 WP-2b): longest detail value and ``used_by`` name returned.
+DETAIL_VALUE_MAX = 64
+USED_BY_NAME_MAX = 130
+# Why a scope option would be refused (``ScopeOption.unsupported``).
+UNSUPPORTED_NO_HTTPS = "no_https"
+UNSUPPORTED_MULTIPLE = "multiple_certificates"
+UNSUPPORTED_LETS_ENCRYPT = "lets_encrypt"
 
 _USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,34}$")
@@ -209,10 +225,14 @@ DEFINITION = DeviceDefinition(
     management_service=MANAGEMENT,
     # The previous certificate stays on the device and can be bound again.
     rollback_by_reupload=False,
-    # WP-7 / W2-f: only the GUI certificate can be taken off (back to the factory one); a
-    # server policy or an SNI entry has no factory certificate.
+    # WP-7 / W2-f: the GUI certificate is taken off by binding the factory one again; a
+    # server policy or an SNI entry has no factory certificate (see remove_when_unused).
     factory_objects={MANAGEMENT: FACTORY_CERT},
     scopes={SERVER_POLICY: ServerPolicyScope, SNI: SniScope},
+    # M5 WP-2b (W2b-a, W2b-b, approved 2026-12-18): server policies and SNI entries can be
+    # picked from the device, and a certificate no policy or SNI entry uses can be removed.
+    inventory=True,
+    remove_when_unused=(SERVER_POLICY, SNI),
 )
 
 
@@ -361,6 +381,41 @@ def _secondary(body: Any) -> bool:
 
 def _unreferenced(entry: Mapping[str, Any]) -> bool:
     return entry.get("q_ref") in (None, 0, "0")
+
+
+def _count(value: Any) -> int | None:
+    """FortiWeb's ``q_ref`` (an integer, sometimes as a string)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def _names(values: Sequence[str]) -> tuple[str, ...]:
+    return tuple(v[:USED_BY_NAME_MAX] for v in values[:USED_BY_MAX])
+
+
+def _policy_unsupported(entry: Mapping[str, Any]) -> str | None:
+    """Why ``_bound`` would refuse this server policy (W2-b), as a fixed code."""
+    if not _enabled(entry.get("ssl")):
+        return UNSUPPORTED_NO_HTTPS
+    if _enabled(entry.get("multi-certificate")):
+        return UNSUPPORTED_MULTIPLE
+    if _enabled(entry.get("certificate-type")):
+        return UNSUPPORTED_LETS_ENCRYPT
+    return None
+
+
+def _sni_unsupported(member: Mapping[str, Any]) -> str | None:
+    """Why ``_bound`` would refuse this SNI entry (W2-b), as a fixed code."""
+    if _enabled(member.get("multi-local-cert")):
+        return UNSUPPORTED_MULTIPLE
+    if _enabled(member.get("certificate-type")):
+        return UNSUPPORTED_LETS_ENCRYPT
+    return None
 
 
 def _leaf(response: httpx.Response) -> str | None:
@@ -790,7 +845,13 @@ class FortiWebConnector:
         self._service(service)
         store = _store(service)
         kept = {k.object_name for k in keep if k.object_name}
-        kept.add((await self._bound(target, service))[0])
+        try:
+            kept.add((await self._bound(target, service))[0])
+        except ConnectorError as error:
+            # The policy or SNI entry is gone (M5 WP-2b removal): it uses nothing; whatever
+            # else uses a certificate still shows in its references.
+            if error.code != DEVICE_INVALID_PARAMS or keep:
+                raise
         groups = _by_name(await self._list(target, store.groups))
         deleted: list[str] = []
         for name, entry in _by_name(await self._list(target, store.local)).items():
@@ -812,3 +873,91 @@ class FortiWebConnector:
                     if error.code != DEVICE_REJECTED:
                         raise
         return deleted
+
+    # --- what the device offers (M5 WP-2b, W2b-a) ----------------------------------------------
+
+    async def inventory(self, target: TargetInfo) -> DeviceInventory:
+        """The server policies, the SNI entries (with the policies using each SNI
+        configuration) and the policy store's certificates with their references. Read-only;
+        refused on an HA secondary like every job."""
+        await self._ha_guard(target)
+        truncated = False
+        sni_users: dict[str, list[str]] = {}
+        cert_users: dict[str, list[str]] = {}
+
+        policies: list[ScopeOption] = []
+        for entry in await self._list(target, "cmdb/server-policy/policy"):
+            name = _text(entry.get("name"))
+            if not _OBJECT_RE.fullmatch(name):
+                continue
+            certificate = _text(entry.get("certificate"))
+            sni = _text(entry.get("sni-certificate")) if _enabled(entry.get("sni")) else ""
+            if sni:
+                sni_users.setdefault(sni, []).append(name)
+            if certificate:
+                cert_users.setdefault(certificate, []).append(name)
+            if len(policies) >= INVENTORY_MAX:
+                truncated = True
+                continue
+            details = {"certificate": certificate[:DETAIL_VALUE_MAX]} if certificate else {}
+            if sni:
+                details["sni"] = sni[:DETAIL_VALUE_MAX]
+            policies.append(
+                ScopeOption(
+                    scope={"policy": name},
+                    details=details,
+                    unsupported=_policy_unsupported(entry),
+                )
+            )
+
+        snis: list[ScopeOption] = []
+        for sni_entry in await self._list(target, "cmdb/system/certificate.sni"):
+            sni = _text(sni_entry.get("name"))
+            if not _OBJECT_RE.fullmatch(sni):
+                continue
+            if len(snis) >= INVENTORY_MAX:
+                truncated = True
+                break
+            members = await self._list(
+                target, self._mkey("cmdb/system/certificate.sni/members", sni)
+            )
+            domains = Counter(_text(m.get("domain")) for m in members)
+            for member in members:
+                domain = _text(member.get("domain"))
+                if not _DOMAIN_RE.fullmatch(domain):
+                    continue
+                certificate = _text(member.get("local-cert"))
+                if certificate:
+                    cert_users.setdefault(certificate, []).append(f"{sni} / {domain}")
+                if len(snis) >= INVENTORY_MAX:
+                    truncated = True
+                    continue
+                snis.append(
+                    ScopeOption(
+                        scope={"sni": sni, "domain": domain},
+                        details={"certificate": certificate[:DETAIL_VALUE_MAX]}
+                        if certificate
+                        else {},
+                        used_by=_names(sni_users.get(sni, [])),
+                        unsupported="duplicate_domain"
+                        if domains[domain] > 1
+                        else _sni_unsupported(member),
+                    )
+                )
+
+        objects: list[InventoryObject] = []
+        for name, entry in _by_name(await self._list(target, _POLICY_STORE.local)).items():
+            if len(objects) >= INVENTORY_MAX:
+                truncated = True
+                break
+            objects.append(
+                InventoryObject(
+                    name=name,
+                    managed=_text(entry.get("comment")) == MARKER,
+                    references=_count(entry.get("q_ref")),
+                    used_by=_names(cert_users.get(name, [])),
+                )
+            )
+        return DeviceInventory(
+            scopes={SERVER_POLICY: policies, SNI: snis}, objects=objects, truncated=truncated
+        )

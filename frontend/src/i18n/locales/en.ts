@@ -1091,6 +1091,7 @@ const en: typeof zhTW = {
       target_credential_update: 'Set device credential',
       target_pins_fetch: 'Read management certificate fingerprint',
       target_pins_update: 'Change pinned fingerprints',
+      target_discover: 'Read server policies / SNI from the device',
       target_unlock: 'Unlock target',
       binding_create: 'Create binding',
       binding_update: 'Change binding',
@@ -1776,6 +1777,58 @@ const en: typeof zhTW = {
     removeFromDeviceHint:
       'A remove job checks that the device uses this certificate, restores the device\'s own and checks it. The binding is deleted only when it succeeds; otherwise it stays and the push records show why. Nothing is rolled back. For the management interface the fingerprint changes: read and pin it again afterwards.',
     removeQueued: 'Remove job queued',
+    removeFromDeviceUnused:
+      'Also delete this certificate from the device (only when nothing on the device uses it)',
+    removeFromDeviceUnusedHint:
+      'A remove job checks that this server policy / SNI entry no longer uses the certificate and that nothing else on the device does, then deletes the certificate and its intermediate group. The policy and SNI settings are not changed. The binding is deleted only when it succeeds; otherwise it stays and the push records show why.',
+    removal: {
+      checking: 'Checking whether it can be deleted from the device…',
+      unknown:
+        'The device has not been read yet, so this cannot be checked beforehand. You can still tick it; the remove job checks on the device.',
+      removable: 'As read at {time}, nothing uses this certificate: it can be deleted.',
+      still_bound:
+        'As read at {time}, this binding\'s server policy / SNI entry still uses this certificate: it cannot be deleted. Switch it to another certificate on the device first, then read again.',
+      still_used: 'As read at {time}, {users} still use this certificate: it cannot be deleted.',
+      reread: 'Read the device again',
+    },
+    inventory: {
+      title: 'Server policies and SNI on the device',
+      intro:
+        'Read from the device: pick from it when adding a binding, and see which server policies use each SNI configuration. Read-only; nothing on the device changes.',
+      read: 'Read from the device',
+      readDone: 'Read from the device',
+      readFailed: 'Reading the device failed: {reason}',
+      readAt: 'Last read: {time}',
+      never: 'Not read from the device yet',
+      pick: 'Pick from the device',
+      pickPlaceholder: 'Fills in the fields below',
+      pickHint: 'From the last read; you can also type below.',
+      uses: 'Certificate in use: {certificate}',
+      usedBy: 'Used by {names}',
+      unused: 'No server policy uses it',
+      unusedWarning:
+        'No server policy uses this SNI configuration: a certificate pushed here is not served.',
+      truncated: 'The device has too many entries; only the first part is listed.',
+      policies: 'Server policies',
+      snis: 'SNI',
+      empty: 'None',
+      supported: 'Can be bound',
+      columns: {
+        policy: 'Server policy',
+        certificate: 'Certificate in use',
+        sni: 'SNI configuration',
+        domain: 'Domain',
+        policySni: 'SNI configuration',
+        usedBy: 'Used by server policies',
+        status: 'Status',
+      },
+      unsupported: {
+        no_https: 'HTTPS not enabled',
+        multiple_certificates: 'Multiple certificates (not supported)',
+        lets_encrypt: 'Let\'s Encrypt (not supported)',
+        duplicate_domain: 'Duplicate domain (not supported)',
+      },
+    },
     certificateIntro:
       'Devices this certificate is bound to, and what each device was last seen presenting. Bindings are added and changed on the push target\'s page.',
     certificateIntroPush:
@@ -1843,6 +1896,7 @@ const en: typeof zhTW = {
       rollback_check: 'Check after rollback',
       cleanup: 'Clean up old certificates',
       remove: 'Restore the device\'s own certificate',
+      inventory: 'Read the device\'s settings and certificates',
     },
     codes: {
       target_locked: 'Target locked',
@@ -1861,6 +1915,12 @@ const en: typeof zhTW = {
       remove_already_default: 'The device already uses its own certificate; nothing to remove',
       remove_still_served: 'The device still presents this certificate after the removal',
       remove_not_confirmed: 'SSL Check address unreachable after the removal; not confirmed',
+      remove_still_bound: 'This server policy / SNI entry still uses the certificate; nothing deleted',
+      remove_still_used: 'Something else on the device still uses the certificate; nothing deleted',
+      remove_not_deleted: 'The device did not delete every object of the certificate',
+      remove_nothing_left: 'The certificate is no longer on the device',
+      remove_scope_gone: 'This server policy / SNI entry is no longer on the device',
+      inventory_unsupported: 'This kind of device cannot be read for lists',
       agent_channel_error: 'Lost the connection to the push agent',
       worker_lost: 'The running job was interrupted',
       job_not_started: 'The job never started',
@@ -2219,6 +2279,7 @@ const en: typeof zhTW = {
     binding_service_unsupported: 'This kind of device has no such service',
     binding_service_taken: 'This service already has a certificate bound',
     binding_scope_invalid: 'The service location is not valid; check the marked fields',
+    inventory_unsupported: 'This kind of device cannot be read for lists',
     push_in_progress: 'A push job is queued or running on this target; wait for it to finish',
     target_locked:
       'This target is locked after a failed rollback; check the device by hand, then unlock it on the push target\'s page',
