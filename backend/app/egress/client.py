@@ -28,6 +28,7 @@ from app.egress.errors import (
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.models import TrustPlatform
 from app.push import binding_check, pins
+from app.push import inventory as push_inventory
 from app.push import queue as push_queue
 from app.push.run import PushDeps, run_push
 from app.truststore.refresh import run_truststore_refresh
@@ -62,6 +63,9 @@ PINS_WAIT_SECONDS = pins.DEADLINE_SECONDS + 10
 # "SSL Check now" for one binding (M4 WP-4c), general queue.
 BINDING_CHECK_JOB_NAME = "binding_check"
 BINDING_CHECK_WAIT_SECONDS = binding_check.DEADLINE_SECONDS + 10
+# Reading what a target offers (M5 WP-2b), general queue.
+INVENTORY_JOB_NAME = "target_inventory_read"
+INVENTORY_WAIT_SECONDS = push_inventory.WAIT_SECONDS
 
 
 class EgressClient(Protocol):
@@ -82,6 +86,10 @@ class EgressClient(Protocol):
     async def fetch_pins(self, target_id: uuid.UUID) -> dict[str, Any]: ...
 
     async def check_binding(self, binding_id: uuid.UUID) -> dict[str, Any]: ...
+
+    async def read_inventory(
+        self, target_id: uuid.UUID, trace_id: str | None
+    ) -> dict[str, Any]: ...
 
     async def close(self) -> None: ...
 
@@ -229,6 +237,17 @@ class ArqEgressClient:
             timed_out=AIA_WAIT_TIMEOUT,
         )
 
+    async def read_inventory(self, target_id: uuid.UUID, trace_id: str | None) -> dict[str, Any]:
+        """What a target offers, read by the agent in the worker (``InventoryReadResult``)."""
+        return await self._run(
+            INVENTORY_JOB_NAME,
+            {"target_id": str(target_id), "trace_id": trace_id},
+            queue=None,
+            wait=INVENTORY_WAIT_SECONDS,
+            unavailable=AIA_UNAVAILABLE,
+            timed_out=AIA_WAIT_TIMEOUT,
+        )
+
     async def close(self) -> None:
         if self._pool is not None:
             await self._pool.aclose()
@@ -256,6 +275,7 @@ class InlineEgressClient:
         self.push_calls: list[dict[str, Any]] = []
         self.pins_calls: list[dict[str, Any]] = []
         self.check_calls: list[dict[str, Any]] = []
+        self.inventory_calls: list[dict[str, Any]] = []
 
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.deps is None:
@@ -322,6 +342,13 @@ class InlineEgressClient:
         payload = {"binding_id": str(binding_id)}
         self.check_calls.append(payload)
         return await binding_check.run_binding_check(self.push_deps, payload)
+
+    async def read_inventory(self, target_id: uuid.UUID, trace_id: str | None) -> dict[str, Any]:
+        if self.push_deps is None or self.queue_down:
+            raise EgressError(AIA_UNAVAILABLE)
+        payload = {"target_id": str(target_id), "trace_id": trace_id}
+        self.inventory_calls.append(payload)
+        return await push_inventory.run_inventory_read(self.push_deps, payload)
 
     async def close(self) -> None:
         return None

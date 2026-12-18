@@ -44,6 +44,7 @@ from app.agent.protocol import (
     CleanupJobMessage,
     CleanupPayload,
     Fault,
+    InventoryRecord,
     JobMessage,
     JobType,
     Material,
@@ -78,6 +79,7 @@ from app.models import (
     PushJobType,
     PushStatus,
     Target,
+    TargetInventory,
 )
 from app.models.push import CODE_MAX, DETAIL_MAX
 from app.models.target import PINS_MAX
@@ -171,7 +173,14 @@ def agent_policy(settings: Settings) -> AgentPolicy:
     return AgentPolicy(
         blocked=blocked,
         device_networks=networks,
-        job_types=frozenset({JobType.PUSH.value, JobType.CLEANUP.value, JobType.REMOVE.value}),
+        job_types=frozenset(
+            {
+                JobType.PUSH.value,
+                JobType.CLEANUP.value,
+                JobType.REMOVE.value,
+                JobType.DISCOVER.value,
+            }
+        ),
         fault_injection=settings.agent_fault_injection,
     )
 
@@ -217,6 +226,21 @@ class _Secrets:
     def wipe(self) -> None:
         for buffer in self.buffers:
             buffer[:] = bytes(len(buffer))
+
+
+def open_credential(vault: Vault, target: Target, secrets: _Secrets) -> bytearray:
+    """The target's decrypted credential, kept in ``secrets`` to be wiped once the message is
+    built. Raises VaultError. The one reviewed opener of target credentials (push and remove
+    messages here, the inventory read in ``app.push.inventory``)."""
+    if target.credential_enc is None:
+        raise VaultError("no credential")
+    return secrets.keep(
+        open_target_credential(
+            vault,
+            TargetCredentialRef(tenant_id=target.tenant_id, target_id=target.id),
+            target.credential_enc,
+        )
+    )
 
 
 # --- building the message -------------------------------------------------------------------
@@ -281,13 +305,7 @@ async def _message(
     if deps.vault is None:
         raise _Refused(VAULT_UNAVAILABLE)
     try:
-        credential = secrets.keep(
-            open_target_credential(
-                deps.vault,
-                TargetCredentialRef(tenant_id=target.tenant_id, target_id=target.id),
-                target.credential_enc,
-            )
-        )
+        credential = open_credential(deps.vault, target, secrets)
     except VaultError:
         raise _Refused(VAULT_UNAVAILABLE) from None
     pins = list(target.tls_pins)
@@ -324,6 +342,7 @@ async def _message(
             ),
         )
     if job.job_type is PushJobType.REMOVE:
+        factory = definition.factory_objects.get(binding.service)
         return RemoveJobMessage(
             job_id=job.id,
             trace_id=job.trace_id,
@@ -334,10 +353,12 @@ async def _message(
                 service=binding.service,
                 confirm=check_address(binding, target, definition),
                 fingerprints=await certificate_fingerprints(db, job.tenant_id, job.certificate_id),
-                default=BindingRecord(
-                    service=binding.service,
-                    object_name=definition.factory_objects[binding.service],
-                ),
+                # No factory object (M5 WP-2b, W2b-b): delete the binding's objects when
+                # nothing on the device uses them.
+                default=None
+                if factory is None
+                else BindingRecord(service=binding.service, object_name=factory),
+                objects=[] if factory is not None else await binding_objects(db, binding.id),
                 postcheck=_postcheck(definition),
             ),
         )
@@ -377,6 +398,53 @@ async def certificate_fingerprints(
         .limit(100)
     )
     return sorted(set(rows))
+
+
+async def binding_objects(db: AsyncSession, binding_id: uuid.UUID) -> list[str]:
+    """The device objects pushes of this binding uploaded (M5 WP-2b): what a removal without
+    a factory object deletes when nothing uses it. Newest first, at most 100."""
+    results = await db.scalars(
+        select(PushJob.result)
+        .where(
+            PushJob.binding_id == binding_id,
+            PushJob.job_type == PushJobType.PUSH,
+            PushJob.result.is_not(None),
+        )
+        .order_by(PushJob.created_at.desc())
+        .limit(500)
+    )
+    names: list[str] = []
+    for raw in results:
+        uploaded = raw.get("uploaded") if isinstance(raw, dict) else None
+        name = uploaded.get("object_name") if isinstance(uploaded, dict) else None
+        if isinstance(name, str) and name and name not in names:
+            names.append(name)
+    return names[:100]
+
+
+async def store_inventory(
+    db: AsyncSession,
+    target: Target,
+    inventory: InventoryRecord,
+    now: datetime,
+    read_by: uuid.UUID | None,
+) -> None:
+    """Keep ``inventory`` as the target's last read (W2b-c), replacing any earlier one."""
+    row = await db.get(TargetInventory, target.id, with_for_update=True)
+    data = inventory.model_dump(mode="json")
+    if row is None:
+        db.add(
+            TargetInventory(
+                target_id=target.id,
+                tenant_id=target.tenant_id,
+                data=data,
+                read_at=now,
+                read_by=read_by,
+            )
+        )
+    else:
+        row.data, row.read_at, row.read_by = data, now, read_by
+    await db.flush()
 
 
 async def _rollback_version(
@@ -509,6 +577,9 @@ async def finish_job(
             job.next_retry_at = now + timedelta(minutes=minutes)
     removed = job.job_type is PushJobType.REMOVE and outcome in REMOVED
     if job.job_type is PushJobType.REMOVE:
+        if result is not None and result.inventory is not None and target is not None:
+            # W2b-b: what the removal read before deleting (who still uses the certificate).
+            await store_inventory(db, target, result.inventory, now, None)
         pins_change = await _unpin_removed(db, devices, target, job, outcome)
         if removed and binding is not None:
             await _delete_removed_binding(db, binding, job, trace_id)
