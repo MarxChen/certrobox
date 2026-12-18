@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/fortiweb.py`（M5 WP-2）。設計與決定見 `docs/decisions.md`「M5 WP-2：FortiWeb Connector」（W2-a～W2-k）與「M5 WP-2b：FortiWeb 讀取設備與移除」（W2b-a～W2b-c）。
 
-> **實機驗證狀態：讀取路徑已驗證，寫入路徑待實機驗證。** 2026-12-16～17 在實驗室 FortiWeb 7.6.11（FortiWeb-7611）與 8.0.8（FortiWeb-808）跑唯讀診斷（只有 GET，`fwb-lab-diag.py` v1～v5，使用者 `crx`），確認了下方「讀取」的路徑與欄位。寫入路徑依 Fortinet 的設定 API 規格（Swagger，`/api/v2.0/cmdb`，FortiWeb 7.6.0 與 8.0.0 的 system／waf／wad，專案負責人 2026-12-17 提供），`pytest -m lab tests/test_fortiweb_lab.py` 還沒在實機跑過。自動測試用程式內的模擬 FortiWeb（`backend/tests/fortiweb_fake.py`），依診斷結果撰寫。實機錄製的 fixtures 之後另開 PR（見「實驗室測試」）。
+> **實機驗證狀態：讀取路徑已驗證；policy／SNI 庫的匯入經實驗室寫入測試確認（2026-12-18），管理介面憑證庫的匯入在實機被拒（見「已知限制」）。** 2026-12-16～17 在實驗室 FortiWeb 7.6.11（FortiWeb-7611）與 8.0.8（FortiWeb-808）跑唯讀診斷（只有 GET，`fwb-lab-diag.py` v1～v5，使用者 `crx`），確認了下方「讀取」的路徑與欄位。寫入路徑依 Fortinet 的設定 API 規格（Swagger，`/api/v2.0/cmdb`，FortiWeb 7.6.0 與 8.0.0 的 system／waf／wad，專案負責人 2026-12-17 提供），`pytest -m lab tests/test_fortiweb_lab.py` 還沒在實機跑過。自動測試用程式內的模擬 FortiWeb（`backend/tests/fortiweb_fake.py`），依診斷結果撰寫。實機錄製的 fixtures 之後另開 PR（見「實驗室測試」）。
 
 ## 範圍
 
@@ -57,7 +57,7 @@ FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `
 
 ## 使用的 API
 
-狀態：**已驗證**＝唯讀診斷在 7.6.11 與 8.0.8 都看到；**規格**＝7.6.0 與 8.0.0 的設定 API 規格都有，待實驗室測試確認；**文件**＝Fortinet 技術文章，規格沒有列出（監控類 API 不在設定 API 規格內）。
+狀態：**已驗證**＝唯讀診斷在 7.6.11 與 8.0.8 都看到；**寫入測試**＝實驗室寫入測試（`fwb-lab-write-probe.py` v1、v2，2026-12-18，兩台都只建立 `crx-probe-*` 測試物件、不綁定，結束時刪除）在 7.6.11 與 8.0.8 都成功；**規格**＝7.6.0 與 8.0.0 的設定 API 規格都有，待實驗室測試確認；**文件**＝Fortinet 技術文章，規格沒有列出（監控類 API 不在設定 API 規格內）。
 
 ### 讀取
 
@@ -77,10 +77,13 @@ FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `
 
 | 步驟 | 呼叫 | 狀態 |
 | --- | --- | --- |
-| `upload` 中繼 | `POST cmdb/system/certificate.intermediate-certificate`（policy／SNI 庫）或 `POST cmdb/system/admin-certificate.intermediate-ca`（管理介面庫），`{"data": {"name": "crx-ca-<SHA-256 前段>", "certificate": PEM}}`；同名已存在就跳過。policy 庫裡已有同一張（例如手動匯入的 `Inter_Cert_1`，以 `system/certificate.intermediateca` 的序號＋主體比對）就直接用 | 規格 |
-| `upload` 憑證 | `POST cmdb/system/certificate.local` 或 `POST cmdb/system/admin-certificate.local`，`{"data": {"name", "type": "certificate", "status": "ok", "certificate", "private-key", "passwd", "flag"}}`：私鑰以 PKCS#8、隨機一次性密碼 AES-256 加密，密碼放 `passwd`；`flag` 在 policy 庫是整數 `0`（另加 `is-hsm: no`），在管理介面庫是字串 `"0"`（照規格） | 規格 |
-| `upload` 標記 | `PUT cmdb/system/{certificate.local｜admin-certificate.local}?mkey={名稱}` `{"data": {"comment": "Managed by CertRoboX"}}` | 規格 |
-| `upload` 群組 | 有中繼時建立與物件同名的群組並加入成員（`cmdb/system/certificate.intermediate-certificate-group` 或 `.../admin-certificate.intermediate-ca-group`，成員 `/members?mkey=`） | 規格（管理介面庫群組的成員路徑規格沒有列出，照 policy 庫的寫法） |
+| `upload` 中繼（policy／SNI 庫） | `POST system/certificate.json_inter_ca` `{"name": "crx-ca-<SHA-256 前段>", "certificate": PEM}`（沒有 `data` 外層；名稱照我們給的）；同名已存在就跳過。已有同一張（例如手動匯入的 `Inter_Cert_1`，以 `system/certificate.intermediateca` 的序號＋主體比對）就直接用 | 寫入測試 |
+| `upload` 憑證（policy／SNI 庫） | `POST system/certificate.local.json_cert` `{"name", "certificate", "private-key", "password"}`：私鑰以 PKCS#8、隨機一次性密碼 AES-256 加密，密碼放 `password`（放 `passwd` 會被拒） | 寫入測試 |
+| `upload`（管理介面庫） | `POST cmdb/system/admin-certificate.intermediate-ca` `{"data": {"name", "certificate"}}`、`POST cmdb/system/admin-certificate.local` `{"data": {"name", "type", "status", "certificate", "private-key", "passwd", "flag": "0"}}`（照規格） | **實機拒絕**（errcode -7721），可用的寫法待確認，見「已知限制」 |
+| `upload` 標記 | `PUT cmdb/system/{certificate.local｜admin-certificate.local}?mkey={名稱}` `{"data": {"comment": "Managed by CertRoboX"}}` | policy 庫：寫入測試；管理介面庫：規格 |
+| `upload` 群組 | 有中繼時建立與物件同名的群組並加入成員（`cmdb/system/certificate.intermediate-certificate-group` 或 `.../admin-certificate.intermediate-ca-group`，成員 `/members?mkey=`） | policy 庫：寫入測試；管理介面庫：規格（成員路徑規格沒有列出，照 policy 庫的寫法） |
+
+`cmdb` 的建立（`POST cmdb/system/certificate.local`、`.../certificate.intermediate-certificate`、`.../admin-certificate.local`、`.../admin-certificate.intermediate-ca`）在兩台實驗室設備上不論內容（PEM、base64、私鑰加密或不加密）都回 HTTP 500、errcode -7721「This certificate is invalid」，雖然設定 API 規格有列出。這是 2026-12-18 推送失敗（HTTP 500）的原因。`json_cert`、`json_inter_ca` 只出現在 7.6.0 的規格，8.0.8 也接受。
 | `bind`／`rollback` | `PUT cmdb/server-policy/policy?mkey={policy}` `{"data": {"certificate", "intermediate-certificate-group"}}`；`PUT cmdb/system/certificate.sni/members?mkey={sni}&sub_mkey={id}` `{"data": {"local-cert", "inter-group"}}`；`PUT cmdb/system/global` `{"data": {"https-certificate", "https-intermediate-certificate"}}`。之後重新讀取，不是新物件就 `device_api_error`（「the device did not take the certificate」） | `system/global` 規格；server policy 與 SNI 成員是技術文章（server-policy 模組的規格沒有提供） |
 | `commit` | — （設定即時生效） | |
 | `cleanup` | `DELETE cmdb/system/{…local}?mkey={名稱}`，同名群組也刪 | 規格 |
@@ -156,7 +159,8 @@ uv run pytest -m lab tests/test_fortiweb_lab.py -s
 
 ## 已知限制
 
-- 寫入路徑尚未實機驗證（依設定 API 規格）。
+- policy／SNI 庫的匯入、標記、群組與刪除經實驗室寫入測試確認（2026-12-18）；綁定與完整的推送流程（`tests/test_fortiweb_lab.py`）還沒在實機跑過。
+- **`management` 服務目前推不上去**：管理介面憑證庫沒有找到設備接受的匯入寫法（`cmdb` 建立被拒，`system/admin-certificate.*` 的 JSON 寫法設備直接斷線）。推送會在 `upload` 以 `device_rejected` 失敗，設備不變。要從 FortiWeb GUI 的請求找出正確寫法後另案修正。
 - 帳密是管理員密碼，不是 Token（見「認證與帳密」）。
 - 出廠管理憑證各台相同，釘選出廠憑證無法分辨設備。
 - 7.6.11 讀不到 policy／SNI 憑證的 PEM，`read_binding` 的指紋留空，以序號／主體判斷是否同一張。

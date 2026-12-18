@@ -321,7 +321,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### FortiWeb（M5 WP-2、WP-2b）
 
-說明、權限與專用管理員建立步驟見 [docs/connectors/fortiweb.md](docs/connectors/fortiweb.md)（讀取路徑經唯讀診斷驗證，**寫入尚未實機驗證**）。
+說明、權限與專用管理員建立步驟見 [docs/connectors/fortiweb.md](docs/connectors/fortiweb.md)（讀取路徑經唯讀診斷驗證；policy／SNI 庫的匯入經實驗室寫入測試確認；**管理介面服務 `management` 目前推不上去**，設備拒絕匯入管理介面憑證，待修正）。
 
 - 種類 `fortiweb`，一台 FortiWeb 一個目標：沒有參數，帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
 - 服務：`management`（管理介面，需要 `admingrp` 讀寫）、`server_policy`（範圍 `policy`）、`sni`（範圍 `sni`＋`domain`）。

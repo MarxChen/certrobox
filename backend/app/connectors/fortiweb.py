@@ -40,11 +40,19 @@ way:
   ``cmdb/system/admin-certificate.intermediate-ca`` and
   ``cmdb/system/admin-certificate.intermediate-ca-group``.
 
-An intermediate is added as ``POST <cas> {"data": {"name": "crx-ca-<SHA-256>", "certificate"}}``
-when missing (so a known one is found by name; in the policy store one already there under
-another name is found by serial number, issuer and subject). The certificate is ``POST <local>
-{"data": {"name", "type", "status", "certificate", "private-key", "passwd", ...}}``, the key
-encrypted (PKCS#8, AES-256) with a random one-time password in ``passwd``.
+An intermediate named ``crx-ca-<SHA-256>`` is added when missing (so a known one is found by
+name; in the policy store one already there under another name is found by serial number,
+issuer and subject). The key is encrypted (PKCS#8, AES-256) with a random one-time password.
+
+- Policy store (lab write probe 2026-12-18, 7.6.11 and 8.0.8: every ``cmdb`` create of a
+  certificate is refused with errcode -7721 "This certificate is invalid"):
+  ``POST system/certificate.json_inter_ca {"name", "certificate"}`` and
+  ``POST system/certificate.local.json_cert {"name", "certificate", "private-key",
+  "password"}`` (``password``; ``passwd`` is refused).
+- GUI store: ``POST <cas> {"data": {"name", "certificate"}}`` and ``POST <local> {"data":
+  {"name", "type", "status", "certificate", "private-key", "passwd", "flag"}}`` as in the
+  configuration API specification. **Refused the same way on the lab devices: no working
+  import is known yet.**
 
 Then ``PUT ...?mkey=<name>`` writes the marker in ``comment``, and the group of the object's
 name gets the chain's intermediates. An object of the same name is reused only when it carries
@@ -240,25 +248,32 @@ DEFINITION = DeviceDefinition(
 class _Store:
     """One of FortiWeb's two certificate stores."""
 
+    # The cmdb tables: listed, marked, deleted and grouped there.
     local: str
     cas: str
     groups: str
-    # Extra fields of a certificate import, as typed in the configuration API specification
-    # (``flag`` is an integer in one store and a string in the other).
-    import_fields: Mapping[str, Any]
+    # Where an import is sent. ``json_import``: the JSON upload calls (plain body, key
+    # password in ``password``); otherwise the cmdb create (``{"data": ...}``, ``passwd``).
+    local_import: str
+    ca_import: str
+    json_import: bool
 
 
 _POLICY_STORE = _Store(
     local="cmdb/system/certificate.local",
     cas="cmdb/system/certificate.intermediate-certificate",
     groups="cmdb/system/certificate.intermediate-certificate-group",
-    import_fields={"flag": 0, "is-hsm": "no"},
+    local_import="system/certificate.local.json_cert",
+    ca_import="system/certificate.json_inter_ca",
+    json_import=True,
 )
 _ADMIN_STORE = _Store(
     local="cmdb/system/admin-certificate.local",
     cas="cmdb/system/admin-certificate.intermediate-ca",
     groups="cmdb/system/admin-certificate.intermediate-ca-group",
-    import_fields={"flag": "0"},
+    local_import="cmdb/system/admin-certificate.local",
+    ca_import="cmdb/system/admin-certificate.intermediate-ca",
+    json_import=False,
 )
 # The policy store's intermediates with their serial number, issuer and subject (no PEM).
 _POLICY_CA_INFOS = "system/certificate.intermediateca"
@@ -684,11 +699,12 @@ class FortiWebConnector:
                 continue
             name = CA_PREFIX + _fingerprint(cert)[: NAME_MAX - len(CA_PREFIX)]
             if name not in present:
+                fields = {"name": name, "certificate": _pem(cert)}
                 await self._request(
                     target,
                     "POST",
-                    store.cas,
-                    body={"data": {"name": name, "certificate": _pem(cert)}},
+                    store.ca_import,
+                    body=fields if store.json_import else {"data": fields},
                 )
             names.append(name)
         if not set(names) <= set(_by_name(await self._list(target, store.cas))):
@@ -719,20 +735,24 @@ class FortiWebConnector:
     ) -> None:
         # One-time password for this import only; never stored or logged.
         password = secrets.token_urlsafe(24)
-        fields = {
-            "name": name,
-            "type": "certificate",
-            "status": "ok",
-            "passwd": password,
-            "private-key": _encrypted_key(material, password.encode("ascii")),
-            "certificate": material.leaf_pem,
-        }
-        del password
         store = _store(service)
-        await self._request(
-            target, "POST", store.local, body={"data": {**fields, **store.import_fields}}
-        )
-        fields.clear()
+        fields: dict[str, Any] = {
+            "name": name,
+            "certificate": material.leaf_pem,
+            "private-key": _encrypted_key(material, password.encode("ascii")),
+        }
+        if store.json_import:
+            fields["password"] = password
+            body: dict[str, Any] = fields
+        else:
+            # The cmdb create, typed as in the configuration API specification.
+            fields.update({"type": "certificate", "status": "ok", "passwd": password, "flag": "0"})
+            body = {"data": fields}
+        del password
+        try:
+            await self._request(target, "POST", store.local_import, body=body)
+        finally:
+            fields.clear()
 
     # --- the interface ------------------------------------------------------------------------
 

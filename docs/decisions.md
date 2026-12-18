@@ -3718,6 +3718,20 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 合併：PR #77（HA 保護與依規格修正）2026-12-17 16:25 由專案負責人合併，main `ecf1025`。唯讀診斷 v6（2026-12-17 16:34）：兩台單機的 `system/status.hastatus` 都回 200、`cfg_sync_state` 為 `Standalone`，保護不會擋住單機，不需要修正。
 
+### 實驗室寫入測試與匯入修正（2026-12-18）
+
+專案負責人 2026-12-18 10:02 回報：推送 `wp5-aia-crx-dev-test-6e1990` 到 FortiWeb-7611 的 `policy_161` 失敗，`POST cmdb/system/certificate.intermediate-certificate` 回 HTTP 500。專案負責人在兩台實驗室設備跑寫入測試（外部檔案 `fwb-lab-write-probe.py` v1、v2：只建立 `crx-probe-*` 測試物件、不綁定、結束時刪除，確認剩下 0 個）。分支 `feat/m5-wp2-fortiweb-import-fix`，從 main `ecf1025` 開。
+
+| 項目 | 結果（7.6.11 與 8.0.8 相同） | 修正 |
+| --- | --- | --- |
+| `cmdb` 建立憑證與中繼（policy 庫、管理介面庫） | 一律 HTTP 500、errcode -7721「This certificate is invalid」；PEM、base64、私鑰加密或不加密都一樣（含那張憑證真正的中繼 `CRX-WP5-Test-Issuing`） | 【判讀】不再用（規格有列出，但設備不接受） |
+| `POST system/certificate.json_inter_ca {name, certificate}` | 成功，名稱照我們給的，序號相同，cmdb 清單看得到、可以刪除 | policy 庫的中繼改用這個 |
+| `POST system/certificate.local.json_cert {name, certificate, private-key, password}` | 成功（私鑰加密，密碼欄位 `password`；用 `passwd` 回 500）；cmdb 清單看得到，`q_ref` 0，序號相同 | policy 庫的憑證改用這個 |
+| 標記 `PUT cmdb/system/certificate.local?mkey=` `comment`、群組建立與加入成員、刪除 | 都成功並讀回 | 不變 |
+| 管理介面庫（`system/admin-certificate.json_inter_ca`、`.local.json_cert`，規格沒有，猜測） | 設備直接斷線 | 不變；**`management` 服務目前推不上去**（在 `upload` 以 `device_rejected` 失敗，設備不變），等專案負責人從 GUI 抓匯入請求後另案修正 |
+
+測試：模擬 FortiWeb 照實機行為，policy 庫的 `cmdb` 建立一律回 500，新增 `json_cert`（`passwd` 回 500）與 `json_inter_ca`；`test_fortiweb_connector.py` 改為檢查走 JSON 上傳、不送 `cmdb` 建立，送出的欄位只有名稱、憑證與加密的私鑰（密碼不保留）。
+
 ## M5 WP-2b：FortiWeb 讀取設備與移除（2026-12-18）
 
 範圍：專案負責人 2026-12-18 10:02 確認 PR #76 的手動檢查全部通過後提出四項：N1 Server Policy 從設備讀取後用下拉清單選、N2 SNI 也是、N3 顯示每個 SNI 有沒有被 Server Policy 套用、被哪個套用、N4 刪除 Server Policy／SNI 綁定時也能「從設備移除這張憑證」，但要先確認沒有被使用。專案負責人 2026-12-18 10:12 核准計畫（AUTH-WP-2b，卡片「照計畫做 WP-2b」，外部檔案 `WP-2b-Plan.md`），包含 Connector 介面的變更。分支 `feat/m5-wp2b-fortiweb-discovery`，從 main `ecf1025` 開。
@@ -3764,4 +3778,6 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 - `tests/test_push_fortiweb.py`：讀取設備的 API（成功、`acme-ro` 403、其他租戶 404、稽核成功與失敗、次機 502 `device_rejected`）、刪除前確認（`still_bound` → 可以刪）、移除工作被拒後成功、沒有帳密 422、進行中的工作 409。
 - 前端：`composables/targets.spec.ts` 加 6 項；`pages.spec.ts` 的表格清單加兩個欄位設定。
 - 實機：未驗證。手動檢查與 crx-dev 實測見 PR。
+
+合併：PR #78 2026-12-18 13:21 由專案負責人合併，main `c20b407`。
 
