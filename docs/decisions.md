@@ -3732,6 +3732,29 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：模擬 FortiWeb 照實機行為，policy 庫的 `cmdb` 建立一律回 500，新增 `json_cert`（`passwd` 回 500）與 `json_inter_ca`；`test_fortiweb_connector.py` 改為檢查走 JSON 上傳、不送 `cmdb` 建立，送出的欄位只有名稱、憑證與加密的私鑰（密碼不保留）。
 
+合併：PR #79 2026-12-18 15:28 由專案負責人合併，main `fe4c252`。crx-dev 實測與重新推送的手動檢查待執行。
+
+### 管理介面憑證庫的匯入（2026-12-18）
+
+`management` 服務推不上去的修正。專案負責人 2026-12-18 14:42～14:45 在 FortiWeb GUI 用瀏覽器開發者工具擷取管理介面憑證（Admin Cert）的匯入請求（只看網址、方法與欄位名稱）：
+
+- 憑證與私鑰：`POST system/admin.certlocal`，multipart，欄位 `type=PKCS12Certificate`、`password`，檔案 `certificateWithKeyFile`（PFX）。沒有名稱欄位，**物件名稱取自上傳的檔名**（去掉 `.pfx`，專案負責人確認）。
+- 中繼 CA：`POST system/admin.inter_cert`，multipart，欄位 `type=localPC`，檔案 `uploadedFile`。
+
+寫入測試 v3（外部檔案 `fwb-lab-write-probe-v3.py`，2026-12-18 15:31，兩台都通過）：中繼上傳後 FortiWeb 自己命名為 `Inter_Cert_<n>`（不用檔名）；AES-256 的 PFX 匯入成功、名稱等於檔名；`PUT cmdb/system/admin-certificate.local?mkey=` 寫標記、群組建立與加入成員、刪除都成功並讀回；GUI 正在用的憑證不變。分支 `feat/m5-wp2-fortiweb-admin-import`，從 main `fe4c252` 開。
+
+| 項目 | 做法 |
+| --- | --- |
+| 憑證 | 憑證與私鑰在 agent 組成 PFX（PKCS#12，AES-256，隨機一次性密碼，用完即清），檔名 `<物件名稱>.pfx`，上傳後確認清單有這個名稱，再寫標記（與 policy 庫相同） |
+| 中繼 | 一張一張上傳，上傳前後比對清單，新增的那一個名稱就是它；不是剛好一個就 `device_api_error`（「imported intermediate not found」）並刪除這次已上傳的 |
+| 【判讀】中繼不去重 | 管理介面庫不提供中繼的內容（cmdb 的 `certificate` 是空的），無法判斷是否已有同一張，所以每次推送新版本都再上傳一份。沿用同名的標記物件時，改用它同名群組裡的成員，不再上傳；群組不在（例如手動刪除）才重新上傳 |
+| 【判讀】失敗時的處理 | 中繼上傳後、群組完成前任何一步失敗，刪除這次上傳的中繼（盡力而為；已被群組使用的會被設備拒絕而留下） |
+| 【判讀】清理 | 管理介面庫刪除同名群組後，再刪掉該群組原本的成員中 `q_ref` 為 0 的中繼（它們是隨那張憑證上傳的；仍被其他群組使用的不刪）。policy 庫的中繼仍不刪 |
+
+`cmdb` 建立（`POST cmdb/system/admin-certificate.local`、`.../admin-certificate.intermediate-ca`）不再使用。Connector 介面不變；`_call` 多了 multipart（`form`、`files`）的送法。
+
+測試：模擬 FortiWeb 的管理介面庫 `cmdb` 建立改為回 500，新增 `system/admin.certlocal`（解開 PFX、名稱取自檔名、同名回 500）與 `system/admin.inter_cert`（自動命名 `Inter_Cert_<n>`），中繼清單帶 `q_ref`、可以刪除；`test_fortiweb_connector.py` 改寫管理介面上傳的檢查（走 GUI 的兩個上傳、不送 `cmdb` 建立、第二個版本再上傳一份中繼），加沿用時用群組成員、匯入失敗時刪除剛上傳的中繼、清理時刪除孤兒中繼但保留仍被使用的（51 項）。實機：寫入測試 v3 驗證了各個呼叫；換上 GUI 憑證與完整推送流程待實機推送確認（手動檢查見 PR）。
+
 ## M5 WP-2b：FortiWeb 讀取設備與移除（2026-12-18）
 
 範圍：專案負責人 2026-12-18 10:02 確認 PR #76 的手動檢查全部通過後提出四項：N1 Server Policy 從設備讀取後用下拉清單選、N2 SNI 也是、N3 顯示每個 SNI 有沒有被 Server Policy 套用、被哪個套用、N4 刪除 Server Policy／SNI 綁定時也能「從設備移除這張憑證」，但要先確認沒有被使用。專案負責人 2026-12-18 10:12 核准計畫（AUTH-WP-2b，卡片「照計畫做 WP-2b」，外部檔案 `WP-2b-Plan.md`），包含 Connector 介面的變更。分支 `feat/m5-wp2b-fortiweb-discovery`，從 main `ecf1025` 開。
@@ -3779,5 +3802,5 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 - 前端：`composables/targets.spec.ts` 加 6 項；`pages.spec.ts` 的表格清單加兩個欄位設定。
 - 實機：未驗證。手動檢查與 crx-dev 實測見 PR。
 
-合併：PR #78 2026-12-18 13:21 由專案負責人合併，main `c20b407`。
+合併：PR #78 2026-12-18 13:21 由專案負責人合併，main `c20b407`。crx-dev `crx-dev-m5-wp2b-check.sh`（2026-12-18 15:31）：12 項全部通過；手動檢查 9 項待執行。
 
