@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.connectors.devices import DeviceRegistry
+from app.connectors.devices import DeviceDefinition, DeviceRegistry
 from app.models import (
     Binding,
     CertificateSite,
@@ -32,7 +32,8 @@ CREDENTIAL_MISSING = "target_credential_missing"
 OUT_OF_SCOPE = "binding_certificate_out_of_scope"
 VERSION_EXPIRED = "push_version_expired"
 IN_PROGRESS = "push_in_progress"
-# WP-7: the device has no factory default registered for this service.
+# WP-7: the device has no factory default registered for this service (and, since M5 WP-2b,
+# cannot delete an unused certificate from it either).
 REMOVE_UNSUPPORTED = "remove_unsupported"
 
 
@@ -55,6 +56,12 @@ async def certificate_fits_site(
         )
     )
     return not sites or site_id in sites
+
+
+def removable(definition: DeviceDefinition, service: str) -> bool:
+    """A certificate can be taken off ``service``: by binding its factory object (WP-7), or by
+    deleting it when nothing on the device uses it (M5 WP-2b, W2b-b)."""
+    return service in definition.factory_objects or service in definition.remove_when_unused
 
 
 async def active_job(db: AsyncSession, target_id: uuid.UUID) -> PushJob | None:
@@ -85,7 +92,7 @@ async def check_startable(
     if job_type is PushJobType.REMOVE:
         # Taking a certificate off a device is allowed even when it is no longer shared with
         # the target's Site (W2-b only limits what may be pushed).
-        if binding.service not in definition.factory_objects:
+        if not removable(definition, binding.service):
             raise PushRefused(REMOVE_UNSUPPORTED)
     elif not await certificate_fits_site(db, binding.certificate_id, target.site_id):
         raise PushRefused(OUT_OF_SCOPE)

@@ -26,6 +26,8 @@ from sqlalchemy import ColumnElement, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.protocol import InventoryRecord, Outcome
+from app.agent.runner import INVENTORY_UNSUPPORTED
 from app.api.deps import DB, Ctx, CurrentPrincipal, conflict, forbidden, not_found, unprocessable
 from app.api.target_schemas import (
     BindingCreate,
@@ -33,7 +35,10 @@ from app.api.target_schemas import (
     BindingUpdate,
     CredentialIn,
     DeviceKindOut,
+    InventoryOut,
     PinsIn,
+    RemovalCheckOut,
+    RemovalObjectOut,
     TargetCreate,
     TargetOut,
     TargetUpdate,
@@ -54,12 +59,22 @@ from app.connectors.devices import (
 )
 from app.core.context import AppResources
 from app.egress.errors import EgressError
-from app.models import Binding, Certificate, CertificateSite, CertVersion, Site, Target
+from app.models import (
+    Binding,
+    Certificate,
+    CertificateSite,
+    CertVersion,
+    Site,
+    Target,
+    TargetInventory,
+)
 from app.probe.target import TargetError, normalize_host, parse_target
 from app.push.binding_check import CHECK_NOT_SET, BindingCheckResult
 from app.push.check_address import CheckState, check_address, check_state
+from app.push.inventory import InventoryReadResult
 from app.push.pins import PinsFetchResult
-from app.push.service import IN_PROGRESS, active_job
+from app.push.run import binding_objects, store_inventory
+from app.push.service import CREDENTIAL_MISSING, IN_PROGRESS, active_job, removable
 from app.vault import VaultError
 from app.vault.target_credentials import TargetCredentialRef, seal_target_credential
 
@@ -392,8 +407,10 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             params=d.params.model_json_schema(),
             credential=d.credential.model_json_schema(),
             management_service=d.management_service,
-            removable_services=sorted(d.factory_objects),
+            removable_services=sorted(s for s in d.services if removable(d, s)),
+            remove_when_unused=sorted(d.remove_when_unused),
             scopes={s: m.model_json_schema() for s, m in d.scopes.items()},
+            inventory=d.inventory,
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
         if d is not None
@@ -657,6 +674,136 @@ async def set_pins(
         await db.refresh(target)
     counts = await _binding_counts(db, [target.id])
     return _target_out(target, counts.get(target.id, 0))
+
+
+# --- what the device offers (M5 WP-2b, approved 2026-12-18) ------------------------------
+
+
+async def _inventory_row(db: AsyncSession, target: Target) -> TargetInventory | None:
+    return await db.scalar(
+        select(TargetInventory).where(
+            TargetInventory.target_id == target.id,
+            TargetInventory.tenant_id == target.tenant_id,
+        )
+    )
+
+
+@router.get("/api/targets/{target_id}/inventory", response_model=InventoryOut)
+async def get_inventory(
+    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
+) -> InventoryOut:
+    """The target's last read of its scope options and certificate objects (W2b-c). A read
+    of stored data: not audited (M1a)."""
+    target = await _load_target(db, principal, target_id)
+    definition = devices.get(target.kind)
+    row = await _inventory_row(db, target)
+    return InventoryOut(
+        supported=definition is not None and definition.inventory,
+        read_at=None if row is None else row.read_at,
+        inventory=None if row is None else row.data,
+    )
+
+
+@router.post("/api/targets/{target_id}/inventory", response_model=InventoryOut)
+async def read_inventory(
+    target_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx, devices: Devices
+) -> InventoryOut:
+    """Have the agent read what the device offers now (``discover`` job, W2b-a) and keep it.
+    Needs ``target.manage``: the agent logs in with the target's credential. Audited as
+    ``target.discover``, success or failure; a device failure answers 502 with the code."""
+    async with Auditor(ctx, principal).action(
+        db, "target.discover", object_type=TARGET, object_id=target_id
+    ) as rec:
+        _require(principal, P.TARGET_MANAGE)
+        target = await _load_target(db, principal, target_id)
+        rec.tenant_id, rec.site_id = target.tenant_id, target.site_id
+        rec.details = {"name": target.name, "host": target.host, "port": target.port}
+        _check_manage(principal, target)
+        definition = devices.get(target.kind)
+        if definition is None or not definition.inventory:
+            raise unprocessable(INVENTORY_UNSUPPORTED)
+        if target.credential_enc is None:
+            raise unprocessable(CREDENTIAL_MISSING)
+        # One job at a time per target: no read while a push or removal runs.
+        if await active_job(db, target.id) is not None:
+            raise conflict(IN_PROGRESS)
+        try:
+            answer = InventoryReadResult.model_validate(
+                await ctx.egress.read_inventory(target.id, ctx.trace_id)
+            )
+        except EgressError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None
+        rec.details["outcome"] = answer.outcome.value
+        if answer.outcome is not Outcome.SUCCESS or answer.inventory is None:
+            code = answer.code or answer.outcome.value
+            rec.reason = code
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, code)
+        rec.details["counts"] = {
+            "scopes": {s: len(o) for s, o in answer.inventory.scopes.items()},
+            "objects": len(answer.inventory.objects),
+        }
+        if answer.inventory.truncated:
+            rec.details["truncated"] = True
+        now = datetime.now(UTC)
+        await store_inventory(db, target, answer.inventory, now, principal.user.id)
+    return InventoryOut(
+        supported=True, read_at=now, inventory=answer.inventory.model_dump(mode="json")
+    )
+
+
+def _removal_check(
+    binding: Binding, data: dict[str, Any], objects: Sequence[str]
+) -> tuple[bool, str | None, bool, list[RemovalObjectOut]]:
+    """(removable, reason, scope found, objects) from a stored read."""
+    record = InventoryRecord.model_validate(data)
+    option = next(
+        (o for o in record.scopes.get(binding.service, []) if o.scope == binding.scope), None
+    )
+    bound = option is not None and option.details.get("certificate") in objects
+    found = {o.name: o for o in record.objects}
+    out = [
+        RemovalObjectOut(name=name, present=False)
+        if name not in found
+        else RemovalObjectOut(
+            name=name,
+            present=True,
+            references=found[name].references,
+            used_by=list(found[name].used_by),
+        )
+        for name in objects
+    ]
+    in_use = any(o.present and (o.used_by or o.references not in (None, 0)) for o in out)
+    reason = "still_bound" if bound else "still_used" if in_use else None
+    return reason is None, reason, option is not None, out
+
+
+@router.get("/api/bindings/{binding_id}/removal", response_model=RemovalCheckOut)
+async def get_removal_check(
+    binding_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
+) -> RemovalCheckOut:
+    """Before deleting a binding: can its certificate also be removed from the device, as
+    far as the last read tells (W2b-b)? Not audited (a read of stored data)."""
+    binding, target = await _load_binding(db, principal, binding_id)
+    definition = devices.get(target.kind)
+    if definition is None or not removable(definition, binding.service):
+        return RemovalCheckOut(mode="unsupported")
+    if binding.service in definition.factory_objects:
+        return RemovalCheckOut(mode="factory")
+    objects = await binding_objects(db, binding.id)
+    row = await _inventory_row(db, target)
+    if row is None:
+        return RemovalCheckOut(
+            mode="unused", objects=[RemovalObjectOut(name=n, present=False) for n in objects]
+        )
+    ok, reason, scope_found, out = _removal_check(binding, row.data, objects)
+    return RemovalCheckOut(
+        mode="unused",
+        read_at=row.read_at,
+        removable=ok,
+        reason=reason,
+        scope_found=scope_found,
+        objects=out,
+    )
 
 
 # --- bindings --------------------------------------------------------------------------

@@ -3635,7 +3635,7 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 | W2-c 中繼 CA | 中繼匯入設備的中繼 CA 庫；每個上傳的物件建一個同名的中繼 CA 群組，綁定時與憑證一起換 |
 | W2-d（M5-Q06）ADOM | 不支援，`vdom` 固定 `root` |
 | W2-e（M5-Q07）同名物件 | 同名物件有 CertRoboX 標記、而且是同一張憑證就沿用，不重新上傳；否則拒絕。WP-3 FortiGate 也套用 |
-| W2-f（M5-Q08）從設備移除 | 只有 `management`（換回 `defaulthttpscert`）；`server_policy`、`sni` 沒有出廠憑證，刪綁定只刪平台紀錄 |
+| W2-f（M5-Q08）從設備移除 | 只有 `management`（換回 `defaulthttpscert`）；`server_policy`、`sni` 沒有出廠憑證，刪綁定只刪平台紀錄。**2026-12-18 由 W2b-b 修訂**：`server_policy`、`sni` 在憑證已沒有人使用時可以刪除（見「M5 WP-2b」） |
 | W2-g 管理介面憑證 | 匯入管理介面憑證庫再改用；指紋釘選沿用 M4-Q16（工作期間接受新舊指紋，成功後換釘新指紋） |
 | W2-h 部署模式 | 只驗證反向代理模式 |
 | W2-i 實驗室準備 | 兩台各一條測試 policy 與一個 SNI 設定（外部檔案 `FortiWeb-Lab-Prep.md`；專案負責人用自己的名稱建立，例如 `policy_162`、`SNI_172.16.0.162`） |
@@ -3689,7 +3689,7 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 ### 合併
 
-- 已合併 PR #76（2026-12-17 15:19，main `9f69b3b`），CI 全部通過。crx-dev 實測與手動檢查待專案負責人執行。
+- 已合併 PR #76（2026-12-17 15:19，main `9f69b3b`），CI 全部通過。crx-dev 實測 `crx-dev-m5-wp2-check.sh` 12／12 通過（2026-12-17 16:34，在 `9f69b3b` 與 `ecf1025` 各跑一次）；PR #76 的 9 項手動檢查專案負責人 2026-12-18 10:02 確認全部通過。
 
 ### HA 保護（2026-12-17）
 
@@ -3716,6 +3716,8 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：模擬 FortiWeb 改用上面的路徑（移除 multipart）；`test_fortiweb_connector.py` 改寫中繼與匯入的檢查並加 1 項（自己的中繼以名稱找到，不重複上傳），共 40 項。
 
+合併：PR #77（HA 保護與依規格修正）2026-12-17 16:25 由專案負責人合併，main `ecf1025`。唯讀診斷 v6（2026-12-17 16:34）：兩台單機的 `system/status.hastatus` 都回 200、`cfg_sync_state` 為 `Standalone`，保護不會擋住單機，不需要修正。
+
 ### 實驗室寫入測試與匯入修正（2026-12-18）
 
 專案負責人 2026-12-18 10:02 回報：推送 `wp5-aia-crx-dev-test-6e1990` 到 FortiWeb-7611 的 `policy_161` 失敗，`POST cmdb/system/certificate.intermediate-certificate` 回 HTTP 500。專案負責人在兩台實驗室設備跑寫入測試（外部檔案 `fwb-lab-write-probe.py` v1、v2：只建立 `crx-probe-*` 測試物件、不綁定、結束時刪除，確認剩下 0 個）。分支 `feat/m5-wp2-fortiweb-import-fix`，從 main `ecf1025` 開。
@@ -3729,4 +3731,53 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 | 管理介面庫（`system/admin-certificate.json_inter_ca`、`.local.json_cert`，規格沒有，猜測） | 設備直接斷線 | 不變；**`management` 服務目前推不上去**（在 `upload` 以 `device_rejected` 失敗，設備不變），等專案負責人從 GUI 抓匯入請求後另案修正 |
 
 測試：模擬 FortiWeb 照實機行為，policy 庫的 `cmdb` 建立一律回 500，新增 `json_cert`（`passwd` 回 500）與 `json_inter_ca`；`test_fortiweb_connector.py` 改為檢查走 JSON 上傳、不送 `cmdb` 建立，送出的欄位只有名稱、憑證與加密的私鑰（密碼不保留）。
+
+## M5 WP-2b：FortiWeb 讀取設備與移除（2026-12-18）
+
+範圍：專案負責人 2026-12-18 10:02 確認 PR #76 的手動檢查全部通過後提出四項：N1 Server Policy 從設備讀取後用下拉清單選、N2 SNI 也是、N3 顯示每個 SNI 有沒有被 Server Policy 套用、被哪個套用、N4 刪除 Server Policy／SNI 綁定時也能「從設備移除這張憑證」，但要先確認沒有被使用。專案負責人 2026-12-18 10:12 核准計畫（AUTH-WP-2b，卡片「照計畫做 WP-2b」，外部檔案 `WP-2b-Plan.md`），包含 Connector 介面的變更。分支 `feat/m5-wp2b-fortiweb-discovery`，從 main `ecf1025` 開。
+
+同一天回報的推送失敗（`POST cmdb/system/certificate.intermediate-certificate` 回 HTTP 500）不在這個 WP，等實驗室寫入測試的結果後另開修正 PR。
+
+### 決定（AUTH-WP-2b）
+
+| 編號 | 決定 |
+| --- | --- |
+| W2b-a 讀取設備（N1～N3） | Connector 介面加**選用**方法 `inventory(target) -> DeviceInventory`（`SupportsInventory` Protocol、`inventory_of()`；設備定義 `inventory=True`）：唯讀列出每個服務可綁定的範圍（`ScopeOption`：`scope`、`details`、`used_by`、`unsupported`）與憑證物件（`InventoryObject`：`name`、`managed`、`references`、`used_by`）。工作協定加工作類型 `discover`（步驟 `policy`、`inventory`），結果帶 `inventory`。中控台存最後一次讀取（新表 `target_inventory`，migration `0021`）。`POST /api/targets/{id}/inventory` 需要 `target.manage`、寫稽核 `target.discover`；`GET` 只是讀取，不稽核。新增綁定時可從下拉清單選，選了會填入範圍欄位，欄位仍可手動修改；沒有開 SNI 的 policy 使用的 SNI 會提示 |
+| W2b-b 移除（N4，修訂 W2-f） | 設備定義加 `remove_when_unused`（FortiWeb：`server_policy`、`sni`）。移除工作不改動 policy／SNI 的設定，只確認「這個綁定已不再使用這張憑證、設備上也沒有其他地方使用」才以 `cleanup(keep=[])` 刪除；不自動解除綁定。中繼 CA（`crx-ca-*`）保留 |
+| W2b-c 刪除前確認 | `GET /api/bindings/{id}/removal` 依最後一次讀取回答能不能刪（`still_bound`／`still_used`）；不能刪時對話框的勾選停用，可以在對話框「從設備重新讀取」。移除工作在設備上再確認一次，前置確認只是提示 |
+
+### 實作判讀【判讀】
+
+- `discover` 是同步的：API 經 worker 的 egress 工作（`target_inventory_read`，與讀取指紋、綁定 SSL Check 相同的模式）送到 agent，最多等 90 秒，不建立推送工作紀錄。目標有進行中的推送工作時回 409 `push_in_progress`；讀取期間不擋推送。
+- 只存最後一次成功的讀取（每個目標一筆），失敗不覆蓋；移除工作成功或被拒時，它在設備上讀到的內容也存成最新的讀取（`read_by` 為空）。
+- 移除時刪除的物件＝這個綁定歷次推送上傳的物件名稱（最多 100 個，從推送工作的結果取）；`cleanup(keep=[])` 沿用一般清理的規則，也會刪掉同一個憑證庫裡其他有標記、沒有被參照的物件。
+- 移除時 policy／SNI 已不存在：視為已解除（`remove_scope_gone`），繼續確認物件沒有被使用。物件都已不在設備上：成功（`remove_nothing_left`）。
+- 綁定讀回的目前物件就是我們推送的（名稱或指紋相符）：拒絕 `remove_still_bound`，設備不變。物件仍有 `q_ref` 或被列為使用中：拒絕 `remove_still_used`。刪完仍在：`remove_not_deleted`（失敗，設備可能部分變更由清理規則保證只動未使用的物件）。
+- 每張清單最多 500 筆、`used_by` 最多 20 個名稱、名稱最長 130 字元，超過就 `truncated`；不合格式的項目略過並標 `truncated`。`details` 只放名稱。
+- 同一個 SNI 設定有兩個相同網域的成員時標 `duplicate_domain`（推送會回 `device_invalid_params`）。
+- FortiWeb 的 `cleanup()` 在 `keep` 為空、範圍已不存在時不再報錯（移除時 policy 可能已被刪掉）。
+- 解密目標帳密的程式仍只有 `app/push/run.py`（新的 `open_credential()`，讀取設備也用它；`tests/test_target_credentials.py` 的白名單不變）。
+
+### 內容
+
+| 位置 | 變更 |
+| --- | --- |
+| `app/connectors/base.py` | `ScopeOption`、`InventoryObject`、`DeviceInventory`、`SupportsInventory`、`inventory_of()`（選用方法；既有方法不變） |
+| `app/connectors/devices.py` | `DeviceDefinition.inventory`、`remove_when_unused`（檢查服務存在、不與出廠物件重複、要有 `inventory`） |
+| `app/connectors/fortiweb.py` | `inventory()`；設備定義 `inventory=True`、`remove_when_unused=(server_policy, sni)`；`cleanup()` 容許範圍已不存在 |
+| `app/agent/protocol.py`、`runner.py` | 工作類型 `discover`、步驟 `inventory`、`InventoryRecord`；`RemovePayload.default` 可為空（沒有出廠物件時帶 `objects`）；`run_discover`、沒有出廠物件的移除流程與代碼 |
+| `app/models/target.py`、`alembic/versions/0021_target_inventory.py` | `target_inventory`（`target_id` 主鍵、`tenant_id`、`data` JSONB、`read_at`、`read_by`；與目標一起刪除） |
+| `app/push/inventory.py`（新增）、`run.py`、`service.py`、`app/egress/client.py`、`app/worker.py` | 讀取設備的 worker 工作；移除訊息帶上傳過的物件；存讀取結果；`removable()` |
+| `app/api/routes/targets.py`、`target_schemas.py` | `GET`／`POST /api/targets/{id}/inventory`、`GET /api/bindings/{id}/removal`；`/api/device-kinds` 加 `inventory`、`remove_when_unused`，`removable_services` 含 `server_policy`、`sni` |
+| 前端 | 新增綁定的下拉清單與「從設備讀取」；目標頁新卡片「設備上的 Server Policy 與 SNI」（兩張表，欄位設定 `target_inventory_policies`、`target_inventory_snis`）；刪除對話框的刪除前確認與重新讀取；i18n |
+| `docs/connectors/fortiweb.md`、`.claude/rules/connectors.md` | 讀取設備與移除；介面加選用方法 |
+
+### 測試
+
+- `tests/test_fortiweb_connector.py`（49 項）：加讀取設備、次機拒絕、經 agent 讀取（只送 GET、需要釘選）、移除的 `remove_still_bound`／`remove_still_used`／刪除憑證與群組／policy 已不存在／都已不在設備上。
+- `tests/test_push_fortiweb.py`：讀取設備的 API（成功、`acme-ro` 403、其他租戶 404、稽核成功與失敗、次機 502 `device_rejected`）、刪除前確認（`still_bound` → 可以刪）、移除工作被拒後成功、沒有帳密 422、進行中的工作 409。
+- 前端：`composables/targets.spec.ts` 加 6 項；`pages.spec.ts` 的表格清單加兩個欄位設定。
+- 實機：未驗證。手動檢查與 crx-dev 實測見 PR。
+
+合併：PR #78 2026-12-18 13:21 由專案負責人合併，main `c20b407`。
 

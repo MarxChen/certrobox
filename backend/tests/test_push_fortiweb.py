@@ -3,12 +3,14 @@ its login sealed in the vault, its management certificate read and pinned, then 
 binding and an SNI binding (each with its scope) pushed by the worker's built-in agent with the
 real Connector against the fake FortiWeb."""
 
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -22,7 +24,7 @@ from app.connectors.devices import DeviceRegistry
 from app.connectors.fortiweb import DEFINITION, MARKER, FortiWebConnector
 from app.core.config import Settings
 from app.egress.client import InlineEgressClient
-from app.models import Binding, Certificate, CertVersion, Target
+from app.models import Binding, Certificate, CertVersion, Target, TargetInventory
 from app.push.run import PushDeps
 from app.vault import Vault
 from tests import test_push_jobs as jobs
@@ -47,7 +49,7 @@ world = jobs.world
 
 AGENT_POLICY = AgentPolicy(
     blocked=allow_all,
-    job_types=frozenset({JobType.PUSH, JobType.CLEANUP, JobType.REMOVE}),
+    job_types=frozenset({JobType.PUSH, JobType.CLEANUP, JobType.REMOVE, JobType.DISCOVER}),
 )
 
 
@@ -97,7 +99,9 @@ async def test_fortiweb_policy_and_sni_push_end_to_end(
     [kind] = (await admin.get("/api/device-kinds")).json()
     assert (kind["kind"], kind["services"]) == ("fortiweb", ["management", "server_policy", "sni"])
     assert kind["management_service"] == "management"
-    assert kind["removable_services"] == ["management"]
+    assert kind["removable_services"] == ["management", "server_policy", "sni"]
+    assert kind["remove_when_unused"] == ["server_policy", "sni"]
+    assert kind["inventory"] is True
 
     response = await create(admin, "www.example.com", [world.site1.id], upload=bundle()[1])
     assert response.status_code == 201, response.text
@@ -223,3 +227,161 @@ async def test_fortiweb_policy_and_sni_push_end_to_end(
     for entry in await factory.audit():
         assert PASSWORD not in str(entry.details)
     assert all(authorized for _, _, _, authorized in fw.requests)
+
+
+# --- M5 WP-2b: reading the device, removing an unused certificate ----------------------------
+
+
+async def pinned_target(admin: AsyncClient, world: World, fw: FakeFortiWeb) -> str:
+    response = await admin.post(
+        "/api/targets",
+        json={
+            "site_id": str(world.site1.id),
+            "name": "FortiWeb-7611",
+            "kind": "fortiweb",
+            "host": HOST,
+            "ip": "127.0.0.1",
+            "port": fw.port,
+            "params": {},
+        },
+    )
+    assert response.status_code == 201, response.text
+    target_id = str(response.json()["id"])
+    response = await admin.put(
+        f"/api/targets/{target_id}/credential",
+        json={"credential": {"username": USER, "password": PASSWORD}},
+    )
+    assert response.status_code == 204, response.text
+    response = await admin.put(
+        f"/api/targets/{target_id}/pins", json={"pins": [fw.management.fingerprint]}
+    )
+    assert response.status_code == 200, response.text
+    return target_id
+
+
+async def test_fortiweb_inventory_and_removal_when_unused(
+    make_client: ClientFactory,
+    world: World,
+    fw: FakeFortiWeb,
+    deps: PushDeps,
+    factory: Factory,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    admin = await as_user(make_client, "acme-admin")
+    target_id = await pinned_target(admin, world, fw)
+    inventory_url = f"/api/targets/{target_id}/inventory"
+
+    # Never read yet.
+    shown = (await admin.get(inventory_url)).json()
+    assert (shown["supported"], shown["read_at"], shown["inventory"]) == (True, None, None)
+
+    # Reading needs target.manage; other tenants do not see the target at all.
+    readonly = await as_user(make_client, "acme-ro")
+    assert (await readonly.get(inventory_url)).status_code == 200
+    assert (await readonly.post(inventory_url)).status_code == 403
+    other = await as_user(make_client, "beta-admin")
+    assert (await other.get(inventory_url)).status_code == 404
+    assert (await other.post(inventory_url)).status_code == 404
+
+    response = await admin.post(inventory_url)
+    assert response.status_code == 200, response.text
+    read = response.json()
+    assert read["read_at"] is not None
+    assert [o["scope"] for o in read["inventory"]["scopes"]["server_policy"]] == [
+        {"policy": POLICY}
+    ]
+    assert (await admin.get(inventory_url)).json()["inventory"] == read["inventory"]
+    # The refused attempts above are audited as failures; this read as a success.
+    audits = await factory.audit("target.discover")
+    assert [a.result.value for a in audits] == ["failure", "failure", "success"]
+    audit = audits[-1]
+    assert audit.details["counts"] == {"scopes": {"server_policy": 1, "sni": 0}, "objects": 0}
+
+    # A device failure is a 502 with the Connector's code, audited as a failure; the last
+    # good read stays.
+    fw.ha_state = "Secondary"
+    response = await admin.post(inventory_url)
+    assert (response.status_code, response.json()["detail"]) == (502, "device_rejected")
+    fw.ha_state = None
+    failed = (await factory.audit("target.discover"))[-1]
+    assert (failed.result.value, failed.reason) == ("failure", "device_rejected")
+    assert (await admin.get(inventory_url)).json()["read_at"] == read["read_at"]
+
+    # Push to the policy, then ask whether deleting the binding could remove the certificate.
+    response = await create(admin, "www.example.com", [world.site1.id], upload=bundle()[1])
+    certificate_id = response.json()["certificate"]["id"]
+    response = await admin.post(
+        f"/api/targets/{target_id}/bindings",
+        json={
+            "service": "server_policy",
+            "scope": {"policy": POLICY},
+            "certificate_id": certificate_id,
+            "confirm": fw.confirm("policy.example"),
+        },
+    )
+    binding_id = response.json()["id"]
+    response = await admin.post(push_url(binding_id), json={})
+    assert response.json()["outcome"] == "success", response.text
+    name = fw.policy["certificate"]
+    removal_url = f"/api/bindings/{binding_id}/removal"
+    assert (await other.get(removal_url)).status_code == 404
+
+    await admin.post(inventory_url)
+    check = (await admin.get(removal_url)).json()
+    assert (check["mode"], check["removable"], check["reason"]) == ("unused", False, "still_bound")
+    assert check["objects"] == [
+        {"name": name, "present": True, "references": 1, "used_by": [POLICY]}
+    ]
+    # The agent refuses too: nothing changes, the binding stays.
+    response = await admin.post(f"/api/bindings/{binding_id}/remove")
+    assert response.json()["outcome"] == "rejected", response.text
+    assert response.json()["code"] == "remove_still_bound"
+    assert name in fw.local
+
+    # Someone switched the policy to another certificate on the device.
+    fw.policy.update({"certificate": FACTORY, "intermediate-certificate-group": ""})
+    await admin.post(inventory_url)
+    check = (await admin.get(removal_url)).json()
+    assert (check["removable"], check["reason"]) == (True, None)
+    response = await admin.post(f"/api/bindings/{binding_id}/remove")
+    assert response.json()["outcome"] == "success", response.text
+    assert name not in fw.local
+    assert fw.policy["certificate"] == FACTORY
+    async with sessionmaker() as db:
+        assert await db.get(Binding, binding_id) is None
+        row = await db.get(TargetInventory, uuid.UUID(target_id))
+    # The removal's own read is kept (before it deleted the certificate).
+    assert row is not None
+    assert row.read_by is None
+
+    for entry in await factory.audit():
+        assert PASSWORD not in str(entry.details)
+
+
+async def test_inventory_not_offered_while_a_job_runs_or_without_credential(
+    make_client: ClientFactory,
+    world: World,
+    fw: FakeFortiWeb,
+    deps: PushDeps,
+    egress: InlineEgressClient,
+) -> None:
+    admin = await as_user(make_client, "acme-admin")
+    response = await admin.post(
+        "/api/targets",
+        json={
+            "site_id": str(world.site1.id),
+            "name": "FortiWeb-no-login",
+            "kind": "fortiweb",
+            "host": HOST,
+            "ip": "127.0.0.1",
+            "port": fw.port,
+            "params": {},
+        },
+    )
+    target_id = response.json()["id"]
+    response = await admin.post(f"/api/targets/{target_id}/inventory")
+    assert (response.status_code, response.json()["detail"]) == (
+        422,
+        "target_credential_missing",
+    )
+    assert egress.inventory_calls == []

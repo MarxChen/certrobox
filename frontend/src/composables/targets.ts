@@ -6,7 +6,16 @@
  * the person: the API validates every field again and is the only authority.
  */
 
-import type { DeviceKind, ObjectSchema, SchemaProperty, Target } from '@/api/targets'
+import type {
+  BindingScope,
+  DeviceKind,
+  InventoryRecord,
+  ObjectSchema,
+  RemovalCheck,
+  SchemaProperty,
+  ScopeOption,
+  Target,
+} from '@/api/targets'
 
 export type FieldType = 'string' | 'integer' | 'boolean' | 'select'
 
@@ -191,6 +200,51 @@ export function canRemoveFromDevice(
   allowed: { manage: boolean; push: boolean },
 ): boolean {
   return allowed.manage && allowed.push && (kind?.removable_services ?? []).includes(service)
+}
+
+// --- what the device offers (M5 WP-2b) ----------------------------------------------------
+
+/** Two scopes name the same place (same keys and values, in any order). */
+export function sameScope(a: BindingScope, b: BindingScope): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && b[k] === a[k])
+}
+
+/** The read options of a service (empty when never read or the service has none). */
+export function inventoryOptions(
+  inventory: InventoryRecord | null | undefined,
+  service: string | null,
+): ScopeOption[] {
+  return service === null ? [] : (inventory?.scopes[service] ?? [])
+}
+
+/** A stable key of a scope, for a select's value. */
+export function scopeKey(scope: BindingScope): string {
+  return JSON.stringify(Object.keys(scope).sort().map((k) => [k, scope[k]]))
+}
+
+/** An SNI entry whose SNI configuration no server policy uses: a certificate pushed there is
+ * not served (W2b-a, N3). */
+export function unusedSni(service: string | null, option: ScopeOption | null | undefined): boolean {
+  return service === 'sni' && option != null && option.used_by.length === 0
+}
+
+/** What the delete dialog offers for removing the certificate from the device (W2b-b):
+ * `factory` (bind the device's own again), `removable`, `blocked` (still used), `unknown`
+ * (the device has not been read), `none` (not offered). */
+export type RemovalState = 'factory' | 'removable' | 'blocked' | 'unknown' | 'none'
+
+export function removalState(check: RemovalCheck | null | undefined): RemovalState {
+  if (!check || check.mode === 'unsupported') return 'none'
+  if (check.mode === 'factory') return 'factory'
+  if (check.removable === null) return 'unknown'
+  return check.removable ? 'removable' : 'blocked'
+}
+
+/** Who uses the binding's objects on the device, as last read (for the "still used" text). */
+export function removalUsers(check: RemovalCheck | null | undefined): string[] {
+  const users = (check?.objects ?? []).flatMap((o) => o.used_by)
+  return [...new Set(users)]
 }
 
 export function targetGaps(target: Target, kind: { management_service: string | null } | null): TargetGap[] {

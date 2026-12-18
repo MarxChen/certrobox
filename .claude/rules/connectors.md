@@ -20,6 +20,7 @@ paths:
 
 ## 介面（M4-Q01，2026-12-08 核准）
 - `services()`、`read_binding()`（Precheck 時讀回目前綁定的物件，回滾要用）、`upload()`、`bind()`、`commit()`、`rollback()`（綁回舊物件並 commit／reload）、`cleanup()`；沒有 `postcheck()`。定義在 `app/connectors/base.py`。**不得自行增減方法**，要改先提給專案負責人確認。
+- 選用方法 `inventory(target) -> DeviceInventory`（M5 WP-2b，2026-12-18 核准）：唯讀列出設備上可綁定的範圍與憑證物件，供下拉清單與「沒人使用才從設備刪除」。以 `SupportsInventory` Protocol／`inventory_of()` 判斷，設備定義要同時設 `inventory=True`；不實作的 Connector 不受影響。`detail`、`used_by` 只放名稱，不放設備回應原文。
 - 每種設備另外在 `app/connectors/devices.py` 登記「設備定義」（W2-a）：參數與帳密的格式（pydantic，禁止多餘欄位、錯誤不帶輸入，機密欄位用 `SecretStr`）、預設埠、可用服務、Postcheck 設定。中控台只接受已登記的種類；新增設備不需要 migration。
 - 綁定的範圍參數（M5-Q01～Q03，2026-12-15 核准）：同一台設備有多個同種服務時（例如 FortiGate 各 VDOM 的 SSL VPN、FortiWeb 的各個 Server Policy），以綁定的「範圍」區分。設備定義用 `DeviceDefinition.scopes` 登記每個服務的範圍格式（pydantic；值只能是 str／int／bool、不能有機密、管理介面服務不能有範圍）；Connector 從 `TargetInfo.scope` 讀取，方法與簽章不變。範圍建立後不能修改。
 - 只連 `TargetInfo.address`（agent 已依政策檢查過的位址）。

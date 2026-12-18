@@ -32,6 +32,8 @@ from app.egress.client import (
     BINDING_CHECK_JOB_NAME,
     BINDING_CHECK_WAIT_SECONDS,
     INSPECT_JOB_NAME,
+    INVENTORY_JOB_NAME,
+    INVENTORY_WAIT_SECONDS,
     JOB_NAME,
     PINS_JOB_NAME,
     PINS_WAIT_SECONDS,
@@ -42,6 +44,7 @@ from app.egress.client import (
 from app.egress.jobs import EgressDeps, run_aia_fetch, run_probe, run_request
 from app.probe import tls as probe_tls
 from app.push import binding_check as push_binding_check
+from app.push import inventory as push_inventory
 from app.push import pins as push_pins
 from app.push import queue as push_queue
 from app.push import run as push_run
@@ -78,6 +81,9 @@ PINS_JOB_TIMEOUT_SECONDS = push_pins.DEADLINE_SECONDS + 5
 PINS_KEEP_RESULT_SECONDS = PINS_WAIT_SECONDS + 25
 BINDING_CHECK_JOB_TIMEOUT_SECONDS = push_binding_check.DEADLINE_SECONDS + 5
 BINDING_CHECK_KEEP_RESULT_SECONDS = BINDING_CHECK_WAIT_SECONDS + 25
+# Reading what a target offers (M5 WP-2b): ends before the API stops waiting.
+INVENTORY_JOB_TIMEOUT_SECONDS = INVENTORY_WAIT_SECONDS - 10
+INVENTORY_KEEP_RESULT_SECONDS = INVENTORY_WAIT_SECONDS + 25
 
 
 def redis_settings(settings: Settings | None = None) -> RedisSettings:
@@ -144,6 +150,11 @@ async def pins_fetch_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[s
 async def binding_check_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     """Job ``BINDING_CHECK_JOB_NAME``: one SSL Check of a binding (M4 WP-4c)."""
     return await push_binding_check.run_binding_check(ctx["push_deps"], payload)
+
+
+async def inventory_read_job(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Job ``INVENTORY_JOB_NAME``: what a target offers, read by the agent (M5 WP-2b)."""
+    return await push_inventory.run_inventory_read(ctx["push_deps"], payload)
 
 
 async def push_sweep_job(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -225,6 +236,13 @@ def build_workers(
                 name=BINDING_CHECK_JOB_NAME,
                 timeout=BINDING_CHECK_JOB_TIMEOUT_SECONDS,
                 keep_result=BINDING_CHECK_KEEP_RESULT_SECONDS,
+                max_tries=1,
+            ),
+            func(
+                inventory_read_job,
+                name=INVENTORY_JOB_NAME,
+                timeout=INVENTORY_JOB_TIMEOUT_SECONDS,
+                keep_result=INVENTORY_KEEP_RESULT_SECONDS,
                 max_tries=1,
             ),
             func(

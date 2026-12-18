@@ -1,6 +1,6 @@
 # FortiWeb Connector
 
-程式：`backend/app/connectors/fortiweb.py`（M5 WP-2）。設計與決定見 `docs/decisions.md`「M5 WP-2：FortiWeb Connector」（W2-a～W2-j）。
+程式：`backend/app/connectors/fortiweb.py`（M5 WP-2）。設計與決定見 `docs/decisions.md`「M5 WP-2：FortiWeb Connector」（W2-a～W2-k）與「M5 WP-2b：FortiWeb 讀取設備與移除」（W2b-a～W2b-c）。
 
 > **實機驗證狀態：讀取路徑已驗證；policy／SNI 庫的匯入經實驗室寫入測試確認（2026-12-18），管理介面憑證庫的匯入在實機被拒（見「已知限制」）。** 2026-12-16～17 在實驗室 FortiWeb 7.6.11（FortiWeb-7611）與 8.0.8（FortiWeb-808）跑唯讀診斷（只有 GET，`fwb-lab-diag.py` v1～v5，使用者 `crx`），確認了下方「讀取」的路徑與欄位。寫入路徑依 Fortinet 的設定 API 規格（Swagger，`/api/v2.0/cmdb`，FortiWeb 7.6.0 與 8.0.0 的 system／waf／wad，專案負責人 2026-12-17 提供），`pytest -m lab tests/test_fortiweb_lab.py` 還沒在實機跑過。自動測試用程式內的模擬 FortiWeb（`backend/tests/fortiweb_fake.py`），依診斷結果撰寫。實機錄製的 fixtures 之後另開 PR（見「實驗室測試」）。
 
@@ -12,8 +12,10 @@
 | 服務 | 換的是 | 參數（綁定的 scope） | 從設備移除 |
 | --- | --- | --- | --- |
 | `management` | 管理介面（GUI 與 REST API）的憑證，`config system global` 的 `https-certificate` | 無（`management_service`，推送會改變釘選的指紋） | 可以：換回出廠 `defaulthttpscert` |
-| `server_policy` | 一條 server policy 的 HTTPS 憑證 | `policy`：policy 名稱 | 不提供（沒有出廠憑證；W2-f） |
-| `sni` | SNI 設定中一個網域的憑證 | `sni`：SNI 設定名稱；`domain`：成員的網域（完全相同，含正規表示式寫法） | 不提供（W2-f） |
+| `server_policy` | 一條 server policy 的 HTTPS 憑證 | `policy`：policy 名稱 | 只在設備上沒有任何地方使用這張憑證時刪除（沒有出廠憑證可綁回；W2b-b，修訂 W2-f） |
+| `sni` | SNI 設定中一個網域的憑證 | `sni`：SNI 設定名稱；`domain`：成員的網域（完全相同，含正規表示式寫法） | 同上（W2b-b） |
+
+- 讀取設備（M5 WP-2b，W2b-a）：`inventory()` 列出 server policy、SNI 成員（含使用該 SNI 設定的 policy）與 policy 庫的憑證，供新增綁定時從下拉清單選擇，見下方「讀取設備的 Server Policy 與 SNI」。
 
 - HA 叢集：只做保護，見下方「HA」。
 - 不含：Let's Encrypt 憑證（`certificate-type enable` 的 policy／成員回 `device_unsupported`）、多憑證（`multi-certificate` 或 `multi-local-cert` 開啟時回 `device_unsupported`）、沒開 SSL 的 policy（`device_unsupported`）、憑證群組（`certificate-group`）。
@@ -107,13 +109,34 @@ FortiWeb 的 policy 開啟 SNI 時，用戶端連線的 SNI 名稱符合某個 S
 
 FortiWeb HA 的兩台設備管理位址各自獨立、服務 IP 共用；設定（含憑證、私鑰、server policy、SNI）由主機同步到其他成員，**設定只能在主機改**，送到次機的 API 可能失敗或被主機蓋掉（[Fortinet 技術文章](https://community.fortinet.com/fortiweb-40/technical-tip-managing-fortiweb-server-pools-through-rest-api-in-ha-deployments-227754)、[同步範圍](https://docs.fortinet.com/document/fortiweb/7.4.1/administration-guide/435480)）。
 
-- 保護（2026-12-17）：每個工作（推送、移除、清理）一開始讀取綁定時先查 `GET system/status.hastatus`；`cfg_sync_state` 是 `Secondary` 就以 `device_rejected`（「this FortiWeb is an HA secondary」）拒絕，設備不變。回 404 視為單機。**未實機驗證**：實驗室沒有 HA，單機時這個路徑的回應待唯讀診斷 v6 確認。
+- 保護（2026-12-17）：每個工作（推送、移除、清理、讀取設備）一開始先查 `GET system/status.hastatus`；`cfg_sync_state` 是 `Secondary` 就以 `device_rejected`（「this FortiWeb is an HA secondary」）拒絕，設備不變。回 404 視為單機。唯讀診斷 v6（2026-12-17）確認兩台單機都回 200、`cfg_sync_state` 為 `Standalone`，保護不會擋住單機；實驗室沒有 HA，次機的回應未實機驗證。
 - 目標設定：一組 HA＝一個目標，位址填主機的管理位址。主備切換後要手動改成新主機的位址，並重新釘選管理憑證指紋。
 - 不含：自動找主機、目標記多個管理位址、推送後確認次機已同步、管理介面憑證（`system global`）是否同步到次機。這些另案設計（跨 FortiGate、FortiADC、Palo Alto 的 HA）。
 
-## 從設備移除（`management`）
+## 讀取設備的 Server Policy 與 SNI（M5 WP-2b）
 
-刪除 `management` 綁定時勾選「也從設備移除這張憑證」：agent 以 `rollback` 綁回出廠 `defaulthttpscert`，確認管理埠不再出示這張憑證。成功後綁定刪除、指紋從釘選中移除，要重新「讀取目前指紋」比對後釘選（出廠憑證各台相同，見上方注意）。清理只多信任 `default_fingerprint` 這一張；讀不到時物件留在設備上並警告 `cleanup_failed`。`server_policy`、`sni` 不提供移除。
+`inventory()`（Connector 介面的選用方法，2026-12-18 核准；見 `docs/decisions.md`「M5 WP-2b」）只用 GET，先做 HA 保護：
+
+| 呼叫 | 用來 |
+| --- | --- |
+| `GET cmdb/server-policy/policy` | `server_policy` 的選項：`policy`；`details` 帶目前的 `certificate`，開啟 SNI 時帶 `sni` |
+| `GET cmdb/system/certificate.sni`、`GET cmdb/system/certificate.sni/members?mkey={sni}` | `sni` 的選項：`sni`＋`domain`；`details.certificate`＝成員的 `local-cert`；`used_by`＝開啟 SNI、而且 `sni` 指向這個設定的 policy |
+| `GET cmdb/system/certificate.local` | policy 庫的憑證：`managed`＝註解是「Managed by CertRoboX」，`references`＝`q_ref`，`used_by`＝使用它的 policy 與「SNI 設定 / 網域」 |
+
+- 選項帶 `unsupported` 時畫面仍列出但標示原因，綁上去推送會被拒：`no_https`（policy 沒開 SSL）、`multiple_certificates`（多憑證）、`lets_encrypt`、`duplicate_domain`（同一 SNI 設定有兩個相同網域的成員，網域無法分辨）。
+- 每張清單最多 500 筆、每個 `used_by` 最多 20 個名稱，超過時 `truncated`，畫面提示仍可手動輸入。出廠 `defaulthttpscert` 不在 cmdb 清單裡，所以不會列出。
+- 讀取結果存在 `target_inventory`（每個目標只留最後一次成功的讀取）；`details` 只有名稱，不含設備回應的其他內容。
+
+## 從設備移除
+
+`management`：刪除綁定時勾選「也從設備移除這張憑證」：agent 以 `rollback` 綁回出廠 `defaulthttpscert`，確認管理埠不再出示這張憑證。成功後綁定刪除、指紋從釘選中移除，要重新「讀取目前指紋」比對後釘選（出廠憑證各台相同，見上方注意）。清理只多信任 `default_fingerprint` 這一張；讀不到時物件留在設備上並警告 `cleanup_failed`。
+
+`server_policy`、`sni`（M5 WP-2b，W2b-b）：沒有出廠憑證可以綁回，所以**不改動 policy 或 SNI 的設定**，只在這張憑證已沒有人使用時刪除：
+
+1. 刪除對話框先依最後一次讀取（`GET /api/bindings/{id}/removal`）告訴使用者能不能刪：這個綁定的 policy／SNI 仍在用這張憑證（`still_bound`），或其他 policy／SNI 在用（`still_used`）時不能勾選；可以在對話框「從設備重新讀取」。
+2. 移除工作在設備上再確認一次：讀回綁定，若仍是我們推送的物件 → `remove_still_bound`（拒絕，設備不變）；policy／SNI 已不存在 → 視為已解除；再讀一次設備，物件仍有 `q_ref` 或被列為使用中 → `remove_still_used`；都不在設備上 → 成功（`remove_nothing_left`）。
+3. 以 `cleanup(keep=[])` 刪除：只刪有 CertRoboX 標記、`q_ref` 為 0 的憑證與同名群組（與一般清理的規則相同，也會刪掉這個憑證庫中其他沒有被使用的標記物件）；中繼 CA（`crx-ca-*`）保留。刪完再讀，仍在 → `remove_not_deleted`。
+4. 成功後綁定刪除；這次讀到的設備內容也存成最新的讀取。
 
 ## 錯誤對照
 
@@ -144,4 +167,6 @@ uv run pytest -m lab tests/test_fortiweb_lab.py -s
 - 中繼 CA 不會被刪除（可能有其他群組使用）；群組不寫標記（診斷沒有看到群組的註解欄位），清理只刪與有標記的憑證同名、而且沒有被參照的群組。
 - 只驗證反向代理模式。
 - HA 只有「次機拒絕寫入」的保護，主備切換後要手動改目標位址（見「HA」）。
+- 讀取設備的結果是當時的快照：下拉清單與刪除前的提示依最後一次讀取，推送與移除工作都會在設備上再確認。
+- `server_policy`／`sni` 的移除不會解除 policy／SNI 的設定；要先在設備上改用其他憑證。
 - 私鑰在 Python 記憶體中會有無法覆寫的副本（與其他 Connector 相同）。

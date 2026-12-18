@@ -17,6 +17,8 @@ from app.agent.confirm import CheckTools
 from app.agent.policy import AgentPolicy
 from app.agent.protocol import (
     BindingRecord,
+    DiscoverJobMessage,
+    DiscoverPayload,
     Fault,
     JobMessage,
     Material,
@@ -28,8 +30,16 @@ from app.agent.protocol import (
     ResultMessage,
     TargetSpec,
 )
-from app.agent.runner import REMOVE_NOT_OURS, Agent, AgentDeps
-from app.agent.secrets import Secret
+from app.agent.runner import (
+    REMOVE_NOT_OURS,
+    REMOVE_NOTHING_LEFT,
+    REMOVE_SCOPE_GONE,
+    REMOVE_STILL_BOUND,
+    REMOVE_STILL_USED,
+    Agent,
+    AgentDeps,
+)
+from app.agent.secrets import REVEAL, Secret
 from app.connectors.base import (
     DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_AUTH_FAILED,
@@ -241,8 +251,12 @@ def test_registered_with_its_definition() -> None:
     assert DEFINITION.default_port == 443
     assert DEFINITION.services == ("management", "server_policy", "sni")
     assert DEFINITION.management_service == "management"
-    # W2-f: only the GUI certificate can be taken off, back to the factory one.
+    # W2-f: the GUI certificate is taken off by binding the factory one again.
     assert DEFINITION.factory_objects == {"management": FACTORY_CERT}
+    # M5 WP-2b: policies and SNI entries are read from the device; their certificate is
+    # removed only when nothing uses it (W2b-a, W2b-b).
+    assert DEFINITION.inventory
+    assert DEFINITION.remove_when_unused == ("server_policy", "sni")
     assert not DEFINITION.rollback_by_reupload
     # The management service has no scope; the others need one.
     assert set(DEFINITION.scopes) == {"server_policy", "sni"}
@@ -796,3 +810,191 @@ async def test_remove_refuses_someone_elses_certificate(
     result = await agent().run_remove(remove_job(fw, [versions.material().fingerprint]))
     assert (result.outcome, result.code) == (Outcome.REJECTED, REMOVE_NOT_OURS)
     assert fw.https_certificate == "gui-old"
+
+
+# --- inventory and removal when unused (M5 WP-2b) -------------------------------------------
+
+
+def discover_job(fw: FakeFortiWeb, *, pins: Sequence[str] | None = None) -> DiscoverJobMessage:
+    now = datetime.now(UTC)
+    return DiscoverJobMessage(
+        job_id=uuid.uuid4(),
+        issued_at=now,
+        deadline=now + timedelta(minutes=1),
+        discover=DiscoverPayload(
+            target=TargetSpec(
+                kind="fortiweb",
+                host=HOST,
+                port=fw.port,
+                ip="127.0.0.1",
+                params={},
+                credential=Secret(credential_json()),
+                tls_pins=list(pins if pins is not None else [fw.management.fingerprint]),
+            )
+        ),
+    )
+
+
+def remove_unused_job(
+    fw: FakeFortiWeb, service: str, fingerprints: Sequence[str], objects: Sequence[str]
+) -> RemoveJobMessage:
+    now = datetime.now(UTC)
+    return RemoveJobMessage(
+        job_id=uuid.uuid4(),
+        issued_at=now,
+        deadline=now + timedelta(minutes=10),
+        remove=RemovePayload(
+            target=TargetSpec(
+                kind="fortiweb",
+                host=HOST,
+                port=fw.port,
+                ip="127.0.0.1",
+                params={},
+                credential=Secret(credential_json()),
+                tls_pins=[fw.management.fingerprint],
+                scope=POLICY_SCOPE if service == "server_policy" else SNI_SCOPE,
+            ),
+            service=service,
+            fingerprints=list(fingerprints),
+            objects=list(objects),
+        ),
+    )
+
+
+async def pushed_to_policy(fw: FakeFortiWeb, versions: Versions) -> str:
+    result = await agent().run(job(versions, fw))
+    assert result.outcome is Outcome.SUCCESS, result
+    return str(fw.policy["certificate"])
+
+
+async def test_inventory_lists_policies_snis_and_certificates(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    name = await pushed_to_policy(fw, versions)
+    fw.add_sni(SERVICE_HOST, name)
+    fw.policies["plain-http"] = {"name": "plain-http", "ssl": "disable", "certificate": ""}
+    found = await connector().inventory(target(fw))
+
+    policies = {o.scope["policy"]: o for o in found.scopes["server_policy"]}
+    assert policies[POLICY].details == {"certificate": name, "sni": SNI_NAME}
+    assert policies[POLICY].unsupported is None
+    assert policies["plain-http"].unsupported == "no_https"
+    [entry] = found.scopes["sni"]
+    assert entry.scope == SNI_SCOPE
+    assert entry.details == {"certificate": name}
+    # N3: which server policies use the SNI configuration.
+    assert entry.used_by == (POLICY,)
+
+    objects = {o.name: o for o in found.objects}
+    assert objects[name].managed
+    assert objects[name].references == 2
+    assert objects[name].used_by == (POLICY, f"{SNI_NAME} / {SERVICE_HOST}")
+    # The device does not list its hidden default certificate.
+    assert FACTORY not in objects
+    assert not found.truncated
+
+
+async def test_inventory_refused_on_an_ha_secondary(fw: FakeFortiWeb) -> None:
+    fw.ha_state = "Secondary"
+    with pytest.raises(ConnectorError) as raised:
+        await connector().inventory(target(fw))
+    assert raised.value.code == DEVICE_REJECTED
+
+
+async def test_discover_job_reads_through_the_agent(fw: FakeFortiWeb, versions: Versions) -> None:
+    name = await pushed_to_policy(fw, versions)
+    raw = await agent().handle(discover_job(fw).model_dump_json(context={REVEAL: True}))
+    result = ResultMessage.model_validate_json(raw)
+    # The test agent's policy allows push jobs only.
+    assert (result.outcome, result.code) == (Outcome.REJECTED, "job_type_not_allowed")
+
+    before = len(fw.requests)
+    result = await agent().run_discover(discover_job(fw))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert result.inventory is not None
+    assert [o.scope for o in result.inventory.scopes["server_policy"]] == [POLICY_SCOPE]
+    assert name in {o.name for o in result.inventory.objects}
+    assert [s.step.value for s in result.steps] == ["policy", "inventory"]
+    no_secrets(result)
+    # Read-only.
+    assert {method for method, *_ in fw.requests[before:]} == {"GET"}
+
+
+async def test_discover_job_needs_the_pin(fw: FakeFortiWeb) -> None:
+    result = await agent().run_discover(discover_job(fw, pins=["0" * 64]))
+    assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, DEVICE_TRUST_FAILED)
+    assert result.inventory is None
+    assert fw.requests == []
+
+
+async def test_remove_unused_refused_while_the_policy_uses_it(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    name = await pushed_to_policy(fw, versions)
+    fingerprint = versions.material().fingerprint
+    result = await agent().run_remove(remove_unused_job(fw, "server_policy", [fingerprint], [name]))
+    assert (result.outcome, result.code) == (Outcome.REJECTED, REMOVE_STILL_BOUND)
+    assert name in fw.local
+    assert fw.policy["certificate"] == name
+
+
+async def test_remove_unused_refused_while_an_sni_entry_uses_it(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    name = await pushed_to_policy(fw, versions)
+    fw.add_sni(SERVICE_HOST, name)
+    # Someone switched the policy back by hand; the SNI entry still uses the certificate.
+    fw.policy["certificate"] = FACTORY
+    result = await agent().run_remove(
+        remove_unused_job(fw, "server_policy", [versions.material().fingerprint], [name])
+    )
+    assert (result.outcome, result.code) == (Outcome.REJECTED, REMOVE_STILL_USED)
+    assert name in fw.local
+    # The read is reported, to show who uses it.
+    assert result.inventory is not None
+    [obj] = [o for o in result.inventory.objects if o.name == name]
+    assert obj.used_by == [f"{SNI_NAME} / {SERVICE_HOST}"]
+
+
+async def test_remove_unused_deletes_the_certificate_and_its_group(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    name = await pushed_to_policy(fw, versions)
+    assert name in fw.groups
+    fw.policy.update({"certificate": FACTORY, "intermediate-certificate-group": ""})
+    result = await agent().run_remove(
+        remove_unused_job(fw, "server_policy", [versions.material().fingerprint], [name])
+    )
+    assert (result.outcome, result.code) == (Outcome.SUCCESS, None), result
+    assert name in result.deleted
+    assert name not in fw.local
+    assert name not in fw.groups
+    # Nothing was bound: the policy keeps what it uses.
+    assert fw.policy["certificate"] == FACTORY
+    assert [s.step.value for s in result.steps] == [
+        "policy",
+        "read_binding",
+        "inventory",
+        "cleanup",
+    ]
+    no_secrets(result)
+
+
+async def test_remove_unused_when_the_policy_is_gone(fw: FakeFortiWeb, versions: Versions) -> None:
+    name = await pushed_to_policy(fw, versions)
+    del fw.policies[POLICY]
+    result = await agent().run_remove(
+        remove_unused_job(fw, "server_policy", [versions.material().fingerprint], [name])
+    )
+    assert result.outcome is Outcome.SUCCESS, result
+    assert REMOVE_SCOPE_GONE in [s.code for s in result.steps]
+    assert name not in fw.local
+
+
+async def test_remove_unused_with_nothing_left_on_the_device(fw: FakeFortiWeb) -> None:
+    fw.add_sni(SERVICE_HOST, FACTORY)
+    result = await agent().run_remove(
+        remove_unused_job(fw, "sni", ["a" * 64], ["already-gone-20270101"])
+    )
+    assert (result.outcome, result.code) == (Outcome.SUCCESS, REMOVE_NOTHING_LEFT)
+    assert result.deleted == []
