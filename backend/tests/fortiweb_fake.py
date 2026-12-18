@@ -138,6 +138,10 @@ class FakeFortiWeb:
     bind_noop: bool = False
     # Change the GUI certificate, then drop the connection without an answer.
     drop_on_bind: bool = False
+    # After a GUI certificate change, drop this many requests without an answer: the HTTPS
+    # service restarting (lab 2026-12-19). ``restarting`` counts down.
+    restart_on_bind: int = 0
+    restarting: int = 0
     # HA: ``cfg_sync_state`` of system/status.hastatus ("In sync" on the primary, "Secondary"
     # on a secondary); None answers 404, as for a unit without the status.
     ha_state: str | None = None
@@ -384,6 +388,7 @@ class FakeFortiWeb:
                 if self.bind_noop:
                     return 200, None
                 self.bind_gui(cert, group)
+                self.restarting = self.restart_on_bind
                 return (-1, None) if self.drop_on_bind else (200, None)
             case ("GET", "cmdb/system/admin-certificate.local"):
                 return 200, [
@@ -560,6 +565,10 @@ class FakeFortiWeb:
         path = unquote(url.path)
         authorized = headers.get("authorization") == login_header()
         self.requests.append((method, path, url.query, authorized))
+        if self.restarting > 0:
+            self.restarting -= 1
+            writer.close()
+            return
         prefix = "/api/v2.0/"
         if not authorized:
             status, results = 401, None

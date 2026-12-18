@@ -83,6 +83,7 @@ certificates, but the management service's binding is what the API presents, rea
 pinned connection itself. The agent's TLS check after the push tells for sure either way.
 """
 
+import asyncio
 import base64
 import contextlib
 import hashlib
@@ -473,8 +474,22 @@ class _LostResponse(Exception):
 class FortiWebConnector:
     kind: ClassVar[str] = KIND
 
-    def __init__(self, *, connect_timeout: float = 10.0, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        *,
+        connect_timeout: float = 10.0,
+        timeout: float = 30.0,
+        gui_settle: float = 10.0,
+        gui_poll: float = 2.0,
+        gui_wait: float = 90.0,
+    ) -> None:
         self._timeout = httpx.Timeout(timeout, connect=connect_timeout)
+        # After the GUI certificate changes, FortiWeb restarts its HTTPS service: connections
+        # are refused or dropped for a while (lab 2026-12-19, 8.0.8). Wait ``gui_settle``, then
+        # read every ``gui_poll`` until two reads in a row answer, for at most ``gui_wait``.
+        self._gui_settle = gui_settle
+        self._gui_poll = gui_poll
+        self._gui_wait = gui_wait
 
     # --- plumbing -----------------------------------------------------------------------------
 
@@ -683,9 +698,16 @@ class FortiWebConnector:
             data = {"local-cert": certificate, "inter-group": group}
         # The answer may be lost (the GUI switching certificates); reading again tells.
         with contextlib.suppress(_LostResponse):
-            await self._call(target, "PUT", path, body={"data": data})
+            if service == MANAGEMENT:
+                await self._put_gui(target, path, data)
+            else:
+                await self._call(target, "PUT", path, body={"data": data})
         try:
-            now = await self._bound(target, service)
+            now = (
+                await self._after_gui_restart(target)
+                if service == MANAGEMENT
+                else await self._bound(target, service)
+            )
         except ConnectorError as error:
             if service == MANAGEMENT and error.code == DEVICE_TRUST_FAILED:
                 # The GUI now presents a certificate the job does not pin: the setting
@@ -694,6 +716,48 @@ class FortiWebConnector:
             raise
         if now != (certificate, group):
             raise ConnectorError(DEVICE_API_ERROR, "the device did not take the certificate")
+
+    async def _put_gui(self, target: TargetInfo, path: str, data: Mapping[str, str]) -> None:
+        """The GUI setting change. A connection that cannot be opened sent nothing: the HTTPS
+        service may still be restarting after an earlier change (a rollback right after a
+        failed bind), so try again until ``gui_wait``."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._gui_wait
+        while True:
+            try:
+                await self._call(target, "PUT", path, body={"data": data})
+                return
+            except ConnectorError as error:
+                if error.code not in (DEVICE_UNREACHABLE, DEVICE_TIMEOUT):
+                    raise
+                if loop.time() >= deadline:
+                    raise
+            await asyncio.sleep(self._gui_poll)
+
+    async def _after_gui_restart(self, target: TargetInfo) -> tuple[str, str]:
+        """The GUI setting once the HTTPS service answers again after a certificate change:
+        two reads in a row, after ``gui_settle``. A refused, timed-out or dropped connection
+        means it is still restarting."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._gui_settle + self._gui_wait
+        await asyncio.sleep(self._gui_settle)
+        answered: tuple[str, str] | None = None
+        while True:
+            try:
+                now = await self._bound(target, MANAGEMENT)
+            except ConnectorError as error:
+                if error.code not in (DEVICE_UNREACHABLE, DEVICE_TIMEOUT, DEVICE_API_ERROR):
+                    raise
+                answered = None
+            else:
+                if answered == now:
+                    return now
+                answered = now
+            if loop.time() >= deadline:
+                raise ConnectorError(
+                    DEVICE_TIMEOUT, "management interface did not answer after the change"
+                )
+            await asyncio.sleep(self._gui_poll)
 
     # --- certificates -------------------------------------------------------------------------
 

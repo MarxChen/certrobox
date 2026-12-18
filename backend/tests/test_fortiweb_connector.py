@@ -10,6 +10,7 @@ import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -45,6 +46,7 @@ from app.connectors.base import (
     DEVICE_AUTH_FAILED,
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
+    DEVICE_TIMEOUT,
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
@@ -108,8 +110,10 @@ async def fw76(tmp_path: Path) -> AsyncIterator[FakeFortiWeb]:
         yield fake
 
 
-def connector() -> FortiWebConnector:
-    return FortiWebConnector(connect_timeout=2.0, timeout=5.0)
+def connector(gui_wait: float = 5.0) -> FortiWebConnector:
+    return FortiWebConnector(
+        connect_timeout=2.0, timeout=5.0, gui_settle=0, gui_poll=0.01, gui_wait=gui_wait
+    )
 
 
 def target(
@@ -807,6 +811,67 @@ async def test_management_success(fw: FakeFortiWeb, versions: Versions) -> None:
     assert result.previous is not None
     assert result.previous.object_name == FACTORY_CERT
     no_secrets(result)
+
+
+async def test_management_waits_for_the_gui_to_restart(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    """The HTTPS service restarts after the GUI certificate changes (lab 2026-12-19, 8.0.8):
+    the push and its rollback wait for it instead of failing on the dropped connections."""
+    fw.restart_on_bind = 4
+    result = await agent().run(job(versions, fw, "management"))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert fw.gui.fingerprint == versions.material().fingerprint
+    no_secrets(result)
+
+
+async def test_management_rollback_waits_for_the_gui_to_restart(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    fw.restart_on_bind = 4
+    result = await agent().run(job(versions, fw, "management", faults=[Fault.POSTCHECK_MISMATCH]))
+    assert result.outcome is Outcome.ROLLED_BACK, result
+    assert fw.https_certificate == FACTORY_CERT
+    assert fw.gui is fw.factory
+    no_secrets(result)
+
+
+async def test_management_change_is_sent_again_while_the_gui_refuses_connections(
+    fw: FakeFortiWeb, versions: Versions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rollback right after a failed bind: the HTTPS service still refuses connections, so
+    nothing was sent; the change goes out once it accepts them again."""
+    c = connector()
+    install_old_gui(fw, versions)
+    t = target(fw, {}, pins=(fw.gui.fingerprint, fw.factory.fingerprint))
+    real = c._call
+    refused = 2
+
+    async def call(target: TargetInfo, method: str, path: str, **kwargs: Any) -> Any:
+        nonlocal refused
+        if method == "PUT" and refused:
+            refused -= 1
+            raise ConnectorError(DEVICE_UNREACHABLE)
+        return await real(target, method, path, **kwargs)
+
+    monkeypatch.setattr(c, "_call", call)
+    await c.rollback(t, "management", DeviceBinding(service="management", object_name=FACTORY_CERT))
+    assert refused == 0
+    assert fw.https_certificate == FACTORY_CERT
+
+
+async def test_management_gives_up_when_the_gui_does_not_come_back(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    c = connector(gui_wait=0.2)
+    new = cert_material(versions.material())
+    t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
+    obj = await c.upload(t, "management", new)
+    fw.restart_on_bind = 10_000
+    with pytest.raises(ConnectorError) as exc:
+        await c.bind(t, "management", obj)
+    assert exc.value.code == DEVICE_TIMEOUT
+    assert fw.https_certificate == obj.object_name
 
 
 async def test_management_rolled_back(fw: FakeFortiWeb, versions: Versions) -> None:

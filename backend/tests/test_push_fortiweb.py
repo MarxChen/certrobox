@@ -68,7 +68,9 @@ def deps(app: FastAPI, vault: Vault, settings: Settings, egress: InlineEgressCli
     app.state.resources = replace(app.state.resources, devices=registry)
     agent = Agent(
         AgentDeps(
-            connectors=ConnectorRegistry([FortiWebConnector(connect_timeout=2.0, timeout=5.0)]),
+            connectors=ConnectorRegistry(
+                [FortiWebConnector(connect_timeout=2.0, timeout=5.0, gui_settle=0, gui_poll=0.01)]
+            ),
             policy=AGENT_POLICY,
             resolver=resolve_local,
             connect_timeout=2.0,
