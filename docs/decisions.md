@@ -3985,3 +3985,25 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：後端 `tests/test_me_preferences.py`（`topology_zoom` 預設、存取、不合法的值 422、存的值壞掉回到預設）；前端 `composables/topology.spec.ts`（開啟時的視窗位置、比例範圍、SSL Check 補確認的四種情況）。縮放、清單與徽章的畫面由手動檢查。
 
+結果：WP-2f 已合併 PR #86（2026-12-21 16:33，main `e58d21f`）；crx-dev 實測 7 項通過、手動檢查 6 項通過（2026-12-21 17:30）。
+
+## M5 WP-2g：拓撲圖的預設比例、預設大畫板、卡片的兩種操作（2026-12-21）
+
+範圍：專案負責人 2026-12-21 17:30 的回饋：75%／100% 打開時靠左，不好用，希望記住上次的比例或有一個「把目前比例設成預設」的按鈕；拓撲圖預設就要是大畫板，左側選單不縮小，關聯清單預設收合；憑證與裝置卡片點了可以在拓撲圖篩選，或選擇「在拓撲圖查看」「明細頁」。17:34 在卡片選「照計畫做」核准（AUTH-WP-2g，外部檔案 `WP-2g-Plan.md`；採按鈕，不採自動記住上次比例）。分支 `feat/m5-wp2g-topology-layout`，從 main `e58d21f` 開。
+
+### 決定（AUTH-WP-2g）
+
+| 編號 | 決定 |
+| --- | --- |
+| G-1 預設比例 | 「開啟時」選單改為「預設：符合畫面／N%」下拉按鈕，選單「設為目前比例（N%）」「改回符合畫面」。個人偏好 `topology_zoom` 改為 `fit` 或 20～200 的整數，WP-2f 存的 `"75"`、`"100"` 讀成 75、100（依 M1e 不寫稽核）。固定比例打開時圖置中；某個方向比畫板大時從上緣或左緣開始。不自動記住上次的比例：每次縮放都會寫入帳號設定，臨時放大後下次打開也是放大 |
+| G-2 預設大畫板 | 頁面標題列、提示列與畫板卡片預設佔滿頂欄以下的視窗，左側選單不縮小；「放大檢視」保留，再縮小選單、隱藏頁面標題。關聯清單預設收合、展開後捲到清單、狀態不存；列印時一律展開 |
+| G-3 卡片的兩種操作 | 憑證與裝置卡片的名稱點了跳出選單「在拓撲圖查看」「明細頁」（已經是目前畫的對象時不顯示「在拓撲圖查看」）；綁定服務卡片維持連到推送紀錄 |
+
+【判讀】
+- 「設為目前比例」只存設定、不移動畫面（畫面已經是這個比例）；「改回符合畫面」存設定並馬上符合畫面。
+- 大畫板的最小高度：整個區塊 520px、畫板卡片 360px，矮視窗時改為捲動頁面，不壓扁畫板。
+
+內容：後端 `api/schemas.py`（`TopologyZoomPercent`、`TopologyZoom`）；前端 `api/auth.ts`（型別）、`composables/topology.ts`（`Box`、`openingViewport()` 置中、拿掉 `TOPOLOGY_ZOOMS`）、`components/topology/useTopologyOpening.ts`（量畫出的大小與畫板尺寸）、`TopologyControls.vue`（預設比例下拉按鈕）、`TopologyNodeCard.vue`（名稱選單）、`views/topology/TopologyView.vue`（大畫板版面、清單收合、列印展開）；i18n `topology.defaultZoom.*`（取代 `topology.opening.*`）、`topology.node.viewHere`、`details`、`topology.list.titleCount`、`expand`、`collapse`；DS `TopologyCanvas.md`。
+
+測試：後端 `tests/test_me_preferences.py`（百分比存取與上下限、19／201／小數／文字回 422、WP-2f 存的 `"75"`／`"100"` 照樣讀出、壞值回到 `fit`）；前端 `composables/topology.spec.ts`（置中、比畫板大時從上緣與左緣開始、上限）。版面、清單收合與卡片選單由手動檢查。
+
