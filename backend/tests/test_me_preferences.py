@@ -15,6 +15,7 @@ DEFAULTS: dict[str, Any] = {
     "theme": "system",
     "table_density": "compact",
     "sidebar_collapsed": False,
+    "topology_zoom": "fit",
     "tables": {},
     # Set by POST /api/notifications/seen only (UI v2 WP-5).
     "notifications_seen_at": None,
@@ -69,6 +70,18 @@ async def test_sidebar_collapsed_is_saved_and_read_back(alice: AsyncClient) -> N
     assert response.json()["sidebar_collapsed"] is False
 
 
+async def test_topology_zoom_is_saved_and_read_back(alice: AsyncClient) -> None:
+    """How the certificate topology opens (M5 WP-2f K-1); not audited like the others (M1e)."""
+    response = await alice.patch("/api/me/preferences", json={"topology_zoom": "75"})
+    assert response.status_code == 200, response.text
+    assert response.json() == {**DEFAULTS, "topology_zoom": "75"}
+    await alice.patch("/api/me/preferences", json={"theme": "dark"})
+    me = (await alice.get("/api/me")).json()
+    assert me["preferences"] == {**DEFAULTS, "theme": "dark", "topology_zoom": "75"}
+    response = await alice.patch("/api/me/preferences", json={"topology_zoom": "fit"})
+    assert response.json()["topology_zoom"] == "fit"
+
+
 async def test_table_layouts_merge_per_list_and_null_resets(alice: AsyncClient) -> None:
     other = {"columns": [{"key": "name", "visible": True}], "widths": {}}
     response = await alice.patch(
@@ -99,6 +112,8 @@ async def test_table_layouts_merge_per_list_and_null_resets(alice: AsyncClient) 
         {"theme": 1},
         {"sidebar_collapsed": "yes"},
         {"sidebar_collapsed": 1},
+        {"topology_zoom": "50"},
+        {"topology_zoom": 75},
         {"tables": {"Audit-Log": {"columns": []}}},
         {"tables": {"audit_log": {"columns": [{"key": "ts"}]}}},
         {"tables": {"audit_log": {"columns": [], "widths": {"ts": 10}}}},
@@ -178,6 +193,7 @@ async def test_only_own_account_changes(
         "theme": "dark",
         "table_density": "comfortable",
         "sidebar_collapsed": False,
+        "topology_zoom": "fit",
         "tables": {"audit_log": AUDIT_LAYOUT},
         "notifications_seen_at": None,
     }
@@ -208,6 +224,7 @@ async def test_invalid_stored_values_fall_back_to_defaults(
                     "theme": "neon",
                     "table_density": "comfortable",
                     "sidebar_collapsed": "true",
+                    "topology_zoom": "33",
                     "old": 1,
                     # One valid layout survives; the broken ones are dropped individually.
                     "tables": {
@@ -224,6 +241,7 @@ async def test_invalid_stored_values_fall_back_to_defaults(
         "theme": "system",
         "table_density": "comfortable",
         "sidebar_collapsed": False,
+        "topology_zoom": "fit",
         "tables": {"audit_log": AUDIT_LAYOUT},
         "notifications_seen_at": None,
     }
