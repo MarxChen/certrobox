@@ -293,7 +293,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`，5～1440 分鐘）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`，1～365 天）自動清理更舊的物件，永遠保留目前與前一版。兩個值都在「系統設定」畫面修改（M5 WP-2d）。
 - **設備網段**：`deploy/.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）。**空值＝不連任何設備**。開發與實驗室設 `10.16.0.0/24,172.16.0.0/24`，改完重建 worker。
 - **稽核**：Site 管理員可以看自己 Site 的稽核 Log。
-- 支援的設備：Proxmox VE、FortiGate 管理介面、FortiWeb（見下面三節）。Ubuntu／AlmaLinux 等整個系統完成後再做。
+- 支援的設備：Proxmox VE、FortiGate（管理介面、SSL VPN、防火牆認證）、FortiWeb（見下面三節）。Ubuntu／AlmaLinux 等整個系統完成後再做。
 
 ### 管理介面指紋釘選與重傳回滾（M4 WP-5a）
 
@@ -311,14 +311,15 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 建好目標後先讀取並釘選管理介面指紋，再推送。推送 = 寫入自訂憑證 → 重新載入 pveproxy → TLS 確認；失敗時回滾（推送前是節點自己的憑證就刪除自訂憑證，否則重傳憑證庫的舊版本）。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_proxmox_lab.py -s`（只在需要時手動執行；讀 `lab/inventory.yaml`，格式見 `lab/inventory.example.yaml`）。
 
-### FortiGate 管理介面（M4 WP-6）
+### FortiGate（M4 WP-6、M5 WP-3）
 
-說明、權限與 Token 建立步驟見 [docs/connectors/fortigate.md](docs/connectors/fortigate.md)（**尚未實機驗證**）。
+說明、權限與 Token 建立步驟見 [docs/connectors/fortigate.md](docs/connectors/fortigate.md)（管理介面經 FG-VM 實機驗證；SSL VPN、防火牆認證與 VDOM **尚未實機驗證**）。
 
-- 種類 `fortigate`，一台 FortiGate 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，設定檔只有「系統」設定讀寫，信任主機只填中控台），埠是 HTTPS 管理埠，服務 `management`。
-- 推送 = 中繼匯入 CA 庫 → 憑證與私鑰以 PKCS#12 匯入（標記為 CertRoboX 匯入）→ 設定 `admin-server-cert` → TLS 確認；失敗時綁回推送前的物件。延後清理只刪有標記、沒在使用的舊憑證。
-- 從設備移除時換回出廠的 `Fortinet_GUI_Server`。
-- 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortigate_lab.py -s`（只在需要時手動執行）。
+- 種類 `fortigate`，一台 FortiGate 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，信任主機只填中控台），埠是 HTTPS 管理埠。服務 `management`（管理介面，設定檔要有「系統」設定讀寫）、`sslvpn`（SSL VPN）、`auth`（防火牆認證與 Captive Portal）；後兩者要再加「VPN」「使用者與認證」讀寫。
+- `sslvpn`、`auth` 的綁定有選填的 VDOM（留空＝`root`；目標頁可以「從設備讀取」VDOM 清單）。其他 VDOM 的憑證匯入該 VDOM，不放全域。SSL Check 位址可留空（不確認）；要確認就填服務的監聽位址（SSL VPN 埠、認證預設 1003）。
+- 推送 = 中繼匯入 CA 庫 → 憑證與私鑰以 PKCS#12 匯入（標記為 CertRoboX 匯入）→ 設定 `admin-server-cert`／`servercert`／`auth-cert` → TLS 確認；失敗時綁回推送前的物件。同一張憑證綁到同一個 VDOM 的多個服務只匯入一次。延後清理只刪有標記、沒在使用的舊憑證。
+- 從設備移除時，管理介面換回出廠的 `Fortinet_GUI_Server`，SSL VPN 與防火牆認證換回 `Fortinet_Factory`。
+- 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortigate_lab.py -s`（管理介面）、`tests/test_fortigate_services_lab.py`（`root` 的 SSL VPN 與防火牆認證）（只在需要時手動執行）。
 
 ### FortiWeb（M5 WP-2、WP-2b）
 
