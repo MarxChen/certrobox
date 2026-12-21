@@ -121,6 +121,15 @@ body {
 }
 
 /*
+ * Pagination under a table starts at the left too (DataTable.md; M5 WP-2d follow-up, owner
+ * request 2026-12-21): page numbers, then the page size. Naive UI puts it at the far right,
+ * which on a wide screen is far from everything else.
+ */
+.n-data-table .n-data-table__pagination {
+  justify-content: flex-start;
+}
+
+/*
  * A page toolbar whose buttons are all hidden by permissions (read-only accounts) would still
  * add its margin under the title; Vue leaves only comment nodes, so :empty matches it.
  */

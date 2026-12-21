@@ -37,7 +37,10 @@ const link = computed((): RouteLocationRaw | null => {
 <template>
   <div
     class="crx-node topology-node"
-    :class="[`topology-node--${node.level}`, { 'crx-node--selected': selected }]"
+    :class="[
+      `topology-node--${node.level}`,
+      { 'crx-node--selected': selected, 'crx-node--wide': node.kind === 'service' },
+    ]"
     :data-kind="node.kind"
   >
     <handle

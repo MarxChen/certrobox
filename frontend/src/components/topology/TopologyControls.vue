@@ -1,54 +1,59 @@
 <script setup lang="ts">
 /**
- * Zoom controls of the topology canvas (DS TopologyCanvas.md: −, percentage, +, fit, full
- * screen), bottom left. Must sit inside <VueFlow>, whose instance it drives. Full screen (M5
- * WP-2d, F-3) uses the browser's Fullscreen API on the canvas region; Esc or the same button
- * leaves it, and the view is fitted again after each change of size.
+ * Zoom controls of the topology canvas (DS TopologyCanvas.md: −, percentage, +, fit, enlarge),
+ * bottom left. Must sit inside <VueFlow>, whose instance it drives. "Enlarge" (M5 WP-2d
+ * follow-up; replaces the browser full screen of WP-2d, which was not what the owner wanted)
+ * narrows the side menu to icons and lets the canvas fill the window below the top bar
+ * (stores/canvasFocus.ts); the same button or Esc restores. The view is fitted again once the
+ * new size is laid out, and again after the side menu's 0.2s width transition.
  */
 import { ArrowsMaximize, ArrowsMinimize, Minus, Plus } from '@vicons/tabler'
 import { Panel, useVueFlow, useVueFlowStore } from '@xyflow/vue'
 import { NIcon } from 'naive-ui'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import ActionButton from '@/components/ActionButton.vue'
-import { FIT_PADDING, fullscreenRegion } from '@/composables/topology'
+import { FIT_PADDING } from '@/composables/topology'
+import { useCanvasFocusStore } from '@/stores/canvasFocus'
+
+/** The side menu's width transition (App.vue `.app-sider`), plus a little margin. */
+const SIDER_SETTLE_MS = 260
 
 const { t } = useI18n()
 const flow = useVueFlow()
 const store = useVueFlowStore()
+const focus = useCanvasFocusStore()
 
 const percent = computed(() => Math.round((store.transform[2] ?? 1) * 100))
+const enlargeLabel = computed(() =>
+  focus.active ? t('topology.restoreView') : t('topology.enlargeView'),
+)
 
-const region = () => fullscreenRegion(store.vueFlowRef)
-const full = ref(false)
-// Not every browser (or an iframe without permission) allows full screen: no button then.
-const canFullscreen = ref(false)
+let settle = 0
 
 function fit(): void {
   void flow.fitView({ padding: FIT_PADDING, maxZoom: 1 })
 }
 
-async function toggleFullscreen(): Promise<void> {
-  if (document.fullscreenElement) {
-    await document.exitFullscreen()
-    return
-  }
-  await region()?.requestFullscreen()
+watch(
+  () => focus.active,
+  () => {
+    void nextTick(() => requestAnimationFrame(fit))
+    window.clearTimeout(settle)
+    settle = window.setTimeout(fit, SIDER_SETTLE_MS)
+  },
+)
+
+function onKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && focus.active) focus.exit()
 }
 
-function onChange(): void {
-  const element = region()
-  full.value = element !== null && document.fullscreenElement === element
-  // Fit once the new size is laid out.
-  void nextTick(() => requestAnimationFrame(fit))
-}
-
-onMounted(() => {
-  canFullscreen.value = document.fullscreenEnabled === true && region() !== null
-  document.addEventListener('fullscreenchange', onChange)
+onMounted(() => document.addEventListener('keydown', onKey))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKey)
+  window.clearTimeout(settle)
 })
-onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onChange))
 </script>
 
 <template>
@@ -89,17 +94,17 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onChange)
       {{ t('topology.fit') }}
     </action-button>
     <action-button
-      v-if="canFullscreen"
       size="small"
       tone="ink"
-      :aria-label="full ? t('topology.exitFullscreen') : t('topology.fullscreen')"
-      :aria-pressed="full"
-      @click="toggleFullscreen"
+      :aria-label="enlargeLabel"
+      :aria-pressed="focus.active"
+      data-testid="topology-enlarge"
+      @click="focus.toggle()"
     >
       <template #icon>
-        <n-icon :component="full ? ArrowsMinimize : ArrowsMaximize" />
+        <n-icon :component="focus.active ? ArrowsMinimize : ArrowsMaximize" />
       </template>
-      {{ full ? t('topology.exitFullscreen') : t('topology.fullscreen') }}
+      {{ enlargeLabel }}
     </action-button>
   </panel>
 </template>

@@ -424,6 +424,9 @@ a.crx-crumbs__item:focus-visible { outline: 2px solid var(--focus-ring); outline
   box-shadow: var(--shadow-card);
 }
 
+/* 綁定服務卡片較寬，長名稱（例如 Server Policy 名稱）多半一行放得下（M5 WP-2d 後續修正） */
+.crx-node--wide { width: 400px; }
+
 .crx-node--selected { box-shadow: 0 0 0 2px var(--accent), var(--shadow-card); }
 
 .crx-node__icon {
