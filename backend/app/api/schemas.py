@@ -148,9 +148,11 @@ class GrantOut(BaseModel):
 
 ThemePreference = Literal["system", "dark", "light"]
 TableDensity = Literal["compact", "comfortable"]
-# How the certificate topology opens (M5 WP-2f K-1): fitted to the view, or at a fixed zoom from
-# the top left.
-TopologyZoom = Literal["fit", "75", "100"]
+# How the certificate topology opens: fitted to the view, or at a zoom percentage the user set
+# with "set current zoom as default" (M5 WP-2g G-1; WP-2f stored "75" / "100", which still read
+# as 75 / 100). The range is the canvas's own zoom limits.
+TopologyZoomPercent = Annotated[int, Field(ge=20, le=200)]
+TopologyZoom = Literal["fit"] | TopologyZoomPercent
 # Keys of lists (e.g. "audit_log") and of their columns, as defined by the frontend.
 PrefKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,49}$")]
 ColumnWidth = Annotated[int, Field(ge=40, le=2000)]

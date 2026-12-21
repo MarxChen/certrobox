@@ -2030,11 +2030,11 @@ export default {
     fit: '符合畫面',
     enlargeView: '放大檢視',
     restoreView: '還原',
-    opening: {
-      label: '開啟時',
+    defaultZoom: {
+      label: '預設：{zoom}',
       fit: '符合畫面',
-      '75': '75%',
-      '100': '100%',
+      setCurrent: '設為目前比例（{n}%）',
+      backToFit: '改回符合畫面',
     },
     empty: '沒有綁定',
     node: {
@@ -2049,6 +2049,8 @@ export default {
       unused: '沒有被任何 Server Policy 使用',
       readAt: '{text} · {time} 讀取',
       confirmedByCheck: '已由 SSL Check 確認',
+      viewHere: '在拓撲圖查看',
+      details: '明細頁',
       notPushed: '未推送',
       normal: '正常',
       pending: '待確認',
@@ -2058,6 +2060,9 @@ export default {
     },
     list: {
       title: '關聯清單',
+      titleCount: '關聯清單（{n}）',
+      expand: '展開清單',
+      collapse: '收合清單',
       certificate: '憑證',
       target: '推送目標',
       service: '服務',

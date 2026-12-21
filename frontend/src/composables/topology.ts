@@ -54,35 +54,60 @@ export const TITLE_SPACE = 40
 export const FIT_PADDING = { top: '32px', bottom: '140px', x: '32px' } as const
 
 /**
- * How the canvas opens (M5 WP-2f K-1, personal preference `topology_zoom`): fitted to the view
- * (the default; "everything" with many bindings can end up near 50%), or at a fixed zoom with the
- * top-left corner of the drawing in view.
+ * How the canvas opens (personal preference `topology_zoom`): fitted to the view (the default;
+ * "everything" with many bindings can end up near 50%), or at the percentage the user saved with
+ * "set current zoom as default" (M5 WP-2g G-1; WP-2f offered only 75% / 100%, opened from the
+ * top left).
  */
 export type { TopologyZoom }
-export const TOPOLOGY_ZOOMS: readonly TopologyZoom[] = ['fit', '75', '100']
-/** Margin around the drawing when opening at a fixed zoom (matches FIT_PADDING's sides). */
+/** Margin around the drawing when it is larger than the canvas (matches FIT_PADDING's sides). */
 export const OPEN_MARGIN = 32
-/** The typed zoom percentage is kept within the canvas's own limits (min-zoom 0.2, max 2). */
+/** Zoom percentages are kept within the canvas's own limits (min-zoom 0.2, max-zoom 2). */
 export const ZOOM_PERCENT = { min: 20, max: 200 } as const
 
 export function clampPercent(value: number): number {
   return Math.min(ZOOM_PERCENT.max, Math.max(ZOOM_PERCENT.min, Math.round(value)))
 }
 
+/** A drawn node's box in flow coordinates. */
+export interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /**
- * The viewport for opening at a fixed zoom: the left-most and top-most node positions (column
- * title pills included) land OPEN_MARGIN from the top-left corner. Null for "fit" or nothing
- * drawn: the caller fits the view instead.
+ * Where to put the drawing on one axis: centred when it fits with the margins, else starting
+ * OPEN_MARGIN from the edge (so the first column or the column titles are never cut off).
+ */
+function alignAxis(start: number, size: number, scale: number, view: number): number {
+  const drawn = size * scale
+  if (drawn + 2 * OPEN_MARGIN <= view) return (view - drawn) / 2 - start * scale
+  return OPEN_MARGIN - start * scale
+}
+
+/**
+ * The viewport for opening at a saved percentage (M5 WP-2g G-1): the drawing is centred in the
+ * canvas, or starts from the top / left when it is larger. Null for "fit" or nothing drawn: the
+ * caller fits the view instead.
  */
 export function openingViewport(
-  positions: readonly { x: number; y: number }[],
+  boxes: readonly Box[],
   zoom: TopologyZoom,
+  view: { width: number; height: number },
 ): { x: number; y: number; zoom: number } | null {
-  if (zoom === 'fit' || positions.length === 0) return null
-  const scale = Number(zoom) / 100
-  const left = Math.min(...positions.map((p) => p.x))
-  const top = Math.min(...positions.map((p) => p.y))
-  return { x: OPEN_MARGIN - left * scale, y: OPEN_MARGIN - top * scale, zoom: scale }
+  if (zoom === 'fit' || boxes.length === 0) return null
+  const scale = clampPercent(zoom) / 100
+  const left = Math.min(...boxes.map((b) => b.x))
+  const top = Math.min(...boxes.map((b) => b.y))
+  const right = Math.max(...boxes.map((b) => b.x + b.width))
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height))
+  return {
+    x: alignAxis(left, right - left, scale, view.width),
+    y: alignAxis(top, bottom - top, scale, view.height),
+    zoom: scale,
+  }
 }
 
 /** What a node shows; the page turns it into text (no strings here). */

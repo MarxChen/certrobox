@@ -2080,11 +2080,11 @@ const en: typeof zhTW = {
     fit: 'Fit to view',
     enlargeView: 'Enlarge',
     restoreView: 'Restore',
-    opening: {
-      label: 'Opens at',
-      fit: 'Fit to view',
-      '75': '75%',
-      '100': '100%',
+    defaultZoom: {
+      label: 'Default: {zoom}',
+      fit: 'fit to view',
+      setCurrent: 'Use the current zoom ({n}%)',
+      backToFit: 'Back to fit to view',
     },
     empty: 'No bindings',
     node: {
@@ -2099,6 +2099,8 @@ const en: typeof zhTW = {
       unused: 'No server policy uses it',
       readAt: '{text} · read {time}',
       confirmedByCheck: 'Confirmed by SSL Check',
+      viewHere: 'View in the topology',
+      details: 'Details page',
       notPushed: 'Not pushed',
       normal: 'Normal',
       pending: 'To confirm',
@@ -2108,6 +2110,9 @@ const en: typeof zhTW = {
     },
     list: {
       title: 'Bindings',
+      titleCount: 'Bindings ({n})',
+      expand: 'Show list',
+      collapse: 'Hide list',
       certificate: 'Certificate',
       target: 'Push target',
       service: 'Service',

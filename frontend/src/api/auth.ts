@@ -90,8 +90,9 @@ export interface Me {
 
 export type ThemePreference = 'system' | 'dark' | 'light'
 export type TableDensity = 'compact' | 'comfortable'
-/** How the certificate topology opens: fitted to the view, or at 75% / 100% (M5 WP-2f). */
-export type TopologyZoom = 'fit' | '75' | '100'
+/** How the certificate topology opens: fitted to the view, or at a percentage (20–200) the user
+ * set with "set current zoom as default" (M5 WP-2g G-1). */
+export type TopologyZoom = 'fit' | number
 
 /** One column of a list: order is the array order. */
 export interface TableColumnPref {
