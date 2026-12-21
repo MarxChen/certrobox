@@ -166,29 +166,35 @@ describe('status (W4-Q4 A)', () => {
   })
 })
 
-describe('opening zoom (M5 WP-2f K-1)', () => {
-  const positions = [
-    { x: 0, y: 40 },
-    { x: 420, y: -12 },
-    { x: 940, y: 300 },
+describe('opening at the saved zoom (M5 WP-2g G-1)', () => {
+  // The drawing spans x 0..820 and y -40..200 (820 x 240).
+  const boxes = [
+    { x: 0, y: 0, width: 300, height: 200 },
+    { x: 420, y: -40, width: 400, height: 100 },
   ]
+  const wide = { width: 1600, height: 800 }
 
   it('fits the view for "fit" or an empty drawing', () => {
-    expect(openingViewport(positions, 'fit')).toBeNull()
-    expect(openingViewport([], '75')).toBeNull()
+    expect(openingViewport(boxes, 'fit', wide)).toBeNull()
+    expect(openingViewport([], 80, wide)).toBeNull()
   })
 
-  it('puts the top-left corner of the drawing at the margin', () => {
-    expect(openingViewport(positions, '100')).toEqual({
+  it('centres a drawing smaller than the canvas', () => {
+    expect(openingViewport(boxes, 100, wide)).toEqual({ x: 390, y: 320, zoom: 1 })
+    // 656 x 192 at 80%.
+    expect(openingViewport(boxes, 80, wide)).toEqual({ x: 472, y: 336, zoom: 0.8 })
+  })
+
+  it('starts a drawing larger than the canvas from its top left, past the margin', () => {
+    expect(openingViewport(boxes, 100, { width: 600, height: 200 })).toEqual({
       x: OPEN_MARGIN,
-      y: OPEN_MARGIN + 12,
+      y: OPEN_MARGIN + 40,
       zoom: 1,
     })
-    expect(openingViewport(positions, '75')).toEqual({
-      x: OPEN_MARGIN,
-      y: OPEN_MARGIN + 9,
-      zoom: 0.75,
-    })
+  })
+
+  it('keeps a stored percentage within the canvas limits', () => {
+    expect(openingViewport(boxes, 500, wide)?.zoom).toBe(2)
   })
 
   it('keeps a typed percentage within the canvas limits', () => {

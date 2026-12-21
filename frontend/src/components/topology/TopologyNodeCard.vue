@@ -1,14 +1,16 @@
 <script setup lang="ts">
 /**
  * One card on the topology canvas (DS TopologyCanvas.md, `.crx-node`): icon, status badge, name
- * (a link to the object's page when there is one) and a one-line caption; a certificate adds its
- * expiry countdown. Handles on both sides carry the lines and are not drawn.
+ * (certificate and device: a menu with "view in the topology" and "details page", M5 WP-2g;
+ * service: a link to its last push) and a one-line caption; a certificate adds its expiry
+ * countdown. Handles on both sides carry the lines and are not drawn.
  */
 import { Certificate, Plug, Server } from '@vicons/tabler'
 import { Handle, Position } from '@xyflow/vue'
-import { NIcon } from 'naive-ui'
+import { NDropdown, NIcon, type DropdownOption } from 'naive-ui'
 import { computed } from 'vue'
-import type { RouteLocationRaw } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useTopologyText } from '@/components/topology/useTopologyText'
@@ -20,6 +22,7 @@ const props = defineProps<{
 }>()
 
 const text = useTopologyText()
+const { t } = useI18n()
 
 const icon = computed(
   () => ({ certificate: Certificate, service: Plug, target: Server })[props.node.kind],
@@ -34,6 +37,36 @@ const link = computed((): RouteLocationRaw | null => {
   if (props.node.kind === 'target') return { name: 'target-detail', params: { id } }
   return { name: 'push-job-detail', params: { id } }
 })
+
+/**
+ * Certificate and device cards (M5 WP-2g G-3): the name opens a small menu with "view in the
+ * topology" (narrow the canvas to it, as the list's names do; left out when it is already the
+ * one shown) and "details page". Service cards keep their link to the push record.
+ */
+const route = useRoute()
+const router = useRouter()
+const menu = computed(() => props.node.kind !== 'service' && link.value !== null)
+const shown = computed(() => {
+  const id = props.node.linkId
+  return props.node.kind === 'target' ? route.query.target === id : route.query.certificate === id
+})
+const menuOptions = computed<DropdownOption[]>(() => [
+  ...(shown.value ? [] : [{ key: 'filter', label: t('topology.node.viewHere') }]),
+  { key: 'detail', label: t('topology.node.details') },
+])
+
+function choose(key: string | number): void {
+  const id = props.node.linkId
+  if (id === null) return
+  if (key === 'filter') {
+    void router.push({
+      name: 'topology',
+      query: props.node.kind === 'target' ? { target: id } : { certificate: id },
+    })
+  } else if (link.value) {
+    void router.push(link.value)
+  }
+}
 </script>
 
 <template>
@@ -69,8 +102,24 @@ const link = computed((): RouteLocationRaw | null => {
       />
     </div>
     <div class="crx-node__title name">
+      <n-dropdown
+        v-if="menu"
+        trigger="click"
+        placement="bottom-start"
+        :options="menuOptions"
+        @select="choose"
+      >
+        <button
+          type="button"
+          class="crx-link crx-link--button nodrag"
+          aria-haspopup="menu"
+          :data-testid="`topology-node-menu-${node.kind}`"
+        >
+          {{ text.title(node) }}
+        </button>
+      </n-dropdown>
       <router-link
-        v-if="link"
+        v-else-if="link"
         class="crx-link nodrag"
         :to="link"
       >

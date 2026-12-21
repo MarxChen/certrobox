@@ -12,6 +12,7 @@ import {
   NCard,
   NDataTable,
   NEmpty,
+  NIcon,
   NRadioButton,
   NRadioGroup,
   NSelect,
@@ -20,13 +21,15 @@ import {
   useMessage,
   type SelectOption,
 } from 'naive-ui'
-import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
+import { ChevronDown, ChevronUp } from '@vicons/tabler'
+import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { certificatesApi } from '@/api/certificates'
 import { targetsApi, type Target } from '@/api/targets'
 import { topologyApi, type OverviewTopology } from '@/api/topology'
+import ActionButton from '@/components/ActionButton.vue'
 import CardHeader from '@/components/CardHeader.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -184,6 +187,20 @@ const services = computed<TopologyNode[]>(() =>
 
 // --- list beside the canvas -------------------------------------------------------------------
 
+/**
+ * The list starts collapsed so the canvas has the window (M5 WP-2g G-2); opening it scrolls it
+ * into view. Not saved: every visit starts collapsed. Printing always shows it.
+ */
+const listOpen = ref(false)
+const listCard = ref<{ $el: HTMLElement } | null>(null)
+
+function toggleList(): void {
+  listOpen.value = !listOpen.value
+  if (listOpen.value) {
+    void nextTick(() => listCard.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+}
+
 /** The row's certificate is one the caller may read (it is drawn as a card, not a name only). */
 function certificateReadable(row: TopologyNode): boolean {
   const id = row.binding?.certificate_id
@@ -315,118 +332,143 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
 
 <template>
   <div>
-    <page-header
-      v-show="!focus.active"
-      :title="t('topology.title')"
-    >
-      <n-radio-group
-        :value="view"
-        :aria-label="t('topology.viewLabel')"
-        @update:value="setView"
+    <!-- The page header, notices and canvas fill the window (M5 WP-2g G-2); the list follows. -->
+    <div class="topology-screen">
+      <page-header
+        v-show="!focus.active"
+        :title="t('topology.title')"
       >
-        <n-radio-button value="certificate">
-          {{ t('topology.viewCertificate') }}
-        </n-radio-button>
-        <n-radio-button value="target">
-          {{ t('topology.viewTarget') }}
-        </n-radio-button>
-      </n-radio-group>
-      <label
-        class="picker-label"
-        for="topology-picker"
-      >{{ view === 'target' ? t('topology.pickTarget') : t('topology.pickCertificate') }}</label>
-      <n-select
-        v-if="view === 'certificate'"
-        :key="'certificate'"
-        :input-props="{ id: 'topology-picker' }"
-        class="picker"
-        :value="selection.id"
-        :options="certificateOptions"
-        :loading="certificateSearching"
-        :placeholder="t('topology.certificatePlaceholder')"
-        filterable
-        remote
-        clearable
-        @search="searchCertificates"
-        @update:value="pick"
-      />
-      <n-select
-        v-else
-        :key="'target'"
-        :input-props="{ id: 'topology-picker' }"
-        class="picker"
-        :value="selection.id"
-        :options="targetOptions"
-        :placeholder="t('topology.targetPlaceholder')"
-        filterable
-        clearable
-        @update:value="pick"
-      />
-    </page-header>
-
-    <n-alert
-      v-if="error"
-      type="error"
-      :show-icon="false"
-      class="gap"
-    >
-      {{ error }}
-    </n-alert>
-
-    <n-alert
-      v-if="truncated && overview"
-      type="warning"
-      :show-icon="false"
-      class="gap"
-    >
-      {{ t('topology.truncated', { shown: overview.limit, total: overview.total }) }}
-    </n-alert>
-
-    <n-card v-if="graph && graph.nodes.length === 0 && !selection.id">
-      <n-empty :description="t('topology.noBindings')" />
-    </n-card>
-
-    <template v-else-if="graph">
-      <n-card
-        class="topology-card"
-        :class="{ 'topology-card--enlarged': focus.active }"
-        content-class="topology-content"
-      >
-        <template #header>
-          <card-header :title="selection.id ? t('topology.cardTitle', { name }) : t('topology.overviewTitle')">
-            <n-tag
-              size="small"
-              :bordered="false"
-              round
-            >
-              {{ view === 'target' ? t('topology.readOnlyTarget') : t('topology.readOnlyCertificate') }}
-            </n-tag>
-            <span
-              class="legend"
-              :aria-label="t('topology.legendLabel')"
-            >
-              <status-badge
-                v-for="level in LEGEND"
-                :key="level"
-                :status="level"
-                :label="t(`topology.legend.${level}`)"
-              />
-            </span>
-          </card-header>
-        </template>
-        <topology-canvas
-          :graph="graph"
-          :fill="focus.active"
+        <n-radio-group
+          :value="view"
+          :aria-label="t('topology.viewLabel')"
+          @update:value="setView"
+        >
+          <n-radio-button value="certificate">
+            {{ t('topology.viewCertificate') }}
+          </n-radio-button>
+          <n-radio-button value="target">
+            {{ t('topology.viewTarget') }}
+          </n-radio-button>
+        </n-radio-group>
+        <label
+          class="picker-label"
+          for="topology-picker"
+        >{{ view === 'target' ? t('topology.pickTarget') : t('topology.pickCertificate') }}</label>
+        <n-select
+          v-if="view === 'certificate'"
+          :key="'certificate'"
+          :input-props="{ id: 'topology-picker' }"
+          class="picker"
+          :value="selection.id"
+          :options="certificateOptions"
+          :loading="certificateSearching"
+          :placeholder="t('topology.certificatePlaceholder')"
+          filterable
+          remote
+          clearable
+          @search="searchCertificates"
+          @update:value="pick"
         />
+        <n-select
+          v-else
+          :key="'target'"
+          :input-props="{ id: 'topology-picker' }"
+          class="picker"
+          :value="selection.id"
+          :options="targetOptions"
+          :placeholder="t('topology.targetPlaceholder')"
+          filterable
+          clearable
+          @update:value="pick"
+        />
+      </page-header>
+
+      <n-alert
+        v-if="error"
+        type="error"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ error }}
+      </n-alert>
+
+      <n-alert
+        v-if="truncated && overview"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('topology.truncated', { shown: overview.limit, total: overview.total }) }}
+      </n-alert>
+
+      <n-card v-if="graph && graph.nodes.length === 0 && !selection.id">
+        <n-empty :description="t('topology.noBindings')" />
       </n-card>
 
-      <n-card
-        v-show="!focus.active"
-        class="gap-top"
+      <template v-else-if="graph">
+        <n-card
+          class="topology-card"
+          content-class="topology-content"
+        >
+          <template #header>
+            <card-header :title="selection.id ? t('topology.cardTitle', { name }) : t('topology.overviewTitle')">
+              <n-tag
+                size="small"
+                :bordered="false"
+                round
+              >
+                {{ view === 'target' ? t('topology.readOnlyTarget') : t('topology.readOnlyCertificate') }}
+              </n-tag>
+              <span
+                class="legend"
+                :aria-label="t('topology.legendLabel')"
+              >
+                <status-badge
+                  v-for="level in LEGEND"
+                  :key="level"
+                  :status="level"
+                  :label="t(`topology.legend.${level}`)"
+                />
+              </span>
+            </card-header>
+          </template>
+          <topology-canvas
+            :graph="graph"
+            fill
+          />
+        </n-card>
+      </template>
+    </div>
+
+    <n-card
+      v-if="graph && !(graph.nodes.length === 0 && !selection.id)"
+      v-show="!focus.active"
+      ref="listCard"
+      class="gap-top topology-list"
+    >
+      <template #header>
+        <card-header :title="t('topology.list.titleCount', { n: services.length })">
+          <action-button
+            tone="ink"
+            size="small"
+            class="crx-no-print"
+            :aria-expanded="listOpen"
+            aria-controls="topology-list-body"
+            data-testid="topology-list-toggle"
+            @click="toggleList"
+          >
+            <template #icon>
+              <n-icon :component="listOpen ? ChevronUp : ChevronDown" />
+            </template>
+            {{ listOpen ? t('topology.list.collapse') : t('topology.list.expand') }}
+          </action-button>
+        </card-header>
+      </template>
+      <div
+        v-show="listOpen"
+        id="topology-list-body"
+        class="topology-list-body"
       >
-        <template #header>
-          <card-header :title="t('topology.list.title')" />
-        </template>
         <div class="crx-table-tools crx-no-print">
           <table-column-settings :controller="columnsCtl" />
         </div>
@@ -445,8 +487,8 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
             {{ t('topology.empty') }}
           </template>
         </n-data-table>
-      </n-card>
-    </template>
+      </div>
+    </n-card>
   </div>
 </template>
 
@@ -457,18 +499,42 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
 }
 
 /*
- * Enlarged view: the card fills the window below the floating top bar (gutter, top bar, gutter
- * above the content; gutter below it), and the canvas takes what its header leaves.
+ * The page header, notices and canvas card fill the window below the floating top bar (gutter,
+ * top bar, gutter above the content; gutter below it) and the canvas takes what is left (M5
+ * WP-2g G-2; before, only the enlarged view did). The enlarged view hides the page header, so
+ * the canvas grows by its height. The list follows below, collapsed.
  */
-.topology-card--enlarged {
+.topology-screen {
+  display: flex;
+  flex-direction: column;
   height: calc(100dvh - var(--header-height) - 3 * var(--page-gutter));
+  min-height: 520px;
+}
+
+.topology-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-height: 360px;
 }
 
-.topology-card--enlarged :deep(.topology-content) {
+.topology-card :deep(.topology-content) {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+
+/* Printing shows the list (the canvas is not printed) whether or not it is expanded. */
+@media print {
+  .topology-screen {
+    height: auto;
+    min-height: 0;
+  }
+
+  .topology-list-body {
+    display: block !important;
+  }
 }
 
 .picker-label {

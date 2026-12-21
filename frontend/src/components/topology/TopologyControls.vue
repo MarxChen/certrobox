@@ -5,23 +5,23 @@
  *
  * - The percentage can be typed (M5 WP-2f K-1): Enter or leaving the field applies it, kept
  *   within the canvas's own limits (20–200%).
- * - "Opens at" (M5 WP-2f K-1) is the account's preference `topology_zoom`: fit (default), 75% or
- *   100% from the top-left corner. Choosing one applies it at once. "Fit" always fits.
+ * - "Default" (M5 WP-2g G-1; replaces WP-2f's "opens at" 75% / 100%) shows the account's
+ *   preference `topology_zoom` and offers "set current zoom as default" and "back to fit". A
+ *   saved percentage opens centred. "Fit" always fits and changes no setting.
  * - "Enlarge" (M5 WP-2d follow-up; replaces the browser full screen of WP-2d, which was not what
  *   the owner wanted) narrows the side menu to icons and lets the canvas fill the window below
  *   the top bar (stores/canvasFocus.ts); the same button or Esc restores. The view is shown
  *   again once the new size is laid out, and again after the side menu's 0.2s width transition.
  */
-import { ArrowsMaximize, ArrowsMinimize, Minus, Plus } from '@vicons/tabler'
+import { ArrowsMaximize, ArrowsMinimize, ChevronDown, Minus, Plus } from '@vicons/tabler'
 import { Panel, useVueFlow, useVueFlowStore } from '@xyflow/vue'
-import { NIcon, NInputNumber, NSelect } from 'naive-ui'
+import { NDropdown, NIcon, NInputNumber, type DropdownOption } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { TopologyZoom } from '@/api/auth'
 import ActionButton from '@/components/ActionButton.vue'
 import { useTopologyOpening } from '@/components/topology/useTopologyOpening'
-import { clampPercent, FIT_PADDING, TOPOLOGY_ZOOMS, ZOOM_PERCENT } from '@/composables/topology'
+import { clampPercent, FIT_PADDING, ZOOM_PERCENT } from '@/composables/topology'
 import { useCanvasFocusStore } from '@/stores/canvasFocus'
 import { usePreferencesStore } from '@/stores/preferences'
 
@@ -39,9 +39,23 @@ const percent = computed(() => Math.round((store.transform[2] ?? 1) * 100))
 const enlargeLabel = computed(() =>
   focus.active ? t('topology.restoreView') : t('topology.enlargeView'),
 )
-const openingOptions = computed(() =>
-  TOPOLOGY_ZOOMS.map((value) => ({ value, label: t(`topology.opening.${value}`) })),
+const defaultLabel = computed(() =>
+  prefs.topologyZoom === 'fit'
+    ? t('topology.defaultZoom.label', { zoom: t('topology.defaultZoom.fit') })
+    : t('topology.defaultZoom.label', { zoom: `${prefs.topologyZoom}%` }),
 )
+const defaultOptions = computed<DropdownOption[]>(() => [
+  {
+    key: 'current',
+    label: t('topology.defaultZoom.setCurrent', { n: percent.value }),
+    disabled: prefs.topologyZoom === percent.value,
+  },
+  {
+    key: 'fit',
+    label: t('topology.defaultZoom.backToFit'),
+    disabled: prefs.topologyZoom === 'fit',
+  },
+])
 
 let settle = 0
 
@@ -54,9 +68,14 @@ function typed(value: number | null): void {
   void flow.zoomTo(clampPercent(value) / 100)
 }
 
-function chooseOpening(value: TopologyZoom): void {
-  void prefs.setTopologyZoom(value)
-  open()
+/** The view stays as it is when saving the current zoom; going back to fit also fits now. */
+function chooseDefault(key: string | number): void {
+  if (key === 'current') {
+    void prefs.setTopologyZoom(clampPercent(percent.value))
+  } else {
+    void prefs.setTopologyZoom('fit')
+    fit()
+  }
 }
 
 watch(
@@ -140,18 +159,24 @@ onBeforeUnmount(() => {
       </template>
       {{ enlargeLabel }}
     </action-button>
-    <label class="opening">
-      <span>{{ t('topology.opening.label') }}</span>
-      <n-select
-        class="opening-select nodrag"
+    <n-dropdown
+      trigger="click"
+      placement="top-start"
+      :options="defaultOptions"
+      @select="chooseDefault"
+    >
+      <action-button
         size="small"
-        :value="prefs.topologyZoom"
-        :options="openingOptions"
-        :consistent-menu-width="false"
-        data-testid="topology-opening"
-        @update:value="chooseOpening"
-      />
-    </label>
+        tone="ink"
+        data-testid="topology-default-zoom"
+      >
+        {{ defaultLabel }}
+        <n-icon
+          :component="ChevronDown"
+          class="chevron"
+        />
+      </action-button>
+    </n-dropdown>
   </panel>
 </template>
 
@@ -171,16 +196,7 @@ onBeforeUnmount(() => {
   text-align: right;
 }
 
-.opening {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--type-caption-size);
-  color: var(--ink-muted);
-  white-space: nowrap;
-}
-
-.opening-select {
-  width: 8.5em;
+.chevron {
+  margin-left: var(--space-1);
 }
 </style>
