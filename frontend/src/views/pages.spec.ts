@@ -782,6 +782,8 @@ function respond(currentMe: Me): [string, RegExp, unknown][] {
         truststore_max_bytes: 8 * 1024 * 1024,
         public_email_domains: ['gmail.com', 'outlook.com'],
         inspection_wildcard_subdomains: ['www', 'mail'],
+        push_retry_minutes: 60,
+        push_cleanup_days: 30,
       },
     ],
     ['GET', /^\/api\/replacement-policies$/, [REPLACEMENT_POLICY]],
@@ -1189,8 +1191,8 @@ describe('breadcrumb', () => {
     await settle()
     expect(errors).toEqual([])
     const nav = el.querySelector('nav.crumbs')
-    expect(nav && crumbTexts(nav)).toEqual(['客戶與 Site'])
-    expect(nav?.querySelector('[aria-current="page"]')?.textContent?.trim()).toBe('客戶與 Site')
+    expect(nav && crumbTexts(nav)).toEqual(['組織與 Site'])
+    expect(nav?.querySelector('[aria-current="page"]')?.textContent?.trim()).toBe('組織與 Site')
     expect(nav?.querySelectorAll('a')).toHaveLength(0)
     expect(nav?.querySelector('.crumbs__icon svg')).not.toBeNull()
     expect(nav?.querySelector('.crumbs__sep')).toBeNull()
@@ -1381,7 +1383,7 @@ describe('breadcrumb', () => {
     await settle()
     expect(errors).toEqual([])
     const nav = el.querySelector('nav.crumbs')
-    expect(nav && crumbTexts(nav)).toEqual(['客戶與 Site', 'Acme'])
+    expect(nav && crumbTexts(nav)).toEqual(['組織與 Site', 'Acme'])
     expect(nav?.querySelector('a')?.getAttribute('href')).toBe('/admin/tenants')
   })
 })
@@ -1492,7 +1494,7 @@ describe('page toolbars (UI v2 WP-3)', () => {
 
   it.each([
     ['/certificates', '憑證'],
-    ['/admin/tenants', '客戶'],
+    ['/admin/tenants', '組織'],
     ['/push/targets', '推送目標'],
   ])('%s: the title is above the card and the actions start at the left', async (path, title) => {
     const el = await open(path)
@@ -1601,7 +1603,7 @@ describe('page toolbars (UI v2 WP-3)', () => {
     const heads = [...(table?.querySelectorAll('thead th') ?? [])].map((th) =>
       th.textContent?.trim(),
     )
-    expect(heads.slice(0, 3)).toEqual(['名稱', '狀態', '客戶'])
+    expect(heads.slice(0, 3)).toEqual(['名稱', '狀態', '組織'])
     expect(heads).not.toContain('SHA-256 指紋')
   })
 
@@ -1684,6 +1686,37 @@ describe('system settings page', () => {
     expect(JSON.parse(patch?.[1]?.body as string)).toEqual({
       inspection_wildcard_subdomains: ['mail', 'www', 'vpn'],
     })
+  })
+
+  it('edits the push retry delay and cleanup days (M5 WP-2d, F-5)', async () => {
+    const currentMe = me()
+    mockApi(currentMe, [['PATCH', /^\/api\/settings$/, {}]])
+    const router = newRouter()
+    await router.push('/admin/settings')
+    await router.isReady()
+    const el = mount(() => h(RouterView), router, currentMe)
+    await settle()
+    const field = (id: string) =>
+      el.querySelector<HTMLInputElement>(`[data-testid="${id}"] input`)
+    expect(field('push-retry-minutes')?.value).toBe('60')
+    expect(field('push-cleanup-days')?.value).toBe('30')
+    expect(el.textContent).toContain('推送後延後清理（天）')
+    expect(el.textContent).toContain('1–365 天')
+    const input = field('push-cleanup-days')
+    if (input) {
+      input.value = '1'
+      input.dispatchEvent(new Event('input'))
+      input.dispatchEvent(new Event('blur'))
+    }
+    await settle()
+    const save = [...el.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === '儲存',
+    )
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit | undefined][]
+    save?.click()
+    await settle()
+    const patch = calls.find(([url, init]) => url === '/api/settings' && init?.method === 'PATCH')
+    expect(JSON.parse(patch?.[1]?.body as string)).toEqual({ push_cleanup_days: 1 })
   })
 })
 
@@ -1861,7 +1894,7 @@ describe('inspection pages', () => {
     expect(el.querySelector('[data-table-key="replacement_policies"]')).not.toBeNull()
     const text = el.textContent ?? ''
     expect(text).toContain('TWCA 2026')
-    expect(text).toContain('平台（所有客戶）')
+    expect(text).toContain('平台（所有組織）')
     expect(text).toContain('New Issuing CA')
     expect(el.querySelector('button[aria-label="編輯政策 TWCA 2026"]')).not.toBeNull()
     expect(el.querySelector('button[aria-label="刪除政策 TWCA 2026"]')).not.toBeNull()
@@ -2275,7 +2308,7 @@ describe('top bar: global search and notification bell (UI v2 WP-5)', () => {
   it('the search shows grouped results and opens the chosen one with the keyboard', async () => {
     const { el, router, calls } = await openApp('/', me())
     const input = el.querySelector<HTMLInputElement>('.crx-search input')
-    expect(input?.placeholder).toBe('全域搜尋憑證、裝置或客戶…')
+    expect(input?.placeholder).toBe('全域搜尋憑證、裝置或組織…')
     input?.focus()
     input?.dispatchEvent(new FocusEvent('focus'))
     if (input) {
@@ -2296,7 +2329,7 @@ describe('top bar: global search and notification bell (UI v2 WP-5)', () => {
       '查看全部（1）',
     ])
     // The platform account's empty tenant / Site group is left out.
-    expect(panel?.textContent).not.toContain('客戶與 Site')
+    expect(panel?.textContent).not.toContain('組織與 Site')
 
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
@@ -2329,7 +2362,7 @@ describe('top bar: global search and notification bell (UI v2 WP-5)', () => {
 
   it.each([
     ['/push/targets?q=fw', '/api/targets?q=fw', '名稱、主機或 IP'],
-    ['/admin/tenants?q=DC', '/api/tenants?q=DC', '客戶或 Site 名稱'],
+    ['/admin/tenants?q=DC', '/api/tenants?q=DC', '組織或 Site 名稱'],
   ])('%s searches its list with the words from the URL', async (path, request, placeholder) => {
     const { el, calls } = await openApp(path, me())
     expect(calls().some(([url]) => url === request)).toBe(true)

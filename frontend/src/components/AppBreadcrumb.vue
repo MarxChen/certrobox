@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Breadcrumb above the page title of nested pages, e.g. 客戶與 Site › Acme. Levels come from
+ * Breadcrumb above the page title of nested pages, e.g. 組織與 Site › Acme. Levels come from
  * the routes' `meta.parent` / `meta.title` (router/breadcrumbs.ts), dynamic names from the
  * pages (useBreadcrumbLabel). Every level but the last links back to where it was left,
  * query (filters, page) included; the app shell restores the scroll position.

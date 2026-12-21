@@ -6,11 +6,16 @@ import type { TopologyBinding, TopologyJob } from '@/api/topology'
 
 import {
   COLUMN_GAP,
+  NODE_HEIGHT,
   NODE_WIDTH,
+  ROW_GAP,
   certificateGraph,
   edgeClass,
+  fullscreenRegion,
+  measuredHeights,
   MINIMAP_MIN_CARDS,
   overviewGraph,
+  restack,
   serviceLevel,
   showMinimap,
   targetGraph,
@@ -281,6 +286,62 @@ describe('overview (everything the caller can read)', () => {
     expect(ids('service')).toEqual(['service:b1', 'service:b3', 'service:b2', 'service:b4'])
     expect(ids('certificate')).toEqual(['certificate:c1', 'certificate:c2', 'certificate:c9'])
     expect(graph.edges[0]).toMatchObject({ source: 'target:tg1', target: 'service:b1' })
+  })
+})
+
+describe('stacking with drawn heights (M5 WP-2d, F-2)', () => {
+  const graph = certificateGraph({
+    certificate: cert(),
+    bindings: [
+      binding(),
+      binding({ id: 'b2', service: 'sslvpn' }),
+      binding({ id: 'b3', target_id: 'tg2', target_name: 'pve', site_id: 's2' }),
+    ],
+    targets: [target(), target({ id: 'tg2', name: 'pve', site_id: 's2', kind: 'proxmox' })],
+    sites: SITES,
+  })
+  const services = (g: typeof graph) => g.nodes.filter((n) => n.kind === 'service')
+
+  it('keeps the estimated layout when nothing was measured', () => {
+    expect(restack(graph, new Map())).toEqual(graph)
+  })
+
+  it('moves the next card below a taller one, ROW_GAP apart, and centres again', () => {
+    const tall = 180
+    const out = restack(graph, new Map([['service:b1', tall]]))
+    const ys = services(out).map((n) => n.y)
+    expect(ys.length).toBe(3)
+    expect((ys[1] ?? 0) - (ys[0] ?? 0)).toBe(tall + ROW_GAP)
+    expect((ys[2] ?? 0) - (ys[1] ?? 0)).toBe(NODE_HEIGHT.service + ROW_GAP)
+    // The tallest column grew, so the shorter ones are centred lower.
+    const root = (g: typeof graph) => g.nodes.find((n) => n.kind === 'certificate')?.y ?? 0
+    expect(root(out)).toBeGreaterThan(root(graph))
+    // Same nodes, columns and edges otherwise.
+    expect(out.edges).toBe(graph.edges)
+    expect(out.nodes.map((n) => n.id)).toEqual(graph.nodes.map((n) => n.id))
+  })
+
+  it('reads card heights from the drawn nodes only', () => {
+    expect(
+      measuredHeights([
+        { id: 'service:b1', type: 'card', dimensions: { height: 131.2 } },
+        { id: 'column:0', type: 'title', dimensions: { height: 30 } },
+        { id: 'service:b2', type: 'card', dimensions: { height: 0 } },
+        { id: 'service:b3', type: 'card' },
+      ]),
+    ).toEqual(new Map([['service:b1', 132]]))
+  })
+})
+
+describe('full screen (F-3)', () => {
+  it('applies to the canvas region around the pane', () => {
+    const region = document.createElement('div')
+    region.className = 'crx-canvas topology-canvas'
+    const pane = document.createElement('div')
+    region.appendChild(pane)
+    expect(fullscreenRegion(pane)).toBe(region)
+    expect(fullscreenRegion(document.createElement('div'))).toBeNull()
+    expect(fullscreenRegion(null)).toBeNull()
   })
 })
 

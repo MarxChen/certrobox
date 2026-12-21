@@ -14,7 +14,12 @@ import {
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { settingsApi, type SystemSettings } from '@/api/settings'
+import {
+  PUSH_CLEANUP_DAYS,
+  PUSH_RETRY_MINUTES,
+  settingsApi,
+  type SystemSettings,
+} from '@/api/settings'
 import PageHeader from '@/components/PageHeader.vue'
 import { useApiError } from '@/composables/useApiError'
 import { useAuthStore } from '@/stores/auth'
@@ -234,6 +239,46 @@ onMounted(load)
         </div>
       </n-form-item>
       <n-form-item
+        :label="t('settings.pushRetryMinutes')"
+        :show-feedback="false"
+        class="field"
+      >
+        <div class="control">
+          <n-input-number
+            v-model:value="form.push_retry_minutes"
+            :min="PUSH_RETRY_MINUTES.min"
+            :max="PUSH_RETRY_MINUTES.max"
+            data-testid="push-retry-minutes"
+          />
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
+            {{ t('settings.pushRetryMinutesHint', PUSH_RETRY_MINUTES) }}
+          </n-text>
+        </div>
+      </n-form-item>
+      <n-form-item
+        :label="t('settings.pushCleanupDays')"
+        :show-feedback="false"
+        class="field"
+      >
+        <div class="control">
+          <n-input-number
+            v-model:value="form.push_cleanup_days"
+            :min="PUSH_CLEANUP_DAYS.min"
+            :max="PUSH_CLEANUP_DAYS.max"
+            data-testid="push-cleanup-days"
+          />
+          <n-text
+            depth="3"
+            class="crx-help"
+          >
+            {{ t('settings.pushCleanupDaysHint', PUSH_CLEANUP_DAYS) }}
+          </n-text>
+        </div>
+      </n-form-item>
+      <n-form-item
         :label="t('settings.publicEmailDomains')"
         :show-feedback="false"
         class="field"
@@ -286,6 +331,8 @@ onMounted(load)
           !dirty ||
             form.trusted_ip_max_per_user === null ||
             form.session_idle_minutes === null ||
+            form.push_retry_minutes === null ||
+            form.push_cleanup_days === null ||
             !subdomainsValid
         "
       >

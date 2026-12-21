@@ -210,7 +210,7 @@ describe('UserCreateDialog (copy)', () => {
     const body = document.body
     expect(body.textContent).toContain('複製使用者「template」')
     expect(body.textContent).toContain('操作員 · DC1')
-    expect(body.textContent).toContain('唯讀 · 整個客戶')
+    expect(body.textContent).toContain('唯讀 · 整個組織')
     expect(body.textContent).toContain('Acme strict')
     expect(body.textContent).toContain('一併複製信任 IP（2 筆）')
     // Re-entered fields start empty.

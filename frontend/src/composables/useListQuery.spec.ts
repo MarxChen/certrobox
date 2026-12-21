@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest'
 
-import { readListQuery, writeListQuery } from './useListQuery'
+import {
+  DEFAULT_PAGE_SIZE,
+  offeredPageSize,
+  PAGE_SIZES,
+  readListQuery,
+  writeListQuery,
+} from './useListQuery'
+
+describe('page sizes (M5 WP-2d, F-4)', () => {
+  it('offers 20, 50, 100 and 200 rows, within the API limit', () => {
+    expect(PAGE_SIZES).toEqual([20, 50, 100, 200])
+    expect(Math.max(...PAGE_SIZES)).toBeLessThanOrEqual(200)
+  })
+
+  it('keeps an offered size and replaces any other with the default', () => {
+    expect(offeredPageSize(100)).toBe(100)
+    expect(offeredPageSize(500)).toBe(DEFAULT_PAGE_SIZE)
+    expect(offeredPageSize(7)).toBe(DEFAULT_PAGE_SIZE)
+  })
+
+  it('writes a chosen size to the URL and leaves the default out', () => {
+    const state = { filters: {}, page: 1, pageSize: 50, sort: null }
+    expect(writeListQuery({}, {}, state)).toEqual({ pageSize: '50' })
+    expect(writeListQuery({}, {}, { ...state, pageSize: 20 })).toEqual({})
+  })
+})
 
 const DEFAULTS = { q: '', tenant: null as string | null }
 
