@@ -199,10 +199,17 @@ def test_registered_with_its_definition() -> None:
     assert default_devices().get("fortigate") is DEFINITION
     assert default_connectors().get("fortigate") is not None
     assert DEFINITION.default_port == 443
-    assert DEFINITION.services == ("management",)
+    # M5 WP-3 (W3-a, W3-e, W3-g): SSL VPN and authentication, per VDOM.
+    assert DEFINITION.services == ("management", "sslvpn", "auth")
     assert DEFINITION.management_service == "management"
     assert not DEFINITION.rollback_by_reupload
-    assert DEFINITION.factory_objects == {"management": FACTORY_CERT}
+    assert DEFINITION.factory_objects == {
+        "management": FACTORY_CERT,
+        "sslvpn": "Fortinet_Factory",
+        "auth": "Fortinet_Factory",
+    }
+    assert set(DEFINITION.scopes) == {"sslvpn", "auth"}
+    assert DEFINITION.inventory
 
 
 def test_params_and_credential_format() -> None:
@@ -259,7 +266,7 @@ async def test_read_binding(fg: FakeFortiGate, versions: Versions) -> None:
     assert (binding.object_name, binding.fingerprint) == ("www-old", None)
     assert binding.details == {}
     with pytest.raises(ConnectorError) as exc:
-        await c.read_binding(target(fg), "sslvpn")
+        await c.read_binding(target(fg), "captive")
     assert exc.value.code == DEVICE_UNSUPPORTED
     # Bearer token in the header only, never in the query string.
     assert all(r[3] and "access_token" not in r[2] for r in fg.requests)
@@ -302,6 +309,12 @@ async def test_existing_ca_is_not_imported_again_and_names_are_not_overwritten(
     downloads = [r[2] for r in fg.requests if r[1].endswith("/certificate/download")]
     assert "mkey=CA_Cert_1&type=ca" in downloads
     assert not any("ACCVRAIZ1" in q for q in downloads)
+    # W3-c: our own object with this very certificate is used again, not imported twice.
+    again = await c.upload(t, "management", cert_material(versions.material()))
+    assert again.object_name == new.object_name()
+    assert len(fg.imported) == 1
+    # Someone else's object of that name is never overwritten.
+    fg.local[new.object_name()].comments = ""
     with pytest.raises(ConnectorError) as exc:
         await c.upload(t, "management", cert_material(versions.material()))
     assert exc.value.code == DEVICE_REJECTED
@@ -401,6 +414,7 @@ async def test_cleanup_deletes_only_its_own_unused_objects(
     assert deleted == ["www-a-20260101"]
     assert set(fg.local) == {
         FACTORY_CERT,
+        "Fortinet_Factory",
         "manual",
         "www-b-20260201",
         "www-used-20260301",

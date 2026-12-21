@@ -87,7 +87,8 @@ async def test_fortigate_push_and_remove_end_to_end(
     kinds = (await admin.get("/api/device-kinds")).json()
     assert [k["kind"] for k in kinds] == ["fortigate"]
     assert kinds[0]["management_service"] == "management"
-    assert kinds[0]["removable_services"] == ["management"]
+    # M5 WP-3 (W3-e): SSL VPN and authentication go back to Fortinet_Factory.
+    assert kinds[0]["removable_services"] == ["auth", "management", "sslvpn"]
 
     response = await create(admin, "fg100f.example", [world.site1.id], upload=bundle()[1])
     assert response.status_code == 201, response.text
