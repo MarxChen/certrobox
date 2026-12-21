@@ -3870,3 +3870,51 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 - 前端：`composables/targets.spec.ts` 加 3 項；其他測試的目標資料加 `tls_pin_info`。
 - 實機：不需要（不連設備的新呼叫）。手動檢查與 crx-dev 實測見 PR。
 
+合併：PR #82 2026-12-21 10:20 由專案負責人合併，main `128ef12`。crx-dev `crx-dev-m5-wp2c-pin-info-check.sh`（2026-12-21 10:39）：8 項必要檢查全部通過（pytest 22 項）；選用的前端測試步驟沒有輸出，是腳本的比對問題，不是測試失敗（腳本已修正）。6 項手動檢查通過（專案負責人 2026-12-21 10:39）→ WP-2c 完成。
+
+## M5 WP-2d：實測回饋（2026-12-21）
+
+範圍：專案負責人 2026-12-21 11:41 依 WP-2c 與換版測試提出的回饋（F-1～F-6），11:48 再加 F-7。11:50 在卡片選「照計畫，組織維持必選」核准計畫（AUTH-WP-2d，外部檔案 `WP-2d-Plan.md`）。歸為 M5 期間的改善，不是 Milestone 驗收項目。分支 `feat/m5-wp2d-feedback`，從 main `128ef12` 開。
+
+### 決定（AUTH-WP-2d）
+
+| 編號 | 決定 |
+| --- | --- |
+| F-1 FortiWeb 中繼 CA 群組名稱 | 新建的群組名稱改為 `<憑證物件名稱>_chaincagrp`，在 FortiWeb 的 CLI 設定中與憑證區分。物件名稱最長 35 字，群組最長 46 字，設定 API 規格（7.6.0／8.0.0）的上限是 63。WP-2d 之前建立、與物件同名的群組照樣重用與清理，不改名、不搬移 |
+| F-2 拓撲圖卡片重疊 | 卡片先依預估高度排列，畫出後量實際高度重新排列並符合畫面，間距固定 |
+| F-3 拓撲圖全螢幕 | 左下控制列加「全螢幕」（瀏覽器 Fullscreen API，畫板含小地圖與控制一起放大），Esc 或再按一次離開；瀏覽器不支援時不顯示。`docs/ui/components/TopologyCanvas.md` 一併修訂 |
+| F-4 憑證清單每頁筆數 | 分頁加每頁筆數選擇 20／50／100／200（API 上限 200），寫進網址 `pageSize`；網址帶其他數值時改用預設 |
+| F-5 推送設定畫面 | 「系統設定」加 `push_retry_minutes`（5～1440 分鐘）、`push_cleanup_days`（1～365 天）。M4 WP-2 已有這兩個設定與 API，但當時說「畫面在 WP-4」，之後沒有做，這次補上。範圍由後端檢查，畫面的上下限只是方便 |
+| F-6 匯入時的組織 | 維持必選，不加預設組織、不記住上次選擇（專案負責人決定） |
+| F-7 用語 | 見下一節 |
+
+### 用語：「客戶」改稱「組織」（2026-12-21）
+
+| 議題 | 決定 | 理由 |
+| --- | --- | --- |
+| ★ 組織 | 畫面上的「客戶」一律改稱「組織」（組織與 Site、組織管理員、全部組織、整個組織共用、依組織門檻…）；en 為 Organization。README 與 `docs/ui` 一併改。程式內部命名不變（`tenant`、`tenant_admin`、`tenant.read`、`/api/tenants`、資料庫欄位、稽核動作與鍵名） | 專案負責人 2026-12-21 11:48 要求；與 2026-11-27「密碼規則」相同，只改顯示文字，不牽動 API、權限與既有稽核紀錄 |
+| 本文件 | 本節以前的紀錄保留當時的「客戶」一詞，不改寫；兩者指同一件事（`tenant`） | 歷史紀錄不改 |
+
+### 實作判讀【判讀】
+
+- F-2：高度由 Vue Flow 量好的節點尺寸取得（`onNodesInitialized`），只有高度真的改變時才重新排列，避免反覆觸發；預估高度仍用於第一次畫面與清單。
+- F-3：全螢幕的範圍是畫板（`.topology-canvas`），不是整個頁面，關聯清單不跟著放大。
+- F-7：英文介面原本混用 tenant（例如「Same tenant」「shared tenant-wide」），一併改為 organization。程式註解中的 customer 一詞不改（不影響畫面）。
+- 不是核心程式：FortiWeb 的清理只是群組名稱的對應，刪除條件（有 CertRoboX 標記、`q_ref` 為 0）沒有變。
+
+### 內容
+
+| 位置 | 變更 |
+| --- | --- |
+| `app/connectors/fortiweb.py` | `GROUP_SUFFIX`、`group_name()`、`_own_group()`；`upload()` 重用時找新名稱或舊的同名群組，新建用新名稱；`cleanup()` 刪除兩種名稱的群組 |
+| 前端拓撲圖 | `composables/topology.ts` 的 `restack()`、`measuredHeights()`、`fullscreenRegion()`；`TopologyAutoLayout.vue`（新增）；`TopologyCanvas.vue`、`TopologyControls.vue` |
+| 前端清單與設定 | `useListQuery.ts` 的 `PAGE_SIZES`、`offeredPageSize()`；`CertificatesView.vue`；`api/settings.ts`；`SettingsView.vue` 兩個欄位 |
+| 用語 | `i18n/locales/zh-TW.ts`、`en.ts`；README；`docs/ui`（README、AppShell、GlobalSearch、KpiTile、NotificationBell、Toolbar、TopologyCanvas、`tokens.json` 的範例文字） |
+| 文件 | `docs/connectors/fortiweb.md` 群組名稱；README 推送設定、每頁筆數、全螢幕 |
+
+### 測試
+
+- `tests/test_fortiweb_connector.py`：群組名稱改為新名稱；清理同時刪除舊的同名群組與新名稱的群組；新增「重用 WP-2d 之前建立的同名群組」（管理介面庫與 policy 庫）。
+- 前端：`composables/topology.spec.ts`（依實際高度排列、全螢幕範圍）、`useListQuery.spec.ts`（每頁筆數）、`pages.spec.ts`（系統設定修改兩個推送設定；用語改為「組織」）、`StatusBadge.spec.ts`、`UserCreateDialog.spec.ts`。
+- 實機：群組名稱的建立與刪除沿用已驗證的 API，只有名稱不同；手動檢查與 crx-dev 實測見 PR。
+

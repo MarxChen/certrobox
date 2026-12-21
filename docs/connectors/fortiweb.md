@@ -82,11 +82,11 @@ FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `
 | `upload` 中繼（管理介面庫） | GUI 的上傳：`POST system/admin.inter_cert`，multipart，欄位 `type=localPC`、檔案 `uploadedFile`（PEM，檔名 `crx-ca-<SHA-256 前段>.crt`）。FortiWeb 自己命名為 `Inter_Cert_<n>`（不用檔名），上傳前後比對清單，新增的那一個名稱就是它；不是剛好一個就 `device_api_error`。這個庫不提供中繼的內容，無法判斷是否已有同一張，所以每次上傳都會新增（沿用同名物件時改用它群組裡的成員，不再上傳） | 寫入測試 |
 | `upload` 憑證（管理介面庫） | GUI 的上傳：`POST system/admin.certlocal`，multipart，欄位 `type=PKCS12Certificate`、`password`，檔案 `certificateWithKeyFile`：憑證與私鑰組成 PFX（PKCS#12，AES-256，隨機一次性密碼），檔名 `<物件名稱>.pfx`；**物件名稱取自檔名**（去掉 `.pfx`） | 寫入測試 |
 | `upload` 標記 | `PUT cmdb/system/{certificate.local｜admin-certificate.local}?mkey={名稱}` `{"data": {"comment": "Managed by CertRoboX"}}` | 寫入測試 |
-| `upload` 群組 | 有中繼時建立與物件同名的群組並加入成員（`cmdb/system/certificate.intermediate-certificate-group` 或 `.../admin-certificate.intermediate-ca-group`，成員 `/members?mkey=`） | 寫入測試 |
+| `upload` 群組 | 有中繼時建立群組 `<物件名稱>_chaincagrp` 並加入成員（M5 WP-2d：在 FortiWeb 的 CLI 設定中與憑證區分；物件名稱最長 35 字，群組最長 46 字，規格上限 63。重用 WP-2d 之前建立、與物件同名的群組）（`cmdb/system/certificate.intermediate-certificate-group` 或 `.../admin-certificate.intermediate-ca-group`，成員 `/members?mkey=`） | 寫入測試 |
 | `upload` 失敗（管理介面庫） | 中繼上傳後、群組完成前任何一步失敗：刪除這次上傳的中繼（`DELETE cmdb/system/admin-certificate.intermediate-ca?mkey=`，盡力而為，失敗不另報錯） | 寫入測試（刪除） |
 | `bind`／`rollback` | `PUT cmdb/server-policy/policy?mkey={policy}` `{"data": {"certificate", "intermediate-certificate-group"}}`；`PUT cmdb/system/certificate.sni/members?mkey={sni}&sub_mkey={id}` `{"data": {"local-cert", "inter-group"}}`；`PUT cmdb/system/global` `{"data": {"https-certificate", "https-intermediate-certificate"}}`。之後重新讀取，不是新物件就 `device_api_error`（「the device did not take the certificate」） | `system/global` 規格；server policy 與 SNI 成員是技術文章（server-policy 模組的規格沒有提供） |
 | `commit` | — （設定即時生效） | |
-| `cleanup` | `DELETE cmdb/system/{…local}?mkey={名稱}`，同名群組也刪；管理介面庫再刪掉該群組原本的成員中 `q_ref` 為 0 的中繼（它們是隨這張憑證上傳的） | 寫入測試（刪除） |
+| `cleanup` | `DELETE cmdb/system/{…local}?mkey={名稱}`，它的群組（`{名稱}_chaincagrp`，或 WP-2d 之前的同名群組）也刪；管理介面庫再刪掉該群組原本的成員中 `q_ref` 為 0 的中繼（它們是隨這張憑證上傳的） | 寫入測試（刪除） |
 
 `cmdb` 的建立（`POST cmdb/system/certificate.local`、`.../certificate.intermediate-certificate`、`.../admin-certificate.local`、`.../admin-certificate.intermediate-ca`）在兩台實驗室設備上不論內容（PEM、base64、私鑰加密或不加密）都回 HTTP 500、errcode -7721「This certificate is invalid」，雖然設定 API 規格有列出。這是 2026-12-18 推送失敗（HTTP 500）的原因。`json_cert`、`json_inter_ca` 只出現在 7.6.0 的規格，8.0.8 也接受。管理介面庫沒有 JSON 的匯入（`system/admin-certificate.json_*` 設備直接斷線），改用 GUI 的 multipart 上傳：路徑與欄位由專案負責人 2026-12-18 從 GUI 的瀏覽器開發者工具擷取，寫入測試 v3（`fwb-lab-write-probe-v3.py`，2026-12-18，兩台）確認上傳、自動命名、標記、群組與刪除都可用，GUI 正在用的憑證不受影響。
 
@@ -137,7 +137,7 @@ FortiWeb HA 的兩台設備管理位址各自獨立、服務 IP 共用；設定�
 
 1. 刪除對話框先依最後一次讀取（`GET /api/bindings/{id}/removal`）告訴使用者能不能刪：這個綁定的 policy／SNI 仍在用這張憑證（`still_bound`），或其他 policy／SNI 在用（`still_used`）時不能勾選；可以在對話框「從設備重新讀取」。
 2. 移除工作在設備上再確認一次：讀回綁定，若仍是我們推送的物件 → `remove_still_bound`（拒絕，設備不變）；policy／SNI 已不存在 → 視為已解除；再讀一次設備，物件仍有 `q_ref` 或被列為使用中 → `remove_still_used`；都不在設備上 → 成功（`remove_nothing_left`）。
-3. 以 `cleanup(keep=[])` 刪除：只刪有 CertRoboX 標記、`q_ref` 為 0 的憑證與同名群組（與一般清理的規則相同，也會刪掉這個憑證庫中其他沒有被使用的標記物件）；中繼 CA（`crx-ca-*`）保留。刪完再讀，仍在 → `remove_not_deleted`。
+3. 以 `cleanup(keep=[])` 刪除：只刪有 CertRoboX 標記、`q_ref` 為 0 的憑證與它的群組（與一般清理的規則相同，也會刪掉這個憑證庫中其他沒有被使用的標記物件）；中繼 CA（`crx-ca-*`）保留。刪完再讀，仍在 → `remove_not_deleted`。
 4. 成功後綁定刪除；這次讀到的設備內容也存成最新的讀取。
 
 ## 錯誤對照
@@ -164,11 +164,11 @@ uv run pytest -m lab tests/test_fortiweb_lab.py -s
 - policy／SNI 庫的匯入、標記、群組與刪除經實驗室寫入測試確認（2026-12-18）；綁定與完整的推送流程（`tests/test_fortiweb_lab.py`）還沒在實機跑過。
 - `management` 服務的匯入、標記、群組與刪除經寫入測試 v3 確認（2026-12-18）；FortiWeb-7611 實機推送成功（2026-12-19）。FortiWeb-808 的推送因 HTTPS 服務重啟沒有等而回滾失敗，已修正（見「寫入」下方說明），待重新推送確認。
 - 從設備移除 `management` 時，推送前綁的不是出廠 `defaulthttpscert`，就不知道出廠憑證的指紋（管理介面庫不提供憑證內容），換回出廠憑證後的清理會因指紋不符停下（警告 `cleanup_failed`），物件留在設備上，下次推送 `management` 時清理；修正待查出 GUI 讀取憑證內容的請求（2026-12-19 實機確認）。
-- 管理介面庫無法判斷中繼是否已存在：每次推送新版本都會再上傳一份中繼（`Inter_Cert_<n>`），清理舊版本時隨同名群組刪除。中途失敗而沒刪掉的中繼（例如回應遺失）要在 GUI 手動刪除。
+- 管理介面庫無法判斷中繼是否已存在：每次推送新版本都會再上傳一份中繼（`Inter_Cert_<n>`），清理舊版本時隨它的群組刪除。中途失敗而沒刪掉的中繼（例如回應遺失）要在 GUI 手動刪除。
 - 帳密是管理員密碼，不是 Token（見「認證與帳密」）。
 - 出廠管理憑證各台相同，釘選出廠憑證無法分辨設備。
 - 7.6.11 讀不到 policy／SNI 憑證的 PEM，`read_binding` 的指紋留空，以序號／主體判斷是否同一張。
-- policy 庫的中繼 CA 不會被刪除（可能有其他群組使用）；群組不寫標記（診斷沒有看到群組的註解欄位），清理只刪與有標記的憑證同名、而且沒有被參照的群組。
+- policy 庫的中繼 CA 不會被刪除（可能有其他群組使用）；群組不寫標記（診斷沒有看到群組的註解欄位），清理只刪屬於有標記的憑證（`<名稱>_chaincagrp` 或 WP-2d 之前的同名群組）、而且沒有被參照的群組。
 - 只驗證反向代理模式。
 - HA 只有「次機拒絕寫入」的保護，主備切換後要手動改目標位址（見「HA」）。
 - 讀取設備的結果是當時的快照：下拉清單與刪除前的提示依最後一次讀取，推送與移除工作都會在設備上再確認。

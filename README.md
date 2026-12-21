@@ -4,12 +4,12 @@
 
 > 已合併到 main 的實作：
 >
-> - M1a（M1 的實作細分）：客戶（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log。
+> - M1a（M1 的實作細分）：組織（tenant）→ Site 兩層、RBAC、本機登入 + TOTP、帳號信任 IP、稽核 Log。
 > - M1b：管理畫面、稽核 Log 查詢與 CSV 匯出。
 > - M1e：介面風格。
 > - M1d：密碼規則。
 > - M1f：介面通用（路徑導覽、表格欄位設定、側欄選取標示、SVG Logo）。
-> - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括客戶層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
+> - M1c：SAML 2.0 與 OIDC（含 Google）登入，包括組織層級的外部帳號來源、email 網域綁定、帳號綁定與選配的自動建立、角色對應，以及 MFA 與信任 IP 規則。
 > - P1 介面修正（跨功能，不是獨立里程碑）：按鈕外框、整頁版面、使用者子選單、多 IdP 導向。
 > - M2 憑證庫：匯入（PEM、DER、P7B、PFX／P12，含 BER 編碼的 PFX）、驗證、私鑰信封加密、版本、自簽與 CSR、鏈補齊（AIA）、七種下載格式、清單與明細畫面。2026-12-06 專案負責人確認驗收。
 > - M3 檢測：信任庫（五個平台的根憑證清單、版本、自動更新與手動上傳）、TLS 探測、規則引擎、廢止查詢（OCSP、CRL）、線上／憑證檔／憑證庫版本三種檢測（由 worker 執行）、本次更換政策、檢測畫面（新檢測、檢測紀錄、結果頁與憑證鏈圖）、憑證明細的版本檢測與萬用字元子網域設定。2026-12-08 專案負責人確認驗收。
@@ -61,15 +61,15 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 開啟 <https://127.0.0.1:8443> 登入。首次啟動 nginx 會自動產生開發用自簽憑證，瀏覽器會出現警告。API 健康檢查：`curl -k https://127.0.0.1:8443/health`。新建的帳號第一次登入必須先改密碼；兩階段認證（TOTP）在「我的帳號」設定。
 
-以系統管理員登入後，從左側選單的管理畫面建立客戶、Site 與使用者，再到使用者詳細頁指派角色、設定信任 IP。選單與按鈕依角色與範圍顯示（例如 Site 管理員只看得到自己的 Site、稽核員只看得到稽核 Log），實際權限一律由後端檢查。
+以系統管理員登入後，從左側選單的管理畫面建立組織、Site 與使用者，再到使用者詳細頁指派角色、設定信任 IP。選單與按鈕依角色與範圍顯示（例如 Site 管理員只看得到自己的 Site、稽核員只看得到稽核 Log），實際權限一律由後端檢查。
 
 | 畫面 | 需要的權限 | 內容 |
 | --- | --- | --- |
-| 客戶與 Site | `tenant.read` | 客戶與 Site 的新增、編輯、刪除（依 `tenant.*` / `site.*` 與範圍） |
+| 組織與 Site | `tenant.read` | 組織與 Site 的新增、編輯、刪除（依 `tenant.*` / `site.*` 與範圍） |
 | 使用者 › 本機帳號 | `user.read` | 搜尋、新增帳號（本機或外部；可同時指派角色、自動產生初始密碼）、複製帳號、解鎖、停用 / 啟用、重設密碼（可自動產生）與 TOTP（撤銷該帳號所有登入）、刪除、角色指派、指定密碼規則、管理他人信任 IP、外部帳號的身分綁定 |
-| 使用者 › 外部帳號來源 | `idp.manage`（系統管理員、客戶管理員） | SAML / OIDC 來源的新增、設定、啟用 / 停用、刪除；顯示要填到 IdP 的網址與 SP metadata。系統層級來源與允許的 email 網域只有系統管理員能改 |
-| 使用者 › 密碼規則 | `password_policy.manage`（系統管理員、客戶管理員） | 新增、編輯、複製、刪除密碼規則、設定 / 取消系統與客戶預設；客戶管理員只能管自己客戶的規則（可複製系統規則到自己的客戶），且每一項不得比系統預設寬鬆 |
-| 稽核 Log | `audit.read` | 依時間、客戶、Site、執行者、類別、動作、結果、追蹤編號篩選；匯出 CSV；「顯示稽核存取紀錄」切換；「欄位」可自選表格與 CSV 欄位、拖拉排序、調整寬度 |
+| 使用者 › 外部帳號來源 | `idp.manage`（系統管理員、組織管理員） | SAML / OIDC 來源的新增、設定、啟用 / 停用、刪除；顯示要填到 IdP 的網址與 SP metadata。系統層級來源與允許的 email 網域只有系統管理員能改 |
+| 使用者 › 密碼規則 | `password_policy.manage`（系統管理員、組織管理員） | 新增、編輯、複製、刪除密碼規則、設定 / 取消系統與組織預設；組織管理員只能管自己組織的規則（可複製系統規則到自己的組織），且每一項不得比系統預設寬鬆 |
+| 稽核 Log | `audit.read` | 依時間、組織、Site、執行者、類別、動作、結果、追蹤編號篩選；匯出 CSV；「顯示稽核存取紀錄」切換；「欄位」可自選表格與 CSV 欄位、拖拉排序、調整寬度 |
 | 系統設定 | `settings.manage`（系統管理員） | 信任 IP 上限、管理員 TOTP / 信任 IP 政策、是否記錄稽核 Log 查詢、公用信箱網域 |
 
 側欄的「使用者」是可展開的子選單，依序為「本機帳號」「外部帳號來源」「密碼規則」（各自依權限顯示）。
@@ -80,7 +80,7 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 本機帳號的密碼要求由密碼規則決定（外部帳號不適用）：最短長度、各類字元最少碼數、不可包含帳號名稱、有效期限與到期提醒、密碼歷史、鎖定次數與時間、弱密碼清單檢查、強制啟用兩階段認證。升級後內建一組系統預設規則「predefined-pwd-rule」（依據 NIST SP 800-63B：12 字元、不要求字元組成、不可含帳號名稱、不限期限、不檢查歷史、5 次錯誤鎖 15 分鐘、檢查弱密碼、不強制 TOTP）。
 
-- 套用順序：帳號指定的規則 → 客戶預設 → 系統預設。客戶規則每一項都不會比目前的系統預設寬鬆（儲存時檢查，執行時也逐項取較嚴的值）。
+- 套用順序：帳號指定的規則 → 組織預設 → 系統預設。組織規則每一項都不會比目前的系統預設寬鬆（儲存時檢查，執行時也逐項取較嚴的值）。
 - 改密碼、管理員重設、建立帳號時依適用的規則檢查。登入時若密碼已到期，或目前的密碼不符合適用的規則（例如系統預設調嚴後），須先改密碼才能繼續使用（稽核 `password.expired` / `password.noncompliant`）。
 - 規則要求兩階段認證時，尚未設定 TOTP 的本機帳號登入後只能先完成設定（稽核 `totp.enrollment_required`），也不能自行停用；同時須改密碼時先改密碼。
 - 管理員重設密碼、建立帳號時可「自動產生密碼」：只在畫面上顯示一次，不保存、不寫入稽核與 log。
@@ -91,13 +91,13 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
 
 ### 外部身分登入（SAML / OIDC）
 
-客戶可用自己的身分系統登入：SAML 2.0（Entra ID、Google Workspace、FortiAuthenticator…）與 OIDC（Google 帳號、Entra ID、Okta、Keycloak…）。Google 以通用 OIDC 設定，issuer 填 `https://accounts.google.com`。
+組織可用自己的身分系統登入：SAML 2.0（Entra ID、Google Workspace、FortiAuthenticator…）與 OIDC（Google 帳號、Entra ID、Okta、Keycloak…）。Google 以通用 OIDC 設定，issuer 填 `https://accounts.google.com`。
 
 - **帳號類型**：
   - 本機帳號用密碼（+ TOTP）登入。
   - 外部帳號沒有本機密碼，只能經外部帳號來源登入。
   - 系統管理員必須是本機帳號，IdP 故障時永遠能用密碼 + TOTP 登入。
-- **設定**：在「使用者 › 外部帳號來源」新增來源（類型 SAML 或 OIDC，層級為系統或某個客戶）。詳細頁會顯示要填到 IdP 的資訊，都由 `CRX_PUBLIC_BASE_URL` 產生（開發環境為 `https://localhost:8443/…`）：
+- **設定**：在「使用者 › 外部帳號來源」新增來源（類型 SAML 或 OIDC，層級為系統或某個組織）。詳細頁會顯示要填到 IdP 的資訊，都由 `CRX_PUBLIC_BASE_URL` 產生（開發環境為 `https://localhost:8443/…`）：
   - SAML：Entity ID、ACS URL、SP metadata 下載。
   - OIDC：Redirect URI。
 - **IdP 設定**：
@@ -105,7 +105,7 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
   - OIDC 填 issuer、client ID 與 client secret。secret 存入 vault，畫面只顯示「已設定 / 未設定」，不寫進 log 與稽核。
 - **帳號對應**：
   - 以 IdP 的唯一識別（SAML NameID / OIDC sub）綁定帳號。
-  - 首次登入時以 email 比對同客戶的外部帳號。
+  - 首次登入時以 email 比對同組織的外部帳號。
   - 可開啟「首次登入自動建立」，預設角色唯讀，也可依屬性 / 群組做角色對應。
   - 允許的 email 網域全系統唯一（一個網域只屬於一個來源），只有系統管理員能設定；用於依網域導向與「自動建立」，自動建立時 email 網域必須屬於該來源。已綁定的帳號與管理員預先建立的外部帳號不受網域限制。
   - 公用信箱網域（gmail.com、outlook.com、yahoo.com、icloud.com 等，清單在系統設定調整）不可設為允許網域；這類使用者須由管理員預先建立外部帳號，首次登入時以 email 綁定。
@@ -114,7 +114,7 @@ docker compose -f deploy/docker-compose.yml exec api python -m app.cli create-ad
   - 可在來源開啟「另要求本機兩階段認證」。
   - 帳號信任 IP 照常檢查。
 - **登入頁**：沒有任何啟用中的來源時，維持帳號 + 密碼同一頁；有啟用中的來源時改為先輸入帳號或 Email。依綁定或網域導向 IdP，或顯示密碼欄，並一律保留「改用密碼登入」。
-  - 尚未綁定的外部帳號：所屬客戶只有一個啟用中的來源時直接導向；有多個時顯示該客戶的來源清單供選擇（只列該客戶的來源，不會出現其他客戶的）。規則見 [docs/decisions.md](docs/decisions.md)「多 IdP 導向規則」。
+  - 尚未綁定的外部帳號：所屬組織只有一個啟用中的來源時直接導向；有多個時顯示該組織的來源清單供選擇（只列該組織的來源，不會出現其他組織的）。規則見 [docs/decisions.md](docs/decisions.md)「多 IdP 導向規則」。
 - **查詢限流**：`/api/auth/discover` 依來源 IP 每分鐘 30 次（`CRX_DISCOVER_RATE_PER_MINUTE`），超過回 429，也不計入帳號鎖定。
 - **OIDC 對外連線**：discovery、token、JWKS 由 worker 代連。依設計只有 worker 在 crx_egress 上對外連線，api 不連外。
   - 走專用佇列 `crx:auth`，有自己的併發額度，不會排在推送後面。
@@ -167,7 +167,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 | `CRX_DB_HOST` / `CRX_DB_PASSWORD` … | — | 資料庫連線 |
 | `CRX_TRUSTED_PROXIES` | 空 | 可提供 `X-Real-IP` 的來源（逗號分隔 IP / CIDR）；Compose 設為 nginx 的固定位址。空值＝一律採用 TCP 對端位址 |
 | `CRX_MASTER_KEY_FILE` | 空 | vault 主金鑰檔路徑 |
-| `CRX_SESSION_ABSOLUTE_HOURS` | 12 | 工作階段絕對時限。閒置逾時不再用環境變數，改在「系統設定」設定平台預設（1～480 分鐘，預設 30），客戶可在客戶資料另外設定；`CRX_SESSION_IDLE_MINUTES` 已停用，仍設定時 api 啟動會記一行警告 |
+| `CRX_SESSION_ABSOLUTE_HOURS` | 12 | 工作階段絕對時限。閒置逾時不再用環境變數，改在「系統設定」設定平台預設（1～480 分鐘，預設 30），組織可在組織資料另外設定；`CRX_SESSION_IDLE_MINUTES` 已停用，仍設定時 api 啟動會記一行警告 |
 | `CRX_AUDIT_EXPORT_MAX_ROWS` | 100000 | 單次稽核 Log CSV 匯出的筆數上限（超過回 `export_too_large`） |
 | `CRX_SESSION_COOKIE_SECURE` | `true` | 只在純 HTTP 的本機開發才可設 `false` |
 | `CRX_SESSION_COOKIE_SAMESITE` | `strict` | 所有 cookie 屬性集中在 `app/auth/cookies.py`；SSO 回呼以一次性票交給前端完成登入，維持 `strict` 即可 |
@@ -206,7 +206,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-5」章節；畫面在 WP-7c（明細頁「憑證鏈」對話框的「補齊鏈」）。
 
-- **呼叫**：`POST /api/certificates/{id}/versions/{version_id}/complete-chain`（`cert.write`，憑證的每個 Site 都在範圍內）。先用同客戶已存的中繼離線補，還沒接到根才請 worker 依憑證的 AIA（caIssuers）往上抓，api 最多等 35 秒。只改寫該版本存的中繼；葉、私鑰、指紋、版本號不變。
+- **呼叫**：`POST /api/certificates/{id}/versions/{version_id}/complete-chain`（`cert.write`，憑證的每個 Site 都在範圍內）。先用同組織已存的中繼離線補，還沒接到根才請 worker 依憑證的 AIA（caIssuers）往上抓，api 最多等 35 秒。只改寫該版本存的中繼；葉、私鑰、指紋、版本號不變。
 - **對外連線**：只有 worker（一般佇列 job `aia_fetch`）連線，api 不連外。只接受 `http`／`https`（`ldap://` 略過），允許私有網段，擋 loopback、link-local／雲端 metadata 與平台自己的 Docker 網段；最多 5 個網址、3 次轉址、每個回應 256 KB、整個工作 30 秒。不走 proxy。
 - **結果**：回應列出補齊前後的鏈（每張的來源 `stored`／`tenant`／`aia`）、是否接到根、每個 AIA 網址的結果代碼；每次（含沒變、失敗）寫稽核 `certificate.chain_complete`。
 
@@ -223,10 +223,10 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 規則見 [docs/decisions.md](docs/decisions.md) 的「M2 WP-7」章節。WP-7a 完成清單與明細，WP-7b 完成匯入、自簽、CSR 的畫面，WP-7c 完成下載與補齊鏈的畫面。
 
-- **畫面**：側欄「憑證」（需要 `cert.read`）。清單依剩餘天數排序，上方狀態鈕顯示各狀態張數；明細頁可編輯名稱、標籤、Site、到期提醒天數，切換目前版本，查看每個版本存的憑證鏈與這張憑證的稽核紀錄。
+- **畫面**：側欄「憑證」（需要 `cert.read`）。清單依剩餘天數排序，上方狀態鈕顯示各狀態張數，分頁可選每頁 20／50／100／200 筆（網址 `pageSize`，M5 WP-2d）；明細頁可編輯名稱、標籤、Site、到期提醒天數，切換目前版本，查看每個版本存的憑證鏈與這張憑證的稽核紀錄。
 - **建立**（需要 `cert.write`）：清單頁的「匯入憑證」（上傳憑證與私鑰，可多檔；私鑰上傳開關關閉時未啟用）、「建立自簽」、「產生 CSR」。被拒絕的匯入會列出每一項原因，不建立任何資料。明細頁可「匯入新版本」（可不附私鑰：配對待簽回的 CSR 或沿用舊私鑰）、「自簽新版本」、「產生換發 CSR」，以及下載或取消 CSR。
 - **下載與補齊鏈**：版本表每一列的「下載」：完整鏈、憑證、中繼、DER 直接下載；私鑰、合併檔、PFX 需要 `cert.key_download`、部署開關、理由與重新驗證（有兩階段認證輸入驗證碼，沒有的本機帳號輸入登入密碼；5 分鐘內再下載不必重新輸入）。「憑證鏈」對話框有「補齊鏈」（需要 `cert.write`），結果列出補齊前後每張中繼的來源與 AIA 下載結果。
-- **到期狀態**（Q-27 E2）：剩餘天數 < 0 已過期；≤ 客戶的「緊急天數」（預設 7）緊急；≤ 到期提醒天數（憑證自己的，沒有就用客戶的，預設 30）即將到期；其餘有效；還沒有版本的是「待簽回」。緊急天數在「客戶與 Site」的客戶資料設定（1～365，不可大於到期提醒天數）。
+- **到期狀態**（Q-27 E2）：剩餘天數 < 0 已過期；≤ 組織的「緊急天數」（預設 7）緊急；≤ 到期提醒天數（憑證自己的，沒有就用組織的，預設 30）即將到期；其餘有效；還沒有版本的是「待簽回」。緊急天數在「組織與 Site」的組織資料設定（1～365，不可大於到期提醒天數）。
 - **API**：`GET /api/certificates` 多了 `status`、`issuer`（`self_signed` 為自簽）、`intermediate`、`expires_after` 篩選與 `sort=days|name`；`GET /api/certificates/summary`（各狀態張數）、`GET /api/certificates/issuers`（簽發者與張數）、`GET /api/certificates/{id}/versions/{version_id}/chain`（版本存的鏈）。
 
 ### 信任庫（M3 WP-1）
@@ -235,7 +235,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **平台與來源**：Microsoft、Apple、Chrome、Mozilla 用 [CCADB](https://www.ccadb.org/) 公布的各平台 TLS 報表；Android 用 AOSP `platform/external/conscrypt` 的 `apex/ca-certificates/files`。只有狀態為 `Included` 的根憑證算進版本；平台公布的限制（如 Mozilla 的 `Distrust for TLS After Date`）原樣保存。
 - **更新**：worker 每週從上述網址下載（scheduler 每天 03:00 檢查，6 天內成功更新過的平台略過）；內容有變才建立新版本並設為使用中。系統設定「自動更新信任庫」可關閉。下載網址固定寫在程式裡，經 egress 的位址防護；worker 需要能連 `ccadb.my.salesforce-sites.com` 與 `android.googlesource.com`。
-- **畫面**：側欄「檢測」群組的「信任庫」（WP-6a 從第一層移入；需要 `cert.read`，客戶帳號也能看）。系統管理員可以「立即更新」、上傳手動下載的檔案（沒有網際網路的環境；CCADB 報表 CSV，或 AOSP 的 tar.gz／PEM，上限 7 MiB）、把舊版本設為使用中。每個動作不論成功失敗都寫稽核（`truststore.*`）。
+- **畫面**：側欄「檢測」群組的「信任庫」（WP-6a 從第一層移入；需要 `cert.read`，組織帳號也能看）。系統管理員可以「立即更新」、上傳手動下載的檔案（沒有網際網路的環境；CCADB 報表 CSV，或 AOSP 的 tar.gz／PEM，上限 7 MiB）、把舊版本設為使用中。每個動作不論成功失敗都寫稽核（`truststore.*`）。
 - **實際下載測試**：`uv run pytest -m lab tests/test_truststore_lab.py -s`（需要網際網路，只在需要時手動執行）。
 - **序號注意**：有幾張平台信任的根憑證序號是 0 或負數；升級 `cryptography` 前先跑上面的 `lab` 測試（見 decisions.md「M3 WP-1：信任庫」已知限制）。
 - **資料來源標示**：CCADB 報表資料由 Common CA Database（CCADB）提供，依 [Community Data License Agreement – Permissive – Version 2.0](https://cdla.dev/permissive-2-0/) 授權使用。Android 憑證清單來自 Android Open Source Project。repo 不附任何信任庫資料。
@@ -263,12 +263,12 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 規則見 [docs/decisions.md](docs/decisions.md) 的「M3 WP-4a：檢測 API（線上檢測）」章節。
 
 - **線上檢測**：`POST /api/inspections/online`，每行一個目標（`host`、`host:port`、`host@ip`、IP、`*.example.com` 依系統設定的子網域展開），一次最多 20 行、展開後 50 個目標。API 只寫入排隊中的結果並放進佇列，由 worker 檢測後寫回；用 `GET /api/inspections?batch_id=...` 或 `GET /api/inspections/{id}` 輪詢。`GET /api/inspections/{id}/fullchain` 下載伺服器應送出的鏈（PEM）。
-- **權限**：`inspect.run`（系統管理員、客戶管理員、Site 管理員、操作員）、`inspect.read`（以上加唯讀）。客戶帳號只能檢測自己憑證庫憑證 SAN 涵蓋的主機名稱；系統管理員不受限，可指定客戶或留為平台層級。
-- **上線前檢測**：`www.example.com@203.0.113.10`（可加 `:埠`）直接連到該 IP，TLS 的 SNI 與 HTTP 的 Host 仍用網域，適合網站或 WAF VIP 切換前檢查。客戶帳號也可以用（WP-6b 起），網域須在自己憑證的 SAN 範圍內，IP 不限（含私有位址）；worker 的位址防護照擋 loopback、link-local、保留位址與 Docker 網段。worker 能連到不該讓客戶探測的網段時，請用防火牆限制 `crx_egress` 的出口（見 decisions.md「M3 WP-6b」）。
+- **權限**：`inspect.run`（系統管理員、組織管理員、Site 管理員、操作員）、`inspect.read`（以上加唯讀）。組織帳號只能檢測自己憑證庫憑證 SAN 涵蓋的主機名稱；系統管理員不受限，可指定組織或留為平台層級。
+- **上線前檢測**：`www.example.com@203.0.113.10`（可加 `:埠`）直接連到該 IP，TLS 的 SNI 與 HTTP 的 Host 仍用網域，適合網站或 WAF VIP 切換前檢查。組織帳號也可以用（WP-6b 起），網域須在自己憑證的 SAN 範圍內，IP 不限（含私有位址）；worker 的位址防護照擋 loopback、link-local、保留位址與 Docker 網段。worker 能連到不該讓組織探測的網段時，請用防火牆限制 `crx_egress` 的出口（見 decisions.md「M3 WP-6b」）。
 - **稽核**：送出（`inspection.run`）、worker 完成每筆（`inspection.complete`，操作者為 `system`）、下載 fullchain。
 - **檔案檢測（M3 WP-4b）**：`POST /api/inspections/file`，格式與上限同憑證匯入（PEM、DER、P7B、PFX）；在隔離子程序讀取，只保留公開憑證與私鑰是否成對，私鑰與密碼不儲存。私鑰上傳關閉時（`CRX_CERT_KEY_UPLOAD_ENABLED=false`）不能附私鑰。
 - **版本檢測（M3 WP-4b）**：`POST /api/inspections/version`，檢測憑證庫某個版本的葉與鏈；需要能讀該憑證。
-- **本次更換政策（M3 WP-5）**：`/api/replacement-policies` 管理「新中繼、舊中繼、應有鏈、發行日」規則；平台政策由系統管理員建立、所有客戶適用，客戶政策由客戶管理員建立（權限 `policy.manage`）。葉的簽發者是政策的新或舊中繼時，檢測報告的每個位址會列出該政策「已完成／未完成」與原因；不影響綠黃紅結論。規則見 decisions.md「M3 WP-5：本次更換政策」。畫面在側欄「檢測」→「更換政策」（WP-6b）。
+- **本次更換政策（M3 WP-5）**：`/api/replacement-policies` 管理「新中繼、舊中繼、應有鏈、發行日」規則；平台政策由系統管理員建立、所有組織適用，組織政策由組織管理員建立（權限 `policy.manage`）。葉的簽發者是政策的新或舊中繼時，檢測報告的每個位址會列出該政策「已完成／未完成」與原因；不影響綠黃紅結論。規則見 decisions.md「M3 WP-5：本次更換政策」。畫面在側欄「檢測」→「更換政策」（WP-6b）。
 - **憑證庫整合（M3 WP-6b）**：憑證明細的版本表有「檢測」按鈕，「憑證鏈」對話框改用與結果頁相同的鏈圖。檢測紀錄的檔案與版本檢測以網站憑證名稱（CN，沒有時用 SAN）顯示。系統設定可改「萬用字元檢查的子網域」（1～30 個）。
 - **檢測畫面（M3 WP-6a）**：側欄「檢測」群組的「新檢測」（線上或檔案）、「檢測紀錄」與結果頁。結果頁有各平台信任結果、每個 IP 的 TLS 版本、實際送出的鏈與順序、憑證鏈圖、問題與修正建議（含伺服器類型的設定位置）、更換政策結果，可下載 fullchain、匯出 JSON、列印或存成 PDF。報告的每個位址記錄協商的 TLS 版本與各版本是否支援（`tls_version`、`protocols`，WP-6a 前的結果沒有）。規則見 decisions.md「M3 WP-6a：檢測畫面」。
 - 結果目前不會自動刪除（保留期限在 M7）。
@@ -279,8 +279,8 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前有 `proxmox`（M4 WP-5b）、`fortigate`（M4 WP-6）與 `fortiweb`（M5 WP-2）。
 - **帳密**：`PUT /api/targets/{id}/credential`，經 vault 加密，**只能寫不能讀**；API 只回「已設定／未設定」與時間。
-- **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全客戶共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。
-- **權限**：`target.manage`（系統管理員、客戶管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
+- **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全組織共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。
+- **權限**：`target.manage`（系統管理員、組織管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
 - 畫面在 WP-4。
 
 ### 推送工作（M4 WP-2b）
@@ -290,7 +290,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **立即推送**：`POST /api/bindings/{id}/push`（權限 `push.execute`），版本預設是憑證的目前版本。同一目標同時只跑一個工作（409 `push_in_progress`）；目標鎖定時 409 `target_locked`。佇列裡只有工作編號，帳密與私鑰由 worker 從 vault 解密後交給內建的 crx-agent。
 - **推送紀錄**：`GET /api/push-jobs`、`GET /api/push-jobs/{id}`（含每個步驟與確認結果），依 Site 過濾。
 - **鎖定**：回滾失敗時鎖定目標，`POST /api/targets/{id}/unlock` 填理由解除（權限 `target.manage`）。
-- **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`）自動清理更舊的物件，永遠保留目前與前一版。
+- **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`，5～1440 分鐘）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`，1～365 天）自動清理更舊的物件，永遠保留目前與前一版。兩個值都在「系統設定」畫面修改（M5 WP-2d）。
 - **設備網段**：`deploy/.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）。**空值＝不連任何設備**。開發與實驗室設 `10.16.0.0/24,172.16.0.0/24`，改完重建 worker。
 - **稽核**：Site 管理員可以看自己 Site 的稽核 Log。
 - 支援的設備：Proxmox VE、FortiGate 管理介面、FortiWeb（見下面三節）。Ubuntu／AlmaLinux 等整個系統完成後再做。
@@ -300,7 +300,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 規則見 [docs/decisions.md](docs/decisions.md) 的「M4 WP-5a：管理介面指紋釘選與重傳回滾」章節。
 
 - **釘選**：`POST /api/targets/{id}/pins/fetch` 由 worker 讀出管理介面目前的憑證指紋（只做 TLS 握手，不送帳密；位址要在 `CRX_AGENT_DEVICE_NETWORKS` 內），確認後用 `PUT /api/targets/{id}/pins` 寫入（權限 `target.manage`，最多 10 個）。沒有釘選的目標，Connector 不會連它的管理 API。推送管理介面本身的憑證時，工作中同時接受新舊指紋；成功後自動改釘新的，回滾後維持舊的。
-- **指紋的主體、簽發者、到期日**（M5 WP-2c）：讀取指紋與推送換釘時，中控台把讀到的憑證或推送的版本的主體、簽發者、到期日一併存下（`target.tls_pin_info`），目標頁的指紋表直接顯示，到期日依客戶的到期規則標示已過期、緊急、即將到期。手動加入或更早釘選的指紋，在同客戶的憑證庫有同指紋的版本時補上（只用你看得到的憑證），否則空白；重新「讀取目前指紋」後就有資料。釘選時不接受畫面送來的這些文字。
+- **指紋的主體、簽發者、到期日**（M5 WP-2c）：讀取指紋與推送換釘時，中控台把讀到的憑證或推送的版本的主體、簽發者、到期日一併存下（`target.tls_pin_info`），目標頁的指紋表直接顯示，到期日依組織的到期規則標示已過期、緊急、即將到期。手動加入或更早釘選的指紋，在同組織的憑證庫有同指紋的版本時補上（只用你看得到的憑證），否則空白；重新「讀取目前指紋」後就有資料。釘選時不接受畫面送來的這些文字。
 - **單一憑證設備的回滾**（Proxmox VE）：回滾時重傳憑證庫裡與推送前相同的版本。憑證庫沒有這張時拒絕推送，除非立即推送時帶 `"accept_no_rollback": true`（寫稽核）。
 
 ### Proxmox VE（M4 WP-5b）
@@ -326,7 +326,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - 種類 `fortiweb`，一台 FortiWeb 一個目標：沒有參數，帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
 - 服務：`management`（管理介面，需要 `admingrp` 讀寫）、`server_policy`（範圍 `policy`）、`sni`（範圍 `sni`＋`domain`）。
-- 推送 = 中繼匯入中繼 CA 庫並建立同名群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。`management` 從設備移除時換回出廠 `defaulthttpscert`；`server_policy`、`sni` 只在設備上沒有任何地方使用這張憑證時刪除，不改動 policy／SNI 的設定（M5 WP-2b）。
+- 推送 = 中繼匯入中繼 CA 庫並建立群組 `<憑證物件名稱>_chaincagrp`（M5 WP-2d；之前建立的同名群組仍會沿用與清理）→ 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。`management` 從設備移除時換回出廠 `defaulthttpscert`；`server_policy`、`sni` 只在設備上沒有任何地方使用這張憑證時刪除，不改動 policy／SNI 的設定（M5 WP-2b）。
 - 讀取設備（M5 WP-2b）：`POST /api/targets/{id}/inventory`（權限 `target.manage`，寫稽核）經 agent 讀取 server policy、SNI 成員（含使用它的 policy）與憑證，`GET` 取最後一次讀取；新增綁定時可從下拉清單選範圍。`GET /api/bindings/{id}/removal` 回答刪除綁定時能不能從設備刪除憑證。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiweb_lab.py -s`（只在需要時手動執行）。
 
@@ -356,14 +356,14 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 - 刪除綁定時，若這種設備的服務有登記原本的憑證（PVE 管理介面：`pve-ssl.pem`），且你同時有 `target.manage` 與 `push.execute`，可勾選「也從設備移除這張憑證」：排一個「從設備移除」工作，先確認設備上的是這張憑證，再換回設備原本的憑證並確認；成功後才刪除綁定，失敗時綁定保留，不回滾。PVE 移除後管理介面的指紋會改變，要重新讀取並釘選。
 - 目標被回滾失敗鎖定時，目標頁上方有紅色提示，有 `target.manage` 的人填理由後可解除。
 - 憑證明細的「綁定」區塊列出這張憑證綁在哪些目標；標題後面的「在拓撲圖查看」打開憑證拓撲圖。
-- 選單「憑證拓撲圖」（UI v2 WP-4）：唯讀畫板，可「從憑證看」（憑證 → 綁定服務 → 目標裝置）或「從裝置看」（反過來）。一打開先畫出看得到的全部綁定（最多 200 個，超過時提示縮小範圍），上方選擇器選一張憑證或一台裝置就只畫它，清除後回到全部；網址 `/topology?certificate=<id>` 或 `/topology?target=<id>` 可直接開啟。服務節點顯示最近一次推送結果，裝置節點取它底下服務最差的狀態，連線在推送失敗或已回滾時改用狀態色。可縮放（Ctrl + 滾輪、觸控板捏合或左下的 −／+；一般滾輪只捲動頁面）、拖曳平移、拖動節點（不儲存位置），卡片超過 10 張時右下出現小地圖；畫板下方的「關聯清單」列出同樣的資料，列印時只印清單。資料來自 `GET /api/topology/overview`、`GET /api/topology/certificates/{id}`、`GET /api/topology/targets/{id}`（需要 `cert.read`，依客戶與 Site 過濾）。推送紀錄明細、推送目標明細也有入口。
+- 選單「憑證拓撲圖」（UI v2 WP-4）：唯讀畫板，可「從憑證看」（憑證 → 綁定服務 → 目標裝置）或「從裝置看」（反過來）。一打開先畫出看得到的全部綁定（最多 200 個，超過時提示縮小範圍），上方選擇器選一張憑證或一台裝置就只畫它，清除後回到全部；網址 `/topology?certificate=<id>` 或 `/topology?target=<id>` 可直接開啟。服務節點顯示最近一次推送結果，裝置節點取它底下服務最差的狀態，連線在推送失敗或已回滾時改用狀態色。可縮放（Ctrl + 滾輪、觸控板捏合或左下的 −／+；一般滾輪只捲動頁面）、拖曳平移、拖動節點（不儲存位置），卡片超過 10 張時右下出現小地圖；左下的「全螢幕」把畫板放大到整個螢幕（Esc 或再按一次離開）。卡片依實際畫出的高度排列，不會重疊（M5 WP-2d）；畫板下方的「關聯清單」列出同樣的資料，列印時只印清單。資料來自 `GET /api/topology/overview`、`GET /api/topology/certificates/{id}`、`GET /api/topology/targets/{id}`（需要 `cert.read`，依組織與 Site 過濾）。推送紀錄明細、推送目標明細也有入口。
 - 立即推送：目標頁或憑證明細的綁定表格按「立即推送」（需要 `push.execute`），選版本（預設目前版本）後送出，畫面會跳到這個工作的明細。「接受無法回滾」預設不勾，只在設備上原本的憑證不在憑證庫、推送因此未執行，而且你確認可以接受時才勾。
 - 選單「推送 → 推送紀錄」：所有推送與清理工作，可依結果、狀態、類型篩選。工作明細有推送前後的指紋與步驟時間軸，排隊中或執行中每 3 秒更新。目標頁與憑證明細也有各自的推送紀錄。
-- 推送目標清單可用名稱、主機或 IP 搜尋；客戶清單可用客戶或 Site 名稱搜尋（網址 `?q=`）。
+- 推送目標清單可用名稱、主機或 IP 搜尋；組織清單可用組織或 Site 名稱搜尋（網址 `?q=`）。
 
 ### 頂欄：全域搜尋與通知鈴（UI v2 WP-5）
 
-- 全域搜尋：頂欄右側的搜尋框（按 `/` 開始輸入），輸入 2 個字以上就分組列出憑證（名稱、Subject、SAN、指紋、序號）、推送目標（名稱、主機、IP），平台帳號另有客戶與 Site。每組最多 5 筆，「查看全部」打開該清單並帶入同樣的搜尋字。上下鍵移動、Enter 開啟、Esc 關閉。資料來自 `GET /api/search?q=`，每組的範圍與它的清單相同（依客戶與 Site 過濾）。
+- 全域搜尋：頂欄右側的搜尋框（按 `/` 開始輸入），輸入 2 個字以上就分組列出憑證（名稱、Subject、SAN、指紋、序號）、推送目標（名稱、主機、IP），平台帳號另有組織與 Site。每組最多 5 筆，「查看全部」打開該清單並帶入同樣的搜尋字。上下鍵移動、Enter 開啟、Esc 關閉。資料來自 `GET /api/search?q=`，每組的範圍與它的清單相同（依組織與 Site 過濾）。
 - 通知鈴：最近 7 天需要處理的推送結果（失敗、未執行、已回滾、回滾失敗、無法確認），以及緊急與已過期的憑證，每組最多 10 筆。有新項目時鈴的右上角出現紅點，打開後算已讀（記在個人偏好，不寫稽核）。每 2 分鐘在背景更新一次，不延長閒置時間。資料來自 `GET /api/notifications`、`POST /api/notifications/seen`（需要 `cert.read`）。M7 通知中心完成後改接事件。
 
 ### 介面風格
@@ -375,7 +375,7 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 - 版面：整頁捲動，外框至少與視窗等高（內容不足一頁時背景仍延伸到底）；頂欄與側欄 sticky，捲動內容時不動。側欄收合按鈕（漢堡圖示）在頂欄 Logo 左側；窄螢幕預設收合，切換頁面後再收合。
 - 按鈕（全站規則）：除了實心的主要按鈕（`type="primary"`）與真正的文字連結，按鈕一律用 `ActionButton`（一般操作 accent 外框與文字，危險操作 `danger` 為 status-critical）；表格內用 `TableActionButton` / `tableButton()`（tiny 尺寸），確認對話框用 `useConfirmDialog`。唯一例外是頂欄的三個圖示按鈕（側欄收合、主題切換、使用者選單）。`pages.spec.ts` 會靜態掃描所有 `.vue` 並檢查掛載後的按鈕。
 - 共用元件：`BrandMark`（圖形標誌 SVG，依深淺主題切換 + 文字標誌）、`StatusBadge`（狀態徽章）、`KpiTile`（KPI 磚）、`ActionButton`（外框按鈕）、`ThemeSwitcher`、`AppBreadcrumb`（路徑導覽）。
-- 路徑導覽：巢狀頁面（例如客戶詳細、使用者詳細）的標題上方顯示「上層 › 目前」，每層可點回；層級由路由的 `meta.parent` 與 `meta.title` 定義，側欄選單（含可展開的群組）在 `src/router/menu.ts`。群組內的頁面前面加上群組名稱（不可點），例如「使用者 › 密碼規則」。清單的篩選與分頁放在網址（`useListQuery`），從麵包屑或瀏覽器上一頁回到清單時，篩選、頁碼與捲動位置都會保留。
+- 路徑導覽：巢狀頁面（例如組織詳細、使用者詳細）的標題上方顯示「上層 › 目前」，每層可點回；層級由路由的 `meta.parent` 與 `meta.title` 定義，側欄選單（含可展開的群組）在 `src/router/menu.ts`。群組內的頁面前面加上群組名稱（不可點），例如「使用者 › 密碼規則」。清單的篩選與分頁放在網址（`useListQuery`），從麵包屑或瀏覽器上一頁回到清單時，篩選、頁碼與捲動位置都會保留。
 - 表格欄位設定：每個表格右上角的「欄位」可勾選顯示欄位、拖拉排序（面板或表頭）、拖拉表頭右緣調整寬度（雙擊還原）、還原預設，設定存在帳號偏好；第一欄（名稱、帳號）與「操作」欄固定在兩側、不可隱藏，橫向捲動時保持可見。稽核 Log 另可勾選 CSV 匯出欄位。
 
 ## Docker 網路
