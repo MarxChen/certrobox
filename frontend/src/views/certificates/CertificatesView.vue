@@ -63,7 +63,7 @@ import {
 import { CREATE_ROUTES, type CreateKind } from '@/composables/certificateCreate'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
-import { useListQuery } from '@/composables/useListQuery'
+import { offeredPageSize, PAGE_SIZES, useListQuery } from '@/composables/useListQuery'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -99,6 +99,8 @@ function openCreate(kind: CreateKind): void {
 // --- filters (kept in the URL query, so going back to the list restores them) ----------
 
 const list = useListQuery<CertListFilters>(CERT_LIST_DEFAULTS)
+// A size typed into the URL that the list does not offer (or the API refuses) falls back.
+list.pageSize.value = offeredPageSize(list.pageSize.value)
 const filters = list.filters
 const sort = computed({
   get: () => listSort(list.sort.value),
@@ -201,8 +203,17 @@ const pagination = computed(() => ({
   page: list.page.value,
   pageSize: list.pageSize.value,
   itemCount: total.value,
+  // Rows per page (M5 WP-2d, F-4), kept in the URL like the page.
+  showSizePicker: true,
+  pageSizes: [...PAGE_SIZES],
   onUpdatePage: (page: number) => {
     list.page.value = page
+    list.commit()
+    void load()
+  },
+  onUpdatePageSize: (size: number) => {
+    list.pageSize.value = offeredPageSize(size)
+    list.page.value = 1
     list.commit()
     void load()
   },

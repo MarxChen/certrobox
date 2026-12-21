@@ -19,7 +19,15 @@ export interface SystemSettings {
   truststore_max_bytes: number
   /** Subdomains an online `*.example.com` target stands for (M3 WP-4a; 1–30 labels). */
   inspection_wildcard_subdomains: string[]
+  /** Push (M4 W2-d): minutes before the one automatic retry (5–1440). */
+  push_retry_minutes: number
+  /** Delayed cleanup (M4-Q09): days after a successful push before older objects go (1–365). */
+  push_cleanup_days: number
 }
+
+/** Bounds of the push settings (backend SettingsUpdate; M5 WP-2d, F-5). */
+export const PUSH_RETRY_MINUTES = { min: 5, max: 1440 } as const
+export const PUSH_CLEANUP_DAYS = { min: 1, max: 365 } as const
 
 export const settingsApi = {
   get: () => api<SystemSettings>('/api/settings'),

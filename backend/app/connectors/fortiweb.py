@@ -56,10 +56,11 @@ certificate is invalid", in both stores; the calls below are the ones that work:
   ``<name>.pfx``). This store tells nothing about an intermediate's content: each upload adds
   the chain again, except when our object of that name is reused with its group.
 
-Then ``PUT ...?mkey=<name>`` writes the marker in ``comment``, and the group of the object's
-name gets the chain's intermediates. An object of the same name is reused only when it carries
-the marker and (where the device tells) holds the same certificate (W2-e); any other is
-refused, never overwritten. Policy-store intermediates are never deleted afterwards; in the GUI
+Then ``PUT ...?mkey=<name>`` writes the marker in ``comment``, and the group
+``<name>_chaincagrp`` (M5 WP-2d; the object's own name before) gets the chain's
+intermediates. An object of the same name is reused only when it carries the marker
+and (where the device tells) holds the same certificate (W2-e); any other is refused,
+never overwritten. Policy-store intermediates are never deleted afterwards; in the GUI
 store the cleanup deletes the members of a group it deletes once nothing refers to them (they
 were added for that object only).
 
@@ -143,6 +144,11 @@ MARKER = "Managed by CertRoboX"
 NAME_MAX = 35
 # ``DeviceBinding.details`` key: the intermediate group bound with the certificate (W2-c).
 GROUP_DETAIL = "intermediate_group"
+# The intermediate group of a certificate object is named ``<object>_chaincagrp`` (M5 WP-2d,
+# F-1), so it is told apart from the certificate in the CLI. Groups of earlier pushes carry the
+# object's own name: still reused and cleaned up. The API's limit for a group name is 63
+# characters (configuration API 7.6.0 / 8.0.0); ``NAME_MAX`` + the suffix stays below it.
+GROUP_SUFFIX = "_chaincagrp"
 # Names of the intermediates this Connector adds to either store: prefix + SHA-256 (start).
 CA_PREFIX = "crx-ca-"
 PASSWORD_MAX = 128
@@ -296,6 +302,20 @@ def object_name(material: CertMaterial) -> str:
     suffix = f"-{material.not_after:%Y%m%d}"
     short = material.short_name[: NAME_MAX - len(suffix)].rstrip("-._") or "cert"
     return short + suffix
+
+
+def group_name(name: str) -> str:
+    """The intermediate group of certificate object ``name`` (F-1)."""
+    return name + GROUP_SUFFIX
+
+
+def _own_group(groups: Mapping[str, Any], name: str) -> str | None:
+    """The group uploaded with certificate object ``name``: ``<name>_chaincagrp``, or the
+    object's own name for pushes before WP-2d."""
+    for candidate in (group_name(name), name):
+        if candidate in groups:
+            return candidate
+    return None
 
 
 def _load(pem: str) -> x509.Certificate | None:
@@ -972,15 +992,16 @@ class FortiWebConnector:
             if (c := _load(pem)) is not None and not _is_self_signed(c)
         ]
         reused: list[str] = []
+        # A reused object keeps the group it was uploaded with (named before or after WP-2d).
+        own_group = (
+            _own_group(_by_name(await self._list(target, store.groups)), name)
+            if config is not None and chain
+            else None
+        )
         # The GUI store cannot tell an intermediate's content: our object's group already holds
         # the ones uploaded with it.
-        if (
-            config is not None
-            and chain
-            and not store.json_import
-            and name in _by_name(await self._list(target, store.groups))
-        ):
-            reused = await self._group_members(target, store, name)
+        if own_group is not None and not store.json_import:
+            reused = await self._group_members(target, store, own_group)
         intermediates = reused or await self._intermediates(target, service, chain)
         # GUI-store intermediates just uploaded belong to this object only: dropped again when a
         # later step fails (one a group already holds is refused by the device, and stays).
@@ -1001,7 +1022,7 @@ class FortiWebConnector:
                 )
             group = ""
             if intermediates:
-                group = name
+                group = own_group or group_name(name)
                 await self._ensure_group(target, store, group, intermediates)
         except ConnectorError:
             await self._discard(target, store.cas, fresh)
@@ -1049,14 +1070,13 @@ class FortiWebConnector:
                     continue
                 raise
             deleted.append(name)
-            group = groups.get(name)
-            if group is not None and _unreferenced(group):
+            own = _own_group(groups, name)
+            group = None if own is None else groups[own]
+            if own is not None and group is not None and _unreferenced(group):
                 # GUI store: its members were uploaded for this object only (no dedupe there).
-                members = (
-                    [] if store.json_import else await self._group_members(target, store, name)
-                )
+                members = [] if store.json_import else await self._group_members(target, store, own)
                 try:
-                    await self._request(target, "DELETE", self._mkey(store.groups, name))
+                    await self._request(target, "DELETE", self._mkey(store.groups, own))
                 except ConnectorError as error:
                     if error.code != DEVICE_REJECTED:
                         raise

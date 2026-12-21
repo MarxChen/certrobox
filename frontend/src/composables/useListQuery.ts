@@ -20,6 +20,14 @@ export interface ListQueryOptions {
 
 export const DEFAULT_PAGE_SIZE = 20
 
+/** Rows per page a list may offer (M5 WP-2d, F-4); the certificate list API allows up to 200. */
+export const PAGE_SIZES: readonly number[] = [20, 50, 100, 200]
+
+/** A page size from the URL, kept to the offered sizes (anything else: the default). */
+export function offeredPageSize(value: number, fallback = DEFAULT_PAGE_SIZE): number {
+  return PAGE_SIZES.includes(value) ? value : fallback
+}
+
 const PAGE = 'page'
 const PAGE_SIZE = 'pageSize'
 const SORT = 'sort'

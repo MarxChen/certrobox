@@ -72,6 +72,7 @@ from app.connectors.fortiweb import (
     GROUP_DETAIL,
     MARKER,
     FortiWebConnector,
+    group_name,
     object_name,
 )
 from tests.agent_fixtures import Versions, allow_all, no_sleep, resolve_local
@@ -384,19 +385,22 @@ async def test_upload_imports_marks_groups_and_binds(fw: FakeFortiWeb, versions:
     obj = await c.upload(t, "server_policy", new)
     name = new.object_name()
     assert obj.object_name == name
-    assert obj.details == {GROUP_DETAIL: name}
+    # The group is told apart from the certificate by a suffix (M5 WP-2d, F-1).
+    group = f"{name}_chaincagrp"
+    assert group_name(name) == group
+    assert obj.details == {GROUP_DETAIL: group}
     stored = fw.local[name]
     assert stored.fingerprint == new.fingerprint
     assert stored.comment == MARKER
     # The key travels encrypted with a one-time password, which is not kept anywhere.
     (imported,) = fw.imported
     assert imported["encrypted"] is True
-    # The intermediate goes to the store (not the self-signed root), into a group of the
-    # object's name (W2-c).
+    # The intermediate goes to the store (not the self-signed root), into the object's group
+    # (W2-c).
     [ca_name] = fw.intermediates
     assert ca_name.startswith(CA_PREFIX)
     assert fw.intermediates[ca_name] == versions.pki.inter
-    assert fw.groups[name] == [ca_name]
+    assert fw.groups == {group: [ca_name]}
     # Both through the JSON upload calls the lab devices accept (write probe 2026-12-18): the
     # cmdb creates are refused there, and the fake refuses them too.
     posts = [path for method, path, _, _ in fw.requests if method == "POST"]
@@ -409,7 +413,7 @@ async def test_upload_imports_marks_groups_and_binds(fw: FakeFortiWeb, versions:
     assert fw.policy["certificate"] == FACTORY
     await c.bind(t, "server_policy", obj)
     assert fw.policy["certificate"] == name
-    assert fw.policy["intermediate-certificate-group"] == name
+    assert fw.policy["intermediate-certificate-group"] == group
     assert fw.serving(SERVICE_HOST).fingerprint == new.fingerprint
     await c.commit(t)
 
@@ -421,7 +425,10 @@ async def test_sni_entry_is_bound(fw: FakeFortiWeb, versions: Versions) -> None:
     t = target(fw, SNI_SCOPE)
     obj = await c.upload(t, "sni", new)
     await c.bind(t, "sni", obj)
-    assert (fw.member()["local-cert"], fw.member()["inter-group"]) == (obj.object_name,) * 2
+    assert (fw.member()["local-cert"], fw.member()["inter-group"]) == (
+        obj.object_name,
+        group_name(obj.object_name),
+    )
     # The policy's own certificate is untouched.
     assert fw.policy["certificate"] == "www-old"
     assert fw.serving(SERVICE_HOST).fingerprint == new.fingerprint
@@ -441,7 +448,7 @@ async def test_known_intermediate_is_not_imported_again(
         method == "POST" and path.endswith("certificate.intermediate-certificate")
         for method, path, _, _ in fw.requests
     )
-    assert fw.groups[obj.object_name] == ["Inter_Cert_1"]
+    assert fw.groups[group_name(obj.object_name)] == ["Inter_Cert_1"]
 
 
 async def test_own_intermediate_is_found_by_name(fw: FakeFortiWeb, versions: Versions) -> None:
@@ -451,7 +458,7 @@ async def test_own_intermediate_is_found_by_name(fw: FakeFortiWeb, versions: Ver
         target(fw), "server_policy", cert_material(versions.material(cert=versions.old))
     )
     assert len(fw.intermediates) == 1
-    assert fw.groups[first.object_name] == fw.groups[second.object_name]
+    assert fw.groups[group_name(first.object_name)] == fw.groups[group_name(second.object_name)]
 
 
 async def test_works_without_pem(fw76: FakeFortiWeb, versions: Versions) -> None:
@@ -528,19 +535,25 @@ async def test_cleanup_deletes_only_its_own_unreferenced_objects(
     install_old(fw, versions)
     # By hand: unmarked, must stay.
     fw.add_local("manual", versions.other, versions.other_key)
-    # Imported by CertRoboX earlier: marked; one still used by another policy.
+    # Imported by CertRoboX earlier: marked; one still used by another policy. One group named
+    # before WP-2d (the object's name), one after (F-1): both go with their certificate.
     fw.add_local("www-a-20260101", versions.old, versions.old_key, MARKER)
     fw.groups["www-a-20260101"] = ["Inter_Cert_1"]
+    fw.add_local("www-b-20260201", versions.old, versions.old_key, MARKER)
+    fw.groups["www-b-20260201_chaincagrp"] = ["Inter_Cert_1"]
     fw.add_local("www-used-20260301", versions.old, versions.old_key, MARKER)
     fw.policies["other"] = {**fw.policy, "name": "other", "certificate": "www-used-20260301"}
     t = target(fw)
     obj = await c.upload(t, "server_policy", cert_material(versions.material()))
     await c.bind(t, "server_policy", obj)
     keep = [DeviceBinding(service="server_policy", object_name=obj.object_name)]
-    assert await c.cleanup(t, "server_policy", keep) == ["www-a-20260101"]
+    assert sorted(await c.cleanup(t, "server_policy", keep)) == [
+        "www-a-20260101",
+        "www-b-20260201",
+    ]
     assert set(fw.local) == {FACTORY, "www-old", "manual", "www-used-20260301", obj.object_name}
-    # Its group went with it; the bound one stays.
-    assert set(fw.groups) == {"old-group", obj.object_name}
+    # Their groups went with them; the bound one stays.
+    assert set(fw.groups) == {"old-group", group_name(obj.object_name)}
 
 
 # --- pins and errors ----------------------------------------------------------------------------
@@ -703,7 +716,8 @@ async def test_management_upload_and_bind(fw: FakeFortiWeb, versions: Versions) 
     t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
     obj = await c.upload(t, "management", new)
     name = new.object_name()
-    assert obj.details == {GROUP_DETAIL: name}
+    group = group_name(name)
+    assert obj.details == {GROUP_DETAIL: group}
     # The GUI store, not the policy store.
     assert name in fw.admin_local
     assert name not in fw.local
@@ -712,7 +726,7 @@ async def test_management_upload_and_bind(fw: FakeFortiWeb, versions: Versions) 
     # named after its file, and the intermediate, named by FortiWeb, into the group.
     assert fw.imported == [{"name": name, "type": "PKCS12Certificate", "encrypted": True}]
     assert fw.admin_cas == {"Inter_Cert_1": versions.pki.inter}
-    assert fw.admin_groups == {name: ["Inter_Cert_1"]}
+    assert fw.admin_groups == {group: ["Inter_Cert_1"]}
     assert fw.intermediates == {}
     writes = [(m, p) for m, p, _, _ in fw.requests if m == "POST"]
     assert ("POST", "/api/v2.0/system/admin.certlocal") in writes
@@ -723,10 +737,10 @@ async def test_management_upload_and_bind(fw: FakeFortiWeb, versions: Versions) 
     other = cert_material(versions.material(cert=versions.old))
     await c.upload(t, "management", other)
     assert set(fw.admin_cas) == {"Inter_Cert_1", "Inter_Cert_2"}
-    assert fw.admin_groups[other.object_name()] == ["Inter_Cert_2"]
+    assert fw.admin_groups[group_name(other.object_name())] == ["Inter_Cert_2"]
 
     await c.bind(t, "management", obj)
-    assert (fw.https_certificate, fw.https_intermediate) == (name, name)
+    assert (fw.https_certificate, fw.https_intermediate) == (name, group)
     assert fw.gui.fingerprint == new.fingerprint
 
 
@@ -766,9 +780,10 @@ async def test_management_cleanup(fw: FakeFortiWeb, versions: Versions) -> None:
     keep = [DeviceBinding(service="management", object_name=obj.object_name)]
     assert await c.cleanup(t, "management", keep) == ["gui-a-20260101"]
     assert set(fw.admin_local) == {FACTORY_CERT, "manual", obj.object_name}
-    assert set(fw.admin_groups) == {obj.object_name, "by-hand"}
+    group = group_name(obj.object_name)
+    assert set(fw.admin_groups) == {group, "by-hand"}
     # The old group's intermediates went with it, except the one still in use.
-    assert set(fw.admin_cas) == {"Inter_Cert_8", *fw.admin_groups[obj.object_name]}
+    assert set(fw.admin_cas) == {"Inter_Cert_8", *fw.admin_groups[group]}
 
 
 async def test_management_reuse_keeps_its_group(fw: FakeFortiWeb, versions: Versions) -> None:
@@ -782,9 +797,31 @@ async def test_management_reuse_keeps_its_group(fw: FakeFortiWeb, versions: Vers
     assert len(fw.imported) == 1
     assert fw.admin_cas == {"Inter_Cert_1": versions.pki.inter}
     # Without the group (deleted by hand), the chain is uploaded again.
-    del fw.admin_groups[first.object_name]
+    group = group_name(first.object_name)
+    del fw.admin_groups[group]
     await c.upload(t, "management", new)
-    assert fw.admin_groups == {first.object_name: ["Inter_Cert_2"]}
+    assert fw.admin_groups == {group: ["Inter_Cert_2"]}
+
+
+async def test_reuse_keeps_a_group_named_before_wp2d(fw: FakeFortiWeb, versions: Versions) -> None:
+    """An object pushed before M5 WP-2d has a group of its own name: reused as it is, with no
+    second group under the new name (F-1)."""
+    c = connector()
+    new = cert_material(versions.material())
+    t = target(fw, {}, pins=(fw.factory.fingerprint, new.fingerprint))
+    first = await c.upload(t, "management", new)
+    name = first.object_name
+    fw.admin_groups[name] = fw.admin_groups.pop(group_name(name))
+    again = await c.upload(t, "management", new)
+    assert again.details == {GROUP_DETAIL: name}
+    assert set(fw.admin_groups) == {name}
+    assert fw.admin_cas == {"Inter_Cert_1": versions.pki.inter}
+    # The policy store too.
+    policy = await c.upload(target(fw), "server_policy", new)
+    fw.groups[name] = fw.groups.pop(group_name(name))
+    assert (await c.upload(target(fw), "server_policy", new)).details == {GROUP_DETAIL: name}
+    assert policy.object_name == name
+    assert set(fw.groups) == {name}
 
 
 async def test_management_failed_import_drops_its_intermediates(
@@ -1068,7 +1105,7 @@ async def test_remove_unused_deletes_the_certificate_and_its_group(
     fw: FakeFortiWeb, versions: Versions
 ) -> None:
     name = await pushed_to_policy(fw, versions)
-    assert name in fw.groups
+    assert group_name(name) in fw.groups
     fw.policy.update({"certificate": FACTORY, "intermediate-certificate-group": ""})
     result = await agent().run_remove(
         remove_unused_job(fw, "server_policy", [versions.material().fingerprint], [name])
@@ -1076,7 +1113,7 @@ async def test_remove_unused_deletes_the_certificate_and_its_group(
     assert (result.outcome, result.code) == (Outcome.SUCCESS, None), result
     assert name in result.deleted
     assert name not in fw.local
-    assert name not in fw.groups
+    assert group_name(name) not in fw.groups
     # Nothing was bound: the policy keeps what it uses.
     assert fw.policy["certificate"] == FACTORY
     assert [s.step.value for s in result.steps] == [

@@ -125,28 +125,58 @@ interface Placed {
   nodes: Omit<TopologyNode, 'column' | 'x' | 'y'>[]
 }
 
-/** Columns left to right, each stacked from the top and centred on the tallest column. */
-function place(columns: readonly Placed[]): { columns: TopologyColumn[]; nodes: TopologyNode[] } {
-  const heights = columns.map(
-    (c) => c.nodes.length * NODE_HEIGHT[c.kind] + Math.max(0, c.nodes.length - 1) * ROW_GAP,
+/**
+ * Columns left to right, each stacked from the top with ROW_GAP between cards and centred on
+ * the tallest column. `heightOf` is a card's height: measured once drawn (M5 WP-2d, F-2: a
+ * long title wraps and makes a card taller), estimated before.
+ */
+function stack<N extends { id: string }>(
+  columns: readonly { kind: TopologyKind; nodes: readonly N[] }[],
+  heightOf: (node: N, kind: TopologyKind) => number,
+): { columns: TopologyColumn[]; nodes: (N & Pick<TopologyNode, 'column' | 'x' | 'y'>)[] } {
+  const sizes = columns.map((c) => c.nodes.map((node) => heightOf(node, c.kind)))
+  const heights = sizes.map(
+    (s) => s.reduce((sum, h) => sum + h, 0) + Math.max(0, s.length - 1) * ROW_GAP,
   )
   const tallest = Math.max(0, ...heights)
   const outColumns: TopologyColumn[] = []
-  const outNodes: TopologyNode[] = []
+  const outNodes: (N & Pick<TopologyNode, 'column' | 'x' | 'y'>)[] = []
   columns.forEach((column, index) => {
     const x = index * (NODE_WIDTH + COLUMN_GAP)
     const top = TITLE_SPACE + (tallest - (heights[index] ?? 0)) / 2
     outColumns.push({ kind: column.kind, count: column.nodes.length, x, y: top - TITLE_SPACE })
+    let y = top
     column.nodes.forEach((node, row) => {
-      outNodes.push({
-        ...node,
-        column: index,
-        x,
-        y: top + row * (NODE_HEIGHT[column.kind] + ROW_GAP),
-      })
+      outNodes.push({ ...node, column: index, x, y })
+      y += (sizes[index]?.[row] ?? 0) + ROW_GAP
     })
   })
   return { columns: outColumns, nodes: outNodes }
+}
+
+const estimated = (_node: unknown, kind: TopologyKind) => NODE_HEIGHT[kind]
+
+function place(columns: readonly Placed[]): { columns: TopologyColumn[]; nodes: TopologyNode[] } {
+  return stack(columns, estimated)
+}
+
+/**
+ * The same graph stacked again with the cards' drawn heights (`heights` by node id; a card
+ * not measured keeps its estimate), so tall cards never overlap the next one (F-2).
+ */
+export function restack(
+  graph: TopologyGraph,
+  heights: ReadonlyMap<string, number>,
+): TopologyGraph {
+  const columns = graph.columns.map((column, index) => ({
+    kind: column.kind,
+    nodes: graph.nodes.filter((node) => node.column === index),
+  }))
+  const placed = stack(columns, (node, kind) => {
+    const measured = heights.get(node.id)
+    return measured !== undefined && measured > 0 ? measured : NODE_HEIGHT[kind]
+  })
+  return { columns: placed.columns, nodes: placed.nodes, edges: graph.edges }
 }
 
 /** What every view is drawn from: bindings plus the certificates and targets they point at. */
@@ -303,6 +333,23 @@ export function viewFromQuery(query: Record<string, unknown>): {
 
 /** The minimap appears only when there are more cards than this (owner request 2026-12-13). */
 export const MINIMAP_MIN_CARDS = 10
+
+/** The element full screen applies to (F-3): the canvas region around the Vue Flow pane. */
+export function fullscreenRegion(pane: Element | null | undefined): HTMLElement | null {
+  return pane?.closest<HTMLElement>('.topology-canvas') ?? null
+}
+
+/** Drawn card heights by node id, from Vue Flow's measured nodes (F-2). */
+export function measuredHeights(
+  nodes: readonly { id: string; type?: string; dimensions?: { height: number } }[],
+): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const node of nodes) {
+    const height = node.dimensions?.height ?? 0
+    if (node.type === 'card' && height > 0) out.set(node.id, Math.ceil(height))
+  }
+  return out
+}
 
 /** Whether the canvas shows its minimap: a small graph fits on screen and does not need it. */
 export function showMinimap(graph: TopologyGraph): boolean {

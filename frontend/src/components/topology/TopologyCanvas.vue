@@ -9,15 +9,17 @@
  */
 import { MiniMap, VueFlow, type Edge, type Node } from '@xyflow/vue'
 import '@xyflow/vue/dist/base.css'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import TopologyAutoLayout from '@/components/topology/TopologyAutoLayout.vue'
 import TopologyControls from '@/components/topology/TopologyControls.vue'
 import TopologyNodeCard from '@/components/topology/TopologyNodeCard.vue'
 import {
   edgeClass,
   FIT_PADDING,
   NODE_WIDTH,
+  restack,
   showMinimap,
   type TopologyColumn,
   WHEEL_ZOOM,
@@ -36,8 +38,17 @@ const prefs = usePreferencesStore()
 type CardNode = Node<{ node: TopologyNode }, 'card'>
 type TitleNode = Node<{ column: TopologyColumn }, 'title'>
 
+// Cards are first placed with estimated heights, then stacked again with the heights they were
+// drawn at, so a card whose title wraps never covers the next one (M5 WP-2d, F-2).
+const heights = ref<Map<string, number>>(new Map())
+const layout = computed(() => restack(props.graph, heights.value))
+
+function onMeasured(measured: Map<string, number>): void {
+  heights.value = new Map([...heights.value, ...measured])
+}
+
 const nodes = computed<(CardNode | TitleNode)[]>(() => [
-  ...props.graph.columns.map(
+  ...layout.value.columns.map(
     (column, index): TitleNode => ({
       id: `column:${index}`,
       type: 'title',
@@ -49,7 +60,7 @@ const nodes = computed<(CardNode | TitleNode)[]>(() => [
       width: NODE_WIDTH,
     }),
   ),
-  ...props.graph.nodes.map(
+  ...layout.value.nodes.map(
     (node): CardNode => ({
       id: node.id,
       type: 'card',
@@ -106,6 +117,10 @@ function minimapClass(node: Node): string {
       :force-color-mode="prefs.resolvedTheme"
       attribution-position="top-right"
     >
+      <topology-auto-layout
+        :heights="heights"
+        @measured="onMeasured"
+      />
       <template #node-card="{ data, selected }">
         <topology-node-card
           :node="data.node"
@@ -144,6 +159,12 @@ function minimapClass(node: Node): string {
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg-300) 60%, transparent);
   --xy-minimap-node-background-color: var(--bg-200);
   --xy-attribution-background-color: transparent;
+}
+
+/* Full screen (F-3): the whole screen, same dotted background. */
+.topology-canvas:fullscreen {
+  height: 100vh;
+  border-radius: 0;
 }
 
 .topology-canvas :deep(.vue-flow__edge.crx-canvas__edge--failed) {

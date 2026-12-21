@@ -41,7 +41,7 @@ describe('KpiTile', () => {
       label: '即將到期',
       caption: 'EXPIRING ≤ 30 DAYS',
       value: 12,
-      meta: '依客戶門檻',
+      meta: '依組織門檻',
       tone: 'soon',
     })
     const tile = el.querySelector('.crx-card.crx-kpi')
@@ -50,7 +50,7 @@ describe('KpiTile', () => {
     expect(el.querySelector('.crx-kpi__value')?.textContent?.trim()).toBe('12')
     // The tone colors the icon and the number through the tile's class (components.css).
     expect(tile?.classList.contains('crx-kpi--soon')).toBe(true)
-    expect(el.querySelector('.crx-kpi__meta')?.textContent?.trim()).toBe('依客戶門檻')
+    expect(el.querySelector('.crx-kpi__meta')?.textContent?.trim()).toBe('依組織門檻')
   })
 
   it('has no tone class and no icon by default', () => {

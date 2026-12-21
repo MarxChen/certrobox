@@ -80,7 +80,7 @@
 | — | `status-unknown` | #cbd5e1 / #1e293b | #334155 / #f1f5f9 | 未檢測 | 已停用 |
 
 - 深色的有效徽章用 GitHub 綠實心底與白字（`status-valid-on`），外加 `status-valid` 框；其他徽章是深底加淺色字。
-- 到期門檻依客戶設定（預設 30 / 7 天）。
+- 到期門檻依組織設定（預設 30 / 7 天）。
 
 v1 的 `glass-fill`、`glass-border`、`crumb-border`、`glow-brand` 與 `.crx-glass` 已在 UI v2 WP-2 移除。
 
