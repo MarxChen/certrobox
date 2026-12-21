@@ -987,6 +987,7 @@ describe('every table has column settings', () => {
         'target_bindings',
         'target_inventory_policies',
         'target_inventory_snis',
+        'target_inventory_vdoms',
         'target_pins',
         'targets',
         'tenant_sites',

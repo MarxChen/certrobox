@@ -27,6 +27,7 @@ import {
   targetGaps,
   toBody,
   unusedSni,
+  vdomRows,
   withPin,
   withoutPin,
 } from './targets'
@@ -373,5 +374,41 @@ describe('M5 WP-2b what the device offers', () => {
     ]
     expect(removalUsers(check({ objects }))).toEqual(['policy_161', 'SNI_A / a'])
     expect(removalUsers(null)).toEqual([])
+  })
+})
+
+describe('M5 WP-3 FortiGate VDOM rows', () => {
+  const option = (vdom: string, certificate: string, unsupported: string | null = null) => ({
+    scope: { vdom },
+    details: { certificate },
+    used_by: [],
+    unsupported,
+  })
+
+  it('puts the SSL VPN and authentication settings of a VDOM on one row', () => {
+    const rootVpn = option('root', 'Fortinet_Factory')
+    const custVpn = option('cust', 'Fortinet_Factory', 'sslvpn_unavailable')
+    const rootAuth = option('root', 'crx-a')
+    const custAuth = option('cust', 'crx-b')
+    const inventory: InventoryRecord = {
+      scopes: { sslvpn: [rootVpn, custVpn], auth: [rootAuth, custAuth] },
+      objects: [],
+      truncated: false,
+    }
+    expect(vdomRows(inventory)).toEqual([
+      { vdom: 'root', sslvpn: rootVpn, auth: rootAuth },
+      { vdom: 'cust', sslvpn: custVpn, auth: custAuth },
+    ])
+  })
+
+  it('leaves a side empty when only one service was read there', () => {
+    const custAuth = option('cust', 'crx-b')
+    const inventory: InventoryRecord = {
+      scopes: { auth: [custAuth] },
+      objects: [],
+      truncated: false,
+    }
+    expect(vdomRows(inventory)).toEqual([{ vdom: 'cust', sslvpn: null, auth: custAuth }])
+    expect(vdomRows(null)).toEqual([])
   })
 })

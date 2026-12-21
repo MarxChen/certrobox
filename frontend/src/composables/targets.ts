@@ -244,6 +244,28 @@ export function inventoryOptions(
   return service === null ? [] : (inventory?.scopes[service] ?? [])
 }
 
+/** One FortiGate VDOM with the SSL VPN and authentication settings read there (M5 WP-3). */
+export interface VdomRow {
+  vdom: string
+  sslvpn: ScopeOption | null
+  auth: ScopeOption | null
+}
+
+/** The `sslvpn` and `auth` options of a FortiGate inventory, one row per VDOM, in the order
+ * the device listed them. */
+export function vdomRows(inventory: InventoryRecord | null | undefined): VdomRow[] {
+  const rows = new Map<string, VdomRow>()
+  for (const service of ['sslvpn', 'auth'] as const) {
+    for (const option of inventoryOptions(inventory, service)) {
+      const vdom = String(option.scope.vdom ?? 'root')
+      const row = rows.get(vdom) ?? { vdom, sslvpn: null, auth: null }
+      row[service] = option
+      rows.set(vdom, row)
+    }
+  }
+  return [...rows.values()]
+}
+
 /** A stable key of a scope, for a select's value. */
 export function scopeKey(scope: BindingScope): string {
   return JSON.stringify(Object.keys(scope).sort().map((k) => [k, scope[k]]))

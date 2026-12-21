@@ -1595,6 +1595,8 @@ export default {
       management: '管理介面',
       server_policy: 'Server Policy',
       sni: 'SNI',
+      sslvpn: 'SSL VPN',
+      auth: '防火牆認證',
     },
     fields: {
       node: '節點名稱',
@@ -1606,6 +1608,7 @@ export default {
       policy: 'Server Policy 名稱',
       sni: 'SNI 設定名稱',
       domain: '網域',
+      vdom: 'VDOM',
     },
     fieldHints: {
       node: 'PVE 網頁左側「資料中心」下的節點名稱，大小寫要相同，例如 PVE249。',
@@ -1617,6 +1620,7 @@ export default {
       policy: 'FortiWeb「Policy → Server Policy」裡的名稱，大小寫要相同。',
       sni: 'FortiWeb「System → Certificates → SNI」裡的名稱，大小寫要相同。',
       domain: '這個 SNI 設定裡要換憑證的那一筆網域，照設備上的寫法填。',
+      vdom: 'FortiGate 的 VDOM 名稱，大小寫要相同。沒有開多 VDOM 時留空（等同 root）。建立後不能修改。',
     },
     problems: {
       required: '必填',
@@ -1715,6 +1719,10 @@ export default {
     confirm: 'SSL Check 位址',
     confirmHintManagement: '這個服務對外出示憑證的位址，推送前後都會連線比對指紋，失敗時據此回滾。格式：網域、網域:埠、網域{\'@\'}IP 或 網域{\'@\'}IP:埠。留空時用目標的管理位址 {address}。',
     confirmHintOther: '這個服務對外出示憑證的位址，推送前後都會連線比對指紋，失敗時據此回滾。格式：網域、網域:埠、網域{\'@\'}IP 或 網域{\'@\'}IP:埠。留空則不檢查，推送結果會是「已寫入，未能確認」。',
+    confirmHintService: {
+      sslvpn: 'SSL VPN 在 FortiGate「VPN → SSL-VPN 設定」的監聽埠，例如 vpn.example.com:10443。',
+      auth: '防火牆認證與 Captive Portal 的 HTTPS 預設在 1003 埠，例如 fw.example.com:1003。',
+    },
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check 狀態',
     checkStates: {
@@ -1775,6 +1783,9 @@ export default {
       truncated: '設備上的項目太多，清單只列出前面一部分。',
       policies: 'Server Policy',
       snis: 'SNI',
+      titleVdom: '設備上的 VDOM 與憑證',
+      introVdom: '從設備讀取的清單：新增綁定時可以直接選 VDOM，也能看到每個 VDOM 的 SSL VPN 與防火牆認證目前用哪張憑證。只讀取，不會改動設備。',
+      vdoms: 'VDOM',
       empty: '沒有項目',
       supported: '可以綁定',
       columns: {
@@ -1785,12 +1796,16 @@ export default {
         policySni: 'SNI 設定',
         usedBy: '使用的 Server Policy',
         status: '狀態',
+        vdom: 'VDOM',
+        sslvpn: 'SSL VPN 憑證',
+        auth: '防火牆認證憑證',
       },
       unsupported: {
         no_https: '沒有啟用 HTTPS',
         multiple_certificates: '使用多張憑證（不支援）',
         lets_encrypt: '使用 Let\'s Encrypt（不支援）',
         duplicate_domain: '網域重複（不支援）',
+        sslvpn_unavailable: '沒有 SSL VPN',
       },
     },
     certificateIntro: '這張憑證綁在哪些設備上，以及設備上最近一次確認到的憑證。要新增或修改綁定，請到推送目標頁。',
