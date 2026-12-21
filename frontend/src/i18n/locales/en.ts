@@ -1615,6 +1615,8 @@ const en: typeof zhTW = {
       management: 'Management',
       server_policy: 'Server policy',
       sni: 'SNI',
+      sslvpn: 'SSL VPN',
+      auth: 'Firewall authentication',
     },
     fields: {
       node: 'Node name',
@@ -1626,6 +1628,7 @@ const en: typeof zhTW = {
       policy: 'Server policy name',
       sni: 'SNI configuration name',
       domain: 'Domain',
+      vdom: 'VDOM',
     },
     fieldHints: {
       node: 'The node name under "Datacenter" in the PVE web UI, same case, e.g. PVE249.',
@@ -1637,6 +1640,7 @@ const en: typeof zhTW = {
       policy: 'The name under "Policy → Server Policy" in FortiWeb, same case.',
       sni: 'The name under "System → Certificates → SNI" in FortiWeb, same case.',
       domain: 'The domain of the SNI entry whose certificate is replaced, as written on the device.',
+      vdom: 'The FortiGate VDOM, with the same case. Leave empty without multiple VDOMs (same as root). Cannot be changed later.',
     },
     problems: {
       required: 'Required',
@@ -1747,6 +1751,10 @@ const en: typeof zhTW = {
       'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: the target\'s management address {address}.',
     confirmHintOther:
       'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: not checked, and a push ends as "written, not confirmed".',
+    confirmHintService: {
+      sslvpn: 'SSL VPN listens on the port set in "VPN → SSL-VPN Settings", for example vpn.example.com:10443.',
+      auth: 'Firewall authentication and the captive portal use HTTPS port 1003 by default, for example fw.example.com:1003.',
+    },
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
     checkStates: {
@@ -1816,6 +1824,9 @@ const en: typeof zhTW = {
       truncated: 'The device has too many entries; only the first part is listed.',
       policies: 'Server policies',
       snis: 'SNI',
+      titleVdom: 'VDOMs and certificates on the device',
+      introVdom: 'Read from the device: pick a VDOM when adding a binding, and see which certificate the SSL VPN and firewall authentication of each VDOM use. Read only; the device is not changed.',
+      vdoms: 'VDOMs',
       empty: 'None',
       supported: 'Can be bound',
       columns: {
@@ -1826,12 +1837,16 @@ const en: typeof zhTW = {
         policySni: 'SNI configuration',
         usedBy: 'Used by server policies',
         status: 'Status',
+        vdom: 'VDOM',
+        sslvpn: 'SSL VPN certificate',
+        auth: 'Authentication certificate',
       },
       unsupported: {
         no_https: 'HTTPS not enabled',
         multiple_certificates: 'Multiple certificates (not supported)',
         lets_encrypt: 'Let\'s Encrypt (not supported)',
         duplicate_domain: 'Duplicate domain (not supported)',
+        sslvpn_unavailable: 'No SSL VPN',
       },
     },
     certificateIntro:

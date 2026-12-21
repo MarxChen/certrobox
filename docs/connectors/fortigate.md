@@ -1,15 +1,27 @@
-# FortiGate Connector（管理介面）
+# FortiGate Connector（管理介面、SSL VPN、防火牆認證）
 
-程式：`backend/app/connectors/fortigate.py`（M4 WP-6）。設計與決定見 `docs/decisions.md`「M4 WP-6：FortiGate management Connector」（W6-a～W6-h）。
+程式：`backend/app/connectors/fortigate.py`（M4 WP-6；M5 WP-3 加上 SSL VPN、防火牆認證與 VDOM）。設計與決定見 `docs/decisions.md`「M4 WP-6：FortiGate management Connector」（W6-a～W6-h）與「M5 WP-3：FortiGate SSL VPN、防火牆認證與 VDOM」（W3-a～W3-k）。
+
+> **M5 WP-3 的實機驗證狀態：未驗證。** SSL VPN 與防火牆認證兩種服務依 FortiOS 7.2 文件撰寫，用模擬 FortiGate 測試。`root` VDOM 的步驟可以在 FG-VM 上跑 `tests/test_fortigate_services_lab.py`（見「實驗室測試」）；多 VDOM 要等實驗室的實體 FortiGate（FG-VM 的授權不能開多 VDOM，W3-j）。
 
 > **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 FG-VM（FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）跑 `pytest -m lab tests/test_fortigate_lab.py`：第一次 4／7（重複匯入 CA），依實機回應修正（PR #57）後重跑 7／7（見下方「實機測試紀錄」）。FG100F 沒有跑。自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`），已依實機改寫。FG-VM 實機錄下並去敏後的回應存放在 `backend/tests/fixtures/fortigate/`（W6-h，2026-12-11），由 `tests/test_fortigate_replay.py` 重播。
 
 ## 範圍
 
-- 換 FortiGate HTTPS 管理介面的憑證（`config system global` 的 `admin-server-cert`）。一個目標＝一台 FortiGate。
-- 服務只有 `management`，也就是管理介面本身（`management_service`），推送會改變釘選的指紋（M4-Q16）。
-- 不含 SSL VPN、captive portal（M5）；不支援 HA 叢集（M4 只測單機）；不含 FortiManager 代管的設備。
-- 不需要 VDOM 參數（W6-c）：管理介面憑證是全域設定，憑證一律以 `scope=global` 匯入。
+一個目標＝一台 FortiGate。三種服務：
+
+| 服務 | 設定 | 範圍 | 移除時換回 |
+| --- | --- | --- | --- |
+| `management`（管理介面，`management_service`） | `config system global` 的 `admin-server-cert` | 無（全域設定，W6-c） | `Fortinet_GUI_Server` |
+| `sslvpn`（SSL VPN，M5 WP-3） | `config vpn ssl settings` 的 `servercert` | `vdom`（選填） | `Fortinet_Factory` |
+| `auth`（防火牆認證與 Captive Portal，M5 WP-3） | `config user setting` 的 `auth-cert` | `vdom`（選填） | `Fortinet_Factory` |
+
+- 推送 `management` 會改變釘選的指紋（M4-Q16）；`sslvpn`、`auth` 不會。
+- VDOM（W3-a、W3-b）：留空等同 `root`，沒有開多 VDOM 的 FortiGate 就是 `root`。`root` 的呼叫與 M4 完全相同（不加 `vdom` 參數，憑證以 `scope=global` 匯入）；其他 VDOM 的每個呼叫都帶 `?vdom=<名稱>`，憑證以 `scope=vdom` 匯入該 VDOM，私鑰不會出現在其他 VDOM。VDOM 名稱建立綁定後不能改，大小寫要與設備相同（1～31 字，英數字與 `._-`）。
+- 同一張憑證綁到同一個 VDOM 的兩種服務時，第二次上傳沿用第一次匯入的物件（W3-c，與 FortiWeb 的 W2-e 相同）：同名、有 CertRoboX 標記且指紋相同才沿用，其他同名物件一律拒絕，不覆蓋。
+- SSL Check 位址（W3-d）：`sslvpn`、`auth` 可以留空，留空時不確認，推送結果是「已寫入，未能確認」。要確認就填服務的監聽位址：SSL VPN 是「VPN → SSL-VPN 設定」的監聽埠（例如 `vpn.example.com:10443`），防火牆認證的 HTTPS 預設是 1003 埠。
+- 沒有 SSL VPN 的 FortiGate（FortiOS 7.6.3 起部分機型拿掉 SSL VPN，W3-f）：`vpn.ssl/settings` 回 404，推送在讀取綁定時就以 `device_unsupported` 失敗，設備不變。
+- 不支援 HA 叢集（M4 只測單機）；不含 FortiManager 代管的設備。
 
 ## 目標設定
 
@@ -21,11 +33,19 @@
 | 埠 | HTTPS 管理埠（`admin-sport`，預設 443；實驗室 FG100F 是 9443） |
 | 參數 | 無 |
 | 帳密 | `api_token`：REST API 管理員的 Token（只能寫入，不會顯示） |
-| 綁定 | 服務 `management`；SSL Check 位址可留空（自動用目標的 `主機@登錄IP:埠`） |
+| 綁定 | 服務 `management`：SSL Check 位址可留空（自動用目標的 `主機@登錄IP:埠`）。`sslvpn`、`auth`：VDOM（留空＝`root`，可以按「從設備讀取」後從清單選），SSL Check 位址可留空（不確認） |
+
+目標頁的「設備上的 VDOM 與憑證」卡片（W3-g）列出設備上的 VDOM（`GET cmdb/system/vdom`）與每個 VDOM 的 SSL VPN、防火牆認證目前用的憑證；只讀取，不改設備。
 
 建好目標後先釘選管理介面的指紋：「讀取目前指紋」與 FortiGate 上的憑證比對（網頁介面「系統 → 憑證」），一致再釘選。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
 
-## 使用的 API（`/api/v2`，待實機驗證）
+## 使用的 API（`/api/v2`）
+
+下表是 `management` 的呼叫（M4 實機驗證過）。`sslvpn`、`auth` 用同樣的匯入、標記與清理呼叫，只是設定換成 `cmdb/vpn.ssl/settings`（`servercert`）與 `cmdb/user/setting`（`auth-cert`）；不是 `root` 的 VDOM，每個呼叫都加 `vdom=<名稱>`，匯入用 `scope=vdom`。這兩種服務還沒有實機驗證。
+
+- `rollback`：`auth` 推送前沒有設定憑證時，回滾把 `auth-cert` 設回空字串（未實機驗證）。
+- `cleanup`（W3-h）：`sslvpn`、`auth` 的清理，除了保留清單與管理介面的憑證，也保留同一個 VDOM 的 SSL VPN 與防火牆認證目前用的物件。`management` 的清理維持 M4 的呼叫順序（重播測試不變），被其他設定使用的物件由 FortiOS 拒絕刪除、跳過。
+- `inventory`（W3-g）：`GET cmdb/system/vdom`（讀不到時只列 `root`），再逐一讀每個 VDOM 的兩個設定；SSL VPN 回 404 的 VDOM 標成「沒有 SSL VPN」，不能選。
 
 | 步驟 | 呼叫 | 說明 |
 | --- | --- | --- |
@@ -52,6 +72,8 @@
 
 實機測試時確認：上面的設定檔權限是否足夠匯入憑證、修改 `admin-server-cert`（不足時記在這裡）。
 
+SSL VPN 與防火牆認證（M5 WP-3，W3-i，未實機驗證）：同一個 Token 服務管理介面與每個 VDOM，所以 REST API 管理員要能管理全域設定與所有要綁的 VDOM；設定檔另外要有「VPN」（`vpngrp`）與「使用者與認證」（`authgrp`）的讀寫。只綁管理介面的目標不需要這兩項。
+
 ## 實驗室測試
 
 ```sh
@@ -71,13 +93,24 @@ end
 
 步驟：記下開始的憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，綁回 A）→ 回滾失敗（C，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 推送 E 後從設備移除（回到 `Fortinet_GUI_Server`，清理刪掉 E，沒有 `cleanup_failed`）→ 綁回開始的憑證並清理。
 
+SSL VPN 與防火牆認證（M5 WP-3，`root` VDOM，不改管理介面的憑證）：
+
+```sh
+cd backend
+uv run pytest -m lab tests/test_fortigate_services_lab.py -s
+```
+
+步驟：讀取設備（VDOM 清單與兩個設定目前的憑證）→ SSL VPN：匯入 F、綁定、讀回、綁回開始的憑證、清理刪掉 F → 防火牆認證：同樣用 G（開始時沒有設定憑證就設回空）→ 同一張 H 綁兩種服務：第二次上傳沿用同一個物件，綁回後刪掉 H。這些步驟直接呼叫 Connector，不經 agent，也不確認服務埠。中途失敗時，到「VPN → SSL-VPN 設定」與「使用者與認證 → 認證設定」換回開始的憑證。
+
 錄下 API 回應（做 `tests/fixtures/fortigate/` 用，M4 收尾 FX-a）：執行時加上 `CRX_LAB_RECORD=<目錄>`，每個 API 回應存成一個 JSON（只有回應，不含請求內容與 Token），再用 `uv run python scripts/desensitize_fixtures.py <目錄> <輸出目錄>` 去敏。只有去敏後的輸出可以離開 crx-dev，放進 repo 前要逐檔檢查。2026-12-11 錄下的回應在 `tests/fixtures/fortigate/`。`tests/replay_device.py` 會依錄下的順序重播；Connector 的請求和錄下的不同時，重播測試就失敗。改了 Connector 的請求順序之後，要重新錄製。
 
 ## 已知限制
 
 - 換管理憑證時是否斷線（W6-e）還沒觀察到：兩次實機測試的綁定都直接收到回應。
 - FG-VM 的 CA 庫有一張序號不是正數的 CA，cryptography 讀取時發出棄用警告；未來版本會改成 `ValueError`，那時這張 CA 會被當成讀不到而略過比對（不影響推送）。
-- 開多 VDOM 的 FortiGate 還沒測過（FG-VM、FG100F 都沒有開）。
+- 開多 VDOM 的 FortiGate 還沒測過（FG-VM、FG100F 都沒有開；FG-VM 的授權不能開，專案負責人會另加一台實體 FortiGate，W3-j）。`?vdom=`、`scope=vdom` 匯入、VDOM 清單都只依文件撰寫。
+- SSL VPN、防火牆認證兩種服務還沒有實機驗證（包括 `auth-cert` 設回空字串、權限設定檔）。
+- `root` 的 `sslvpn`／`auth` 清單用的是全域的 local 憑證列表；開多 VDOM 時，全域憑證與 `root` 憑證怎麼列出，待實體 FortiGate 確認。
 - 實機測試用的 REST API 管理員設定檔權限，尚未記錄是否為上面「權限與 Token」的最小權限。
 - 私鑰與 PKCS#12 在 Python 記憶體中會有無法覆寫的副本（與模式 A 本機通道的限制相同）。
 - 從設備移除後，讀不到出廠憑證時，匯入的物件會留在設備上（見上方）。

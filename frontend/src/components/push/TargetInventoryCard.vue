@@ -2,7 +2,8 @@
 /**
  * What the device offers, as last read (M5 WP-2b, W2b-a): the server policies with the
  * certificate each uses, and the SNI entries with the server policies using each SNI
- * configuration (N3). Read-only; "Read from the device" needs `target.manage` (the agent logs in
+ * configuration (N3). For FortiGate (M5 WP-3) one table of VDOMs with the certificate their
+ * SSL VPN and authentication settings use. Read-only; "Read from the device" needs `target.manage` (the agent logs in
  * with the target's credential; the API audits it).
  */
 import { NAlert, NCard, NDataTable, NText, useMessage } from 'naive-ui'
@@ -18,7 +19,7 @@ import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
-import { inventoryOptions, scopeKey } from '@/composables/targets'
+import { inventoryOptions, scopeKey, vdomRows, type VdomRow } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
@@ -43,8 +44,11 @@ const loading = ref(false)
 const reading = ref(false)
 const error = ref<string | null>(null)
 
+/** FortiGate (M5 WP-3) lists its VDOMs; FortiWeb its server policies and SNI entries. */
+const byVdom = computed(() => props.target.kind === 'fortigate')
 const policies = computed(() => inventoryOptions(data.value?.inventory, 'server_policy'))
 const snis = computed(() => inventoryOptions(data.value?.inventory, 'sni'))
+const vdoms = computed(() => vdomRows(data.value?.inventory))
 const none = () => t('common.none')
 const list = (names: readonly string[]) =>
   names.length > 0 ? names.join(t('common.listSeparator')) : none()
@@ -138,6 +142,43 @@ const sniColumns = (): TableColumnDef<ScopeOption>[] => [
   },
 ]
 
+/** The certificate a VDOM's setting uses, or why the service cannot be bound there. */
+function vdomCell(option: ScopeOption | null) {
+  if (option === null) return none()
+  if (option.unsupported) {
+    return h(StatusBadge, { status: 'unknown', label: unsupportedLabel(option.unsupported) })
+  }
+  return option.details.certificate ?? none()
+}
+
+const vdomColumns = (): TableColumnDef<VdomRow>[] => [
+  {
+    key: 'vdom',
+    title: t('bindings.inventory.columns.vdom'),
+    defaultVisible: true,
+    defaultWidth: 180,
+    pin: 'start',
+    ellipsis: true,
+    render: (row) => row.vdom,
+  },
+  {
+    key: 'sslvpn',
+    title: t('bindings.inventory.columns.sslvpn'),
+    defaultVisible: true,
+    defaultWidth: 240,
+    ellipsis: true,
+    render: (row) => vdomCell(row.sslvpn),
+  },
+  {
+    key: 'auth',
+    title: t('bindings.inventory.columns.auth'),
+    defaultVisible: true,
+    defaultWidth: 240,
+    ellipsis: true,
+    render: (row) => vdomCell(row.auth),
+  },
+]
+
 const onSaveError = (e: unknown) =>
   message.error(t('preferences.saveFailed', { error: describe(e) }))
 const policiesCtl = useTableColumns<ScopeOption>(
@@ -146,6 +187,7 @@ const policiesCtl = useTableColumns<ScopeOption>(
   onSaveError,
 )
 const snisCtl = useTableColumns<ScopeOption>('target_inventory_snis', sniColumns, onSaveError)
+const vdomsCtl = useTableColumns<VdomRow>('target_inventory_vdoms', vdomColumns, onSaveError)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -181,7 +223,9 @@ onMounted(load)
 <template>
   <n-card>
     <template #header>
-      <card-header :title="t('bindings.inventory.title')">
+      <card-header
+        :title="byVdom ? t('bindings.inventory.titleVdom') : t('bindings.inventory.title')"
+      >
         <action-button
           v-if="canManage && target.credential_set"
           :loading="reading"
@@ -193,7 +237,7 @@ onMounted(load)
     </template>
     <div class="stack-sm">
       <n-text depth="3">
-        {{ t('bindings.inventory.intro') }}
+        {{ byVdom ? t('bindings.inventory.introVdom') : t('bindings.inventory.intro') }}
         {{
           data?.read_at
             ? t('bindings.inventory.readAt', { time: labels.dateTime(data.read_at) })
@@ -214,7 +258,30 @@ onMounted(load)
       >
         {{ t('bindings.inventory.truncated') }}
       </n-alert>
-      <template v-if="data?.inventory">
+      <template v-if="data?.inventory && byVdom">
+        <div class="crx-table-tools">
+          <n-text strong>
+            {{ t('bindings.inventory.vdoms') }}
+          </n-text>
+          <table-column-settings :controller="vdomsCtl" />
+        </div>
+        <n-data-table
+          size="small"
+          :single-line="true"
+          :columns="vdomsCtl.tableColumns.value"
+          :data="vdoms"
+          :loading="loading || reading"
+          :row-key="(row: VdomRow) => row.vdom"
+          :scroll-x="vdomsCtl.scrollX.value"
+          table-layout="fixed"
+          :data-table-key="vdomsCtl.tableKey"
+        >
+          <template #empty>
+            {{ t('bindings.inventory.empty') }}
+          </template>
+        </n-data-table>
+      </template>
+      <template v-else-if="data?.inventory">
         <div class="crx-table-tools">
           <n-text strong>
             {{ t('bindings.inventory.policies') }}

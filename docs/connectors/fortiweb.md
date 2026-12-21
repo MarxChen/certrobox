@@ -170,6 +170,7 @@ uv run pytest -m lab tests/test_fortiweb_lab.py -s
 - 7.6.11 讀不到 policy／SNI 憑證的 PEM，`read_binding` 的指紋留空，以序號／主體判斷是否同一張。
 - policy 庫的中繼 CA 不會被刪除（可能有其他群組使用）；群組不寫標記（診斷沒有看到群組的註解欄位），清理只刪屬於有標記的憑證（`<名稱>_chaincagrp` 或 WP-2d 之前的同名群組）、而且沒有被參照的群組。
 - 只驗證反向代理模式。
+- 不支援 ADOM（W2-d）：請求一律帶 `vdom: root`，開了 ADOM 的 FortiWeb 只能管理 `root` 的 Server Policy 與 SNI。專案負責人 2026-12-22 決定先記為已知限制，M5 WP-3 之後另開一個 WP 補上：`server_policy`、`sni` 加選填的範圍 `adom`（做法與 FortiGate 的 VDOM 相同），管理介面憑證仍是全域；需要開了 ADOM 的實驗室 FortiWeb。
 - HA 只有「次機拒絕寫入」的保護，主備切換後要手動改目標位址（見「HA」）。
 - 讀取設備的結果是當時的快照：下拉清單與刪除前的提示依最後一次讀取，推送與移除工作都會在設備上再確認。
 - `server_policy`／`sni` 的移除不會解除 policy／SNI 的設定；要先在設備上改用其他憑證。

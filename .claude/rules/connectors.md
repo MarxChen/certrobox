@@ -9,7 +9,7 @@ paths:
 
 # Connector、crx-agent、TLS Probe 規則
 
-讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/agent` 與 `app/connectors/base.py` 在 M4 WP-1 建立；各設備的 Connector 已有 Proxmox VE（`app/connectors/proxmox.py`，M4 WP-5b）、FortiGate 管理介面（`app/connectors/fortigate.py`，M4 WP-6）與 FortiWeb（`app/connectors/fortiweb.py`，M5 WP-2；管理介面、Server Policy、SNI）；Ubuntu／AlmaLinux（原 WP-3）移出 M4，等整個系統完成後再補（專案負責人 2026-12-10 決定）。
+讀寫上列路徑時載入。`app/probe` 已在 M3 建立；`app/agent` 與 `app/connectors/base.py` 在 M4 WP-1 建立；各設備的 Connector 已有 Proxmox VE（`app/connectors/proxmox.py`，M4 WP-5b）、FortiGate（`app/connectors/fortigate.py`，M4 WP-6 管理介面；M5 WP-3 SSL VPN、防火牆認證與 VDOM）與 FortiWeb（`app/connectors/fortiweb.py`，M5 WP-2；管理介面、Server Policy、SNI）；Ubuntu／AlmaLinux（原 WP-3）移出 M4，等整個系統完成後再補（專案負責人 2026-12-10 決定）。
 
 ## 分工（治理決策 D2、D3）
 - crx-agent 協調推送、Precheck、Postcheck。Postcheck 是 crx-agent 工作流程的步驟，不要求每個 Connector 實作 `postcheck()`。

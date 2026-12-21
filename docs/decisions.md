@@ -4029,3 +4029,38 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：前端 `composables/topology.spec.ts`（預設是符合畫面時兩項、百分比時三項、已在預設比例時灰掉）。版面與選單動作由手動檢查。
 
+結果：WP-2h 已合併 PR #88（2026-12-22 00:43，main `7f159fc`）；手動檢查 5 項通過（2026-12-22 00:53），crx-dev 實測 6 項通過（2026-12-22 00:57）。
+
+## M5 WP-3：FortiGate SSL VPN、防火牆認證與 VDOM（2026-12-22）
+
+範圍：M5 開工計畫的 WP-3（M5-Q09～Q12）。FortiGate Connector 加兩個業務服務 `sslvpn`、`auth`，兩者都可以指定 VDOM。專案負責人 2026-12-22 01:08 在卡片選「照計畫做」核准（AUTH-WP-3，外部檔案 `WP-3-Plan.md`，W3-a～W3-k 照建議，SSL Check 位址維持選填）。分支 `feat/m5-wp3-fortigate-vdom`，從 main `7f159fc` 開。
+
+### 決定（AUTH-WP-3）
+
+| 編號 | 決定 |
+| --- | --- |
+| W3-a（M5-Q09）服務與範圍 | `sslvpn`（`config vpn ssl settings` 的 `servercert`）、`auth`（`config user setting` 的 `auth-cert`，防火牆認證與 Captive Portal）。範圍只有 `vdom`（選填，空白等同 `root`）；建立後不能改（W1-c） |
+| W3-b（M5-Q10）匯入位置 | 指定 `root` 以外的 VDOM 時，每個呼叫加 `?vdom=`，憑證以 `scope=vdom` 匯入該 VDOM；`root` 照 M4 以 `scope=global` 匯入 |
+| W3-c（M5-Q07）同名物件 | 照 W2-e：同名物件有 CertRoboX 標記、而且指紋相同就沿用；其他同名物件拒絕，不覆蓋 |
+| W3-d（M5-Q11）SSL Check 位址 | 維持選填（與 FortiWeb 的 Server Policy、SNI 相同；留空＝不確認，結果「已寫入，未能確認」）；綁定表單加 SSL VPN 埠與認證 1003 埠的提示。不採原 M5-Q11「必填」的建議 |
+| W3-e 從設備移除 | 可以：綁回出廠的 `Fortinet_Factory`，確認不再出示這張憑證，再清理 |
+| W3-f 沒有 SSL VPN 的機型 | 不能在設備上寫入（見下方判讀） |
+| W3-g VDOM 下拉清單 | 實作選用方法 `inventory()`：`cmdb/system/vdom` 與各 VDOM 目前的 `servercert`、`auth-cert`；讀不到時可手動輸入 |
+| W3-h 清理的保護 | 只刪有標記、不在保留清單、不是目前綁定的物件；FortiOS 拒絕刪除使用中的物件時跳過 |
+| W3-i Token 權限 | 一個目標一個 Token，要能改全域與各 VDOM 的設定；說明檔列出需要的權限，實機確認後記錄最小權限 |
+| W3-j（M5-Q12）多 VDOM 的實驗室 | 專案負責人 2026-12-22 01:09：FG-VM 不能開多 VDOM，會另加一台可設定 VDOM 的實體 FortiGate。在那之前 VDOM 只用模擬設備測，列為未實機驗證 |
+| W3-k FortiWeb ADOM | 2026-12-22 01:08 決定（卡片「先標註，WP-3 之後再加」）：WP-3 不做，記為已知限制（`docs/connectors/fortiweb.md`）；WP-3 之後另開 WP，`server_policy`、`sni` 加選填範圍 `adom`，做法沿用 VDOM，管理介面憑證仍是全域，需要開了 ADOM 的實驗室 FortiWeb |
+
+【判讀】
+- W3-f：`services()` 不詢問設備，一律列出三種服務。沒有 SSL VPN 的機型在推送的 `read_binding` 就收到 404，工作以 `device_unsupported` 失敗、設備不變。這樣管理介面推送的請求與 M4 錄下的完全相同（`tests/test_fortigate_replay.py` 不需重新錄製）；計畫原本寫「讀不到就不列 `sslvpn`」，效果相同（寫入前就停）。
+- W3-h：`sslvpn`、`auth` 的清理另外保留同一個 VDOM 的 SSL VPN 與防火牆認證目前用的物件；`management` 的清理維持 M4 的請求順序，仍靠 FortiOS 拒絕刪除使用中的物件。
+- 範圍存成 `{"vdom": "root"}`：留空的 VDOM 在驗證時補成 `root`，所以「留空」與「填 root」是同一個綁定。VDOM 名稱只接受 1～31 字的英數字與 `._-`，不符合時在任何請求之前就以 `device_rejected` 停下。
+- `auth` 推送前沒有設定憑證時，回滾與「從設備移除」把 `auth-cert` 設回空字串（未實機驗證）；`sslvpn` 推送前沒有憑證時不能回滾（`device_unsupported`）。
+- `upload` 遇到同名物件時下載它的憑證比對指紋；匯入 CA、PKCS#12、標記都帶同一個 VDOM。
+- 實機測試另開 `tests/test_fortigate_services_lab.py`（`root` VDOM，直接呼叫 Connector），不改 `tests/test_fortigate_lab.py`，M4 的步驟與錄製流程不變。
+- 目標頁的設備清單卡片依目標種類顯示：FortiGate 是「設備上的 VDOM 與憑證」（一張表，欄位設定 `target_inventory_vdoms`），FortiWeb 維持 Server Policy 與 SNI 兩張表。
+
+內容：後端 `app/connectors/fortigate.py`（服務、`VdomScope`、`?vdom=`、VDOM 匯入、同名沿用、`inventory()`、清理保護、`Fortinet_Factory`）；`tests/fortigate_fake.py`（多 VDOM、SSL VPN、認證設定、沒有 SSL VPN 的 VDOM、每個服務與 VDOM 各一個 TLS 埠）；前端 `BindingDialog.vue`（SSL Check 提示依服務）、`TargetInventoryCard.vue`（VDOM 表）、`composables/targets.ts`（`vdomRows()`）；i18n 服務名稱「SSL VPN」「防火牆認證」、欄位 `vdom`；`docs/connectors/fortigate.md`、`fortiweb.md`（ADOM）。不改：Connector 介面、資料表、工作協定。
+
+測試：`tests/test_fortigate_services.py`（範圍驗證、`root` 與其他 VDOM 的請求、沒有 SSL VPN、VDOM 匯入、同一張憑證綁三種服務只匯入一次、綁定時連線中斷、回滾含 `auth` 設回空、清理保護、`inventory()`、agent 的成功／已回滾／回滾失敗／連不到、移除回 `Fortinet_Factory`、錯誤不含 Token）；`tests/test_fortigate_connector.py` 與重播測試照樣通過；前端 `composables/targets.spec.ts`（`vdomRows()`）。實機：`tests/test_fortigate_services_lab.py` 待在 FG-VM 執行；多 VDOM 待實體 FortiGate。
+

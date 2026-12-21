@@ -183,11 +183,16 @@ async function readNow(): Promise<void> {
 
 /** WP-4c: empty on the management service = the target's own address; elsewhere not checked. */
 const targetAddress = computed(() => targetCheckAddress(props.target))
-const confirmHint = computed(() =>
-  usesTargetAddress(props.kind ?? undefined, service.value)
-    ? t('bindings.confirmHintManagement', { address: targetAddress.value })
-    : t('bindings.confirmHintOther'),
-)
+const confirmHint = computed(() => {
+  if (usesTargetAddress(props.kind ?? undefined, service.value)) {
+    return t('bindings.confirmHintManagement', { address: targetAddress.value })
+  }
+  // M5 WP-3 (W3-d): where the service listens, when that is not the management address.
+  const where = `bindings.confirmHintService.${service.value ?? ''}`
+  return service.value !== null && te(where)
+    ? `${t('bindings.confirmHintOther')} ${t(where)}`
+    : t('bindings.confirmHintOther')
+})
 const confirmPlaceholder = computed(() =>
   usesTargetAddress(props.kind ?? undefined, service.value)
     ? targetAddress.value
