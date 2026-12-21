@@ -6,16 +6,20 @@
  * on its internal nodes (`getInternalNode(id).measured`); the node objects its events pass carry
  * none (the WP-2d version read those, so it never restacked). Reports only when a height
  * changed, so stacking again does not loop; several size changes in one frame are read once.
+ * The view is then shown the way the account's preference says (fit, or 75% / 100% from the top
+ * left; M5 WP-2f K-1).
  */
 import { useVueFlow } from '@xyflow/vue'
 import { nextTick, onBeforeUnmount } from 'vue'
 
-import { FIT_PADDING, heightsChanged, measuredHeights } from '@/composables/topology'
+import { useTopologyOpening } from '@/components/topology/useTopologyOpening'
+import { heightsChanged, measuredHeights } from '@/composables/topology'
 
 const props = defineProps<{ heights: ReadonlyMap<string, number> }>()
 const emit = defineEmits<{ measured: [heights: Map<string, number>] }>()
 
 const flow = useVueFlow()
+const open = useTopologyOpening()
 let frame = 0
 
 function measure(): void {
@@ -28,11 +32,7 @@ function measure(): void {
   const measured = measuredHeights(drawn)
   if (!heightsChanged(props.heights, measured)) return
   emit('measured', measured)
-  void nextTick(() =>
-    requestAnimationFrame(() => {
-      void flow.fitView({ padding: FIT_PADDING, maxZoom: 1 })
-    }),
-  )
+  void nextTick(() => requestAnimationFrame(open))
 }
 
 function schedule(): void {

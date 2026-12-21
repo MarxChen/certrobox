@@ -148,6 +148,9 @@ class GrantOut(BaseModel):
 
 ThemePreference = Literal["system", "dark", "light"]
 TableDensity = Literal["compact", "comfortable"]
+# How the certificate topology opens (M5 WP-2f K-1): fitted to the view, or at a fixed zoom from
+# the top left.
+TopologyZoom = Literal["fit", "75", "100"]
 # Keys of lists (e.g. "audit_log") and of their columns, as defined by the frontend.
 PrefKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,49}$")]
 ColumnWidth = Annotated[int, Field(ge=40, le=2000)]
@@ -190,6 +193,7 @@ class UserPreferences(BaseModel):
     table_density: TableDensity = "compact"
     # The side menu shows icons only (collapsed); saved from wide screens only.
     sidebar_collapsed: StrictBool = False
+    topology_zoom: TopologyZoom = "fit"
     tables: dict[PrefKey, TableLayout] = Field(default_factory=dict, max_length=MAX_TABLE_LAYOUTS)
     # When the notification bell was last opened (UI v2 WP-5, V2-Q6 A); set by the server only
     # (POST /api/notifications/seen), not through PATCH /api/me/preferences.
@@ -235,6 +239,7 @@ class UserPreferencesUpdate(BaseModel):
     theme: ThemePreference | None = None
     table_density: TableDensity | None = None
     sidebar_collapsed: StrictBool | None = None
+    topology_zoom: TopologyZoom | None = None
     tables: dict[PrefKey, TableLayout | None] | None = Field(
         default=None, max_length=MAX_TABLE_LAYOUTS
     )

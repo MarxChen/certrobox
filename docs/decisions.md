@@ -3963,3 +3963,25 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：後端 `tests/test_topology_usage.py`（新增：有使用、沒有使用、讀取結果沒有這個範圍、沒讀過、Server Policy 與管理介面、三個端點、讀取不寫稽核、存的資料無法驗證時略過、跨組織讀不到、Site 管理員只看到自己的、資料庫拒絕不同組織的讀取資料）；前端 `useTopologyText.spec.ts`（新增）、`usePushLabels.spec.ts`（短寫法）。卡片外觀由手動檢查。
 
+結果：WP-2e 已合併 PR #85（2026-12-21 15:07，main `0f8fa18`）；crx-dev 實測 7 項通過、手動檢查 6 項通過（2026-12-21 15:59）。
+
+## M5 WP-2f：拓撲圖的縮放、關聯清單的篩選、SSL Check 補確認（2026-12-21）
+
+範圍：專案負責人 2026-12-21 15:59 的回饋（「全部」符合畫面縮到 49% 看不清，希望能自己預設比例；關聯清單的名稱點了會離開拓撲圖；FWB-7611 SNI 做了 SSL Check 仍顯示「已寫入，未能確認」）與 16:08 的修訂（比例可輸入；點名稱篩選、操作欄進明細）。16:10 在卡片選「照修訂後的計畫做」核准（AUTH-WP-2f，外部檔案 `WP-2f-Plan.md`）。分支 `feat/m5-wp2f-topology-zoom-filter`，從 main `0f8fa18` 開。
+
+### 決定（AUTH-WP-2f）
+
+| 編號 | 決定 |
+| --- | --- |
+| K-1 縮放 | 控制列的百分比改成可輸入（Enter 或離開欄位時套用）；新增「開啟時」選單：符合畫面（預設）、75%、100%，存成個人偏好 `topology_zoom`（`fit`／`75`／`100`，個人偏好依 M1e 不寫稽核）。75%／100% 時打開、切換檢視、重新排列與放大檢視都用這個比例，從畫面左上角開始；「符合畫面」按鈕照舊 |
+| K-2 關聯清單 | 點憑證、裝置名稱 = 在拓撲圖篩選（切到對應的檢視、留在本頁、回到上方，新增一筆瀏覽紀錄，上一頁可回來）；新增「操作」欄，「憑證明細」「裝置明細」進明細頁。是 DataTable「名稱欄連到明細頁」的例外，只用在拓撲圖清單（`DataTable.md` 註明） |
+| K-3 SSL Check 補確認 | 服務的徽章是最近一次推送的結果。那次結果是「已寫入，未能確認」（當時沒有 SSL Check 位址），而之後（檢查時間不早於推送完成時間）的 SSL Check 為「一致」（裝置提供目前版本）時，拓撲圖與關聯清單改顯示綠色「已由 SSL Check 確認」，裝置卡也跟著算正常。推送紀錄本身不改；其他推送結果不受影響 |
+
+【判讀】
+- 輸入的比例範圍用畫板本身的縮放限制 20～200%（計畫寫 25～200%）：縮小按鈕本來就能到 20%，範圍一致，輸入欄才不會出現「目前值超出範圍」。
+- 「無法確認」（`unconfirmed`，寫入狀態不明）不適用 K-3：寫入本身沒有確定，SSL Check 一致也可能是推送之前就在的版本。
+
+內容：後端 `api/schemas.py`（`TopologyZoom`、`UserPreferences.topology_zoom` 與更新欄位）；前端 `api/auth.ts`（型別）、`stores/preferences.ts`（`topologyZoom`、`setTopologyZoom()`）、`composables/topology.ts`（`confirmedByCheck()`、`serviceLevel()`、`openingViewport()`、`clampPercent()`、`TOPOLOGY_ZOOMS`）、`components/topology/useTopologyOpening.ts`（新增）、`TopologyControls.vue`（可輸入的百分比、「開啟時」選單）、`TopologyAutoLayout.vue`、`TopologyCanvas.vue`、`useTopologyText.ts`（徽章文字）、`views/topology/TopologyView.vue`（名稱篩選、操作欄）；i18n `topology.opening.*`、`topology.node.confirmedByCheck`、`topology.list.certificateDetail*`、`targetDetail*`；DS `TopologyCanvas.md`、`DataTable.md`。
+
+測試：後端 `tests/test_me_preferences.py`（`topology_zoom` 預設、存取、不合法的值 422、存的值壞掉回到預設）；前端 `composables/topology.spec.ts`（開啟時的視窗位置、比例範圍、SSL Check 補確認的四種情況）。縮放、清單與徽章的畫面由手動檢查。
+

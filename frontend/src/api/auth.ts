@@ -90,6 +90,8 @@ export interface Me {
 
 export type ThemePreference = 'system' | 'dark' | 'light'
 export type TableDensity = 'compact' | 'comfortable'
+/** How the certificate topology opens: fitted to the view, or at 75% / 100% (M5 WP-2f). */
+export type TopologyZoom = 'fit' | '75' | '100'
 
 /** One column of a list: order is the array order. */
 export interface TableColumnPref {
@@ -112,6 +114,8 @@ export interface UserPreferences {
   table_density: TableDensity
   /** The side menu shows icons only. */
   sidebar_collapsed: boolean
+  /** How the certificate topology opens (M5 WP-2f); older accounts may lack it. */
+  topology_zoom?: TopologyZoom
   tables: Record<string, TableLayout>
   /** When the notification bell was last opened; set by the server (UI v2 WP-5). */
   notifications_seen_at?: string | null
@@ -122,6 +126,7 @@ export interface UserPreferencesUpdate {
   theme?: ThemePreference
   table_density?: TableDensity
   sidebar_collapsed?: boolean
+  topology_zoom?: TopologyZoom
   tables?: Record<string, TableLayout | null>
 }
 

@@ -22,6 +22,7 @@ import {
   type TableDensity,
   type TableLayout,
   type ThemePreference,
+  type TopologyZoom,
   type UserPreferences,
 } from '@/api/auth'
 import type { ThemeName } from '@/theme/tokens'
@@ -165,6 +166,19 @@ export const usePreferencesStore = defineStore('preferences', () => {
     await authApi.updatePreferences({ sidebar_collapsed: value })
   }
 
+  // --- certificate topology ---------------------------------------------------------------
+
+  /** How the topology opens (M5 WP-2f K-1); "fit" when never chosen. */
+  const topologyZoom = computed<TopologyZoom>(() => auth.me?.preferences.topology_zoom ?? 'fit')
+
+  /** Applies at once and is saved to the account. */
+  async function setTopologyZoom(value: TopologyZoom): Promise<void> {
+    const me = auth.me
+    if (!me) return
+    me.preferences = { ...me.preferences, topology_zoom: value }
+    await authApi.updatePreferences({ topology_zoom: value })
+  }
+
   // --- table layouts (column order, visibility, widths) --------------------------------
 
   /** Stored layout of a list, or null for its defaults. Only kept on the account. */
@@ -217,6 +231,8 @@ export const usePreferencesStore = defineStore('preferences', () => {
     printInLightTheme,
     sidebarCollapsed,
     setSidebarCollapsed,
+    topologyZoom,
+    setTopologyZoom,
     tableLayout,
     setTableLayout,
   }

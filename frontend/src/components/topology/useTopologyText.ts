@@ -1,7 +1,7 @@
 import { useI18n } from 'vue-i18n'
 
 import type { StatusLevel } from '@/components/status'
-import type { TopologyNode } from '@/composables/topology'
+import { confirmedByCheck, type TopologyNode } from '@/composables/topology'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
 
@@ -62,6 +62,7 @@ export function useTopologyText() {
   function lastPush(node: TopologyNode): string {
     const job = node.binding?.last_job
     if (!job) return t('topology.node.notPushed')
+    if (node.binding && confirmedByCheck(node.binding)) return t('topology.node.confirmedByCheck')
     if (job.status !== 'done') return push.status(job.status)
     return job.outcome ? push.outcome(job.outcome) : t('common.none')
   }

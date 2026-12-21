@@ -15,6 +15,7 @@ import {
   NRadioButton,
   NRadioGroup,
   NSelect,
+  NSpace,
   NTag,
   useMessage,
   type SelectOption,
@@ -35,7 +36,8 @@ import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
-import { tableLink } from '@/components/TableLink'
+import { tableButton } from '@/components/tableButton'
+import { tableAction } from '@/components/TableLink'
 import TopologyCanvas from '@/components/topology/TopologyCanvas.vue'
 import { useTopologyText } from '@/components/topology/useTopologyText'
 import {
@@ -182,6 +184,21 @@ const services = computed<TopologyNode[]>(() =>
 
 // --- list beside the canvas -------------------------------------------------------------------
 
+/** The row's certificate is one the caller may read (it is drawn as a card, not a name only). */
+function certificateReadable(row: TopologyNode): boolean {
+  const id = row.binding?.certificate_id
+  return (graph.value?.nodes ?? []).some((n) => n.kind === 'certificate' && n.certificate?.id === id)
+}
+
+/**
+ * Narrow the canvas to one certificate or device from the list (M5 WP-2f K-2): the matching side
+ * of the view, as a new history entry so Back returns to the previous view, then back to the top.
+ */
+function filterTo(kind: TopologyView, id: string): void {
+  void router.push({ query: kind === 'target' ? { target: id } : { certificate: id } })
+  window.scrollTo({ top: 0 })
+}
+
 function siteOf(node: TopologyNode): string {
   const target = graph.value?.nodes.find(
     (n) => n.kind === 'target' && n.target?.id === node.binding?.target_id,
@@ -196,14 +213,13 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     defaultVisible: true,
     defaultWidth: 220,
     ellipsis: true,
+    // A name narrows the canvas to that object; the details pages are in the actions column
+    // (M5 WP-2f K-2, owner's choice 2026-12-21; other tables still open the details).
     render: (row) => {
       const b = row.binding
       if (!b) return ''
-      const readable = graph.value?.nodes.some(
-        (n) => n.kind === 'certificate' && n.certificate?.id === b.certificate_id,
-      )
-      return readable
-        ? tableLink({ name: 'certificate-detail', params: { id: b.certificate_id } }, b.certificate_name)
+      return certificateReadable(row)
+        ? tableAction(b.certificate_name, () => filterTo('certificate', b.certificate_id))
         : b.certificate_name
     },
   },
@@ -213,10 +229,10 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     defaultVisible: true,
     defaultWidth: 180,
     ellipsis: true,
-    render: (row) =>
-      row.binding
-        ? tableLink({ name: 'target-detail', params: { id: row.binding.target_id } }, row.binding.target_name)
-        : '',
+    render: (row) => {
+      const b = row.binding
+      return b ? tableAction(b.target_name, () => filterTo('target', b.target_id)) : ''
+    },
   },
   {
     key: 'service',
@@ -263,6 +279,32 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     defaultWidth: 140,
     ellipsis: true,
     render: (row) => text.checkText(row),
+  },
+  {
+    key: 'actions',
+    title: t('common.actions'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    pin: 'end',
+    className: 'crx-nowrap',
+    render: (row) => {
+      const b = row.binding
+      if (!b) return ''
+      return h(NSpace, { size: 4, wrap: false }, () => [
+        certificateReadable(row)
+          ? tableButton(
+              t('topology.list.certificateDetail'),
+              () => void router.push({ name: 'certificate-detail', params: { id: b.certificate_id } }),
+              { ariaLabel: t('topology.list.certificateDetailOf', { name: b.certificate_name }) },
+            )
+          : null,
+        tableButton(
+          t('topology.list.targetDetail'),
+          () => void router.push({ name: 'target-detail', params: { id: b.target_id } }),
+          { ariaLabel: t('topology.list.targetDetailOf', { name: b.target_name }) },
+        ),
+      ])
+    },
   },
 ]
 
