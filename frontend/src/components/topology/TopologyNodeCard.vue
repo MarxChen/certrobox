@@ -25,6 +25,8 @@ const icon = computed(
   () => ({ certificate: Certificate, service: Plug, target: Server })[props.node.kind],
 )
 
+const usage = computed(() => text.usage(props.node))
+
 const link = computed((): RouteLocationRaw | null => {
   const id = props.node.linkId
   if (id === null) return null
@@ -56,6 +58,11 @@ const link = computed((): RouteLocationRaw | null => {
           :size="18"
         />
       </span>
+      <span
+        v-if="text.deviceName(node)"
+        class="device"
+        :title="text.deviceName(node)"
+      >{{ text.deviceName(node) }}</span>
       <status-badge
         :status="node.level"
         :label="text.badge(node)"
@@ -73,6 +80,13 @@ const link = computed((): RouteLocationRaw | null => {
     </div>
     <div class="crx-node__meta">
       {{ text.caption(node) }}
+    </div>
+    <div
+      v-if="usage"
+      class="crx-node__meta usage"
+      :class="{ 'usage--warn': usage.warn }"
+    >
+      {{ usage.text }}
     </div>
     <div
       v-if="text.countdown(node)"
@@ -97,8 +111,26 @@ const link = computed((): RouteLocationRaw | null => {
   gap: var(--space-2);
 }
 
+.device {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .name {
   overflow-wrap: anywhere;
+}
+
+.usage {
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.usage--warn {
+  color: var(--status-soon);
 }
 
 .countdown {

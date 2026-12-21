@@ -16,6 +16,39 @@ const TARGET_LABEL: Record<StatusLevel, string> = {
   unknown: 'notPushed',
 }
 
+/** mm/dd HH:mm in local time: short enough for a card line (the year is rarely in doubt for a
+ * device read; the target page shows the full time). */
+export function shortTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+type Translate = (key: string, values?: Record<string, unknown>) => string
+
+/**
+ * SNI cards only: which server policies use the SNI configuration, from the target's last
+ * device read with its time (M5 WP-2e). `warn` when none does: the certificate then serves
+ * nobody. Null when there is nothing to show (another card or service, never read, scope not
+ * in the read).
+ */
+export function serviceUsage(
+  node: TopologyNode,
+  t: Translate,
+): { text: string; warn: boolean } | null {
+  const b = node.binding
+  if (node.kind !== 'service' || b?.service !== 'sni' || !b.usage) return null
+  const names = b.usage.used_by
+  const text = names.length
+    ? t('topology.node.usedBy', { names: names.join(', ') })
+    : t('topology.node.unused')
+  return {
+    text: t('topology.node.readAt', { text, time: shortTime(b.usage.read_at) }),
+    warn: names.length === 0,
+  }
+}
+
 /** The texts of a topology node, shared by the canvas cards and the list beside it. */
 export function useTopologyText() {
   const { t } = useI18n()
@@ -50,8 +83,17 @@ export function useTopologyText() {
     title(node: TopologyNode): string {
       if (node.kind === 'certificate') return certificateName(node)
       if (node.kind === 'target') return node.target?.name ?? ''
+      // Service cards: the device name sits in the head row (deviceName), the title is the
+      // service with its scope in the short form (M5 WP-2e).
       const b = node.binding
-      return b ? `${b.target_name} · ${push.scoped(b.service, b.scope)}` : ''
+      return b ? push.scopedShort(b.service, b.scope) : ''
+    },
+    /** The device a service card belongs to, shown after the plug icon; '' for other cards. */
+    deviceName(node: TopologyNode): string {
+      return node.kind === 'service' ? (node.binding?.target_name ?? '') : ''
+    },
+    usage(node: TopologyNode): { text: string; warn: boolean } | null {
+      return serviceUsage(node, t)
     },
     badge(node: TopologyNode): string {
       if (node.kind === 'certificate') {

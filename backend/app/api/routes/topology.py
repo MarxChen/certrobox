@@ -12,10 +12,12 @@ import uuid
 from collections.abc import Collection, Sequence
 
 from fastapi import APIRouter
+from pydantic import ValidationError
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.protocol import InventoryRecord
 from app.api.cert_schemas import CertificateOut
 from app.api.deps import DB, CurrentPrincipal
 from app.api.routes.certificates import _certificate_out, _current, _load
@@ -36,11 +38,12 @@ from app.api.topology_schemas import (
     TopologyBinding,
     TopologyJob,
     TopologySite,
+    TopologyUsage,
 )
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.scope import read_filter
-from app.models import Binding, Certificate, Site, Target
+from app.models import Binding, Certificate, Site, Target, TargetInventory
 from app.models.push import PushJob, PushJobType
 from app.services import certificates as svc
 
@@ -67,7 +70,49 @@ async def _last_jobs(
     return {job.binding_id: job for job in jobs}
 
 
-def _with_jobs(outs: Sequence[BindingOut], jobs: dict[uuid.UUID, PushJob]) -> list[TopologyBinding]:
+async def _usages(
+    db: AsyncSession, rows: Sequence[tuple[Binding, Target, str]]
+) -> dict[uuid.UUID, TopologyUsage]:
+    """Each binding's scope usage from its target's last device read (M5 WP-2e). Only targets
+    already in ``rows`` (read through ``_readable``) are looked up, and a read counts only for
+    the target's own organization (the database also enforces this with a composite foreign
+    key; the check here is defence in depth). A stored read that no longer validates is
+    skipped."""
+    targets = {target.id: target for _, target, _ in rows}
+    if not targets:
+        return {}
+    reads = {
+        row.target_id: row
+        for row in await db.scalars(
+            select(TargetInventory).where(TargetInventory.target_id.in_(targets))
+        )
+        if row.tenant_id == targets[row.target_id].tenant_id
+    }
+    parsed: dict[uuid.UUID, InventoryRecord | None] = {}
+    for target_id, row in reads.items():
+        try:
+            parsed[target_id] = InventoryRecord.model_validate(row.data)
+        except ValidationError:
+            parsed[target_id] = None
+    usages: dict[uuid.UUID, TopologyUsage] = {}
+    for binding, target, _ in rows:
+        record = parsed.get(target.id)
+        if record is None or not binding.scope:
+            continue
+        for option in record.scopes.get(binding.service, []):
+            if option.scope == binding.scope:
+                usages[binding.id] = TopologyUsage(
+                    used_by=list(option.used_by), read_at=reads[target.id].read_at
+                )
+                break
+    return usages
+
+
+def _with_jobs(
+    outs: Sequence[BindingOut],
+    jobs: dict[uuid.UUID, PushJob],
+    usages: dict[uuid.UUID, TopologyUsage],
+) -> list[TopologyBinding]:
     result = []
     for out in outs:
         job = jobs.get(out.id)
@@ -83,7 +128,7 @@ def _with_jobs(outs: Sequence[BindingOut], jobs: dict[uuid.UUID, PushJob]) -> li
                 finished_at=job.finished_at,
             )
         )
-        result.append(TopologyBinding(**out.model_dump(), last_job=last))
+        result.append(TopologyBinding(**out.model_dump(), last_job=last, usage=usages.get(out.id)))
     return result
 
 
@@ -143,7 +188,9 @@ async def certificate_topology(
     outs = await _binding_outs(db, devices, rows)
     return CertificateTopology(
         certificate=cert_out,
-        bindings=_with_jobs(outs, await _last_jobs(db, [o.id for o in outs])),
+        bindings=_with_jobs(
+            outs, await _last_jobs(db, [o.id for o in outs]), await _usages(db, rows)
+        ),
         targets=[_target_out(t, counts.get(t.id, 0)) for t in targets.values()],
         sites=await _sites(db, {t.site_id for t in targets.values()}),
     )
@@ -159,7 +206,9 @@ async def target_topology(
     outs = await _binding_outs(db, devices, rows)
     return TargetTopology(
         target=_target_out(target, len(outs)),
-        bindings=_with_jobs(outs, await _last_jobs(db, [o.id for o in outs])),
+        bindings=_with_jobs(
+            outs, await _last_jobs(db, [o.id for o in outs]), await _usages(db, rows)
+        ),
         certificates=await _readable_certificates(db, principal, {o.certificate_id for o in outs}),
         sites=await _sites(db, {target.site_id}),
     )
@@ -193,7 +242,9 @@ async def overview_topology(
     counts = await _binding_counts(db, list(targets))
     outs = await _binding_outs(db, devices, rows)
     return OverviewTopology(
-        bindings=_with_jobs(outs, await _last_jobs(db, [o.id for o in outs])),
+        bindings=_with_jobs(
+            outs, await _last_jobs(db, [o.id for o in outs]), await _usages(db, rows)
+        ),
         certificates=await _readable_certificates(db, principal, {o.certificate_id for o in outs}),
         targets=[_target_out(t, counts.get(t.id, 0)) for t in targets.values()],
         sites=await _sites(db, {t.site_id for t in targets.values()}),

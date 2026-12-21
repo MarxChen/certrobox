@@ -3938,3 +3938,28 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`composables/topology.spec.ts`（依欄寬的欄位置、讀內部節點的 `measured`、高度沒變不重排）；`stores/canvasFocus.spec.ts`（新增，切換與選單縮小）。分頁位置與放大檢視的畫面由手動檢查（不用無頭瀏覽器）。
 
+結果：WP-2d 後續修正已合併 PR #84（2026-12-21 14:14，main `a2fdf3d`）；crx-dev 實測 7 項通過、手動檢查 6 項通過（2026-12-21 14:35）。
+
+## M5 WP-2e：拓撲圖「綁定服務」卡片（2026-12-21）
+
+範圍：專案負責人 2026-12-21 14:35 的回饋（綁定服務卡片的設備名稱放到插頭圖示後面；SNI 卡片也寫出有沒有被 Server Policy 使用）與 14:42 的意見（範圍的寫法縮短）。14:42 在卡片選「照計畫做」核准（AUTH-WP-2e，外部檔案 `WP-2e-Plan.md`）。分支 `feat/m5-wp2e-topology-service-card`，從 main `a2fdf3d` 開。
+
+同時回答 14:35 的問題：「已寫入，未能確認」是推送結果，代表憑證已寫入設備，但這個綁定沒有 SSL Check 位址，無法連線確認；與 SNI 有沒有被 Server Policy 使用無關，判斷不變。
+
+### 決定（AUTH-WP-2e）
+
+| 編號 | 決定 |
+| --- | --- |
+| E-1 設備名稱 | 綁定服務卡片第一列改為插頭圖示 → 設備名稱 → 狀態徽章；名稱列只寫服務與範圍。憑證與裝置卡不變。「從憑證看」「從裝置看」與全部檢視都相同 |
+| E-2 SNI 使用狀況 | SNI 卡片多一行：目標上次「從設備讀取」（WP-2b `target_inventory`）的結果與讀取時間。有使用：`Server Policy：policy_161, policy_162 · 12/21 09:19 讀取`；沒有使用：`沒有被任何 Server Policy 使用 · … 讀取`（警告色，文字與目標頁的表格相同）。不另外連設備；沒讀過或讀取結果裡沒有這個範圍時不顯示；Server Policy 與管理介面卡片不加（設備沒有對應資訊）。拓撲 API 的三個端點在每個綁定多帶 `usage`（`used_by`、`read_at`，沒有資料為 null） |
+| E-3 範圍短寫法 | 拓撲卡片的名稱列改為 `服務: 第一個範圍值, 其他欄位: 值`，例如 `Server Policy: policy_162`、`SNI: SNI_172.16.0.161, 網域: .*`；沒有範圍的服務只寫服務名稱。推送紀錄、綁定表格等其他地方維持完整寫法 |
+
+【判讀】
+- `usage` 的查詢只查已經通過讀取範圍過濾（組織與 Site）的目標，並且只採用組織與目標相同的讀取資料；資料庫的複合外鍵本來就不允許不同組織，程式再檢查一次（縱深防禦）。存的讀取資料若無法通過 `InventoryRecord` 驗證就略過，不讓整個拓撲圖失敗。
+- 範圍比對用整個範圍物件相等（服務相同、每個欄位相同），所以同一個 SNI 設定的不同網域分開判斷。
+- 讀取時間在卡片上用 `月/日 時:分`（當地時間），完整時間在目標頁。
+
+內容：後端 `api/topology_schemas.py`（`TopologyUsage`、`TopologyBinding.usage`）、`api/routes/topology.py`（`_usages()`，三個端點都帶）；前端 `api/topology.ts`（型別）、`components/topology/TopologyNodeCard.vue`（第一列設備名稱、SNI 使用列）、`useTopologyText.ts`（`deviceName()`、`usage()`、`serviceUsage()`、`shortTime()`；名稱列改用短寫法）、`composables/usePushLabels.ts`（`shortScopedText()`、`scopedShort()`）；i18n `topology.node.usedBy`、`unused`、`readAt`；DS `TopologyCanvas.md`。
+
+測試：後端 `tests/test_topology_usage.py`（新增：有使用、沒有使用、讀取結果沒有這個範圍、沒讀過、Server Policy 與管理介面、三個端點、讀取不寫稽核、存的資料無法驗證時略過、跨組織讀不到、Site 管理員只看到自己的、資料庫拒絕不同組織的讀取資料）；前端 `useTopologyText.spec.ts`（新增）、`usePushLabels.spec.ts`（短寫法）。卡片外觀由手動檢查。
+

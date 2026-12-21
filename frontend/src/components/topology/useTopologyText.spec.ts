@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+
+import type { TopologyBinding } from '@/api/topology'
+import type { TopologyNode } from '@/composables/topology'
+
+import { serviceUsage, shortTime } from './useTopologyText'
+
+/** Echoes the key and its values, so the tests see what would be translated. */
+const t = (key: string, values: Record<string, unknown> = {}) =>
+  `${key}${Object.keys(values).length ? JSON.stringify(values) : ''}`
+
+const READ_AT = new Date(2026, 11, 21, 9, 19, 47).toISOString()
+
+function serviceNode(binding: Partial<TopologyBinding>): TopologyNode {
+  return {
+    id: 'svc',
+    kind: 'service',
+    column: 1,
+    x: 0,
+    y: 0,
+    level: 'valid',
+    linkId: null,
+    binding: {
+      service: 'sni',
+      scope: { sni: 'SNI_a', domain: '.*' },
+      target_name: 'FWB-7611',
+      ...binding,
+    } as TopologyBinding,
+  }
+}
+
+describe('M5 WP-2e shortTime', () => {
+  it('shows month/day hour:minute in local time', () => {
+    expect(shortTime(READ_AT)).toBe('12/21 09:19')
+  })
+
+  it('returns an unreadable value as it is', () => {
+    expect(shortTime('not a time')).toBe('not a time')
+  })
+})
+
+describe('M5 WP-2e serviceUsage', () => {
+  it('names the server policies using the SNI configuration, with the read time', () => {
+    const usage = serviceUsage(
+      serviceNode({ usage: { used_by: ['policy_161', 'policy_162'], read_at: READ_AT } }),
+      t,
+    )
+    expect(usage?.warn).toBe(false)
+    expect(usage?.text).toContain('topology.node.readAt')
+    expect(usage?.text).toContain('topology.node.usedBy')
+    expect(usage?.text).toContain('policy_161, policy_162')
+    expect(usage?.text).toContain('12/21 09:19')
+  })
+
+  it('warns when no server policy uses it', () => {
+    const usage = serviceUsage(serviceNode({ usage: { used_by: [], read_at: READ_AT } }), t)
+    expect(usage?.warn).toBe(true)
+    expect(usage?.text).toContain('topology.node.unused')
+  })
+
+  it('shows nothing without a stored read, for other services and other cards', () => {
+    expect(serviceUsage(serviceNode({ usage: null }), t)).toBeNull()
+    expect(serviceUsage(serviceNode({}), t)).toBeNull()
+    const read = { used_by: [], read_at: READ_AT }
+    expect(serviceUsage(serviceNode({ service: 'server_policy', usage: read }), t)).toBeNull()
+    const target: TopologyNode = { ...serviceNode({ usage: read }), kind: 'target' }
+    expect(serviceUsage(target, t)).toBeNull()
+  })
+})
