@@ -516,6 +516,16 @@ const TARGET = {
   credential_set_at: NOW,
   credential_public: { token_id: 'crx@pve!certrobox' },
   tls_pins: ['a'.repeat(64)],
+  tls_pin_info: [
+    {
+      fingerprint: 'a'.repeat(64),
+      subject: 'CN=pve249.example',
+      issuer: 'CN=Lab CA',
+      not_after: NOW,
+      expiry_status: 'expired',
+      source: 'fetch',
+    },
+  ],
   ssh_host_key_set: false,
   locked_at: NOW,
   lock_code: 'rollback_failed',
