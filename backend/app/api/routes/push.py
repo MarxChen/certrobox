@@ -416,4 +416,4 @@ async def unlock_target(
         target.lock_job_id = None
         await db.flush()
         await db.refresh(target)
-        return await target_out(db, target)
+        return await target_out(db, principal, target)

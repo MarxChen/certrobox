@@ -3770,6 +3770,16 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：模擬 FortiWeb 加 `restart_on_bind`（換 GUI 憑證後丟掉接下來幾個請求）；`test_fortiweb_connector.py` 加 4 項（推送等服務恢復後成功、回滾等服務恢復後成功、送出設定時連不上會重試、一直沒恢復時 `device_timeout`）。實機：待 FortiWeb-808 重新推送確認。
 
+合併：PR #81 2026-12-19 02:13 由專案負責人合併，main `ae44e2c`。crx-dev `crx-dev-m5-wp2-gui-restart-check.sh`（2026-12-21 09:14）：6 項全部通過。手動檢查（2026-12-21 09:23）：1～3 項通過（FortiWeb-808 重新釘選、解除鎖定後 09:07 推送成功，套用步驟 15.3 秒；FortiWeb-7611 09:13 推送成功，13.9 秒）；第 4 項（選做的故障注入）畫面上沒有入口，略過，由自動測試涵蓋。
+
+### 8.0.8 的「Update」不採用（2026-12-21）
+
+專案負責人提出 FortiWeb 8.0.8 的憑證多了「Update」（原地更新同一個物件），問能否改用它，就不用刪舊憑證。2026-12-21 00:45 在卡片選「維持現在做法」：
+
+- 每個版本仍上傳成新的物件、換綁定，舊物件由延後清理刪除（保留目前與前一版，`push_cleanup_days` 預設 30 天）。
+- 不採用的原因：原地更新會同時影響所有參照同一物件的 policy／SNI（影響範圍不只這個綁定）；回滾要再把舊內容上傳一次，無法只換回綁定；也違反「上傳不覆蓋既有物件」（`.claude/rules/connectors.md`）。
+- 「Update」列為之後的想法，不在 M5 範圍。
+
 ## M5 WP-2b：FortiWeb 讀取設備與移除（2026-12-18）
 
 範圍：專案負責人 2026-12-18 10:02 確認 PR #76 的手動檢查全部通過後提出四項：N1 Server Policy 從設備讀取後用下拉清單選、N2 SNI 也是、N3 顯示每個 SNI 有沒有被 Server Policy 套用、被哪個套用、N4 刪除 Server Policy／SNI 綁定時也能「從設備移除這張憑證」，但要先確認沒有被使用。專案負責人 2026-12-18 10:12 核准計畫（AUTH-WP-2b，卡片「照計畫做 WP-2b」，外部檔案 `WP-2b-Plan.md`），包含 Connector 介面的變更。分支 `feat/m5-wp2b-fortiweb-discovery`，從 main `ecf1025` 開。
@@ -3818,4 +3828,45 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 - 實機：未驗證。手動檢查與 crx-dev 實測見 PR。
 
 合併：PR #78 2026-12-18 13:21 由專案負責人合併，main `c20b407`。crx-dev `crx-dev-m5-wp2b-check.sh`（2026-12-18 15:31）：12 項全部通過；手動檢查 9 項待執行。
+
+## M5 WP-2c：釘選指紋顯示主體、簽發者、到期日（2026-12-21）
+
+範圍：專案負責人 2026-12-21 09:23 提出「管理介面憑證指紋」表只顯示 SHA-256，希望也顯示主體、簽發者、到期日，不必每次點進去看。09:27 在卡片選「釘選時一併存下」，09:29 核准計畫（AUTH-WP-2c，卡片「照計畫做」，P-a～P-g 都選 A，外部檔案 `Pin-Info-Plan.md`）。歸為 M5 期間的推送畫面改善，不是 Milestone 驗收項目。分支 `feat/m5-wp2c-pin-info`，從 main `ae44e2c` 開。
+
+### 決定（AUTH-WP-2c）
+
+| 編號 | 決定 |
+| --- | --- |
+| P-a 資料 | `target.tls_pin_info`（JSONB，預設 `{}`，CHECK 是 object，migration `0022`）：以指紋為鍵，值為 `subject`、`issuer`、`not_after`（ISO 8601 或 null）、`source`（`fetch`／`push`）。只存公開資訊 |
+| P-b 寫入時機 | 讀取指紋：worker 回來後存這次讀到的每個指紋（只留目前的釘選＋這次讀到的）。釘選：只保留新清單的資料，不接受畫面送來的文字。推送換釘：新指紋的資料取自該憑證版本（同一個客戶）。移除後拿掉的指紋一併刪掉資料 |
+| P-c 舊的釘選 | 沒有資料的指紋，回應時在目標所屬客戶的憑證庫找同指紋的版本補上（`source` 為 `library`，不寫回資料庫）；找不到就空白，畫面顯示「—（手動加入或尚未重新讀取）」。跨客戶不補 |
+| P-d 畫面 | `TargetPinsCard` 加「主體」「簽發者」「到期日」欄（可用「欄位」隱藏），表格 key `target_pins` 不變 |
+| P-e API | `TargetOut.tls_pin_info`：每個釘選一筆，順序與 `tls_pins` 相同；`PUT .../pins` 的 body 不變（多送欄位回 422） |
+| P-f 稽核 | 不加新動作；`target.pins_fetch`、`target.pins_update`、推送的 `tls_pins` 紀錄仍只有指紋 |
+| P-g 分類與 Git | M5 WP-2c，照 WP 的 Git 流程 |
+
+### 實作判讀【判讀】
+
+- 憑證庫補資料只用呼叫者**看得到**的憑證（`app/certs/scope.read_filter`）：Site 管理員看不到別的 Site 專用的憑證，那一列維持空白，以免從目標頁看出看不到的憑證名稱。計畫只寫「同一個客戶」，這是更嚴的做法。
+- 到期顏色：API 依目標所屬客戶的到期規則（憑證清單相同的 Q-27 E2：門檻天數、緊急天數）算出 `expiry_status`（`expired`／`urgent`／`soon`／`valid`，沒有到期日為 null），畫面不自己算（沿用 `composables/certificateList.ts` 的原則）。到期日旁只在已過期、緊急、即將到期時加狀態徽章；有效的只顯示日期。計畫的 P-e 沒有列這個欄位，是為了做到 P-d 的到期顏色而加。
+- 讀取指紋時，資料列只在 worker 回來後才鎖定（`SELECT … FOR UPDATE`），不在等待設備時鎖住目標。
+- 主體、簽發者最多存 1024 字元；儲存的資料格式不對（不是物件、來源不是 `fetch`／`push`、日期無法解析）時當作沒有資料。
+- 拓撲圖等不顯示釘選的回應只用儲存的資料，不查憑證庫、不算到期狀態。
+
+### 內容
+
+| 位置 | 變更 |
+| --- | --- |
+| `alembic/versions/0022_target_pin_info.py`、`app/models/target.py` | `target.tls_pin_info` 與 CHECK |
+| `app/push/pin_info.py`（新增） | 儲存格式、修剪、讀取後合併、憑證庫補資料與客戶到期規則（`context()`）、回應列（`pin_rows()`） |
+| `app/api/routes/targets.py`、`push.py`、`target_schemas.py` | 讀取指紋後存資料；釘選時修剪；`PinInfoOut`、`TargetOut.tls_pin_info`；目標清單、明細、修改、釘選、解除鎖定的回應帶憑證庫補資料 |
+| `app/push/run.py` | 推送換釘時存版本的主體、簽發者、到期日；移除後刪掉拿掉的指紋的資料 |
+| 前端 | `api/targets.ts` 的 `PinInfo`；`composables/targets.ts` 的 `pinRows()`、`pinExpiryWarning()`；`TargetPinsCard` 三個新欄位（指紋欄預設寬度 640 → 380，自動換行）；i18n `targets.pins.unknown` |
+
+### 測試
+
+- `tests/test_target_pin_info.py`（新增 10 項）：讀取後存資料、釘選後只留新清單、再次讀取只留目前釘選＋這次讀到的；PUT 多送 `tls_pin_info` 回 422；推送成功存版本資料、各推送結果的資料與釘選一致、移除後刪掉；憑證庫補資料（清單與明細都有、不寫回、Site 管理員看不到別的 Site 的憑證）；**跨客戶不補**（另一個客戶釘選同一個指紋也是空白）；格式不對的資料、到期狀態、長度與修剪的單元測試。
+- `tests/test_cli_and_migrations.py`：migration `0022` 來回。
+- 前端：`composables/targets.spec.ts` 加 3 項；其他測試的目標資料加 `tls_pin_info`。
+- 實機：不需要（不連設備的新呼叫）。手動檢查與 crx-dev 實測見 PR。
 

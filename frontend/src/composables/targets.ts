@@ -11,6 +11,7 @@ import type {
   DeviceKind,
   InventoryRecord,
   ObjectSchema,
+  PinInfo,
   RemovalCheck,
   SchemaProperty,
   ScopeOption,
@@ -185,6 +186,31 @@ export function withPin(pins: readonly string[], pin: string, max: number): stri
 
 export function withoutPin(pins: readonly string[], pin: string): string[] {
   return pins.filter((p) => p !== pin)
+}
+
+/** One row of the pins table: the pin and what the API knows about it (M5 WP-2c). */
+export type PinRow = PinInfo
+
+/** The pins in their own order, each with the API's information or blank (never guessed). */
+export function pinRows(target: Pick<Target, 'tls_pins' | 'tls_pin_info'>): PinRow[] {
+  const info = new Map((target.tls_pin_info ?? []).map((entry) => [entry.fingerprint, entry]))
+  return target.tls_pins.map(
+    (fingerprint) =>
+      info.get(fingerprint) ?? {
+        fingerprint,
+        subject: null,
+        issuer: null,
+        not_after: null,
+        expiry_status: null,
+        source: null,
+      },
+  )
+}
+
+/** The expiry status worth a badge beside the date: valid and unknown dates get none. */
+export function pinExpiryWarning(row: PinRow): 'expired' | 'urgent' | 'soon' | null {
+  const status = row.expiry_status
+  return status === 'expired' || status === 'urgent' || status === 'soon' ? status : null
 }
 
 // --- target state -------------------------------------------------------------------------

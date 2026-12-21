@@ -95,6 +95,21 @@ export interface RemovalCheck {
 /** A binding's scope (M5 WP-1): public values, fixed once the binding is created. */
 export type BindingScope = Record<string, string | number | boolean>
 
+/** Where a pin's names came from (M5 WP-2c): read from the device, the version a push pinned,
+ * or found in the tenant's certificate library; null when unknown. */
+export type PinSource = 'fetch' | 'push' | 'library'
+
+/** What one pinned certificate is. The API never takes this text from the client. */
+export interface PinInfo {
+  fingerprint: string
+  subject: string | null
+  issuer: string | null
+  not_after: string | null
+  /** The certificate list's rule for the target's tenant; null without an expiry date. */
+  expiry_status: 'expired' | 'urgent' | 'soon' | 'valid' | null
+  source: PinSource | null
+}
+
 export interface Target {
   id: string
   tenant_id: string
@@ -112,6 +127,8 @@ export interface Target {
   credential_public: Record<string, unknown>
   /** SHA-256 of the management certificate's leaf, lower-case hex. */
   tls_pins: string[]
+  /** One entry per pin, in the order of tls_pins (M5 WP-2c). */
+  tls_pin_info: PinInfo[]
   ssh_host_key_set: boolean
   locked_at: string | null
   lock_code: string | null

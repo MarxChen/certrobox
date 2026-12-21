@@ -4,6 +4,8 @@
  * Nothing is pinned by itself: "read current" only shows what the device presents now, and the
  * person compares it with the device's own screen before pinning it. Fingerprints can also be
  * pasted. A push updates the pins itself (new on success, old kept on rollback).
+ * Each pin shows the subject, issuer and expiry the console learned from a read or a push, or
+ * found in the certificate library (M5 WP-2c); a pin typed by hand stays blank until read again.
  */
 import {
   NAlert,
@@ -20,21 +22,29 @@ import {
   NText,
   useMessage,
 } from 'naive-ui'
-import { computed, h, ref } from 'vue'
+import { computed, h, ref, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { ApiError } from '@/api/client'
 import { PINS_MAX, targetsApi, type PinsFetchResult, type Target } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import CardHeader from '@/components/CardHeader.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
 import { tableButton } from '@/components/tableButton'
-import { colonHex } from '@/composables/certificateList'
-import { normalizeFingerprint, withPin, withoutPin } from '@/composables/targets'
+import { EXPIRY_BADGE, colonHex } from '@/composables/certificateList'
+import {
+  normalizeFingerprint,
+  pinExpiryWarning,
+  pinRows,
+  withPin,
+  withoutPin,
+  type PinRow,
+} from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLabels } from '@/composables/useLabels'
@@ -50,11 +60,25 @@ const confirm = useConfirmDialog()
 const describe = useApiError()
 const labels = useLabels()
 
-interface PinRow {
-  fingerprint: string
+const rows = computed<PinRow[]>(() => pinRows(props.target))
+
+// Blank names: the pin was typed by hand or set before WP-2c and not read again (P-c).
+const unknownCell = (): VNodeChild =>
+  h(NText, { depth: 3 }, () => t('targets.pins.unknown'))
+
+function nameCell(value: string | null): VNodeChild {
+  return value === null ? unknownCell() : value
 }
 
-const rows = computed<PinRow[]>(() => props.target.tls_pins.map((fingerprint) => ({ fingerprint })))
+function expiryCell(row: PinRow): VNodeChild {
+  if (row.not_after === null) return unknownCell()
+  const warning = pinExpiryWarning(row)
+  if (warning === null) return labels.date(row.not_after)
+  return h(NSpace, { size: 'small', wrap: false, align: 'center' }, () => [
+    labels.date(row.not_after as string),
+    h(StatusBadge, { status: EXPIRY_BADGE[warning], label: t(`certs.status.${warning}`) }),
+  ])
+}
 const locked = computed(() => props.target.locked_at !== null)
 
 async function save(pins: string[]): Promise<boolean> {
@@ -142,10 +166,35 @@ const columns = (): TableColumnDef<PinRow>[] => [
     key: 'fingerprint',
     title: t('targets.pins.fingerprint'),
     defaultVisible: true,
-    defaultWidth: 640,
+    // Wraps onto two lines, so the names fit beside it (M5 WP-2c).
+    defaultWidth: 380,
     pin: 'start',
     className: 'mono',
     render: (row) => colonHex(row.fingerprint),
+  },
+  {
+    key: 'subject',
+    title: t('targets.pins.subject'),
+    defaultVisible: true,
+    defaultWidth: 260,
+    ellipsis: true,
+    render: (row) => nameCell(row.subject),
+  },
+  {
+    key: 'issuer',
+    title: t('targets.pins.issuer'),
+    defaultVisible: true,
+    defaultWidth: 260,
+    ellipsis: true,
+    render: (row) => nameCell(row.issuer),
+  },
+  {
+    key: 'not_after',
+    title: t('targets.pins.notAfter'),
+    defaultVisible: true,
+    defaultWidth: 180,
+    className: 'crx-nowrap',
+    render: expiryCell,
   },
   {
     key: 'actions',

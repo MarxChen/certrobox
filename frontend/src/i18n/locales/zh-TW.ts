@@ -1676,6 +1676,7 @@ export default {
       subject: '主體',
       issuer: '簽發者',
       notAfter: '到期日',
+      unknown: '—（手動加入或尚未重新讀取）',
       alreadyPinned: '已釘選',
       pinThis: '釘選這個指紋',
       addTitle: '手動加入指紋',

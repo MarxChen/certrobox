@@ -15,6 +15,8 @@ import {
   initialValues,
   inventoryOptions,
   normalizeFingerprint,
+  pinExpiryWarning,
+  pinRows,
   problems,
   removalState,
   removalUsers,
@@ -88,6 +90,7 @@ function target(overrides: Partial<Target> = {}): Target {
     credential_set_at: null,
     credential_public: {},
     tls_pins: ['a'.repeat(64)],
+    tls_pin_info: [],
     ssh_host_key_set: false,
     locked_at: null,
     lock_code: null,
@@ -201,6 +204,43 @@ describe('pins', () => {
     expect(withPin(['a', 'b'], 'a', 10)).toEqual(['b', 'a'])
     expect(withPin(['a', 'b', 'c'], 'd', 3)).toEqual(['b', 'c', 'd'])
     expect(withoutPin(['a', 'b'], 'a')).toEqual(['b'])
+  })
+})
+
+describe('pinRows (M5 WP-2c)', () => {
+  const known = {
+    fingerprint: 'b'.repeat(64),
+    subject: 'CN=fwb.lab',
+    issuer: 'CN=Lab CA',
+    not_after: '2027-02-02T00:00:00Z',
+    expiry_status: 'soon' as const,
+    source: 'push' as const,
+  }
+
+  it('keeps the pin order and leaves unknown pins blank', () => {
+    const rows = pinRows({ tls_pins: ['a'.repeat(64), 'b'.repeat(64)], tls_pin_info: [known] })
+    expect(rows.map((r) => r.fingerprint)).toEqual(['a'.repeat(64), 'b'.repeat(64)])
+    expect(rows[0]).toEqual({
+      fingerprint: 'a'.repeat(64),
+      subject: null,
+      issuer: null,
+      not_after: null,
+      expiry_status: null,
+      source: null,
+    })
+    expect(rows[1]).toEqual(known)
+  })
+
+  it('ignores information for fingerprints that are not pinned', () => {
+    expect(pinRows({ tls_pins: [], tls_pin_info: [known] })).toEqual([])
+  })
+
+  it('badges only dates that need attention', () => {
+    expect(pinExpiryWarning(known)).toBe('soon')
+    expect(pinExpiryWarning({ ...known, expiry_status: 'expired' })).toBe('expired')
+    expect(pinExpiryWarning({ ...known, expiry_status: 'urgent' })).toBe('urgent')
+    expect(pinExpiryWarning({ ...known, expiry_status: 'valid' })).toBeNull()
+    expect(pinExpiryWarning({ ...known, expiry_status: null })).toBeNull()
   })
 })
 

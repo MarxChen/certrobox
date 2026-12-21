@@ -71,6 +71,7 @@ function target(overrides: Partial<Target> = {}): Target {
     credential_set_at: null,
     credential_public: {},
     tls_pins: [],
+    tls_pin_info: [],
     ssh_host_key_set: false,
     locked_at: null,
     lock_code: null,

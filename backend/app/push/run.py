@@ -83,6 +83,7 @@ from app.models import (
 )
 from app.models.push import CODE_MAX, DETAIL_MAX
 from app.models.target import PINS_MAX
+from app.push import pin_info
 from app.push import service as svc
 from app.push.check_address import CHECK_OK, check_address
 from app.services.system_settings import load_settings
@@ -657,13 +658,19 @@ async def _update_pins(
     definition = devices.get(job.target_kind)
     if definition is None or definition.management_service != job.service:
         return None
-    new = await db.scalar(
-        select(CertVersion.fingerprint_sha256).where(
-            CertVersion.id == job.version_id, CertVersion.tenant_id == job.tenant_id
+    version = (
+        await db.execute(
+            select(
+                CertVersion.fingerprint_sha256,
+                CertVersion.subject_dn,
+                CertVersion.issuer_dn,
+                CertVersion.not_after,
+            ).where(CertVersion.id == job.version_id, CertVersion.tenant_id == job.tenant_id)
         )
-    )
-    if new is None:
+    ).first()
+    if version is None:
         return None
+    new = version.fingerprint_sha256
     old = list(target.tls_pins)
     if outcome in SUCCESSFUL:
         pins = [new]
@@ -672,6 +679,14 @@ async def _update_pins(
         pins = [*old, new][-PINS_MAX:]
     else:
         return None
+    # What the pins are (M5 WP-2c): the pushed version's names, from the job's own tenant.
+    info = pin_info.kept(target.tls_pin_info, pins)
+    if new in pins:
+        info[new] = pin_info.entry(
+            version.subject_dn, version.issuer_dn, version.not_after, pin_info.SOURCE_PUSH
+        )
+    if info != target.tls_pin_info:
+        target.tls_pin_info = info
     if pins == old:
         return None
     target.tls_pins = pins
@@ -725,6 +740,7 @@ async def _unpin_removed(
     if pins == old:
         return None
     target.tls_pins = pins
+    target.tls_pin_info = pin_info.kept(target.tls_pin_info, pins)
     return {"old": old, "new": pins}
 
 

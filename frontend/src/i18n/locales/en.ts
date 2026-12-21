@@ -1703,6 +1703,7 @@ const en: typeof zhTW = {
       subject: 'Subject',
       issuer: 'Issuer',
       notAfter: 'Expires',
+      unknown: '— (added by hand or not read again)',
       alreadyPinned: 'Pinned',
       pinThis: 'Pin this fingerprint',
       addTitle: 'Add a fingerprint',
