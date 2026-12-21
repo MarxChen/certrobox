@@ -397,6 +397,35 @@ async def test_binding_scope_migration_round_trip(pg_server: PgServer, database:
         await engine.dispose()
 
 
+async def test_target_pin_info_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0022 adds target.tls_pin_info (M5 WP-2c, an object, empty by default); downgrading to
+    0021 drops it."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    column = text(
+        "SELECT column_default FROM information_schema.columns"
+        " WHERE table_name = 'target' AND column_name = 'tls_pin_info'"
+    )
+    check = text(
+        "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_target_tls_pin_info_object'"
+    )
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        async with engine.connect() as conn:
+            assert "'{}'::jsonb" in await conn.scalar(column)
+            assert await conn.scalar(check) == 1
+        await asyncio.to_thread(command.downgrade, cfg, "0021")
+        async with engine.connect() as conn:
+            assert await conn.scalar(column) is None
+            assert await conn.scalar(check) == 0
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            assert await conn.scalar(check) == 1
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

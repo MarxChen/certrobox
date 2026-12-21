@@ -36,6 +36,7 @@ from app.api.target_schemas import (
     CredentialIn,
     DeviceKindOut,
     InventoryOut,
+    PinInfoOut,
     PinsIn,
     RemovalCheckOut,
     RemovalObjectOut,
@@ -69,6 +70,7 @@ from app.models import (
     TargetInventory,
 )
 from app.probe.target import TargetError, normalize_host, parse_target
+from app.push import pin_info
 from app.push.binding_check import CHECK_NOT_SET, BindingCheckResult
 from app.push.check_address import CheckState, check_address, check_state
 from app.push.inventory import InventoryReadResult
@@ -243,7 +245,11 @@ async def _binding_counts(
     return {target_id: count for target_id, count in rows}
 
 
-def _target_out(target: Target, binding_count: int) -> TargetOut:
+def _target_out(
+    target: Target, binding_count: int, pins: pin_info.PinContext | None = None
+) -> TargetOut:
+    """``pins``: library lookups and expiry rules (``pin_info.context``); without it only the
+    stored pin information is shown, with no expiry status."""
     return TargetOut(
         id=target.id,
         tenant_id=target.tenant_id,
@@ -258,6 +264,7 @@ def _target_out(target: Target, binding_count: int) -> TargetOut:
         credential_set_at=target.credential_set_at,
         credential_public=dict(target.credential_public or {}),
         tls_pins=list(target.tls_pins),
+        tls_pin_info=[PinInfoOut(**row) for row in pin_info.pin_rows(target, pins)],
         ssh_host_key_set=target.ssh_host_key is not None,
         locked_at=target.locked_at,
         lock_code=target.lock_code,
@@ -268,10 +275,11 @@ def _target_out(target: Target, binding_count: int) -> TargetOut:
     )
 
 
-async def target_out(db: AsyncSession, target: Target) -> TargetOut:
+async def target_out(db: AsyncSession, principal: Principal, target: Target) -> TargetOut:
     """One target's response (also used by the unlock route, app.api.routes.push)."""
     counts = await _binding_counts(db, [target.id])
-    return _target_out(target, counts.get(target.id, 0))
+    pins = await pin_info.context(db, principal, [target])
+    return _target_out(target, counts.get(target.id, 0), pins)
 
 
 async def _binding_outs(
@@ -441,15 +449,15 @@ async def list_targets(
         query = query.where(Target.kind == kind)
     targets = list(await db.scalars(query.order_by(Target.tenant_id, Target.name)))
     counts = await _binding_counts(db, [t.id for t in targets])
-    return [_target_out(t, counts.get(t.id, 0)) for t in targets]
+    pins = await pin_info.context(db, principal, targets)
+    return [_target_out(t, counts.get(t.id, 0), pins) for t in targets]
 
 
 @router.get("/api/targets/{target_id}", response_model=TargetOut)
 async def get_target(target_id: uuid.UUID, principal: CurrentPrincipal, db: DB) -> TargetOut:
     _require(principal, P.CERT_READ)
     target = await _load_target(db, principal, target_id)
-    counts = await _binding_counts(db, [target.id])
-    return _target_out(target, counts.get(target.id, 0))
+    return await target_out(db, principal, target)
 
 
 @router.post("/api/targets", response_model=TargetOut, status_code=status.HTTP_201_CREATED)
@@ -547,8 +555,7 @@ async def update_target(
         rec.details["changes"] = changes
         await db.flush()
         await db.refresh(target)
-    counts = await _binding_counts(db, [target.id])
-    return _target_out(target, counts.get(target.id, 0))
+    return await target_out(db, principal, target)
 
 
 @router.delete("/api/targets/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -648,6 +655,17 @@ async def fetch_pins(
         )
         if result.error is not None:
             rec.details["error"] = result.error
+        # Remember what each fingerprint is, for the pins table (M5 WP-2c, P-b). The row is
+        # locked only now, not while the worker reads the device.
+        await db.refresh(target, with_for_update=True)
+        info = pin_info.after_fetch(
+            target.tls_pin_info,
+            target.tls_pins,
+            ((a.fingerprint, a.subject, a.issuer, a.not_after) for a in result.addresses),
+        )
+        if info != target.tls_pin_info:
+            target.tls_pin_info = info
+            await db.flush()
     return result
 
 
@@ -670,10 +688,11 @@ async def set_pins(
         pins = list(dict.fromkeys(body.pins))
         rec.details["tls_pins"] = {"old": list(target.tls_pins), "new": pins}
         target.tls_pins = pins
+        # Only what is still pinned keeps its information (P-b); nothing comes from the body.
+        target.tls_pin_info = pin_info.kept(target.tls_pin_info, pins)
         await db.flush()
         await db.refresh(target)
-    counts = await _binding_counts(db, [target.id])
-    return _target_out(target, counts.get(target.id, 0))
+    return await target_out(db, principal, target)
 
 
 # --- what the device offers (M5 WP-2b, approved 2026-12-18) ------------------------------

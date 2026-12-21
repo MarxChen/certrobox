@@ -67,6 +67,7 @@ class Target(Base):
             "(credential_enc IS NULL) = (credential_set_at IS NULL)", name="credential_set_at"
         ),
         CheckConstraint("cardinality(tls_pins) <= 10", name="tls_pins_count"),
+        CheckConstraint("jsonb_typeof(tls_pin_info) = 'object'", name="tls_pin_info_object"),
         CheckConstraint("(locked_at IS NULL) = (lock_code IS NULL)", name="lock_fields_together"),
     )
 
@@ -96,6 +97,13 @@ class Target(Base):
     # Pinned management certificate fingerprints (G-15; used from WP-5 / WP-6, M4-Q16).
     tls_pins: Mapped[list[str]] = mapped_column(
         ARRAY(CHAR(64)), server_default=text("'{}'"), default=list
+    )
+    # What each pinned certificate is, keyed by fingerprint (M5 WP-2c, P-a):
+    # {"<fp>": {"subject", "issuer", "not_after" (ISO 8601 or null), "source": fetch|push}}.
+    # Written only from the worker's fetch result and from certificate versions, never from
+    # the client; holds no more than the current pins and the last fetch's candidates.
+    tls_pin_info: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), default=dict
     )
     # Remembered SSH host key (G-15; used from WP-3, M4-Q13).
     ssh_host_key: Mapped[str | None] = mapped_column(Text)

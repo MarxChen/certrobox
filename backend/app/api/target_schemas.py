@@ -5,7 +5,7 @@ Credentials are write-only: no response model has a field that could carry one.
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
@@ -89,6 +89,21 @@ class PinsIn(BaseModel):
     pins: Annotated[list[Fingerprint], Field(max_length=PINS_MAX)]
 
 
+class PinInfoOut(BaseModel):
+    """What one pinned certificate is (M5 WP-2c). ``source`` says where the text came from:
+    ``fetch`` (read from the device), ``push`` (the version a push pinned), ``library`` (found
+    in the tenant's certificate library), or null when unknown (added by hand, not read again)."""
+
+    fingerprint: str
+    subject: str | None
+    issuer: str | None
+    not_after: datetime | None
+    # The certificate list's rule for the target's tenant (expired / urgent / soon / valid);
+    # null without an expiry date.
+    expiry_status: Literal["expired", "urgent", "soon", "valid"] | None
+    source: Literal["fetch", "push", "library"] | None
+
+
 class TargetOut(BaseModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
@@ -105,6 +120,8 @@ class TargetOut(BaseModel):
     # before WP-4c until they are entered again.
     credential_public: dict[str, Any]
     tls_pins: list[str]
+    # One entry per pin, in the order of tls_pins (M5 WP-2c).
+    tls_pin_info: list[PinInfoOut]
     ssh_host_key_set: bool
     locked_at: datetime | None
     lock_code: str | None
