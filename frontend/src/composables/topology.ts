@@ -69,6 +69,29 @@ export function clampPercent(value: number): number {
   return Math.min(ZOOM_PERCENT.max, Math.max(ZOOM_PERCENT.min, Math.round(value)))
 }
 
+export type DefaultZoomAction = 'current' | 'default' | 'reset'
+
+/**
+ * The "Default" menu (M5 WP-2h H-2; WP-2g had "set current" and "back to fit"):
+ * - `current`: save the current zoom as the default (off when it already is).
+ * - `default`: show the saved default now, changing no setting (off when a saved percentage is
+ *   already shown; a "fit" default can always be applied again).
+ * - `reset`: make "fit" the default again, only offered while the default is a percentage (the
+ *   "fit" button fits once and changes no setting).
+ */
+export function defaultZoomMenu(
+  saved: TopologyZoom,
+  percent: number,
+): { key: DefaultZoomAction; disabled: boolean }[] {
+  const atDefault = saved !== 'fit' && clampPercent(saved) === percent
+  const menu: { key: DefaultZoomAction; disabled: boolean }[] = [
+    { key: 'current', disabled: atDefault },
+    { key: 'default', disabled: atDefault },
+  ]
+  if (saved !== 'fit') menu.push({ key: 'reset', disabled: false })
+  return menu
+}
+
 /** A drawn node's box in flow coordinates. */
 export interface Box {
   x: number

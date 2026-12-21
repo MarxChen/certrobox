@@ -188,13 +188,20 @@ const services = computed<TopologyNode[]>(() =>
 // --- list beside the canvas -------------------------------------------------------------------
 
 /**
- * The list starts collapsed so the canvas has the window (M5 WP-2g G-2); opening it scrolls it
- * into view. Not saved: every visit starts collapsed. Printing always shows it.
+ * The list starts collapsed (M5 WP-2g G-2) and its title row is the last thing in the window,
+ * below the canvas (M5 WP-2h H-1). Opening it keeps the canvas at the height it had, lets the
+ * page grow and scrolls the list into view. Not saved: every visit starts collapsed. Printing
+ * always shows it.
  */
 const listOpen = ref(false)
 const listCard = ref<{ $el: HTMLElement } | null>(null)
+const canvasCard = ref<{ $el: HTMLElement } | null>(null)
+/** The canvas card's height while the list is open (null: it takes what the window leaves). */
+const canvasHeight = ref<number | null>(null)
+const listExpanded = computed(() => listOpen.value && !focus.active)
 
 function toggleList(): void {
+  canvasHeight.value = listOpen.value ? null : (canvasCard.value?.$el.offsetHeight ?? null)
   listOpen.value = !listOpen.value
   if (listOpen.value) {
     void nextTick(() => listCard.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'start' }))
@@ -332,8 +339,14 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
 
 <template>
   <div>
-    <!-- The page header, notices and canvas fill the window (M5 WP-2g G-2); the list follows. -->
-    <div class="topology-screen">
+    <!--
+      The page header, notices, canvas and the list's title row fill the window (M5 WP-2g G-2,
+      WP-2h H-1); an opened list runs on below.
+    -->
+    <div
+      class="topology-screen"
+      :class="{ 'topology-screen--list-open': listExpanded }"
+    >
       <page-header
         v-show="!focus.active"
         :title="t('topology.title')"
@@ -407,8 +420,10 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
 
       <template v-else-if="graph">
         <n-card
+          ref="canvasCard"
           class="topology-card"
           content-class="topology-content"
+          :style="listExpanded && canvasHeight ? { height: `${canvasHeight}px` } : undefined"
         >
           <template #header>
             <card-header :title="selection.id ? t('topology.cardTitle', { name }) : t('topology.overviewTitle')">
@@ -438,57 +453,57 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
           />
         </n-card>
       </template>
-    </div>
 
-    <n-card
-      v-if="graph && !(graph.nodes.length === 0 && !selection.id)"
-      v-show="!focus.active"
-      ref="listCard"
-      class="gap-top topology-list"
-    >
-      <template #header>
-        <card-header :title="t('topology.list.titleCount', { n: services.length })">
-          <action-button
-            tone="ink"
-            size="small"
-            class="crx-no-print"
-            :aria-expanded="listOpen"
-            aria-controls="topology-list-body"
-            data-testid="topology-list-toggle"
-            @click="toggleList"
-          >
-            <template #icon>
-              <n-icon :component="listOpen ? ChevronUp : ChevronDown" />
-            </template>
-            {{ listOpen ? t('topology.list.collapse') : t('topology.list.expand') }}
-          </action-button>
-        </card-header>
-      </template>
-      <div
-        v-show="listOpen"
-        id="topology-list-body"
-        class="topology-list-body"
+      <n-card
+        v-if="graph && !(graph.nodes.length === 0 && !selection.id)"
+        v-show="!focus.active"
+        ref="listCard"
+        class="gap-top topology-list"
       >
-        <div class="crx-table-tools crx-no-print">
-          <table-column-settings :controller="columnsCtl" />
-        </div>
-        <n-data-table
-          size="small"
-          :single-line="true"
-          :columns="columnsCtl.tableColumns.value"
-          :data="services"
-          :loading="loading"
-          :row-key="(row: TopologyNode) => row.id"
-          :scroll-x="columnsCtl.scrollX.value"
-          table-layout="fixed"
-          :data-table-key="columnsCtl.tableKey"
+        <template #header>
+          <card-header :title="t('topology.list.titleCount', { n: services.length })">
+            <action-button
+              tone="ink"
+              size="small"
+              class="crx-no-print"
+              :aria-expanded="listOpen"
+              aria-controls="topology-list-body"
+              data-testid="topology-list-toggle"
+              @click="toggleList"
+            >
+              <template #icon>
+                <n-icon :component="listOpen ? ChevronUp : ChevronDown" />
+              </template>
+              {{ listOpen ? t('topology.list.collapse') : t('topology.list.expand') }}
+            </action-button>
+          </card-header>
+        </template>
+        <div
+          v-show="listOpen"
+          id="topology-list-body"
+          class="topology-list-body"
         >
-          <template #empty>
-            {{ t('topology.empty') }}
-          </template>
-        </n-data-table>
-      </div>
-    </n-card>
+          <div class="crx-table-tools crx-no-print">
+            <table-column-settings :controller="columnsCtl" />
+          </div>
+          <n-data-table
+            size="small"
+            :single-line="true"
+            :columns="columnsCtl.tableColumns.value"
+            :data="services"
+            :loading="loading"
+            :row-key="(row: TopologyNode) => row.id"
+            :scroll-x="columnsCtl.scrollX.value"
+            table-layout="fixed"
+            :data-table-key="columnsCtl.tableKey"
+          >
+            <template #empty>
+              {{ t('topology.empty') }}
+            </template>
+          </n-data-table>
+        </div>
+      </n-card>
+    </div>
   </div>
 </template>
 
@@ -499,16 +514,29 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
 }
 
 /*
- * The page header, notices and canvas card fill the window below the floating top bar (gutter,
- * top bar, gutter above the content; gutter below it) and the canvas takes what is left (M5
- * WP-2g G-2; before, only the enlarged view did). The enlarged view hides the page header, so
- * the canvas grows by its height. The list follows below, collapsed.
+ * The page header, notices, canvas card and the collapsed list's title row fill the window below
+ * the floating top bar (gutter, top bar, gutter above the content; gutter below it) and the
+ * canvas takes what is left (M5 WP-2g G-2, WP-2h H-1; before, only the enlarged view did). The
+ * enlarged view hides the page header and the list, so the canvas grows by their height. An
+ * opened list lets the page grow; the canvas keeps the height it had (set in toggleList).
  */
 .topology-screen {
   display: flex;
   flex-direction: column;
   height: calc(100dvh - var(--header-height) - 3 * var(--page-gutter));
   min-height: 520px;
+}
+
+.topology-screen--list-open {
+  height: auto;
+}
+
+.topology-screen--list-open .topology-card {
+  flex: none;
+}
+
+.topology-list {
+  flex: none;
 }
 
 .topology-card {

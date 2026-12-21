@@ -6,8 +6,10 @@
  * - The percentage can be typed (M5 WP-2f K-1): Enter or leaving the field applies it, kept
  *   within the canvas's own limits (20–200%).
  * - "Default" (M5 WP-2g G-1; replaces WP-2f's "opens at" 75% / 100%) shows the account's
- *   preference `topology_zoom` and offers "set current zoom as default" and "back to fit". A
- *   saved percentage opens centred. "Fit" always fits and changes no setting.
+ *   preference `topology_zoom`. Its menu (M5 WP-2h H-2, `defaultZoomMenu`): save the current
+ *   zoom as the default, go back to the saved default (view only), and, while the default is a
+ *   percentage, reset it to "fit". A saved percentage opens centred. "Fit" always fits and
+ *   changes no setting.
  * - "Enlarge" (M5 WP-2d follow-up; replaces the browser full screen of WP-2d, which was not what
  *   the owner wanted) narrows the side menu to icons and lets the canvas fill the window below
  *   the top bar (stores/canvasFocus.ts); the same button or Esc restores. The view is shown
@@ -21,7 +23,13 @@ import { useI18n } from 'vue-i18n'
 
 import ActionButton from '@/components/ActionButton.vue'
 import { useTopologyOpening } from '@/components/topology/useTopologyOpening'
-import { clampPercent, FIT_PADDING, ZOOM_PERCENT } from '@/composables/topology'
+import {
+  clampPercent,
+  defaultZoomMenu,
+  FIT_PADDING,
+  ZOOM_PERCENT,
+  type DefaultZoomAction,
+} from '@/composables/topology'
 import { useCanvasFocusStore } from '@/stores/canvasFocus'
 import { usePreferencesStore } from '@/stores/preferences'
 
@@ -39,23 +47,22 @@ const percent = computed(() => Math.round((store.transform[2] ?? 1) * 100))
 const enlargeLabel = computed(() =>
   focus.active ? t('topology.restoreView') : t('topology.enlargeView'),
 )
-const defaultLabel = computed(() =>
-  prefs.topologyZoom === 'fit'
-    ? t('topology.defaultZoom.label', { zoom: t('topology.defaultZoom.fit') })
-    : t('topology.defaultZoom.label', { zoom: `${prefs.topologyZoom}%` }),
+const savedZoomText = computed(() =>
+  prefs.topologyZoom === 'fit' ? t('topology.defaultZoom.fit') : `${prefs.topologyZoom}%`,
 )
-const defaultOptions = computed<DropdownOption[]>(() => [
-  {
-    key: 'current',
-    label: t('topology.defaultZoom.setCurrent', { n: percent.value }),
-    disabled: prefs.topologyZoom === percent.value,
-  },
-  {
-    key: 'fit',
-    label: t('topology.defaultZoom.backToFit'),
-    disabled: prefs.topologyZoom === 'fit',
-  },
-])
+const defaultLabel = computed(() => t('topology.defaultZoom.label', { zoom: savedZoomText.value }))
+const defaultOptions = computed<DropdownOption[]>(() =>
+  defaultZoomMenu(prefs.topologyZoom, percent.value).map(({ key, disabled }) => ({
+    key,
+    disabled,
+    label:
+      key === 'current'
+        ? t('topology.defaultZoom.setCurrent', { n: percent.value })
+        : key === 'default'
+          ? t('topology.defaultZoom.backToDefault', { zoom: savedZoomText.value })
+          : t('topology.defaultZoom.reset'),
+  })),
+)
 
 let settle = 0
 
@@ -68,10 +75,16 @@ function typed(value: number | null): void {
   void flow.zoomTo(clampPercent(value) / 100)
 }
 
-/** The view stays as it is when saving the current zoom; going back to fit also fits now. */
+/**
+ * Saving the current zoom leaves the view as it is; going back shows the saved default without
+ * changing it; resetting makes "fit" the default and fits now.
+ */
 function chooseDefault(key: string | number): void {
-  if (key === 'current') {
+  const action = key as DefaultZoomAction
+  if (action === 'current') {
     void prefs.setTopologyZoom(clampPercent(percent.value))
+  } else if (action === 'default') {
+    open()
   } else {
     void prefs.setTopologyZoom('fit')
     fit()
