@@ -115,7 +115,7 @@ function minimapClass(node: Node): string {
       v-bind="WHEEL_ZOOM"
       :min-zoom="0.2"
       :max-zoom="2"
-      :fit-view="true"
+      :fit-view="prefs.topologyZoom === 'fit'"
       :fit-view-options="{ padding: FIT_PADDING, maxZoom: 1 }"
       :force-color-mode="prefs.resolvedTheme"
       attribution-position="top-right"

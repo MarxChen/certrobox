@@ -10,6 +10,10 @@ import {
   NODE_WIDTH,
   ROW_GAP,
   certificateGraph,
+  clampPercent,
+  confirmedByCheck,
+  OPEN_MARGIN,
+  openingViewport,
   edgeClass,
   heightsChanged,
   measuredHeights,
@@ -159,6 +163,70 @@ describe('status (W4-Q4 A)', () => {
     expect(edgeClass('critical')).toContain('crx-canvas__edge--failed')
     expect(edgeClass('expired')).toContain('crx-canvas__edge--rolled-back')
     expect(edgeClass('valid')).toBe('crx-canvas__edge')
+  })
+})
+
+describe('opening zoom (M5 WP-2f K-1)', () => {
+  const positions = [
+    { x: 0, y: 40 },
+    { x: 420, y: -12 },
+    { x: 940, y: 300 },
+  ]
+
+  it('fits the view for "fit" or an empty drawing', () => {
+    expect(openingViewport(positions, 'fit')).toBeNull()
+    expect(openingViewport([], '75')).toBeNull()
+  })
+
+  it('puts the top-left corner of the drawing at the margin', () => {
+    expect(openingViewport(positions, '100')).toEqual({
+      x: OPEN_MARGIN,
+      y: OPEN_MARGIN + 12,
+      zoom: 1,
+    })
+    expect(openingViewport(positions, '75')).toEqual({
+      x: OPEN_MARGIN,
+      y: OPEN_MARGIN + 9,
+      zoom: 0.75,
+    })
+  })
+
+  it('keeps a typed percentage within the canvas limits', () => {
+    expect(clampPercent(5)).toBe(20)
+    expect(clampPercent(87.6)).toBe(88)
+    expect(clampPercent(500)).toBe(200)
+  })
+})
+
+describe('SSL Check after an unconfirmed push (M5 WP-2f K-3)', () => {
+  // The push finished 2026-12-01T00:01:00Z (job() default).
+  const written = job({ outcome: 'written_unconfirmed' })
+  const checked = (at: string | null, state: TopologyBinding['check_state'] = 'match') =>
+    binding({ last_job: written, check_state: state, checked_at: at })
+
+  it('counts as confirmed when a later SSL Check found the current version', () => {
+    expect(confirmedByCheck(checked('2026-12-01T00:05:00Z'))).toBe(true)
+    expect(serviceLevel(checked('2026-12-01T00:05:00Z'))).toBe('valid')
+    expect(targetLevel(target(), [checked('2026-12-01T00:05:00Z')])).toBe('valid')
+  })
+
+  it('keeps the push result when the check is older, not a match or missing', () => {
+    expect(confirmedByCheck(checked('2026-11-30T23:00:00Z'))).toBe(false)
+    expect(serviceLevel(checked('2026-11-30T23:00:00Z'))).toBe('urgent')
+    expect(confirmedByCheck(checked('2026-12-01T00:05:00Z', 'mismatch'))).toBe(false)
+    expect(confirmedByCheck(checked('2026-12-01T00:05:00Z', 'older'))).toBe(false)
+    expect(confirmedByCheck(checked(null, 'not_checked'))).toBe(false)
+  })
+
+  it('applies to "written, unconfirmed" only', () => {
+    for (const outcome of ['unconfirmed', 'rolled_back', 'failed_unchanged'] as const) {
+      const b = binding({
+        last_job: job({ outcome }),
+        check_state: 'match',
+        checked_at: '2026-12-01T00:05:00Z',
+      })
+      expect(confirmedByCheck(b)).toBe(false)
+    }
   })
 })
 

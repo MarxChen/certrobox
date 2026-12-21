@@ -12,6 +12,7 @@
  * request 2026-12-13), capped by the API at OVERVIEW_LIMIT bindings.
  */
 
+import type { TopologyZoom } from '@/api/auth'
 import type { Certificate } from '@/api/certificates'
 import type {
   CertificateTopology,
@@ -51,6 +52,38 @@ export const NODE_HEIGHT: Record<TopologyKind, number> = {
 export const TITLE_SPACE = 40
 /** "Fit to view" leaves the bottom free for the zoom controls (left) and the minimap (right). */
 export const FIT_PADDING = { top: '32px', bottom: '140px', x: '32px' } as const
+
+/**
+ * How the canvas opens (M5 WP-2f K-1, personal preference `topology_zoom`): fitted to the view
+ * (the default; "everything" with many bindings can end up near 50%), or at a fixed zoom with the
+ * top-left corner of the drawing in view.
+ */
+export type { TopologyZoom }
+export const TOPOLOGY_ZOOMS: readonly TopologyZoom[] = ['fit', '75', '100']
+/** Margin around the drawing when opening at a fixed zoom (matches FIT_PADDING's sides). */
+export const OPEN_MARGIN = 32
+/** The typed zoom percentage is kept within the canvas's own limits (min-zoom 0.2, max 2). */
+export const ZOOM_PERCENT = { min: 20, max: 200 } as const
+
+export function clampPercent(value: number): number {
+  return Math.min(ZOOM_PERCENT.max, Math.max(ZOOM_PERCENT.min, Math.round(value)))
+}
+
+/**
+ * The viewport for opening at a fixed zoom: the left-most and top-most node positions (column
+ * title pills included) land OPEN_MARGIN from the top-left corner. Null for "fit" or nothing
+ * drawn: the caller fits the view instead.
+ */
+export function openingViewport(
+  positions: readonly { x: number; y: number }[],
+  zoom: TopologyZoom,
+): { x: number; y: number; zoom: number } | null {
+  if (zoom === 'fit' || positions.length === 0) return null
+  const scale = Number(zoom) / 100
+  const left = Math.min(...positions.map((p) => p.x))
+  const top = Math.min(...positions.map((p) => p.y))
+  return { x: OPEN_MARGIN - left * scale, y: OPEN_MARGIN - top * scale, zoom: scale }
+}
 
 /** What a node shows; the page turns it into text (no strings here). */
 export interface TopologyNode {
@@ -110,8 +143,21 @@ export function worstLevel(levels: readonly StatusLevel[]): StatusLevel {
   return 'unknown'
 }
 
+/**
+ * The last push wrote the certificate but could not confirm it (no SSL Check address at the
+ * time), and an SSL Check made after that push found the device presenting the current version
+ * (M5 WP-2f K-3). The push record itself stays as it was; only the topology shows it confirmed.
+ */
+export function confirmedByCheck(binding: TopologyBinding): boolean {
+  const job = binding.last_job
+  if (!job || job.status !== 'done' || job.outcome !== 'written_unconfirmed') return false
+  if (binding.check_state !== 'match' || !binding.checked_at || !job.finished_at) return false
+  return new Date(binding.checked_at).getTime() >= new Date(job.finished_at).getTime()
+}
+
 /** A service's level: its last push job, or grey when it was never pushed. */
 export function serviceLevel(binding: TopologyBinding): StatusLevel {
+  if (confirmedByCheck(binding)) return 'valid'
   return binding.last_job ? jobLevel(binding.last_job) : 'unknown'
 }
 
