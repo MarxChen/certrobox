@@ -71,15 +71,36 @@ async def test_sidebar_collapsed_is_saved_and_read_back(alice: AsyncClient) -> N
 
 
 async def test_topology_zoom_is_saved_and_read_back(alice: AsyncClient) -> None:
-    """How the certificate topology opens (M5 WP-2f K-1); not audited like the others (M1e)."""
-    response = await alice.patch("/api/me/preferences", json={"topology_zoom": "75"})
+    """How the certificate topology opens: "fit" or a percentage set with "set current zoom as
+    default" (M5 WP-2f K-1, WP-2g G-1); not audited like the others (M1e)."""
+    response = await alice.patch("/api/me/preferences", json={"topology_zoom": 80})
     assert response.status_code == 200, response.text
-    assert response.json() == {**DEFAULTS, "topology_zoom": "75"}
+    assert response.json() == {**DEFAULTS, "topology_zoom": 80}
     await alice.patch("/api/me/preferences", json={"theme": "dark"})
     me = (await alice.get("/api/me")).json()
-    assert me["preferences"] == {**DEFAULTS, "theme": "dark", "topology_zoom": "75"}
+    assert me["preferences"] == {**DEFAULTS, "theme": "dark", "topology_zoom": 80}
+    for limit in (20, 200):
+        response = await alice.patch("/api/me/preferences", json={"topology_zoom": limit})
+        assert response.json()["topology_zoom"] == limit
     response = await alice.patch("/api/me/preferences", json={"topology_zoom": "fit"})
     assert response.json()["topology_zoom"] == "fit"
+
+
+@pytest.mark.parametrize(("stored", "read"), [("75", 75), ("100", 100), (500, "fit"), ("x", "fit")])
+async def test_stored_topology_zoom_from_wp2f_still_reads(
+    alice: AsyncClient, factory: Factory, stored: object, read: object
+) -> None:
+    """WP-2f stored "75" / "100" as text; they read as the same percentage. Anything else that
+    no longer validates falls back to "fit"."""
+    async with factory.sessionmaker() as db:
+        await db.execute(
+            update(User)
+            .where(User.username == "alice")
+            .values(preferences={"topology_zoom": stored})
+        )
+        await db.commit()
+    me = (await alice.get("/api/me")).json()
+    assert me["preferences"]["topology_zoom"] == read
 
 
 async def test_table_layouts_merge_per_list_and_null_resets(alice: AsyncClient) -> None:
@@ -112,8 +133,10 @@ async def test_table_layouts_merge_per_list_and_null_resets(alice: AsyncClient) 
         {"theme": 1},
         {"sidebar_collapsed": "yes"},
         {"sidebar_collapsed": 1},
-        {"topology_zoom": "50"},
-        {"topology_zoom": 75},
+        {"topology_zoom": 19},
+        {"topology_zoom": 201},
+        {"topology_zoom": 80.5},
+        {"topology_zoom": "big"},
         {"tables": {"Audit-Log": {"columns": []}}},
         {"tables": {"audit_log": {"columns": [{"key": "ts"}]}}},
         {"tables": {"audit_log": {"columns": [], "widths": {"ts": 10}}}},
@@ -224,7 +247,7 @@ async def test_invalid_stored_values_fall_back_to_defaults(
                     "theme": "neon",
                     "table_density": "comfortable",
                     "sidebar_collapsed": "true",
-                    "topology_zoom": "33",
+                    "topology_zoom": 5,
                     "old": 1,
                     # One valid layout survives; the broken ones are dropped individually.
                     "tables": {
