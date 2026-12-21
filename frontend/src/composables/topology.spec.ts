@@ -12,6 +12,7 @@ import {
   certificateGraph,
   clampPercent,
   confirmedByCheck,
+  defaultZoomMenu,
   OPEN_MARGIN,
   openingViewport,
   edgeClass,
@@ -201,6 +202,31 @@ describe('opening at the saved zoom (M5 WP-2g G-1)', () => {
     expect(clampPercent(5)).toBe(20)
     expect(clampPercent(87.6)).toBe(88)
     expect(clampPercent(500)).toBe(200)
+  })
+})
+
+describe('default zoom menu (M5 WP-2h H-2)', () => {
+  it('offers two items while the default is "fit"', () => {
+    expect(defaultZoomMenu('fit', 85)).toEqual([
+      { key: 'current', disabled: false },
+      { key: 'default', disabled: false },
+    ])
+  })
+
+  it('adds "reset" while the default is a percentage', () => {
+    expect(defaultZoomMenu(85, 102)).toEqual([
+      { key: 'current', disabled: false },
+      { key: 'default', disabled: false },
+      { key: 'reset', disabled: false },
+    ])
+  })
+
+  it('greys out saving and going back when the default is already shown', () => {
+    expect(defaultZoomMenu(85, 85)).toEqual([
+      { key: 'current', disabled: true },
+      { key: 'default', disabled: true },
+      { key: 'reset', disabled: false },
+    ])
   })
 })
 

@@ -2083,8 +2083,9 @@ const en: typeof zhTW = {
     defaultZoom: {
       label: 'Default: {zoom}',
       fit: 'fit to view',
-      setCurrent: 'Use the current zoom ({n}%)',
-      backToFit: 'Back to fit to view',
+      setCurrent: 'Make this zoom the default ({n}%)',
+      backToDefault: 'Back to my default zoom ({zoom})',
+      reset: 'Reset zoom',
     },
     empty: 'No bindings',
     node: {

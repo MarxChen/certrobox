@@ -2033,8 +2033,9 @@ export default {
     defaultZoom: {
       label: '預設：{zoom}',
       fit: '符合畫面',
-      setCurrent: '設為目前比例（{n}%）',
-      backToFit: '改回符合畫面',
+      setCurrent: '將比例設為預設值（{n}%）',
+      backToDefault: '回自定預設比例（{zoom}）',
+      reset: '重設比例',
     },
     empty: '沒有綁定',
     node: {
