@@ -3918,3 +3918,23 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 - 前端：`composables/topology.spec.ts`（依實際高度排列、全螢幕範圍）、`useListQuery.spec.ts`（每頁筆數）、`pages.spec.ts`（系統設定修改兩個推送設定；用語改為「組織」）、`StatusBadge.spec.ts`、`UserCreateDialog.spec.ts`。
 - 實機：群組名稱的建立與刪除沿用已驗證的 API，只有名稱不同；手動檢查與 crx-dev 實測見 PR。
 
+合併：PR #83 2026-12-21 12:21 由專案負責人合併，main `69a9a32`。crx-dev `crx-dev-m5-wp2d-feedback-check.sh`（2026-12-21 13:25）：8 項全部通過（pytest 60 項、vitest 438 項）。6 項手動檢查專案負責人回報通過，但同時附的拓撲圖截圖（12:45、12:46）中「綁定服務」卡片仍互相重疊：**F-2 實際沒有生效**，見下面的後續修正。
+
+### 後續修正（2026-12-21）
+
+範圍：專案負責人 2026-12-21 13:25 的回饋（分頁列放在右下角太遠；拓撲圖要的不是瀏覽器全螢幕，而是左側選單縮小、拓撲圖佔滿視窗）、13:26 的建議（加寬綁定服務卡片），加上截圖顯示的重疊。13:28 在卡片選「照計畫，分頁靠左」核准（外部檔案 `WP-2d-Followup-Plan.md`）。分支 `feat/m5-wp2d-followup`，從 main `69a9a32` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| H-1 卡片重疊 | 原因：`@xyflow/vue` 2.1 的 `nodesInitialized` 事件傳回使用者節點，量到的尺寸在內部節點的 `measured`；WP-2d 讀的 `dimensions` 永遠是空的，所以從沒有依實際高度重排（單元測試用的是自己造的資料，沒有抓到）。改用 `getInternalNode(id).measured`，並在節點尺寸變動時再量一次。另依建議把「綁定服務」卡片加寬到 400px（DS `crx-node--wide`），憑證與裝置欄維持 300px |
+| H-2 分頁位置 | 全部表格的分頁列移到表格下方靠左（頁碼 → 每頁筆數），用共用樣式。DS 設計原則 4 擴大為「內容區的動作、篩選、分頁與控制一律從左側開始，不放在最右邊或右下角」，例外：對話框底部按鈕、頂欄右側、數字欄靠右對齊；`DataTable.md` 的分頁列一併修訂 |
+| H-3 拓撲圖放大 | 「全螢幕」改為「放大檢視」：左側選單暫時縮成圖示列，頁面標題、工具列與關聯清單隱藏，拓撲圖卡片佔滿頂欄以下的視窗；「還原」、Esc、側欄開關或離開頁面都會還原。暫時縮小不寫入個人偏好 `sidebar_collapsed`。拿掉瀏覽器全螢幕 |
+
+【判讀】
+- 放大檢視時按側欄開關：視為使用者自己要展開選單，先結束放大檢視再照開關的結果（並照原本的行為存成個人偏好）。
+- 分頁列的總筆數沿用表格上方工具列的「共 N 張」，分頁列不另外顯示「顯示第 1–25 筆」。
+
+內容：`components/topology/TopologyAutoLayout.vue`、`TopologyCanvas.vue`、`TopologyControls.vue`、`TopologyNodeCard.vue`；`composables/topology.ts`（`NODE_WIDTH` 依欄、`TopologyColumn.width`、`measuredHeights()` 讀 `measured`、`heightsChanged()`；拿掉 `fullscreenRegion()`）；`stores/canvasFocus.ts`（新增）；`App.vue`；`views/topology/TopologyView.vue`；`styles/app.css`（分頁靠左）；i18n `topology.enlargeView`、`restoreView`（取代 `fullscreen`、`exitFullscreen`）；DS `docs/ui/components.css`（`crx-node--wide`，`npm run tokens` 重新產生 `src/styles/components.css`）、`docs/ui/README.md`、`DataTable.md`、`TopologyCanvas.md`。
+
+測試：`composables/topology.spec.ts`（依欄寬的欄位置、讀內部節點的 `measured`、高度沒變不重排）；`stores/canvasFocus.spec.ts`（新增，切換與選單縮小）。分頁位置與放大檢視的畫面由手動檢查（不用無頭瀏覽器）。
+

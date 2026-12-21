@@ -2028,8 +2028,8 @@ export default {
     zoomOut: '縮小',
     zoom: '縮放 {n}%',
     fit: '符合畫面',
-    fullscreen: '全螢幕',
-    exitFullscreen: '離開全螢幕',
+    enlargeView: '放大檢視',
+    restoreView: '還原',
     empty: '沒有綁定',
     node: {
       certificateMeta: '版本 {no} · 到期 {date}',

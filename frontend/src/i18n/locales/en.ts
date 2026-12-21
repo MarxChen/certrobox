@@ -2078,8 +2078,8 @@ const en: typeof zhTW = {
     zoomOut: 'Zoom out',
     zoom: 'Zoom {n}%',
     fit: 'Fit to view',
-    fullscreen: 'Full screen',
-    exitFullscreen: 'Exit full screen',
+    enlargeView: 'Enlarge',
+    restoreView: 'Restore',
     empty: 'No bindings',
     node: {
       certificateMeta: 'Version {no} · expires {date}',

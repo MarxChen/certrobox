@@ -29,8 +29,16 @@ import { bindingState, jobLevel, type BindingState } from './pushJobs'
 export type TopologyView = 'certificate' | 'target'
 export type TopologyKind = 'certificate' | 'service' | 'target'
 
-/** Node card width and spacing on the canvas (DS: 300px cards). */
-export const NODE_WIDTH = 300
+/**
+ * Node card widths and spacing on the canvas (DS: 300px cards; service cards 400px since M5
+ * WP-2d follow-up, so long service names such as "Server Policy (Server Policy name: …)" mostly
+ * fit on one line and the cards stay short).
+ */
+export const NODE_WIDTH: Record<TopologyKind, number> = {
+  certificate: 300,
+  service: 400,
+  target: 300,
+}
 export const COLUMN_GAP = 120
 export const ROW_GAP = 24
 /** Estimated card heights for the layout (the certificate card has a countdown line). */
@@ -76,6 +84,8 @@ export interface TopologyColumn {
   count: number
   x: number
   y: number
+  /** Width of the column's cards (NODE_WIDTH of its kind). */
+  width: number
 }
 
 export interface TopologyGraph {
@@ -141,15 +151,23 @@ function stack<N extends { id: string }>(
   const tallest = Math.max(0, ...heights)
   const outColumns: TopologyColumn[] = []
   const outNodes: (N & Pick<TopologyNode, 'column' | 'x' | 'y'>)[] = []
+  let x = 0
   columns.forEach((column, index) => {
-    const x = index * (NODE_WIDTH + COLUMN_GAP)
+    const width = NODE_WIDTH[column.kind]
     const top = TITLE_SPACE + (tallest - (heights[index] ?? 0)) / 2
-    outColumns.push({ kind: column.kind, count: column.nodes.length, x, y: top - TITLE_SPACE })
+    outColumns.push({
+      kind: column.kind,
+      count: column.nodes.length,
+      x,
+      y: top - TITLE_SPACE,
+      width,
+    })
     let y = top
     column.nodes.forEach((node, row) => {
       outNodes.push({ ...node, column: index, x, y })
       y += (sizes[index]?.[row] ?? 0) + ROW_GAP
     })
+    x += width + COLUMN_GAP
   })
   return { columns: outColumns, nodes: outNodes }
 }
@@ -334,21 +352,28 @@ export function viewFromQuery(query: Record<string, unknown>): {
 /** The minimap appears only when there are more cards than this (owner request 2026-12-13). */
 export const MINIMAP_MIN_CARDS = 10
 
-/** The element full screen applies to (F-3): the canvas region around the Vue Flow pane. */
-export function fullscreenRegion(pane: Element | null | undefined): HTMLElement | null {
-  return pane?.closest<HTMLElement>('.topology-canvas') ?? null
-}
-
-/** Drawn card heights by node id, from Vue Flow's measured nodes (F-2). */
+/**
+ * Drawn card heights by node id (F-2). Vue Flow (`@xyflow/vue` 2) keeps the size it measured on
+ * the internal node (`getInternalNode(id).measured`), not on the node objects its events hand
+ * out, so the caller passes the internal nodes. Cards not yet measured are left out.
+ */
 export function measuredHeights(
-  nodes: readonly { id: string; type?: string; dimensions?: { height: number } }[],
+  nodes: readonly { id: string; type?: string; measured?: { width?: number; height?: number } }[],
 ): Map<string, number> {
   const out = new Map<string, number>()
   for (const node of nodes) {
-    const height = node.dimensions?.height ?? 0
+    const height = node.measured?.height ?? 0
     if (node.type === 'card' && height > 0) out.set(node.id, Math.ceil(height))
   }
   return out
+}
+
+/** Whether any measured height differs from the one the layout used. */
+export function heightsChanged(
+  used: ReadonlyMap<string, number>,
+  measured: ReadonlyMap<string, number>,
+): boolean {
+  return [...measured].some(([id, height]) => used.get(id) !== height)
 }
 
 /** Whether the canvas shows its minimap: a small graph fits on screen and does not need it. */

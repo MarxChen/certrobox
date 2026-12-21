@@ -19,7 +19,7 @@ import {
   useMessage,
   type SelectOption,
 } from 'naive-ui'
-import { computed, h, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
@@ -49,8 +49,18 @@ import {
 } from '@/composables/topology'
 import { useApiError } from '@/composables/useApiError'
 import { usePushLabels } from '@/composables/usePushLabels'
+import { useCanvasFocusStore } from '@/stores/canvasFocus'
 
 const { t } = useI18n()
+// Enlarged view (M5 WP-2d follow-up): only the canvas card shows, filling the window.
+const focus = useCanvasFocusStore()
+watch(
+  () => focus.active,
+  (on) => {
+    if (on) window.scrollTo({ top: 0 })
+  },
+)
+onBeforeUnmount(() => focus.exit())
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
@@ -263,7 +273,10 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
 
 <template>
   <div>
-    <page-header :title="t('topology.title')">
+    <page-header
+      v-show="!focus.active"
+      :title="t('topology.title')"
+    >
       <n-radio-group
         :value="view"
         :aria-label="t('topology.viewLabel')"
@@ -334,6 +347,7 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
     <template v-else-if="graph">
       <n-card
         class="topology-card"
+        :class="{ 'topology-card--enlarged': focus.active }"
         content-class="topology-content"
       >
         <template #header>
@@ -358,10 +372,16 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
             </span>
           </card-header>
         </template>
-        <topology-canvas :graph="graph" />
+        <topology-canvas
+          :graph="graph"
+          :fill="focus.active"
+        />
       </n-card>
 
-      <n-card class="gap-top">
+      <n-card
+        v-show="!focus.active"
+        class="gap-top"
+      >
         <template #header>
           <card-header :title="t('topology.list.title')" />
         </template>
@@ -392,6 +412,21 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
 /* The canvas runs to the card's edges (DS: its bottom corners are the card's). */
 .topology-card :deep(.topology-content) {
   padding: 0;
+}
+
+/*
+ * Enlarged view: the card fills the window below the floating top bar (gutter, top bar, gutter
+ * above the content; gutter below it), and the canvas takes what its header leaves.
+ */
+.topology-card--enlarged {
+  height: calc(100dvh - var(--header-height) - 3 * var(--page-gutter));
+  min-height: 360px;
+}
+
+.topology-card--enlarged :deep(.topology-content) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .picker-label {

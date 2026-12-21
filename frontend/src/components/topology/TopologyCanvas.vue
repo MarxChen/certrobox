@@ -30,6 +30,8 @@ import { usePreferencesStore } from '@/stores/preferences'
 
 const props = defineProps<{
   graph: TopologyGraph
+  /** Fill the card's height (enlarged view) instead of the fixed 600px. */
+  fill?: boolean
 }>()
 
 const { t } = useI18n()
@@ -57,7 +59,7 @@ const nodes = computed<(CardNode | TitleNode)[]>(() => [
       draggable: false,
       selectable: false,
       focusable: false,
-      width: NODE_WIDTH,
+      width: column.width,
     }),
   ),
   ...layout.value.nodes.map(
@@ -66,7 +68,7 @@ const nodes = computed<(CardNode | TitleNode)[]>(() => [
       type: 'card',
       position: { x: node.x, y: node.y },
       data: { node },
-      width: NODE_WIDTH,
+      width: NODE_WIDTH[node.kind],
     }),
   ),
 ])
@@ -97,6 +99,7 @@ function minimapClass(node: Node): string {
 <template>
   <div
     class="crx-canvas topology-canvas"
+    :class="{ 'topology-canvas--fill': fill }"
     role="region"
     :aria-label="t('topology.canvasLabel')"
   >
@@ -161,10 +164,11 @@ function minimapClass(node: Node): string {
   --xy-attribution-background-color: transparent;
 }
 
-/* Full screen (F-3): the whole screen, same dotted background. */
-.topology-canvas:fullscreen {
-  height: 100vh;
-  border-radius: 0;
+/* Enlarged view (stores/canvasFocus.ts): the canvas takes the height its card gives it. */
+.topology-canvas--fill {
+  flex: 1;
+  height: auto;
+  min-height: 0;
 }
 
 .topology-canvas :deep(.vue-flow__edge.crx-canvas__edge--failed) {

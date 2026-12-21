@@ -35,6 +35,7 @@ import type { Permission } from './auth/permissions'
 import { MENU, MENU_NAMES, groupOf, isGroup } from './router/menu'
 import { useAuthStore } from './stores/auth'
 import { useBreadcrumbStore } from './stores/breadcrumbs'
+import { siderCollapsed, useCanvasFocusStore } from './stores/canvasFocus'
 import { usePreferencesStore } from './stores/preferences'
 import { buildThemeOverrides } from './theme/naive'
 
@@ -69,6 +70,9 @@ const showBell = computed(() => showNav.value && auth.canAny('cert.read'))
 // Narrow screens: the menu starts collapsed (icons only) and collapses again after navigating.
 const narrow = window.matchMedia(NARROW_SCREEN_QUERY)
 const collapsed = ref(narrow.matches || prefs.sidebarCollapsed)
+// The topology "enlarged view" narrows the menu for as long as it lasts, without changing the
+// menu's own state or the saved preference (stores/canvasFocus.ts); leaving the page ends it.
+const focus = useCanvasFocusStore()
 watch(
   () => prefs.sidebarCollapsed,
   (value) => {
@@ -79,8 +83,15 @@ watch(
   () => route.name,
   () => {
     if (narrow.matches) collapsed.value = true
+    focus.exit()
   },
 )
+const siderNarrow = computed(() => siderCollapsed(collapsed.value, focus.active))
+
+function onSiderToggle(value: boolean): void {
+  focus.exit()
+  collapsed.value = value
+}
 
 function routeTitle(name: string): string {
   const title = router.getRoutes().find((r) => r.name === name)?.meta.title
@@ -234,10 +245,10 @@ watch(
             v-if="showNav && !bare"
             id="app-sider"
             class="app-sider"
-            :class="{ 'app-sider--collapsed': collapsed }"
+            :class="{ 'app-sider--collapsed': siderNarrow }"
           >
             <div
-              v-if="!collapsed"
+              v-if="!siderNarrow"
               class="crx-nav__section app-sider__section"
             >
               {{ t('nav.section') }}
@@ -249,7 +260,7 @@ watch(
                 :options="menuOptions"
                 :expanded-keys="expandedKeys"
                 :dropdown-props="siderPopupProps"
-                :collapsed="collapsed"
+                :collapsed="siderNarrow"
                 :collapsed-width="64"
                 :collapsed-icon-size="20"
                 :icon-size="20"
@@ -257,7 +268,7 @@ watch(
                 @update:expanded-keys="(keys: string[]) => (expandedKeys = keys)"
               />
             </div>
-            <sider-footer :collapsed="collapsed" />
+            <sider-footer :collapsed="siderNarrow" />
           </aside>
           <div class="app-body">
             <header
@@ -266,8 +277,9 @@ watch(
             >
               <sider-toggle
                 v-if="showNav"
-                v-model:collapsed="collapsed"
+                :collapsed="siderNarrow"
                 controls="app-sider"
+                @update:collapsed="onSiderToggle"
               />
               <router-link
                 to="/"

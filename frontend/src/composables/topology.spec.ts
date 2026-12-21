@@ -11,7 +11,7 @@ import {
   ROW_GAP,
   certificateGraph,
   edgeClass,
-  fullscreenRegion,
+  heightsChanged,
   measuredHeights,
   MINIMAP_MIN_CARDS,
   overviewGraph,
@@ -180,7 +180,14 @@ describe('certificate view', () => {
       ['service', 3],
       ['target', 2],
     ])
-    expect(graph.columns.map((c) => c.x)).toEqual([0, NODE_WIDTH + COLUMN_GAP, 2 * (NODE_WIDTH + COLUMN_GAP)])
+    // Service cards are wider (M5 WP-2d follow-up), so the device column starts further right.
+    const serviceX = NODE_WIDTH.certificate + COLUMN_GAP
+    expect(graph.columns.map((c) => c.x)).toEqual([
+      0,
+      serviceX,
+      serviceX + NODE_WIDTH.service + COLUMN_GAP,
+    ])
+    expect(graph.columns.map((c) => c.width)).toEqual([300, 400, 300])
     const services = graph.nodes.filter((n) => n.kind === 'service')
     expect(services.map((n) => n.y)).toEqual([...services.map((n) => n.y)].sort((a, b) => a - b))
     // Shorter columns are centred on the tallest one.
@@ -321,27 +328,26 @@ describe('stacking with drawn heights (M5 WP-2d, F-2)', () => {
     expect(out.nodes.map((n) => n.id)).toEqual(graph.nodes.map((n) => n.id))
   })
 
-  it('reads card heights from the drawn nodes only', () => {
+  it('reads card heights from the measured size of the internal nodes', () => {
+    // Shape of Vue Flow's internal nodes (`getInternalNode(id).measured`); the WP-2d version read
+    // a `dimensions` field the library does not set, so nothing was ever restacked.
     expect(
       measuredHeights([
-        { id: 'service:b1', type: 'card', dimensions: { height: 131.2 } },
-        { id: 'column:0', type: 'title', dimensions: { height: 30 } },
-        { id: 'service:b2', type: 'card', dimensions: { height: 0 } },
-        { id: 'service:b3', type: 'card' },
+        { id: 'service:b1', type: 'card', measured: { width: 400, height: 131.2 } },
+        { id: 'column:0', type: 'title', measured: { width: 300, height: 30 } },
+        { id: 'service:b2', type: 'card', measured: { width: 400, height: 0 } },
+        { id: 'service:b3', type: 'card', measured: {} },
+        { id: 'service:b4', type: 'card' },
       ]),
     ).toEqual(new Map([['service:b1', 132]]))
   })
-})
 
-describe('full screen (F-3)', () => {
-  it('applies to the canvas region around the pane', () => {
-    const region = document.createElement('div')
-    region.className = 'crx-canvas topology-canvas'
-    const pane = document.createElement('div')
-    region.appendChild(pane)
-    expect(fullscreenRegion(pane)).toBe(region)
-    expect(fullscreenRegion(document.createElement('div'))).toBeNull()
-    expect(fullscreenRegion(null)).toBeNull()
+  it('restacks only when a height differs from the one the layout used', () => {
+    const used = new Map([['service:b1', 132]])
+    expect(heightsChanged(used, new Map([['service:b1', 132]]))).toBe(false)
+    expect(heightsChanged(used, new Map())).toBe(false)
+    expect(heightsChanged(used, new Map([['service:b1', 108]]))).toBe(true)
+    expect(heightsChanged(used, new Map([['service:b2', 104]]))).toBe(true)
   })
 })
 
