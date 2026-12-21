@@ -12,6 +12,24 @@ export function scopeText(
     .join(', ')
 }
 
+/**
+ * A short service-with-scope text for narrow places such as the topology cards (M5 WP-2d
+ * follow-up, owner request 2026-12-21): "Server Policy: policy_162", "SNI: SNI_a, Domain: .*".
+ * The service name stands for the first field, so its label is left out; further fields keep
+ * theirs. The first field is the binding's main one (scopes are stored as JSONB, which lists
+ * shorter keys first: `sni` before `domain`). No scope: the service alone.
+ */
+export function shortScopedText(
+  service: string,
+  values: ScopeValues | null | undefined,
+  label: (key: string) => string,
+): string {
+  const [first, ...rest] = Object.entries(values ?? {})
+  if (!first) return service
+  const parts = [String(first[1]), ...rest.map(([key, value]) => `${label(key)}: ${String(value)}`)]
+  return `${service}: ${parts.join(', ')}`
+}
+
 /** Translated labels for push codes (kinds, services, outcomes, steps, codes); unknown codes
  * are shown as they are. */
 export function usePushLabels() {
@@ -35,6 +53,9 @@ export function usePushLabels() {
       const text = scope(values)
       return text ? i18n.t('bindings.scoped', { service: service(name), scope: text }) : service(name)
     },
+    /** The short form for narrow places, e.g. "Server Policy: policy_162" (shortScopedText). */
+    scopedShort: (name: string, values: ScopeValues | null | undefined) =>
+      shortScopedText(service(name), values, (key) => lookup(`targets.fields.${key}`, key)),
     outcome: (outcome: string) => lookup(`push.outcomes.${outcome}`, outcome),
     status: (status: string) => lookup(`push.statuses.${status}`, status),
     trigger: (trigger: string) => lookup(`push.triggers.${trigger}`, trigger),

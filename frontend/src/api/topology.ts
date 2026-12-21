@@ -19,8 +19,17 @@ export interface TopologyJob {
   finished_at: string | null
 }
 
+/** Where a binding's scope is used on the device, from the target's last device read (M5
+ * WP-2e); stored data, not live. */
+export interface TopologyUsage {
+  used_by: string[]
+  read_at: string
+}
+
 export interface TopologyBinding extends Binding {
   last_job: TopologyJob | null
+  /** Null when the target was never read or the read does not list this scope. */
+  usage?: TopologyUsage | null
 }
 
 export interface TopologySite {
