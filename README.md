@@ -300,6 +300,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 規則見 [docs/decisions.md](docs/decisions.md) 的「M4 WP-5a：管理介面指紋釘選與重傳回滾」章節。
 
 - **釘選**：`POST /api/targets/{id}/pins/fetch` 由 worker 讀出管理介面目前的憑證指紋（只做 TLS 握手，不送帳密；位址要在 `CRX_AGENT_DEVICE_NETWORKS` 內），確認後用 `PUT /api/targets/{id}/pins` 寫入（權限 `target.manage`，最多 10 個）。沒有釘選的目標，Connector 不會連它的管理 API。推送管理介面本身的憑證時，工作中同時接受新舊指紋；成功後自動改釘新的，回滾後維持舊的。
+- **指紋的主體、簽發者、到期日**（M5 WP-2c）：讀取指紋與推送換釘時，中控台把讀到的憑證或推送的版本的主體、簽發者、到期日一併存下（`target.tls_pin_info`），目標頁的指紋表直接顯示，到期日依客戶的到期規則標示已過期、緊急、即將到期。手動加入或更早釘選的指紋，在同客戶的憑證庫有同指紋的版本時補上（只用你看得到的憑證），否則空白；重新「讀取目前指紋」後就有資料。釘選時不接受畫面送來的這些文字。
 - **單一憑證設備的回滾**（Proxmox VE）：回滾時重傳憑證庫裡與推送前相同的版本。憑證庫沒有這張時拒絕推送，除非立即推送時帶 `"accept_no_rollback": true`（寫稽核）。
 
 ### Proxmox VE（M4 WP-5b）
