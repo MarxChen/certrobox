@@ -15,6 +15,8 @@ from app.agent.policy import AgentPolicy
 from app.agent.protocol import Fault, Outcome, Step, Verdict
 from app.agent.runner import (
     AGENT_ERROR,
+    BINDING_NOT_NEW,
+    BINDING_VERIFIED,
     CHAIN_INCOMPLETE,
     FAULT_SKIP_ROLLBACK,
     JOB_DEADLINE,
@@ -230,6 +232,66 @@ async def test_no_confirmation_address(device: Device, versions: Versions) -> No
     assert result.outcome is Outcome.WRITTEN_UNCONFIRMED
     assert result.precheck is None
     assert result.postcheck is None
+
+
+async def test_no_confirmation_address_reads_the_setting_back(
+    device: Device, versions: Versions
+) -> None:
+    """M5 WP-3b (B-2): the setting names the new object: written, confirmed by the device."""
+    connector = FakeConnector(device)
+    result = await make_agent(connector).run(make_job(versions, device, confirm=None))
+
+    assert result.outcome is Outcome.WRITTEN_UNCONFIRMED
+    assert result.code == BINDING_VERIFIED
+    assert steps(result)[-1] == ("verify_binding", True)
+    assert result.warnings == []
+
+
+async def test_no_confirmation_address_setting_not_new_is_a_warning(
+    device: Device, versions: Versions
+) -> None:
+    """B-3: the bind call succeeded but the setting names something else: no rollback."""
+    connector = FakeConnector(device, bind_wrong=True)
+    result = await make_agent(connector).run(make_job(versions, device, confirm=None))
+
+    assert result.outcome is Outcome.WRITTEN_UNCONFIRMED
+    assert result.code is None
+    assert steps(result)[-1] == ("verify_binding", False)
+    assert result.warnings == [BINDING_NOT_NEW]
+    assert "rollback" not in connector.calls
+
+
+async def test_no_confirmation_address_setting_unreadable(
+    device: Device, versions: Versions
+) -> None:
+    connector = FakeConnector(device, fail={"verify_binding": ConnectorError(DEVICE_API_ERROR)})
+    result = await make_agent(connector).run(make_job(versions, device, confirm=None))
+
+    assert result.outcome is Outcome.WRITTEN_UNCONFIRMED
+    assert result.code is None
+    assert steps(result)[-1] == ("verify_binding", False)
+    assert "rollback" not in connector.calls
+
+
+async def test_unreachable_before_tries_once_after(device: Device, versions: Versions) -> None:
+    """B-5: an address that did not answer before the change is tried once afterwards, not
+    through the whole back-off (the device stays locked to this job meanwhile)."""
+    device.up = False
+    result = await make_agent(FakeConnector(device)).run(make_job(versions, device))
+
+    assert result.outcome is Outcome.UNCONFIRMED
+    assert result.postcheck is not None
+    assert len(result.postcheck.attempts) == 1
+
+
+async def test_reachable_before_keeps_the_back_off(device: Device, versions: Versions) -> None:
+    """B-5 leaves a device that answered before alone: a mismatch is retried before rolling
+    back (e.g. a service restarting after the change)."""
+    connector = FakeConnector(device, bind_noop=True)
+    result = await make_agent(connector).run(make_job(versions, device))
+
+    assert result.postcheck is not None
+    assert len(result.postcheck.attempts) > 1
 
 
 async def test_no_confirmation_address_commit_error(device: Device, versions: Versions) -> None:

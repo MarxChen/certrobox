@@ -8,8 +8,10 @@ import {
   OUTCOME_LEVEL,
   bindingState,
   canRetryAcceptingNoRollback,
+  confirmedBySetting,
   isActive,
   jobLevel,
+  outcomeKey,
   seconds,
   warnings,
 } from './pushJobs'
@@ -65,6 +67,22 @@ describe('M4-Q06 outcome levels', () => {
     expect(jobLevel({ status: 'running', outcome: null })).toBe('running')
     expect(jobLevel({ status: 'done', outcome: 'rolled_back' })).toBe('expired')
     expect(jobLevel({ status: 'done', outcome: null })).toBe('unknown')
+  })
+
+  it('M5 WP-3b: a write the device settings confirm is green with its own text', () => {
+    const verified = { status: 'done', outcome: 'written_unconfirmed', code: 'binding_verified' } as const
+    expect(confirmedBySetting(verified)).toBe(true)
+    expect(jobLevel(verified)).toBe('valid')
+    expect(outcomeKey(verified)).toBe('written_verified')
+
+    const plain = { status: 'done', outcome: 'written_unconfirmed', code: null } as const
+    expect(confirmedBySetting(plain)).toBe(false)
+    expect(jobLevel(plain)).toBe('urgent')
+    expect(outcomeKey(plain)).toBe('written_unconfirmed')
+
+    // The code means nothing on another outcome, or before the job ends.
+    expect(confirmedBySetting({ ...verified, outcome: 'unconfirmed' })).toBe(false)
+    expect(outcomeKey({ ...verified, status: 'running' })).toBeNull()
   })
 })
 

@@ -74,8 +74,7 @@ const pagination = computed(() => ({
 }))
 
 function result(row: PushJob) {
-  const label = row.status === 'done' && row.outcome ? pushLabels.outcome(row.outcome) : pushLabels.status(row.status)
-  return h(StatusBadge, { status: jobLevel(row), label })
+  return h(StatusBadge, { status: jobLevel(row), label: pushLabels.result(row) })
 }
 
 const columns = (): TableColumnDef<PushJob>[] => [

@@ -4064,3 +4064,28 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`tests/test_fortigate_services.py`（範圍驗證、`root` 與其他 VDOM 的請求、沒有 SSL VPN、VDOM 匯入、同一張憑證綁三種服務只匯入一次、綁定時連線中斷、回滾含 `auth` 設回空、清理保護、`inventory()`、agent 的成功／已回滾／回滾失敗／連不到、移除回 `Fortinet_Factory`、錯誤不含 Token）；`tests/test_fortigate_connector.py` 與重播測試照樣通過；前端 `composables/targets.spec.ts`（`vdomRows()`）。實機：`tests/test_fortigate_services_lab.py` 待在 FG-VM 執行；多 VDOM 待實體 FortiGate。
 
+結果：WP-3 已合併 PR #89（2026-12-22 01:35，main `668cf0f`）；crx-dev 實測 8 項通過（2026-12-23 15:49）。手動檢查時 FG-VM 的 SSL VPN 推送成功，防火牆認證推送寫入成功（設備上已是新憑證），但 SSL Check 位址 `10.16.0.252:1003` 連不到，結果「無法確認」，等推送後確認的重試約 3.5 分鐘，期間同一台設備不能跑別的工作，由 WP-3b 處理。
+
+## M5 WP-3b：沒有 SSL Check 位址時讀回設備設定、執行中的文字（2026-12-23）
+
+範圍：專案負責人 2026-12-23 15:55～15:57 的意見：防火牆認證的頁面要跳出認證畫面才看得到，SSL Check 確認不到；工作明細執行中顯示「等待執行」會誤導；等 SSL Check 不應該讓設備長時間不能跑別的工作。16:00 在卡片選「沒填位址時讀回設定」核准（AUTH-WP-3b，外部檔案 `WP-3b-Plan.md`，B-1～B-4）；B-5 在 16:22 的 commit 同意卡片選「同意，含只再試 1 次」。分支 `feat/m5-wp3b-auth-confirm`，從 main `668cf0f` 開。
+
+### 決定（AUTH-WP-3b）
+
+| 編號 | 決定 |
+| --- | --- |
+| B-1 執行中的文字 | 工作執行中時工作明細顯示「執行中（工作明細會在結束後列出）」；排隊中維持「等待執行」 |
+| B-2 讀回設備設定 | 綁定沒有 SSL Check 位址時，agent 在綁定、commit 之後用既有的 `read_binding` 讀回設定（步驟 `verify_binding`）：指向剛上傳的物件、設備有回報指紋時也等於新憑證，才算確認。結果仍是 `written_unconfirmed`，代碼 `binding_verified`，畫面顯示「已寫入，設備設定已確認」。有 SSL Check 位址的推送（包括所有管理介面推送）不變，請求順序不變，M4 錄下的重播測試不用重錄 |
+| B-3 讀回不符 | 不回滾（綁定呼叫已成功），結果「已寫入，未能確認」，警告 `binding_not_new`，這一步標為失敗；讀不到時同樣不回滾 |
+| B-4 提示與文件 | 防火牆認證的 SSL Check 提示改為建議留空；`docs/connectors/fortigate.md` 同步 |
+| B-5 推送前就連不到時縮短確認 | 推送前的 SSL Check 連不到時，推送後只在第一段等待（5 秒）後再試 1 次，不跑完整的重試（原本約 3.5 分鐘）；推送前連得到時照舊重試 |
+
+【判讀】
+- `binding_verified` 放在結果的 `code` 欄位（原本只放失敗原因）：不新增結果種類，資料表與工作協定都不用改；推送紀錄的「原因」欄會顯示「沒有 SSL Check 位址，已讀回設備的設定確認」。
+- 「已寫入，設備設定已確認」的徽章用綠色（與 WP-2f「已由 SSL Check 確認」相同）；它確認的是設備的設定，不是用戶端實際看到的憑證，文件已註明。
+- 推送紀錄、工作明細、通知鈴、拓撲圖卡片共用 `usePushLabels().result()` 與 `jobLevel()`。
+
+內容：後端 `app/agent/runner.py`（`_binding_written`、`BINDING_VERIFIED`、`BINDING_NOT_NEW`、推送前連不到時的確認計畫）；前端 `composables/pushJobs.ts`（`confirmedBySetting`、`outcomeKey`）、`usePushLabels.ts`（`result`）、`PushJobDetailView.vue`、`PushJobsTable.vue`、`NotificationBell.vue`、`useTopologyText.ts`；i18n；`docs/connectors/fortigate.md`。不改：Connector 介面、資料表、回滾邏輯。
+
+測試：`tests/test_agent_runner.py`（讀回確認、讀回不符、讀不到、推送前連不到只再試一次、推送前連得到照舊重試）；`tests/test_fortigate_services.py`（防火牆認證沒有位址時由設定確認）；前端 `composables/pushJobs.spec.ts`。
+

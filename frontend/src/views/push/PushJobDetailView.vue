@@ -57,10 +57,7 @@ useBreadcrumbLabel(() => (job.value ? labels.dateTime(job.value.created_at) : nu
 
 const resultLabel = computed(() => {
   const current = job.value
-  if (!current) return ''
-  return current.status === 'done' && current.outcome
-    ? pushLabels.outcome(current.outcome)
-    : pushLabels.status(current.status)
+  return current ? pushLabels.result(current) : ''
 })
 const jobWarnings = computed(() => warnings(job.value?.result ?? null))
 const canPush = computed(
@@ -271,7 +268,13 @@ onBeforeUnmount(() => {
         v-if="job.steps.length === 0"
         depth="3"
       >
-        {{ job.status === 'done' ? t('push.detail.noSteps') : t('push.detail.waiting') }}
+        {{
+          job.status === 'done'
+            ? t('push.detail.noSteps')
+            : job.status === 'running'
+              ? t('push.detail.running')
+              : t('push.detail.waiting')
+        }}
       </n-text>
       <n-timeline v-else>
         <n-timeline-item

@@ -131,7 +131,7 @@ onBeforeUnmount(() => bell.stop())
               <span class="crx-bell__badge">
                 <status-badge
                   :status="jobLevel(job)"
-                  :label="job.outcome ? pushLabels.outcome(job.outcome) : pushLabels.status(job.status)"
+                  :label="pushLabels.result(job)"
                 />
               </span>
               <span class="crx-bell__main">

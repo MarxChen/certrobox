@@ -23,8 +23,10 @@ from app.agent.protocol import (
     PushPayload,
     RemoveJobMessage,
     RemovePayload,
+    Step,
     TargetSpec,
 )
+from app.agent.runner import BINDING_VERIFIED
 from app.agent.secrets import Secret
 from app.connectors.base import (
     DEVICE_REJECTED,
@@ -380,6 +382,19 @@ async def test_unreachable_before_the_push(
     result = await agent().run(job(versions, fg, service, vdom, port=1))
     assert result.outcome is Outcome.FAILED_UNCHANGED, result
     assert fg.requests == []
+
+
+async def test_auth_without_an_address_is_confirmed_by_the_setting(
+    fg: FakeFortiGate, versions: Versions
+) -> None:
+    """M5 WP-3b (B-2): the captive portal is closed, so no SSL Check address; the agent reads
+    ``auth-cert`` back and downloads the bound certificate to compare its fingerprint."""
+    push = job(versions, fg, "auth", "root")
+    push = push.model_copy(update={"push": push.push.model_copy(update={"confirm": None})})
+    result = await agent().run(push)
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED)
+    assert [s.step for s in result.steps][-1] is Step.VERIFY_BINDING
+    no_secrets(result)
 
 
 async def test_no_ssl_vpn_fails_unchanged(fg: FakeFortiGate, versions: Versions) -> None:

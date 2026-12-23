@@ -64,7 +64,7 @@ export function useTopologyText() {
     if (!job) return t('topology.node.notPushed')
     if (node.binding && confirmedByCheck(node.binding)) return t('topology.node.confirmedByCheck')
     if (job.status !== 'done') return push.status(job.status)
-    return job.outcome ? push.outcome(job.outcome) : t('common.none')
+    return job.outcome ? push.result(job) : t('common.none')
   }
 
   function versionText(node: TopologyNode): string {

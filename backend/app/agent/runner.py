@@ -124,6 +124,11 @@ REMOVE_STILL_USED = "remove_still_used"
 REMOVE_NOT_DELETED = "remove_not_deleted"
 REMOVE_NOTHING_LEFT = "remove_nothing_left"
 REMOVE_SCOPE_GONE = "remove_scope_gone"
+# M5 WP-3b (B-2, B-3): a push without an SSL Check address reads the setting back. The code of a
+# ``written_unconfirmed`` result says the device's setting names the new certificate; the warning
+# says it names something else (not rolled back: the bind call succeeded).
+BINDING_VERIFIED = "binding_verified"
+BINDING_NOT_NEW = "binding_not_new"
 
 Clock = Callable[[], datetime]
 
@@ -763,11 +768,22 @@ class Agent:
                 return await self._rollback(run, connector, target, confirm, change_error.code)
             return run.result(decision, change_error.code)
 
+        if confirm is None:
+            # B-2: nothing to measure over TLS; the device's own setting is the next best thing.
+            verified = await self._binding_written(run, connector, target, material)
+            return run.result(Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED if verified else None)
+
         # Postcheck.
         post: Verdict | None = None
         if confirm is not None:
             started = deps.clock()
-            run.postcheck = await check_until_match(confirm, new, push.postcheck, deps.tools())
+            plan = push.postcheck
+            if pre is Verdict.UNREACHABLE:
+                # M5 WP-3b (B-5): the address did not answer before the change either (a
+                # captive portal that is not open): one try after the first wait, so the device
+                # is not held for minutes of retries.
+                plan = PostcheckPlan(first_wait=plan.first_wait, intervals=[])
+            run.postcheck = await check_until_match(confirm, new, plan, deps.tools())
             post = run.postcheck.verdict
             if post is Verdict.MATCH and not chain_complete(
                 run.postcheck, _intermediates(material)
@@ -814,6 +830,24 @@ class Agent:
             return Step.COMMIT, error
         run.record(Step.COMMIT, started, True)
         return None
+
+    async def _binding_written(
+        self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
+    ) -> bool:
+        """B-2: read the setting back after a push without an SSL Check address. It must name
+        the uploaded object and, when the device reports a fingerprint, the new certificate's."""
+        started = self._deps.clock()
+        try:
+            now = await connector.read_binding(target, run.job.push.service)
+        except ConnectorError as error:
+            run.record(Step.VERIFY_BINDING, started, False, error.code, error.detail)
+            return False
+        uploaded = None if run.uploaded is None else run.uploaded.object_name
+        written = now.object_name == uploaded and now.fingerprint in (None, material.fingerprint)
+        run.record(Step.VERIFY_BINDING, started, written, None if written else BINDING_NOT_NEW)
+        if not written:
+            run.warnings.append(BINDING_NOT_NEW)
+        return written
 
     async def _binding_unchanged(self, run: _Run, connector: Connector, target: TargetInfo) -> bool:
         started = self._deps.clock()

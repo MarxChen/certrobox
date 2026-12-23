@@ -1,5 +1,7 @@
 import { useI18n } from 'vue-i18n'
 
+import { outcomeKey } from './pushJobs'
+
 export type ScopeValues = Record<string, string | number | boolean>
 
 /** "label: value" pairs of a binding's scope, in the API's order; empty when it has none. */
@@ -58,6 +60,14 @@ export function usePushLabels() {
       shortScopedText(service(name), values, (key) => lookup(`targets.fields.${key}`, key)),
     outcome: (outcome: string) => lookup(`push.outcomes.${outcome}`, outcome),
     status: (status: string) => lookup(`push.statuses.${status}`, status),
+    /** A job's badge text: its status while queued or running, else its result (M5 WP-3b:
+     * "written, the device's setting confirms" for `binding_verified`). */
+    result: (job: Parameters<typeof outcomeKey>[0]) => {
+      const key = outcomeKey(job)
+      return key === null
+        ? lookup(`push.statuses.${job.status}`, job.status)
+        : lookup(`push.outcomes.${key}`, key)
+    },
     trigger: (trigger: string) => lookup(`push.triggers.${trigger}`, trigger),
     jobType: (jobType: string) => lookup(`push.jobTypes.${jobType}`, jobType),
     step: (step: string) => lookup(`push.steps.${step}`, step),
