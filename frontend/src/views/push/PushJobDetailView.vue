@@ -28,6 +28,7 @@ import { colonHex } from '@/composables/certificateList'
 import {
   POLL_MS,
   canRetryAcceptingNoRollback,
+  deletedObjects,
   isActive,
   jobLevel,
   seconds,
@@ -60,6 +61,7 @@ const resultLabel = computed(() => {
   return current ? pushLabels.result(current) : ''
 })
 const jobWarnings = computed(() => warnings(job.value?.result ?? null))
+const deleted = computed(() => deletedObjects(job.value?.result ?? null))
 const canPush = computed(
   () =>
     job.value !== null &&
@@ -291,6 +293,21 @@ onBeforeUnmount(() => {
               v-if="step.detail"
               class="mono detail"
             > · {{ step.detail }}</span>
+          </div>
+          <div
+            v-if="step.step === 'cleanup' && step.ok"
+            class="step-body"
+          >
+            <template v-if="deleted.length > 0">
+              {{ t('push.detail.deleted') }}
+              <span class="mono detail">{{ deleted.join(t('common.listSeparator')) }}</span>
+            </template>
+            <template v-else>
+              {{ t('push.detail.deletedNone') }}
+            </template>
+            <n-text depth="3">
+              · {{ t('push.detail.keptInUse') }}
+            </n-text>
           </div>
         </n-timeline-item>
       </n-timeline>

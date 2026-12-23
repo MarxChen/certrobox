@@ -1940,6 +1940,8 @@ const en: typeof zhTW = {
       remove_still_used: 'Something else on the device still uses the certificate; nothing deleted',
       remove_not_deleted: 'The device did not delete every object of the certificate',
       remove_nothing_left: 'The certificate is no longer on the device',
+      remove_kept_for_others:
+        'Another binding of the same device keeps this certificate, so it was not deleted from the device',
       remove_scope_gone: 'This server policy / SNI entry is no longer on the device',
       inventory_unsupported: 'This kind of device cannot be read for lists',
       agent_channel_error: 'Lost the connection to the push agent',
@@ -2020,6 +2022,10 @@ const en: typeof zhTW = {
       seconds: '{s} s',
       stepOk: 'Done',
       stepFailed: 'Failed',
+      deleted: 'Deleted from the device: ',
+      deletedNone: 'No objects were deleted',
+      keptInUse:
+        'The current and previous versions, what other bindings keep, and anything the device still uses are kept',
       lockedTitle: 'Target locked',
       lockedBody:
         'The rollback failed, so the device\'s certificate is uncertain and this target is locked against pushes. Check the device by hand, then unlock it on the push target\'s page.',

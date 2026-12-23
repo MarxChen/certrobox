@@ -9,6 +9,7 @@ import {
   bindingState,
   canRetryAcceptingNoRollback,
   confirmedBySetting,
+  deletedObjects,
   isActive,
   jobLevel,
   outcomeKey,
@@ -114,6 +115,13 @@ describe('helpers', () => {
     expect(warnings({ warnings: ['chain_incomplete', 3] })).toEqual(['chain_incomplete'])
     expect(warnings(null)).toEqual([])
     expect(warnings({})).toEqual([])
+  })
+
+  it('reads the deleted objects from a result (M5 WP-3c)', () => {
+    expect(deletedObjects({ deleted: ['wp5-aia-20270202', 7] })).toEqual(['wp5-aia-20270202'])
+    expect(deletedObjects({ deleted: [] })).toEqual([])
+    expect(deletedObjects(null)).toEqual([])
+    expect(deletedObjects({ deleted: 'x' })).toEqual([])
   })
 })
 

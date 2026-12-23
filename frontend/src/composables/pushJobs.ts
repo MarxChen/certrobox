@@ -80,6 +80,12 @@ export function warnings(result: Record<string, unknown> | null): string[] {
   return Array.isArray(value) ? value.filter((w): w is string => typeof w === 'string') : []
 }
 
+/** The names of the objects a cleanup or removal deleted (M5 WP-3c, C-3). */
+export function deletedObjects(result: Record<string, unknown> | null): string[] {
+  const value = result?.deleted
+  return Array.isArray(value) ? value.filter((d): d is string => typeof d === 'string') : []
+}
+
 // --- binding version state --------------------------------------------------------------------
 
 export type BindingState = 'current' | 'older' | 'not_pushed'
