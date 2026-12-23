@@ -1721,7 +1721,7 @@ export default {
     confirmHintOther: '這個服務對外出示憑證的位址，推送前後都會連線比對指紋，失敗時據此回滾。格式：網域、網域:埠、網域{\'@\'}IP 或 網域{\'@\'}IP:埠。留空則不檢查，推送結果會是「已寫入，未能確認」。',
     confirmHintService: {
       sslvpn: 'SSL VPN 在 FortiGate「VPN → SSL-VPN 設定」的監聽埠，例如 vpn.example.com:10443。',
-      auth: '防火牆認證與 Captive Portal 的 HTTPS 預設在 1003 埠，例如 fw.example.com:1003。',
+      auth: '防火牆認證的頁面（1003 埠）平常不開放，只有跳出認證畫面時才連得到，建議留空：推送後會讀回設備的設定確認。',
     },
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check 狀態',
@@ -1842,6 +1842,7 @@ export default {
       failed_unchanged: '失敗，設備未變更',
       failed_not_rolled_back: '失敗，未回滾',
       written_unconfirmed: '已寫入，未能確認',
+      written_verified: '已寫入，設備設定已確認',
       rejected: '未執行',
     },
     statuses: {
@@ -1930,8 +1931,11 @@ export default {
       probe_invalid_target: 'SSL Check 位址的格式不正確',
       mixed: 'SSL Check 位址的多個 IP 出示不同的憑證',
       binding_check_not_set: '沒有 SSL Check 位址',
+      binding_verified: '沒有 SSL Check 位址，已讀回設備的設定確認',
+      binding_not_new: '讀回設備的設定，用的不是這次推送的憑證',
     },
     warnings: {
+      binding_not_new: '推送後讀回設備的設定，用的不是這次推送的憑證（可能有人同時修改了設定）',
       chain_incomplete: '設備送出的憑證鏈不完整',
       rollback_unavailable: '設備上原本的憑證不在憑證庫中，失敗時無法換回',
       remove_unverified_before: '移除前無法確認設備上的是這張憑證（設備沒有回報指紋，也沒有 SSL Check 位址）',
@@ -1964,6 +1968,7 @@ export default {
       steps: '工作明細',
       noSteps: '沒有執行任何步驟',
       waiting: '等待執行',
+      running: '執行中（工作明細會在結束後列出）',
       seconds: '{s} 秒',
       stepOk: '完成',
       stepFailed: '失敗',

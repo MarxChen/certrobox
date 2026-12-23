@@ -1753,7 +1753,7 @@ const en: typeof zhTW = {
       'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: not checked, and a push ends as "written, not confirmed".',
     confirmHintService: {
       sslvpn: 'SSL VPN listens on the port set in "VPN → SSL-VPN Settings", for example vpn.example.com:10443.',
-      auth: 'Firewall authentication and the captive portal use HTTPS port 1003 by default, for example fw.example.com:1003.',
+      auth: 'The firewall authentication page (port 1003) only answers while an authentication prompt is up; leave this empty: the push reads the device settings back instead.',
     },
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
@@ -1886,6 +1886,7 @@ const en: typeof zhTW = {
       failed_unchanged: 'Failed, device unchanged',
       failed_not_rolled_back: 'Failed, not rolled back',
       written_unconfirmed: 'Written, not confirmed',
+      written_verified: 'Written, device settings confirmed',
       rejected: 'Not run',
     },
     statuses: {
@@ -1974,8 +1975,11 @@ const en: typeof zhTW = {
       probe_invalid_target: 'Invalid SSL Check address',
       mixed: 'The IPs of the SSL Check address present different certificates',
       binding_check_not_set: 'No SSL Check address',
+      binding_verified: 'No SSL Check address; confirmed by reading the device settings back',
+      binding_not_new: 'The device settings, read back, use another certificate',
     },
     warnings: {
+      binding_not_new: 'Read back after the push, the device settings use another certificate (someone may have changed them meanwhile)',
       chain_incomplete: 'The device sends an incomplete chain',
       rollback_unavailable: 'The device\'s previous certificate is not in the vault; it cannot be restored on failure',
       remove_unverified_before:
@@ -2012,6 +2016,7 @@ const en: typeof zhTW = {
       steps: 'Job details',
       noSteps: 'No steps were run',
       waiting: 'Waiting to run',
+      running: 'Running (the steps are listed when it ends)',
       seconds: '{s} s',
       stepOk: 'Done',
       stepFailed: 'Failed',

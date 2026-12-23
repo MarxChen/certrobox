@@ -26,9 +26,30 @@ export const OUTCOME_LEVEL: Record<Outcome, StatusLevel> = {
   rejected: 'critical',
 }
 
-/** The badge level of a job: running while queued or running, else its outcome's. */
-export function jobLevel(job: Pick<PushJob, 'status' | 'outcome'>): StatusLevel {
+/** M5 WP-3b (B-2): the code of a `written_unconfirmed` result when the agent read the device's
+ * setting back (no SSL Check address) and it names the new certificate. */
+export const BINDING_VERIFIED = 'binding_verified'
+
+type JobResult = Pick<PushJob, 'status' | 'outcome'> & { code?: string | null }
+
+export function confirmedBySetting(job: JobResult): boolean {
+  return (
+    job.status === 'done' && job.outcome === 'written_unconfirmed' && job.code === BINDING_VERIFIED
+  )
+}
+
+/** The key of a finished job's result under `push.outcomes` (null while queued or running):
+ * its outcome, or `written_verified` for a write the device's setting confirms. */
+export function outcomeKey(job: JobResult): string | null {
+  if (job.status !== 'done' || !job.outcome) return null
+  return confirmedBySetting(job) ? 'written_verified' : job.outcome
+}
+
+/** The badge level of a job: running while queued or running, else its outcome's (a write
+ * the device's setting confirms is green, like one an SSL Check confirmed, WP-2f K-3). */
+export function jobLevel(job: JobResult): StatusLevel {
   if (job.status !== 'done') return 'running'
+  if (confirmedBySetting(job)) return 'valid'
   return job.outcome ? OUTCOME_LEVEL[job.outcome] : 'unknown'
 }
 
