@@ -34,7 +34,7 @@ from app.models import AuditResult, Binding, CertVersion, PushJob, Target
 from app.models.push import PushJobType, PushStatus, PushTrigger
 from app.push import service as svc
 from app.push.queue import Enqueue
-from app.push.run import BINDING_CHANGED, OBJECT_TYPE, PushDeps, finish_job
+from app.push.run import BINDING_CHANGED, OBJECT_TYPE, PushDeps, finish_job, kept_push
 from app.services.system_settings import load_settings
 
 logger = logging.getLogger(__name__)
@@ -204,17 +204,16 @@ async def _enqueue(enqueue: Enqueue, job_id: uuid.UUID) -> None:
 
 # --- delayed cleanup (M4-Q09) ---------------------------------------------------------------
 
-_SUCCESS = (Outcome.SUCCESS.value, Outcome.SUCCESS_UNVERIFIED_BEFORE.value)
-
 
 async def due_cleanups(db: AsyncSession, deps: PushDeps) -> list[tuple[Binding, PushJob]]:
-    """Bindings whose last successful push is older than ``push_cleanup_days`` and has no
-    cleanup job after it, with that push."""
+    """Bindings whose last successful push (``kept_push``: since M5 WP-3c also one read back
+    without an SSL Check address) is older than ``push_cleanup_days`` and has no cleanup job
+    after it, with that push."""
     days = (await load_settings(db)).push_cleanup_days
     cutoff = deps.clock() - timedelta(days=days)
     latest = (
         select(PushJob.binding_id, func.max(PushJob.finished_at).label("finished_at"))
-        .where(PushJob.job_type == PushJobType.PUSH, PushJob.outcome.in_(_SUCCESS))
+        .where(PushJob.job_type == PushJobType.PUSH, kept_push())
         .group_by(PushJob.binding_id)
         .subquery()
     )
@@ -227,7 +226,7 @@ async def due_cleanups(db: AsyncSession, deps: PushDeps) -> list[tuple[Binding, 
             (PushJob.binding_id == Binding.id)
             & (PushJob.finished_at == latest.c.finished_at)
             & (PushJob.job_type == PushJobType.PUSH)
-            & PushJob.outcome.in_(_SUCCESS),
+            & kept_push(),
         )
         .where(
             latest.c.finished_at < cutoff,

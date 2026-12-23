@@ -32,12 +32,14 @@ from typing import Any
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, and_, delete, or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.channel import Channel
 from app.agent.policy import AgentPolicy
 from app.agent.protocol import (
+    ALSO_KEEP_MAX,
     AnyJob,
     BindingRecord,
     CheckRecord,
@@ -56,7 +58,7 @@ from app.agent.protocol import (
     ResultMessage,
     TargetSpec,
 )
-from app.agent.runner import Agent, AgentDeps
+from app.agent.runner import BINDING_VERIFIED, Agent, AgentDeps
 from app.agent.secrets import Secret
 from app.audit.log import SYSTEM_ACTOR, AuditEntry, append
 from app.connectors.base import (
@@ -131,6 +133,20 @@ PINS_BOTH = frozenset(
         Outcome.WRITTEN_UNCONFIRMED,
     }
 )
+
+# C-1 (M5 WP-3c): push outcomes after which the device may use the object the push uploaded.
+WROTE = frozenset(
+    {
+        Outcome.SUCCESS,
+        Outcome.SUCCESS_UNVERIFIED_BEFORE,
+        Outcome.WRITTEN_UNCONFIRMED,
+        Outcome.UNCONFIRMED,
+        Outcome.ROLLBACK_FAILED,
+        Outcome.FAILED_NOT_ROLLED_BACK,
+    }
+)
+# The other bindings whose objects a cleanup keeps (``ALSO_KEEP_MAX`` / 4).
+OTHER_BINDINGS_MAX = ALSO_KEEP_MAX // 4
 
 _SHORT_NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -247,13 +263,27 @@ def open_credential(vault: Vault, target: Target, secrets: _Secrets) -> bytearra
 # --- building the message -------------------------------------------------------------------
 
 
+def kept_push() -> ColumnElement[bool]:
+    """Pushes whose objects a delayed cleanup keeps (M4-Q09) and that start its wait: the
+    successful ones and, since M5 WP-3c (C-2), a push without an SSL Check address whose
+    setting the agent read back (``binding_verified``, WP-3b). Not "written, unconfirmed"
+    without that: what the device uses is not known."""
+    return or_(
+        PushJob.outcome.in_([Outcome.SUCCESS.value, Outcome.SUCCESS_UNVERIFIED_BEFORE.value]),
+        and_(
+            PushJob.outcome == Outcome.WRITTEN_UNCONFIRMED.value,
+            PushJob.code == BINDING_VERIFIED,
+        ),
+    )
+
+
 async def _last_success(db: AsyncSession, binding_id: uuid.UUID) -> PushJob | None:
     return await db.scalar(
         select(PushJob)
         .where(
             PushJob.binding_id == binding_id,
             PushJob.job_type == PushJobType.PUSH,
-            PushJob.outcome.in_([Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE]),
+            kept_push(),
         )
         .order_by(PushJob.finished_at.desc())
         .limit(1)
@@ -266,6 +296,47 @@ def _keep(job: PushJob | None) -> list[BindingRecord]:
         return []
     result = ResultMessage.model_validate(job.result)
     return [r for r in (result.uploaded, result.previous) if r is not None]
+
+
+async def others_keep(db: AsyncSession, binding: Binding) -> list[BindingRecord]:
+    """C-1 (M5 WP-3c): what the target's other bindings keep, so that a cleanup or removal of
+    ``binding`` deletes none of it (the Connectors delete every marked object nobody uses, and
+    a target has several bindings since M5). For each other binding: the objects of its last
+    push that ``kept_push`` counts, and of its last push after which the device may use the
+    object uploaded (``WROTE``). At most ``OTHER_BINDINGS_MAX`` bindings, oldest first."""
+    others = (
+        select(Binding.id)
+        .where(
+            Binding.tenant_id == binding.tenant_id,
+            Binding.target_id == binding.target_id,
+            Binding.id != binding.id,
+        )
+        .order_by(Binding.created_at, Binding.id)
+        .limit(OTHER_BINDINGS_MAX)
+        .scalar_subquery()
+    )
+    records: list[BindingRecord] = []
+    seen: set[tuple[str, str | None, str | None]] = set()
+    for condition in (kept_push(), PushJob.outcome.in_([o.value for o in WROTE])):
+        jobs = await db.scalars(
+            select(PushJob)
+            .ext(distinct_on(PushJob.binding_id))
+            .where(
+                PushJob.tenant_id == binding.tenant_id,
+                PushJob.binding_id.in_(others),
+                PushJob.job_type == PushJobType.PUSH,
+                PushJob.result.is_not(None),
+                condition,
+            )
+            .order_by(PushJob.binding_id, PushJob.finished_at.desc().nulls_last())
+        )
+        for job in jobs:
+            for record in _keep(job):
+                key = (record.service, record.object_name, record.fingerprint)
+                if key not in seen:
+                    seen.add(key)
+                    records.append(record)
+    return records[:ALSO_KEEP_MAX]
 
 
 async def _message(
@@ -339,7 +410,10 @@ async def _message(
             issued_at=now,
             deadline=deadline,
             cleanup=CleanupPayload(
-                target=spec, service=binding.service, keep=[k.model_copy() for k in keep]
+                target=spec,
+                service=binding.service,
+                keep=[k.model_copy() for k in keep],
+                also_keep=await others_keep(db, binding),
             ),
         )
     if job.job_type is PushJobType.REMOVE:
@@ -360,6 +434,7 @@ async def _message(
                 if factory is None
                 else BindingRecord(service=binding.service, object_name=factory),
                 objects=[] if factory is not None else await binding_objects(db, binding.id),
+                also_keep=await others_keep(db, binding),
                 postcheck=_postcheck(definition),
             ),
         )

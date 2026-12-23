@@ -24,7 +24,7 @@ changes (``rollback_unavailable``), unless the person accepted pushing without a
 import ipaddress
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
@@ -124,6 +124,8 @@ REMOVE_STILL_USED = "remove_still_used"
 REMOVE_NOT_DELETED = "remove_not_deleted"
 REMOVE_NOTHING_LEFT = "remove_nothing_left"
 REMOVE_SCOPE_GONE = "remove_scope_gone"
+# M5 WP-3c (C-1): what is left of the binding on the device is kept for another binding.
+REMOVE_KEPT_FOR_OTHERS = "remove_kept_for_others"
 # M5 WP-3b (B-2, B-3): a push without an SSL Check address reads the setting back. The code of a
 # ``written_unconfirmed`` result says the device's setting names the new certificate; the warning
 # says it names something else (not rolled back: the bind call succeeded).
@@ -390,17 +392,24 @@ class Agent:
                     record(Step.INVENTORY, started, False, error.code)
                     return result(Outcome.FAILED_UNCHANGED, error.code)
                 inventory = _inventory_record(found)
-                present = {o.name for o in found.objects if o.name in objects}
+                # C-1 (M5 WP-3c): an object another binding of the target keeps (pushes reuse
+                # an object of the same name) stays, whether or not that binding uses it now.
+                shared = _devices(remove.also_keep)
+                others = {k.object_name for k in shared if k.object_name}
+                listed = {o.name for o in found.objects if o.name in objects}
+                present = listed - others
                 if any(_in_use(o) for o in found.objects if o.name in present):
                     record(Step.INVENTORY, started, False, REMOVE_STILL_USED)
                     return result(Outcome.REJECTED, REMOVE_STILL_USED)
                 record(Step.INVENTORY, started, True)
                 if not present:
-                    return result(Outcome.SUCCESS, REMOVE_NOTHING_LEFT)
+                    return result(
+                        Outcome.SUCCESS, REMOVE_KEPT_FOR_OTHERS if listed else REMOVE_NOTHING_LEFT
+                    )
                 started = deps.clock()
                 touched = True
                 try:
-                    deleted = list(await connector.cleanup(target, remove.service, []))
+                    deleted = list(await connector.cleanup(target, remove.service, shared))
                 except ConnectorError as error:
                     record(Step.CLEANUP, started, False, error.code)
                     return result(Outcome.FAILED_UNCHANGED, error.code)
@@ -481,7 +490,9 @@ class Agent:
             try:
                 deleted = list(
                     await connector.cleanup(
-                        _with_default_pin(target, current), remove.service, [default]
+                        _with_default_pin(target, current),
+                        remove.service,
+                        [default, *_devices(remove.also_keep)],
                     )
                 )
                 record(Step.CLEANUP, started, True)
@@ -585,7 +596,12 @@ class Agent:
             record(Step.READ_BINDING, started, True)
             started = deps.clock()
             try:
-                deleted = list(await connector.cleanup(target, cleanup.service, keep))
+                # C-1 (M5 WP-3c): nor anything the target's other bindings keep.
+                deleted = list(
+                    await connector.cleanup(
+                        target, cleanup.service, [*keep, *_devices(cleanup.also_keep)]
+                    )
+                )
             except ConnectorError as error:
                 record(Step.CLEANUP, started, False, error.code)
                 return result(Outcome.FAILED_UNCHANGED, error.code)
@@ -1035,6 +1051,18 @@ def _with_default_pin(target: TargetInfo, current: DeviceBinding) -> TargetInfo:
     if not isinstance(pin, str) or not _FINGERPRINT_RE.fullmatch(pin) or pin in target.tls_pins:
         return target
     return replace(target, tls_pins=(*target.tls_pins, pin))
+
+
+def _devices(records: Sequence[BindingRecord]) -> list[DeviceBinding]:
+    return [
+        DeviceBinding(
+            service=r.service,
+            object_name=r.object_name,
+            fingerprint=r.fingerprint,
+            details=dict(r.details),
+        )
+        for r in records
+    ]
 
 
 def _same_object(current: DeviceBinding, keep: DeviceBinding) -> bool:

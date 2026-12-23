@@ -1054,8 +1054,10 @@ class FortiWebConnector:
             kept.add((await self._bound(target, service))[0])
         except ConnectorError as error:
             # The policy or SNI entry is gone (M5 WP-2b removal): it uses nothing; whatever
-            # else uses a certificate still shows in its references.
-            if error.code != DEVICE_INVALID_PARAMS or keep:
+            # else uses a certificate still shows in its references. (Since M5 WP-3c a removal
+            # keeps the objects of the target's other bindings, so ``keep`` is not empty then;
+            # a delayed cleanup reads the binding back first and never gets here without it.)
+            if error.code != DEVICE_INVALID_PARAMS:
                 raise
         groups = _by_name(await self._list(target, store.groups))
         deleted: list[str] = []
