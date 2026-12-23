@@ -19,7 +19,7 @@
 - 推送 `management` 會改變釘選的指紋（M4-Q16）；`sslvpn`、`auth` 不會。
 - VDOM（W3-a、W3-b）：留空等同 `root`，沒有開多 VDOM 的 FortiGate 就是 `root`。`root` 的呼叫與 M4 完全相同（不加 `vdom` 參數，憑證以 `scope=global` 匯入）；其他 VDOM 的每個呼叫都帶 `?vdom=<名稱>`，憑證以 `scope=vdom` 匯入該 VDOM，私鑰不會出現在其他 VDOM。VDOM 名稱建立綁定後不能改，大小寫要與設備相同（1～31 字，英數字與 `._-`）。
 - 同一張憑證綁到同一個 VDOM 的兩種服務時，第二次上傳沿用第一次匯入的物件（W3-c，與 FortiWeb 的 W2-e 相同）：同名、有 CertRoboX 標記且指紋相同才沿用，其他同名物件一律拒絕，不覆蓋。
-- SSL Check 位址（W3-d）：`sslvpn`、`auth` 可以留空，留空時不確認，推送結果是「已寫入，未能確認」。要確認就填服務的監聽位址：SSL VPN 是「VPN → SSL-VPN 設定」的監聽埠（例如 `vpn.example.com:10443`），防火牆認證的 HTTPS 預設是 1003 埠。
+- SSL Check 位址（W3-d）：`sslvpn`、`auth` 可以留空。留空時 agent 在綁定後讀回設備的設定（M5 WP-3b），設定指向剛匯入的物件、下載的憑證指紋也相同，推送結果就是「已寫入，設備設定已確認」；讀回不符或讀不到時是「已寫入，未能確認」。要做 TLS 確認就填服務的監聽位址：SSL VPN 是「VPN → SSL-VPN 設定」的監聽埠（例如 `vpn.example.com:10443`）。防火牆認證的頁面（1003 埠）只有跳出認證畫面時才連得到，**建議留空**（2026-12-23 FG-VM 實測：填 `10.16.0.252:1003` 時連不到，結果「無法確認」）。
 - 沒有 SSL VPN 的 FortiGate（FortiOS 7.6.3 起部分機型拿掉 SSL VPN，W3-f）：`vpn.ssl/settings` 回 404，推送在讀取綁定時就以 `device_unsupported` 失敗，設備不變。
 - 不支援 HA 叢集（M4 只測單機）；不含 FortiManager 代管的設備。
 
