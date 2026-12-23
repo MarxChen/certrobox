@@ -45,6 +45,7 @@
 
 - `rollback`：`auth` 推送前沒有設定憑證時，回滾把 `auth-cert` 設回空字串（未實機驗證）。
 - `cleanup`（W3-h）：`sslvpn`、`auth` 的清理，除了保留清單與管理介面的憑證，也保留同一個 VDOM 的 SSL VPN 與防火牆認證目前用的物件。`management` 的清理維持 M4 的呼叫順序（重播測試不變），被其他設定使用的物件由 FortiOS 拒絕刪除、跳過。
+- 多個綁定（M5 WP-3c）：清理與移除的保留清單包含同一台設備其他綁定的目前版與上一版，所以移除 SSL VPN 時不會刪掉防火牆認證保留的上一版（2026-12-23 FG-VM 實測發現後修正）。沒有 SSL Check 位址、讀回設定確認的推送（「已寫入，設備設定已確認」）也會在 `push_cleanup_days` 天後清理更舊的物件。工作明細的「清理舊憑證」步驟列出刪除的物件。
 - `inventory`（W3-g）：`GET cmdb/system/vdom`（讀不到時只列 `root`），再逐一讀每個 VDOM 的兩個設定；SSL VPN 回 404 的 VDOM 標成「沒有 SSL VPN」，不能選。
 
 | 步驟 | 呼叫 | 說明 |

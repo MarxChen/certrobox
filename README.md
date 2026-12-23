@@ -290,7 +290,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **立即推送**：`POST /api/bindings/{id}/push`（權限 `push.execute`），版本預設是憑證的目前版本。同一目標同時只跑一個工作（409 `push_in_progress`）；目標鎖定時 409 `target_locked`。佇列裡只有工作編號，帳密與私鑰由 worker 從 vault 解密後交給內建的 crx-agent。
 - **推送紀錄**：`GET /api/push-jobs`、`GET /api/push-jobs/{id}`（含每個步驟與確認結果），依 Site 過濾。
 - **鎖定**：回滾失敗時鎖定目標，`POST /api/targets/{id}/unlock` 填理由解除（權限 `target.manage`）。
-- **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`，5～1440 分鐘）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`，1～365 天）自動清理更舊的物件，永遠保留目前與前一版。兩個值都在「系統設定」畫面修改（M5 WP-2d）。
+- **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`，5～1440 分鐘）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`，1～365 天）自動清理更舊的物件，永遠保留目前與前一版；沒有 SSL Check 位址、讀回設定確認的推送也一樣（M5 WP-3c）。同一台設備有多個綁定時，清理與從設備移除都保留其他綁定的目前與前一版，工作明細列出刪除的物件。兩個值都在「系統設定」畫面修改（M5 WP-2d）。
 - **設備網段**：`deploy/.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）。**空值＝不連任何設備**。開發與實驗室設 `10.16.0.0/24,172.16.0.0/24`，改完重建 worker。
 - **稽核**：Site 管理員可以看自己 Site 的稽核 Log。
 - 支援的設備：Proxmox VE、FortiGate（管理介面、SSL VPN、防火牆認證）、FortiWeb（見下面三節）。Ubuntu／AlmaLinux 等整個系統完成後再做。

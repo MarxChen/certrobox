@@ -137,7 +137,7 @@ FortiWeb HA 的兩台設備管理位址各自獨立、服務 IP 共用；設定�
 
 1. 刪除對話框先依最後一次讀取（`GET /api/bindings/{id}/removal`）告訴使用者能不能刪：這個綁定的 policy／SNI 仍在用這張憑證（`still_bound`），或其他 policy／SNI 在用（`still_used`）時不能勾選；可以在對話框「從設備重新讀取」。
 2. 移除工作在設備上再確認一次：讀回綁定，若仍是我們推送的物件 → `remove_still_bound`（拒絕，設備不變）；policy／SNI 已不存在 → 視為已解除；再讀一次設備，物件仍有 `q_ref` 或被列為使用中 → `remove_still_used`；都不在設備上 → 成功（`remove_nothing_left`）。
-3. 以 `cleanup(keep=[])` 刪除：只刪有 CertRoboX 標記、`q_ref` 為 0 的憑證與它的群組（與一般清理的規則相同，也會刪掉這個憑證庫中其他沒有被使用的標記物件）；中繼 CA（`crx-ca-*`）保留。刪完再讀，仍在 → `remove_not_deleted`。
+3. 以 `cleanup` 刪除，保留清單是同一台設備其他綁定的目前版與上一版（M5 WP-3c；之前是空的）：只刪有 CertRoboX 標記、`q_ref` 為 0、不在保留清單的憑證與它的群組（與一般清理的規則相同，也會刪掉這個憑證庫中其他沒有被使用、也沒有綁定保留的標記物件）；中繼 CA（`crx-ca-*`）保留。這個綁定上傳過、但其他綁定也保留的物件（同名沿用）不刪，也不因其他綁定在使用而拒絕；只剩這種物件時結果為成功（`remove_kept_for_others`）。刪完再讀，仍在 → `remove_not_deleted`。policy／SNI 已不在設備上時，`cleanup` 視為它沒有使用任何物件。
 4. 成功後綁定刪除；這次讀到的設備內容也存成最新的讀取。
 
 ## 錯誤對照
