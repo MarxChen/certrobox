@@ -251,11 +251,11 @@ class FortiWebParams(BaseModel):
     """Target parameters (M5 WP-2i, A-4): the ADOMs that "read from the device" lists,
     comma-separated (at most ``ADOMS_MAX`` besides ``root``). ``root`` is always read first
     whether listed or not. Kept as typed, without repeats and spaces (WP-2j: the owner sees
-    what was set); empty is left out of the stored parameters."""
+    what was set); empty is stored as ``root``, what is read then (WP-2k)."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    adoms: str = Field(default="", max_length=ADOMS_TEXT_MAX)
+    adoms: str = Field(default=ROOT_ADOM, max_length=ADOMS_TEXT_MAX)
 
     @field_validator("adoms")
     @classmethod
@@ -267,14 +267,7 @@ class FortiWebParams(BaseModel):
                 names.append(name if name == ROOT_ADOM else _adom_name(name))
         if sum(name != ROOT_ADOM for name in names) > ADOMS_MAX:
             raise ValueError("too many ADOMs")
-        return ",".join(names)
-
-    @model_serializer(mode="wrap")
-    def _without_empty(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        data: dict[str, Any] = handler(self)
-        if not data.get("adoms"):
-            data.pop("adoms", None)
-        return data
+        return ",".join(names) or ROOT_ADOM
 
 
 def target_adoms(params: Mapping[str, Any]) -> list[str]:
@@ -283,7 +276,7 @@ def target_adoms(params: Mapping[str, Any]) -> list[str]:
         text = FortiWebParams.model_validate(dict(params)).adoms
     except ValueError:
         raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid ADOM list") from None
-    return [ROOT_ADOM, *(n for n in (text.split(",") if text else []) if n != ROOT_ADOM)]
+    return [ROOT_ADOM, *(n for n in text.split(",") if n != ROOT_ADOM)]
 
 
 class ServerPolicyScope(_InAdom):

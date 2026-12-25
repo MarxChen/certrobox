@@ -277,7 +277,7 @@ def test_registered_with_its_definition() -> None:
 
 
 def test_params_credential_and_scopes() -> None:
-    assert validate_params(DEFINITION, {}) == {}
+    assert validate_params(DEFINITION, {}) == {"adoms": "root"}
     plain = credential_bytes(DEFINITION, {"username": "crx", "password": PASSWORD})
     assert bytes(plain) == credential_json().replace(" ", "").encode()
     # The user name is public (shown and prefilled); the password never.
@@ -1241,8 +1241,11 @@ def test_adom_scope_and_target_list() -> None:
             validate_scope(DEFINITION, "server_policy", {"policy": POLICY, "adom": bad})
 
     # A-4 (b): the target's ADOM list, kept as typed without repeats and spaces (WP-2j: root
-    # too, so the owner sees what was set); empty is not stored.
-    assert validate_params(DEFINITION, {"adoms": ""}) == {}
+    # too, so the owner sees what was set); empty is stored as root (WP-2k), which is also the
+    # default the target form starts with.
+    for empty in ({}, {"adoms": ""}, {"adoms": " , "}):
+        assert validate_params(DEFINITION, empty) == {"adoms": "root"}
+    assert DEFINITION.params.model_json_schema()["properties"]["adoms"]["default"] == "root"
     assert validate_params(DEFINITION, {"adoms": f" {ADOM}, root,b2,{ADOM}"}) == {
         "adoms": f"{ADOM},root,b2"
     }

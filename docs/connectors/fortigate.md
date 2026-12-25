@@ -33,7 +33,7 @@
 | 埠 | HTTPS 管理埠（`admin-sport`，預設 443；實驗室 FG100F 是 9443） |
 | 參數 | 無 |
 | 帳密 | `api_token`：REST API 管理員的 Token（只能寫入，不會顯示） |
-| 綁定 | 服務 `management`：SSL Check 位址可留空（自動用目標的 `主機@登錄IP:埠`）。`sslvpn`、`auth`：VDOM（留空＝`root`，可以按「從設備讀取」後從清單選），SSL Check 位址可留空（不確認） |
+| 綁定 | 服務 `management`：SSL Check 位址可留空（自動用目標的 `主機@登錄IP:埠`）。`sslvpn`、`auth`：VDOM（表單先填好 `root`，清空也等同 `root`；可以按「從設備讀取」後從清單選），SSL Check 位址可留空（不確認） |
 
 目標頁的「設備上的 VDOM 與憑證」卡片（W3-g）列出設備上的 VDOM（`GET cmdb/system/vdom`）與每個 VDOM 的 SSL VPN、防火牆認證目前用的憑證；只讀取，不改設備。
 
