@@ -251,6 +251,15 @@ export function adomOf(scope: BindingScope): string {
   return String(scope.adom ?? 'root')
 }
 
+/** Whether a FortiWeb target's `adoms` parameter names an ADOM besides root (WP-2j: the list
+ * is kept as typed, root included). */
+export function listsOtherAdoms(adoms: unknown): boolean {
+  return (
+    typeof adoms === 'string' &&
+    adoms.split(',').some((name) => name.trim() !== '' && name.trim() !== 'root')
+  )
+}
+
 /** Two scopes name the same place (same keys and values, in any order). */
 export function sameScope(a: BindingScope, b: BindingScope): boolean {
   const keys = Object.keys(a)
