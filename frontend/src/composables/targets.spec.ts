@@ -149,6 +149,23 @@ describe('values and checks', () => {
     })
   })
 
+  it('starts with the default of the schema, never for a secret (M5 WP-2k)', () => {
+    const fields = schemaFields({
+      properties: {
+        adoms: { type: 'string', default: 'root' },
+        adom: { type: 'string', default: '' },
+        token: { type: 'string', writeOnly: true, default: 'leak' },
+      },
+    })
+    expect(initialValues(fields)).toEqual({ adoms: 'root', adom: '', token: '' })
+    // A target saved before the default shows it; its own value wins.
+    expect(initialValues(fields, {}).adoms).toBe('root')
+    expect(initialValues(fields, { adoms: 'root,adom-a' }).adoms).toBe('root,adom-a')
+    // Picking an option whose scope names the field replaces the default.
+    const scope = schemaFields({ properties: { vdom: { type: 'string', default: 'root' } } })
+    expect(pickedValues(scope, { vdom: 'vd1' })).toEqual({ vdom: 'vd1' })
+  })
+
   it('checks required, pattern and length like the API', () => {
     const [node] = schemaFields(PARAMS)
     if (!node) throw new Error('no field')

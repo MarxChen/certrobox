@@ -34,6 +34,8 @@ export interface FormField {
   minimum: number | null
   maximum: number | null
   options: string[]
+  /** What the API stores when the field is left out; the form starts with it (M5 WP-2k). */
+  default: FieldValue
 }
 
 export type FieldValue = string | number | boolean | null
@@ -57,6 +59,12 @@ function fieldType(prop: SchemaProperty): FieldType {
   return 'string'
 }
 
+function fieldDefault(value: unknown): FieldValue {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? value
+    : null
+}
+
 /** The fields of an object schema, in the schema's order. */
 export function schemaFields(schema: ObjectSchema | null | undefined): FormField[] {
   const required = new Set(schema?.required ?? [])
@@ -72,6 +80,7 @@ export function schemaFields(schema: ObjectSchema | null | undefined): FormField
     minimum: prop.minimum ?? null,
     maximum: prop.maximum ?? null,
     options: (prop.enum ?? []).map((v) => String(v)),
+    default: fieldDefault(prop.default),
   }))
 }
 
@@ -85,14 +94,15 @@ export function serviceAvailable(
   return Object.hasOwn(kind?.scopes ?? {}, service) || !taken.includes(service)
 }
 
-/** Empty form values: the target's own values when editing, never a secret. */
+/** The form's first values: the target's own when editing, else the schema's default (M5 WP-2k:
+ * what the API would store is shown), else empty. Never a secret. */
 export function initialValues(
   fields: readonly FormField[],
   current: Record<string, unknown> = {},
 ): Record<string, FieldValue> {
   const values: Record<string, FieldValue> = {}
   for (const field of fields) {
-    const value = field.secret ? undefined : current[field.name]
+    const value = field.secret ? undefined : (current[field.name] ?? field.default)
     if (field.type === 'boolean') values[field.name] = value === true
     else if (field.type === 'integer') values[field.name] = typeof value === 'number' ? value : null
     else values[field.name] = typeof value === 'string' ? value : ''
