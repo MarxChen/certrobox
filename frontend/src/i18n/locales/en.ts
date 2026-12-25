@@ -1862,6 +1862,7 @@ const en: typeof zhTW = {
         group: 'Certificate group',
         member: 'Member number',
         usedByVirtualServer: 'Used by virtual servers',
+        profile: 'Client SSL profile',
       },
       unsupported: {
         no_https: 'HTTPS not enabled',
@@ -1872,6 +1873,26 @@ const en: typeof zhTW = {
         built_in: 'Built-in group, cannot be changed',
         ocsp_stapling: 'OCSP stapling (not supported)',
       },
+    },
+    virtualServer: {
+      server: 'Virtual server',
+      placeholder: 'Virtual server whose certificate to replace',
+      none: 'At the last read no virtual server used a client SSL profile.',
+      required: 'Pick a virtual server and the certificate to replace, or enter the place by hand.',
+      certificate: 'Certificate to replace',
+      certificatePlaceholder: 'One certificate of the group',
+      certificateHint:
+        'This group has several certificates; the device chooses by the domain the client asks for (SNI). Only the one picked is replaced.',
+      member: 'Member {member}',
+      default: 'Default',
+      path: 'Place on the device',
+      pathText:
+        'Client SSL profile "{profile}" → certificate group "{group}" → member {member}, certificate in use: {certificate}',
+      shared: 'This certificate group is also used by {names}: they get the new certificate too.',
+      builtIn:
+        'This virtual server uses a built-in certificate group, which cannot be changed. On the FortiADC, create your own local certificate group, select it in the client SSL profile, then read again. If the client SSL profile is built in too, clone it first and let the virtual server use the clone.',
+      manual: 'Enter the group and member number by hand',
+      manualHint: 'Only needed when the device cannot be read, or no virtual server uses the group yet.',
     },
     certificateIntro:
       'Devices this certificate is bound to, and what each device was last seen presenting. Bindings are added and changed on the push target\'s page.',

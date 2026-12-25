@@ -10,6 +10,7 @@ import type {
 
 import {
   adomOf,
+  blockedReason,
   canRemoveFromDevice,
   clearValues,
   fieldProblem,
@@ -28,10 +29,12 @@ import {
   scopeKey,
   servedThrough,
   serviceAvailable,
+  soleMember,
   targetGaps,
   toBody,
   unusedOption,
   vdomRows,
+  virtualServers,
   withPin,
   withoutPin,
 } from './targets'
@@ -382,6 +385,46 @@ describe('M5 WP-2b what the device offers', () => {
     expect(servedThrough('cert_group')?.unused).toBe('unusedGroup')
     expect(servedThrough('sslvpn')).toBeNull()
     expect(servedThrough('constructor')).toBeNull()
+  })
+
+  describe('FortiADC virtual servers (M5 WP-4b)', () => {
+    const member = (
+      group: string,
+      number: number,
+      used_by: string[],
+      unsupported: string | null = null,
+    ): ScopeOption => ({
+      scope: { group, member: number, vdom: 'root' },
+      details: { certificate: `${group}-${number}` },
+      used_by,
+      unsupported,
+    })
+    const builtIn = member('LOCAL_CERT_GROUP', 1, ['vs-default'], 'built_in')
+    const www = member('sites', 1, ['vs-b', 'vs-a'])
+    const api = member('sites', 2, ['vs-b', 'vs-a'])
+    const idle = member('idle', 1, [])
+
+    it('lists each virtual server with the members of its group', () => {
+      const servers = virtualServers([builtIn, www, api, idle])
+      expect(servers.map((s) => s.name)).toEqual(['vs-a', 'vs-b', 'vs-default'])
+      // Two servers sharing a group lead to the same members, so to the same binding.
+      expect(servers[0]?.members).toEqual([www, api])
+      expect(servers[1]?.members).toEqual([www, api])
+      expect(virtualServers([idle])).toEqual([])
+    })
+
+    it('picks the only certificate by itself, never one of several or one not supported', () => {
+      expect(soleMember([www])).toBe(www)
+      expect(soleMember([www, api])).toBeNull()
+      expect(soleMember([builtIn])).toBeNull()
+      expect(soleMember([])).toBeNull()
+    })
+
+    it('tells why nothing can be replaced only when no member can', () => {
+      expect(blockedReason([builtIn])).toBe('built_in')
+      expect(blockedReason([member('x', 1, ['v'], 'ocsp_stapling'), www])).toBeNull()
+      expect(blockedReason([])).toBeNull()
+    })
   })
 
   const check = (over: Partial<RemovalCheck>): RemovalCheck => ({
