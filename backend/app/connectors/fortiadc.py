@@ -119,6 +119,7 @@ ROOT_VDOM = "root"
 GLOBAL = "global"
 DETAIL_VALUE_MAX = 64
 USED_BY_NAME_MAX = 130
+PROFILES_MAX = 200
 # How ``used_by`` names the GUI setting: its label in the GUI.
 GUI_SETTING = "HTTPS Server Cert"
 # Why a scope option would be refused (``ScopeOption.unsupported``).
@@ -329,6 +330,19 @@ def _member_unsupported(group: Mapping[str, Any], member: Mapping[str, Any]) -> 
     if _text(member.get("OCSP_stapling")) or _text(member.get("extra_OCSP_stapling")):
         return UNSUPPORTED_OCSP
     return None
+
+
+def _member_details(member: Mapping[str, Any], profiles: Sequence[str]) -> dict[str, str]:
+    """What the binding form shows beside a member (WP-4b): the certificate it uses, whether it
+    is the group's default one, and the client SSL profiles that use the group."""
+    details: dict[str, str] = {}
+    if certificate := _text(member.get("local_cert")):
+        details["certificate"] = certificate[:DETAIL_VALUE_MAX]
+    if _enabled(member.get("default")):
+        details["default"] = "enable"
+    if profiles:
+        details["profile"] = ", ".join(profiles)[:PROFILES_MAX]
+    return details
 
 
 def _names(values: Sequence[str]) -> tuple[str, ...]:
@@ -897,20 +911,28 @@ class FortiADCConnector:
 
     # --- what the device offers (F-6) -----------------------------------------------------------
 
-    async def _group_users(self, target: TargetInfo, vdom: str | None) -> dict[str, list[str]]:
-        """Local certificate group -> the virtual servers whose client SSL profile uses it."""
+    async def _group_users(
+        self, target: TargetInfo, vdom: str | None
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        """Local certificate group -> the virtual servers whose client SSL profile uses it, and
+        -> those profiles (WP-4b S-1)."""
         group_of = {
             name: _text(entry.get("local_certificate_group"))
             for name, entry in _by_key(await self._list(target, _PROFILE, vdom)).items()
         }
         users: dict[str, list[str]] = {}
+        through: dict[str, list[str]] = {}
         for name, entry in _by_key(await self._list(target, _VIRTUAL_SERVER, vdom)).items():
             # The field naming the profile is not documented: any *ssl* field holding the name
             # of a client SSL profile.
             profiles = {_text(v) for k, v in entry.items() if "ssl" in k.lower()}
-            for group in {group_of[p] for p in profiles if group_of.get(p)}:
-                users.setdefault(group, []).append(name)
-        return users
+            for profile in sorted(p for p in profiles if group_of.get(p)):
+                group = group_of[profile]
+                if name not in users.setdefault(group, []):
+                    users[group].append(name)
+                if profile not in through.setdefault(group, []):
+                    through[group].append(profile)
+        return users, through
 
     async def inventory(self, target: TargetInfo) -> DeviceInventory:
         """The members of every local certificate group (with the virtual servers using the
@@ -930,7 +952,7 @@ class FortiADCConnector:
         store: dict[str, Mapping[str, Any]] = {}
         for view in views:
             prefix = "" if view is None else f"{view}: "
-            servers = await self._group_users(target, view)
+            servers, profiles = await self._group_users(target, view)
             for group, entry in _by_key(await self._list(target, _LOCAL_GROUP, view)).items():
                 members = await self._members(target, _LOCAL_GROUP, view, group)
                 for number, member in _by_key(members).items():
@@ -950,9 +972,7 @@ class FortiADCConnector:
                                 "member": int(number),
                                 "vdom": view or ROOT_VDOM,
                             },
-                            details={"certificate": certificate[:DETAIL_VALUE_MAX]}
-                            if certificate
-                            else {},
+                            details=_member_details(member, profiles.get(group, [])),
                             used_by=_names([f"{prefix}{s}" for s in servers.get(group, [])]),
                             unsupported=_member_unsupported(entry, member),
                         )
