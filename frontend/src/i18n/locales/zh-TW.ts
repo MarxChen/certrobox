@@ -1609,6 +1609,8 @@ export default {
       sni: 'SNI 設定名稱',
       domain: '網域',
       vdom: 'VDOM',
+      adom: 'ADOM',
+      adoms: '要讀取的 ADOM',
     },
     fieldHints: {
       node: 'PVE 網頁左側「資料中心」下的節點名稱，大小寫要相同，例如 PVE249。',
@@ -1621,6 +1623,8 @@ export default {
       sni: 'FortiWeb「System → Certificates → SNI」裡的名稱，大小寫要相同。',
       domain: '這個 SNI 設定裡要換憑證的那一筆網域，照設備上的寫法填。',
       vdom: 'FortiGate 的 VDOM 名稱，大小寫要相同。沒有開多 VDOM 時留空（等同 root）。建立後不能修改。',
+      adom: 'FortiWeb 的 ADOM 名稱，大小寫要相同。沒有開 ADOM 時留空（等同 root）。建立後不能修改。',
+      adoms: '有開 ADOM 時，填 root 以外要讀取的 ADOM，用逗號分隔，最多 16 個。FortiWeb 的 API 不提供 ADOM 清單，所以要手動填。沒開 ADOM 就留空。',
     },
     problems: {
       required: '必填',
@@ -1797,6 +1801,7 @@ export default {
         usedBy: '使用的 Server Policy',
         status: '狀態',
         vdom: 'VDOM',
+        adom: 'ADOM',
         sslvpn: 'SSL VPN 憑證',
         auth: '防火牆認證憑證',
       },

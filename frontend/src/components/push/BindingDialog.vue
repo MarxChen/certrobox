@@ -28,6 +28,7 @@ import { targetCheckAddress, usesTargetAddress } from '@/composables/bindingChec
 import {
   initialValues,
   inventoryOptions,
+  pickedValues,
   problems,
   schemaFields,
   scopeKey,
@@ -152,7 +153,9 @@ watch(service, () => {
   picked.value = null
 })
 watch(pickedOption, (option) => {
-  if (option) scopeValues.value = { ...scopeValues.value, ...option.scope }
+  // From empty fields: a root option has no `adom` / `vdom`, and one picked before must not
+  // leave its own (M5 WP-2i).
+  if (option) scopeValues.value = pickedValues(scopeFields.value, option.scope)
 })
 
 /** A failed read of the device: its code in words (a 502 carries the Connector's code). */

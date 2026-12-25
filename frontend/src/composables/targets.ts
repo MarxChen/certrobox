@@ -230,6 +230,27 @@ export function canRemoveFromDevice(
 
 // --- what the device offers (M5 WP-2b) ----------------------------------------------------
 
+/** The scope form's values for an option picked from the device: every field from empty,
+ * then the option's values (M5 WP-2i: a root option carries no `adom` / `vdom`, so one
+ * picked before must not leave its own). */
+export function pickedValues(
+  fields: readonly FormField[],
+  scope: BindingScope,
+): Record<string, FieldValue> {
+  const values = initialValues(fields)
+  for (const field of fields) {
+    const value = scope[field.name]
+    if (value === undefined) continue
+    values[field.name] = field.type === 'string' || field.type === 'select' ? String(value) : value
+  }
+  return values
+}
+
+/** The FortiWeb ADOM a scope is in (M5 WP-2i): `root` without one. */
+export function adomOf(scope: BindingScope): string {
+  return String(scope.adom ?? 'root')
+}
+
 /** Two scopes name the same place (same keys and values, in any order). */
 export function sameScope(a: BindingScope, b: BindingScope): boolean {
   const keys = Object.keys(a)
