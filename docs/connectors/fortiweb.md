@@ -28,7 +28,7 @@
 | 主機 | FortiWeb 的 DNS 名稱或 IP（SNI 與 Host 用這個） |
 | IP | 管理位址（建議填，agent 只連這個位址） |
 | 埠 | HTTPS 管理埠（預設 443） |
-| 參數 | `adoms`：選填，開了 ADOM 時「從設備讀取」要讀的 ADOM（逗號分隔，`root` 以外最多 16 個；WP-2i）。照填的內容保存，只去掉重複與空白；`root` 一律先讀，填不填都可以（WP-2j）。沒開 ADOM 時留空 |
+| 參數 | `adoms`：選填，開了 ADOM 時「從設備讀取」要讀的 ADOM（逗號分隔，`root` 以外最多 16 個；WP-2i）。照填的內容保存，只去掉重複與空白；`root` 一律先讀（WP-2j）。預設 `root`：表單先填好，沒填或清空時存成 `root`（WP-2k）。沒開 ADOM 時維持 `root` |
 | 帳密 | `username`、`password`：專用管理員帳號（密碼只能寫入，不會顯示） |
 | 綁定 | 依上表選服務與參數；`server_policy`、`sni` 的 SSL Check 位址填服務位址（例如 `a.lab.example@172.16.0.162:443`） |
 

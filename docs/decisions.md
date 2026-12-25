@@ -4191,3 +4191,20 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`tests/test_fortigate_services.py`（API 管理員沒有的 VDOM 回 403 時說明帶 VDOM 名稱、不含 Token；`root` 的說明不變）。實機測試只在專案負責人明確要求時執行。
 
+結果：已合併 PR #94（2026-12-25 14:43，main `e873dbd`）；crx-dev 實測 7 項中 6 項通過（15:04），未通過的「名稱格式不對時直接停下」是檢查腳本的比對寫錯，pytest 確實在收集時停下，腳本已修正；FG-VM 的 SSL VPN 立即推送正常（15:08）。FG-VM 的唯讀診斷（15:16，FortiOS 7.2.14，`no-vdom`）：VDOM 清單只有 `root`，`root` 帶不帶 `?vdom=root` 的本機憑證清單相同（19 張，`range` 都是 `global`），SSL VPN 使用 CertRoboX 匯入的憑證。多 VDOM 仍待實體 FortiGate。
+
+## M5 WP-2k：目標的 ADOM 清單預設 root（2026-12-25）
+
+範圍：WP-2j 已合併 PR #93，crx-dev 實測 8 項、手動檢查 4 項通過（2026-12-25 15:04）。專案負責人同時提出：「要讀取的 ADOM」沒填時，預設直接填 `root` 是否合理。15:06 在卡片選「預設填 root」核准。屬 WP-2j 的後續修正；分支 `feat/m5-wp2k-fortiweb-adom-default`，從 main `e873dbd` 開。
+
+| 項目 | 決定 |
+| --- | --- |
+| 目標參數 `adoms` | 預設 `root`；沒填或清空時存成 `root`（取代 WP-2j 的「留空仍不存」）。讀取的 ADOM 不變 |
+| 既有的目標 | 不用 migration：資料庫沒有這個鍵時照舊讀 `root`；編輯時欄位顯示 `root`，儲存後才寫入 |
+| 表單的預設值 | 表單先填好設備定義（JSON Schema）的 `default`，已有的值優先，機密欄位不套用。FortiGate 綁定的 `vdom` 預設本來就是 `root`，所以也會先填好；儲存的內容不變 |
+| 綁定範圍的 `adom` | 不變：留空或 `root` 存成沒有這個鍵（A-1），否則同一條 policy 會有兩個綁定 |
+
+內容：`app/connectors/fortiweb.py`（`FortiWebParams`）；前端 `composables/targets.ts`（`FormField.default`、`initialValues()`）；i18n 欄位說明；`docs/connectors/fortiweb.md`、`fortigate.md`、README。不改：Connector 介面、工作協定、資料表、回滾邏輯。
+
+測試：`tests/test_fortiweb_connector.py`（沒填、空白都存成 `root`，格式帶預設值）；`tests/test_push_fortiweb.py`（API 清空後存成 `root`）；前端 `composables/targets.spec.ts`（先填預設值、已有的值優先、機密欄位不套用）。
+
