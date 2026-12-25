@@ -316,7 +316,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 說明、權限與 Token 建立步驟見 [docs/connectors/fortigate.md](docs/connectors/fortigate.md)（管理介面經 FG-VM 實機驗證；SSL VPN、防火牆認證與 VDOM **尚未實機驗證**）。
 
 - 種類 `fortigate`，一台 FortiGate 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，信任主機只填中控台），埠是 HTTPS 管理埠。服務 `management`（管理介面，設定檔要有「系統」設定讀寫）、`sslvpn`（SSL VPN）、`auth`（防火牆認證與 Captive Portal）；後兩者要再加「VPN」「使用者與認證」讀寫。
-- `sslvpn`、`auth` 的綁定有選填的 VDOM（留空＝`root`；目標頁可以「從設備讀取」VDOM 清單）。其他 VDOM 的憑證匯入該 VDOM，不放全域。SSL Check 位址可留空（不確認）；要確認就填服務的監聽位址（SSL VPN 埠、認證預設 1003）。
+- `sslvpn`、`auth` 的綁定有選填的 VDOM（留空＝`root`；目標頁可以「從設備讀取」VDOM 清單）。其他 VDOM 的憑證匯入該 VDOM，不放全域。REST API 管理員的 VDOM 清單要包含每個要綁的 VDOM，否則 FortiGate 回 403。SSL Check 位址可留空（不確認）；要確認就填服務的監聽位址（SSL VPN 埠、認證預設 1003）。
 - 推送 = 中繼匯入 CA 庫 → 憑證與私鑰以 PKCS#12 匯入（標記為 CertRoboX 匯入）→ 設定 `admin-server-cert`／`servercert`／`auth-cert` → TLS 確認；失敗時綁回推送前的物件。同一張憑證綁到同一個 VDOM 的多個服務只匯入一次。延後清理只刪有標記、沒在使用的舊憑證。
 - 從設備移除時，管理介面換回出廠的 `Fortinet_GUI_Server`，SSL VPN 與防火牆認證換回 `Fortinet_Factory`。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortigate_lab.py -s`（管理介面）、`tests/test_fortigate_services_lab.py`（`root` 的 SSL VPN 與防火牆認證）（只在需要時手動執行）。
