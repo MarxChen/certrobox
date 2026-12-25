@@ -7,10 +7,18 @@ The management service needs the ``admingrp`` write permission, which also manag
 administrator accounts: accepted by the project owner for W2-j (2026-12-17).
 
 FortiWeb's REST API (``/api/v2.0``) has no API token: every request carries
-``Authorization: base64({"username", "password", "vdom": "root"})`` (W2-a). The credential is
-sent only to a pinned management certificate, like the FortiGate Connector. ADOMs are not
-supported: ``vdom`` is always ``root`` (W2-d). Every FortiWeb VM presents the same factory
-management certificate (lab, 2026-12-16), so pinning it does not tell two devices apart.
+``Authorization: base64({"username", "password", "vdom": <ADOM>})`` (W2-a). The credential is
+sent only to a pinned management certificate, like the FortiGate Connector. Every FortiWeb VM
+presents the same factory management certificate (lab, 2026-12-16), so pinning it does not
+tell two devices apart.
+
+ADOMs (M5 WP-2i, AUTH-WP-2i 2026-12-25; from Fortinet's documentation, **not verified on a
+device**): ``server_policy`` and ``sni`` take an optional scope ``adom``; every request of such a
+binding logs in with ``vdom: <ADOM>``, the others (and the HA check) with ``root`` exactly as
+before. The certificates are uploaded with the binding's login too, wherever the device keeps
+them (the documentation lists X.509 certificates among the global settings). The target's
+optional parameter ``adoms`` names the ADOMs that ``inventory`` reads besides ``root``: the API
+has no call that lists them.
 
 Read paths confirmed by the read-only lab diagnostics on FortiWeb 7.6.11 and 8.0.8
 (2026-12-17); write paths are from Fortinet's configuration API specification (``/api/v2.0/cmdb``,
@@ -93,7 +101,7 @@ import re
 import secrets
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 from urllib.parse import quote
 
@@ -102,7 +110,15 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
-from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 from app.agent.protocol import DEFAULT_INTERVALS
 from app.connectors.base import (
@@ -122,11 +138,12 @@ from app.connectors.base import (
     DeviceBinding,
     DeviceInventory,
     InventoryObject,
+    ParamValue,
     ScopeOption,
     TargetInfo,
     UploadedObject,
 )
-from app.connectors.devices import DeviceDefinition, NoParams
+from app.connectors.devices import DeviceDefinition
 from app.connectors.pinned_http import PinMismatch, PinnedTransport, url_host
 
 KIND = "fortiweb"
@@ -168,6 +185,11 @@ _OBJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9 _.()-]{0,62}$")
 # regular``, a regular expression (the lab has ``.*``). Only compared, exactly, with the
 # configured domains; never sent to the device.
 _DOMAIN_RE = re.compile(r"^[!-~]{1,64}$")
+# ADOM names (M5 WP-2i): the FortiGate VDOM rule, at most 31 characters.
+_ADOM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$")
+ROOT_ADOM = "root"
+ADOMS_MAX = 16
+ADOMS_TEXT_MAX = 16 * 32
 
 
 class FortiWebCredential(BaseModel):
@@ -195,12 +217,79 @@ class FortiWebCredential(BaseModel):
         return value
 
 
-class ServerPolicyScope(BaseModel):
-    """Which server policy (W2-b)."""
+def _adom_name(value: str) -> str:
+    if not _ADOM_RE.fullmatch(value):
+        raise ValueError("invalid ADOM name")
+    return value
+
+
+class _InAdom(BaseModel):
+    """The optional ADOM of a server policy or SNI binding (M5 WP-2i, A-1). Empty and ``root``
+    are left out of the stored scope, so a binding made before ADOMs and one naming ``root``
+    are the same place (the binding's unique key compares the JSON). Each scope declares
+    ``adom`` after its own fields, so forms list it last."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
+    @field_validator("adom", check_fields=False)
+    @classmethod
+    def _adom(cls, value: str) -> str:
+        value = value.strip()
+        if not value or value == ROOT_ADOM:
+            return ""
+        return _adom_name(value)
+
+    @model_serializer(mode="wrap")
+    def _without_root(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not data.get("adom"):
+            data.pop("adom", None)
+        return data
+
+
+class FortiWebParams(BaseModel):
+    """Target parameters (M5 WP-2i, A-4): the ADOMs besides ``root`` that "read from the
+    device" lists, comma-separated (at most ``ADOMS_MAX``). Empty = ``root`` only, and left
+    out of the stored parameters."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    adoms: str = Field(default="", max_length=ADOMS_TEXT_MAX)
+
+    @field_validator("adoms")
+    @classmethod
+    def _adoms(cls, value: str) -> str:
+        names: list[str] = []
+        for part in value.split(","):
+            name = part.strip()
+            if name and name != ROOT_ADOM and name not in names:
+                names.append(_adom_name(name))
+        if len(names) > ADOMS_MAX:
+            raise ValueError("too many ADOMs")
+        return ",".join(names)
+
+    @model_serializer(mode="wrap")
+    def _without_empty(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not data.get("adoms"):
+            data.pop("adoms", None)
+        return data
+
+
+def target_adoms(params: Mapping[str, Any]) -> list[str]:
+    """The ADOMs "read from the device" lists: ``root``, then the target's ``adoms``."""
+    try:
+        text = FortiWebParams.model_validate(dict(params)).adoms
+    except ValueError:
+        raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid ADOM list") from None
+    return [ROOT_ADOM, *(text.split(",") if text else [])]
+
+
+class ServerPolicyScope(_InAdom):
+    """Which server policy (W2-b), in which ADOM (WP-2i)."""
+
     policy: str
+    adom: str = Field(default="", max_length=31)
 
     @field_validator("policy")
     @classmethod
@@ -210,13 +299,12 @@ class ServerPolicyScope(BaseModel):
         return value
 
 
-class SniScope(BaseModel):
-    """Which domain of which SNI configuration (W2-b)."""
-
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+class SniScope(_InAdom):
+    """Which domain of which SNI configuration (W2-b), in which ADOM (WP-2i)."""
 
     sni: str
     domain: str
+    adom: str = Field(default="", max_length=31)
 
     @field_validator("sni")
     @classmethod
@@ -238,7 +326,7 @@ DEFINITION = DeviceDefinition(
     default_port=DEFAULT_PORT,
     services=SERVICES,
     credential=FortiWebCredential,
-    params=NoParams,
+    params=FortiWebParams,
     # The GUI and the policy's HTTPS service may take a few seconds to present a new certificate.
     postcheck_first_wait=5.0,
     postcheck_intervals=DEFAULT_INTERVALS,
@@ -514,7 +602,26 @@ class FortiWebConnector:
     # --- plumbing -----------------------------------------------------------------------------
 
     @staticmethod
-    def _authorization(target: TargetInfo) -> str:
+    def _adom(target: TargetInfo) -> str:
+        """The ADOM the target's scope names (WP-2i), ``root`` without one."""
+        value = target.scope.get("adom") if target.scope else None
+        if value is None or value in ("", ROOT_ADOM):
+            return ROOT_ADOM
+        if not isinstance(value, str) or not _ADOM_RE.fullmatch(value):
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid scope")
+        return value
+
+    @staticmethod
+    def _in_root(target: TargetInfo) -> TargetInfo:
+        """The target with no scope: global calls (the HA status) log in to ``root``."""
+        return replace(target, scope={}) if target.scope else target
+
+    @staticmethod
+    def _in_adom(target: TargetInfo, adom: str) -> TargetInfo:
+        return replace(target, scope={} if adom == ROOT_ADOM else {"adom": adom})
+
+    @classmethod
+    def _authorization(cls, target: TargetInfo) -> str:
         try:
             data = json.loads(target.credential.reveal())
             user, password = data["username"], data["password"]
@@ -527,7 +634,7 @@ class FortiWebConnector:
             or not 1 <= len(password) <= PASSWORD_MAX
         ):
             raise ConnectorError(DEVICE_AUTH_FAILED, "credential is not a FortiWeb login")
-        login = json.dumps({"username": user, "password": password, "vdom": "root"})
+        login = json.dumps({"username": user, "password": password, "vdom": cls._adom(target)})
         return base64.b64encode(login.encode()).decode("ascii")
 
     async def _call(
@@ -929,7 +1036,7 @@ class FortiWebConnector:
         ``cfg_sync_state`` ``Secondary`` on a secondary. A FortiWeb without the status (404)
         is taken as a standalone unit."""
         try:
-            body = await self._request(target, "GET", "system/status.hastatus")
+            body = await self._request(self._in_root(target), "GET", "system/status.hastatus")
         except ConnectorError as error:
             if error.code == DEVICE_UNSUPPORTED:
                 return
@@ -1108,74 +1215,94 @@ class FortiWebConnector:
     async def inventory(self, target: TargetInfo) -> DeviceInventory:
         """The server policies, the SNI entries (with the policies using each SNI
         configuration) and the policy store's certificates with their references. Read-only;
-        refused on an HA secondary like every job."""
+        refused on an HA secondary like every job.
+
+        ADOMs (WP-2i): ``root``, then each ADOM of the target's ``adoms`` parameter, logged in
+        to that ADOM; its options carry ``adom`` in their scope and the names in ``used_by``
+        are prefixed with it. The certificates of every ADOM's store are merged by name (one
+        store, if the device keeps them globally); the first answer gives the references.
+        With ``root`` only, the requests are the ones of WP-2b. A removal reads for a binding
+        (its scope set): that binding's ADOM is read too when the list leaves it out, so what
+        uses the certificate there is seen (A-5)."""
         await self._ha_guard(target)
         truncated = False
-        sni_users: dict[str, list[str]] = {}
         cert_users: dict[str, list[str]] = {}
-
         policies: list[ScopeOption] = []
-        for entry in await self._list(target, "cmdb/server-policy/policy"):
-            name = _text(entry.get("name"))
-            if not _OBJECT_RE.fullmatch(name):
-                continue
-            certificate = _text(entry.get("certificate"))
-            sni = _text(entry.get("sni-certificate")) if _enabled(entry.get("sni")) else ""
-            if sni:
-                sni_users.setdefault(sni, []).append(name)
-            if certificate:
-                cert_users.setdefault(certificate, []).append(name)
-            if len(policies) >= INVENTORY_MAX:
-                truncated = True
-                continue
-            details = {"certificate": certificate[:DETAIL_VALUE_MAX]} if certificate else {}
-            if sni:
-                details["sni"] = sni[:DETAIL_VALUE_MAX]
-            policies.append(
-                ScopeOption(
-                    scope={"policy": name},
-                    details=details,
-                    unsupported=_policy_unsupported(entry),
-                )
-            )
-
         snis: list[ScopeOption] = []
-        for sni_entry in await self._list(target, "cmdb/system/certificate.sni"):
-            sni = _text(sni_entry.get("name"))
-            if not _OBJECT_RE.fullmatch(sni):
-                continue
-            if len(snis) >= INVENTORY_MAX:
-                truncated = True
-                break
-            members = await self._list(
-                target, self._mkey("cmdb/system/certificate.sni/members", sni)
-            )
-            domains = Counter(_text(m.get("domain")) for m in members)
-            for member in members:
-                domain = _text(member.get("domain"))
-                if not _DOMAIN_RE.fullmatch(domain):
+        store: dict[str, Mapping[str, Any]] = {}
+        adoms = target_adoms(target.params)
+        if (own := self._adom(target)) not in adoms:
+            adoms.append(own)
+
+        for adom in adoms:
+            here = self._in_adom(target, adom)
+            prefix = "" if adom == ROOT_ADOM else f"{adom}: "
+            where: dict[str, ParamValue] = {} if adom == ROOT_ADOM else {"adom": adom}
+            sni_users: dict[str, list[str]] = {}
+
+            for entry in await self._list(here, "cmdb/server-policy/policy"):
+                name = _text(entry.get("name"))
+                if not _OBJECT_RE.fullmatch(name):
                     continue
-                certificate = _text(member.get("local-cert"))
+                certificate = _text(entry.get("certificate"))
+                sni = _text(entry.get("sni-certificate")) if _enabled(entry.get("sni")) else ""
+                if sni:
+                    sni_users.setdefault(sni, []).append(f"{prefix}{name}")
                 if certificate:
-                    cert_users.setdefault(certificate, []).append(f"{sni} / {domain}")
-                if len(snis) >= INVENTORY_MAX:
+                    cert_users.setdefault(certificate, []).append(f"{prefix}{name}")
+                if len(policies) >= INVENTORY_MAX:
                     truncated = True
                     continue
-                snis.append(
+                details = {"certificate": certificate[:DETAIL_VALUE_MAX]} if certificate else {}
+                if sni:
+                    details["sni"] = sni[:DETAIL_VALUE_MAX]
+                policies.append(
                     ScopeOption(
-                        scope={"sni": sni, "domain": domain},
-                        details={"certificate": certificate[:DETAIL_VALUE_MAX]}
-                        if certificate
-                        else {},
-                        used_by=_names(sni_users.get(sni, [])),
-                        unsupported="duplicate_domain"
-                        if domains[domain] > 1
-                        else _sni_unsupported(member),
+                        scope={"policy": name, **where},
+                        details=details,
+                        unsupported=_policy_unsupported(entry),
                     )
                 )
 
+            for sni_entry in await self._list(here, "cmdb/system/certificate.sni"):
+                sni = _text(sni_entry.get("name"))
+                if not _OBJECT_RE.fullmatch(sni):
+                    continue
+                if len(snis) >= INVENTORY_MAX:
+                    truncated = True
+                    break
+                members = await self._list(
+                    here, self._mkey("cmdb/system/certificate.sni/members", sni)
+                )
+                domains = Counter(_text(m.get("domain")) for m in members)
+                for member in members:
+                    domain = _text(member.get("domain"))
+                    if not _DOMAIN_RE.fullmatch(domain):
+                        continue
+                    certificate = _text(member.get("local-cert"))
+                    if certificate:
+                        cert_users.setdefault(certificate, []).append(f"{prefix}{sni} / {domain}")
+                    if len(snis) >= INVENTORY_MAX:
+                        truncated = True
+                        continue
+                    snis.append(
+                        ScopeOption(
+                            scope={"sni": sni, "domain": domain, **where},
+                            details={"certificate": certificate[:DETAIL_VALUE_MAX]}
+                            if certificate
+                            else {},
+                            used_by=_names(sni_users.get(sni, [])),
+                            unsupported="duplicate_domain"
+                            if domains[domain] > 1
+                            else _sni_unsupported(member),
+                        )
+                    )
+
+            for name, entry in _by_name(await self._list(here, _POLICY_STORE.local)).items():
+                store.setdefault(name, entry)
+
         objects: list[InventoryObject] = []
-        for name, entry in _by_name(await self._list(target, _POLICY_STORE.local)).items():
+        for name, entry in store.items():
             if len(objects) >= INVENTORY_MAX:
                 truncated = True
                 break

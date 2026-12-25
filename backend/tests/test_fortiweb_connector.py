@@ -75,6 +75,7 @@ from app.connectors.fortiweb import (
     FortiWebConnector,
     group_name,
     object_name,
+    target_adoms,
 )
 from tests.agent_fixtures import Versions, allow_all, no_sleep, resolve_local
 from tests.fortiweb_fake import (
@@ -86,6 +87,7 @@ from tests.fortiweb_fake import (
     SNI_NAME,
     FakeFortiWeb,
     credential_json,
+    default_policy,
 )
 
 POLICY_SCOPE = {"policy": POLICY}
@@ -125,13 +127,14 @@ def target(
     pins: Sequence[str] | None = None,
     credential: str | None = None,
     port: int | None = None,
+    params: Mapping[str, str] | None = None,
 ) -> TargetInfo:
     return TargetInfo(
         kind="fortiweb",
         host=HOST,
         port=port or fw.port,
         address="127.0.0.1",
-        params={},
+        params=dict(params or {}),
         credential=Secret(credential or credential_json()),
         tls_pins=tuple(pins if pins is not None else (fw.management.fingerprint,)),
         scope=dict(POLICY_SCOPE if scope is None else scope),
@@ -169,11 +172,16 @@ def job(
     *,
     faults: Sequence[Fault] = (),
     port: int | None = None,
+    scope: Mapping[str, str] | None = None,
 ) -> JobMessage:
     now = datetime.now(UTC)
     material = versions.material()
     management = service == "management"
-    scopes = {"management": {}, "server_policy": POLICY_SCOPE, "sni": SNI_SCOPE}
+    scopes: dict[str, Mapping[str, str]] = {
+        "management": {},
+        "server_policy": POLICY_SCOPE,
+        "sni": SNI_SCOPE,
+    }
     return JobMessage(
         job_id=uuid.uuid4(),
         trace_id="trace-fortiweb",
@@ -191,7 +199,7 @@ def job(
                 # fingerprint. Other services keep the management API's own.
                 tls_pins=[fw.management.fingerprint]
                 + ([material.fingerprint] if management else []),
-                scope=scopes[service],
+                scope=dict(scopes[service] if scope is None else scope),
             ),
             service=service,
             confirm=f"{HOST}@127.0.0.1:{port or fw.port}" if management else fw.confirm(),
@@ -982,7 +990,11 @@ def discover_job(fw: FakeFortiWeb, *, pins: Sequence[str] | None = None) -> Disc
 
 
 def remove_unused_job(
-    fw: FakeFortiWeb, service: str, fingerprints: Sequence[str], objects: Sequence[str]
+    fw: FakeFortiWeb,
+    service: str,
+    fingerprints: Sequence[str],
+    objects: Sequence[str],
+    scope: Mapping[str, str] | None = None,
 ) -> RemoveJobMessage:
     now = datetime.now(UTC)
     return RemoveJobMessage(
@@ -998,7 +1010,13 @@ def remove_unused_job(
                 params={},
                 credential=Secret(credential_json()),
                 tls_pins=[fw.management.fingerprint],
-                scope=POLICY_SCOPE if service == "server_policy" else SNI_SCOPE,
+                scope=dict(
+                    scope
+                    if scope is not None
+                    else POLICY_SCOPE
+                    if service == "server_policy"
+                    else SNI_SCOPE
+                ),
             ),
             service=service,
             fingerprints=list(fingerprints),
@@ -1182,3 +1200,215 @@ async def test_remove_unused_with_nothing_left_on_the_device(fw: FakeFortiWeb) -
     )
     assert (result.outcome, result.code) == (Outcome.SUCCESS, REMOVE_NOTHING_LEFT)
     assert result.deleted == []
+
+
+# --- ADOMs (M5 WP-2i): from the documentation, not verified on a device --------------------------
+
+ADOM = "adom-a"
+ADOM_POLICY = {"policy": POLICY, "adom": ADOM}
+
+
+def logins_by_path(fw: FakeFortiWeb) -> set[tuple[str, str]]:
+    """(``hastatus`` or ``other``, the login's ``vdom``) of every request so far."""
+    return {
+        ("hastatus" if path.endswith("/system/status.hastatus") else "other", vdom)
+        for (_, path, _, _), vdom in zip(fw.requests, fw.logins, strict=True)
+    }
+
+
+def install_old_in_adom(fw: FakeFortiWeb, versions: Versions) -> str:
+    """The ADOM's policy uses a certificate imported by hand; the HTTPS service presents it."""
+    fw.add_adom(ADOM)
+    fw.add_local("www-old", versions.old, versions.old_key)
+    fw.adoms[ADOM].policies[POLICY]["certificate"] = "www-old"
+    fw.serve_adom = ADOM
+    return "www-old"
+
+
+def test_adom_scope_and_target_list() -> None:
+    # A-1: empty and root are the same place as a binding made before ADOMs.
+    for scope in ({"policy": POLICY, "adom": ""}, {"policy": POLICY, "adom": "root"}):
+        assert validate_scope(DEFINITION, "server_policy", scope) == POLICY_SCOPE
+    assert validate_scope(DEFINITION, "server_policy", {"policy": POLICY, "adom": f" {ADOM} "}) == (
+        ADOM_POLICY
+    )
+    assert validate_scope(DEFINITION, "sni", {**SNI_SCOPE, "adom": ADOM}) == {
+        **SNI_SCOPE,
+        "adom": ADOM,
+    }
+    for bad in ("has space", "-lead", "x" * 32, 'a"b', "a/b"):
+        with pytest.raises(DefinitionError):
+            validate_scope(DEFINITION, "server_policy", {"policy": POLICY, "adom": bad})
+
+    # A-4 (b): the target's ADOM list; root and repeats are dropped, empty is not stored.
+    assert validate_params(DEFINITION, {"adoms": ""}) == {}
+    assert validate_params(DEFINITION, {"adoms": f" {ADOM}, root,b2,{ADOM}"}) == {
+        "adoms": f"{ADOM},b2"
+    }
+    for bad_list in ("bad name", ",".join(f"a{i}" for i in range(17))):
+        with pytest.raises(DefinitionError):
+            validate_params(DEFINITION, {"adoms": bad_list})
+    assert target_adoms({}) == ["root"]
+    assert target_adoms({"adoms": f"{ADOM},b2"}) == ["root", ADOM, "b2"]
+    with pytest.raises(ConnectorError) as exc:
+        target_adoms({"adoms": "bad name"})
+    assert exc.value.code == DEVICE_INVALID_PARAMS
+
+
+async def test_bindings_without_an_adom_log_in_to_root(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    install_old(fw, versions)
+    result = await agent().run(job(versions, fw))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert set(fw.logins) == {"root"}
+
+
+async def test_every_request_of_an_adom_binding_logs_in_to_it(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    """A-2 / A-3: reads, the upload, the bind and the HA check; only the HA check is root."""
+    install_old_in_adom(fw, versions)
+    c = connector()
+    t = target(fw, ADOM_POLICY)
+    previous = await c.read_binding(t, "server_policy")
+    assert previous.object_name == "www-old"
+    obj = await c.upload(t, "server_policy", cert_material(versions.material()))
+    await c.bind(t, "server_policy", obj)
+    assert fw.adoms[ADOM].policies[POLICY]["certificate"] == obj.object_name
+    # root's policy of the same name is another policy.
+    assert fw.policy["certificate"] == FACTORY
+    assert logins_by_path(fw) == {("hastatus", "root"), ("other", ADOM)}
+
+
+@pytest.mark.parametrize(
+    ("faults", "outcome"),
+    [
+        ((), Outcome.SUCCESS),
+        ((Fault.POSTCHECK_MISMATCH,), Outcome.ROLLED_BACK),
+        ((Fault.POSTCHECK_MISMATCH, Fault.SKIP_ROLLBACK), Outcome.ROLLBACK_FAILED),
+    ],
+)
+async def test_adom_scenarios(
+    fw: FakeFortiWeb, versions: Versions, faults: tuple[Fault, ...], outcome: Outcome
+) -> None:
+    old = install_old_in_adom(fw, versions)
+    result = await agent().run(job(versions, fw, faults=faults, scope=ADOM_POLICY))
+    assert result.outcome is outcome, result
+    bound = fw.adoms[ADOM].policies[POLICY]["certificate"]
+    if outcome is Outcome.SUCCESS:
+        assert fw.serving(SERVICE_HOST).fingerprint == versions.material().fingerprint
+        assert result.previous is not None
+        assert result.previous.object_name == old
+    elif outcome is Outcome.ROLLED_BACK:
+        assert bound == old
+    else:
+        assert bound != old
+    assert fw.policy["certificate"] == FACTORY
+    assert logins_by_path(fw) <= {("hastatus", "root"), ("other", ADOM)}
+    no_secrets(result)
+
+
+async def test_adom_unreachable_before_the_push(fw: FakeFortiWeb, versions: Versions) -> None:
+    install_old_in_adom(fw, versions)
+    result = await agent().run(job(versions, fw, port=1, scope=ADOM_POLICY))
+    assert result.outcome is Outcome.FAILED_UNCHANGED, result
+    assert fw.requests == []
+
+
+async def test_an_adom_the_device_does_not_have_is_refused(fw: FakeFortiWeb) -> None:
+    with pytest.raises(ConnectorError) as exc:
+        await connector().read_binding(
+            target(fw, {"policy": POLICY, "adom": "missing"}), "server_policy"
+        )
+    assert exc.value.code == DEVICE_AUTH_FAILED
+    secrets_absent(str(exc.value))
+
+
+async def test_adom_cleanup_keeps_what_other_policies_use(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    """A-5: the same rules inside the ADOM; a certificate root's policy uses stays."""
+    install_old_in_adom(fw, versions)
+    fw.add_local("www-a-20260101", versions.old, versions.old_key, MARKER)
+    fw.add_local("www-used-20260301", versions.old, versions.old_key, MARKER)
+    fw.policy["certificate"] = "www-used-20260301"
+    c = connector()
+    t = target(fw, ADOM_POLICY)
+    obj = await c.upload(t, "server_policy", cert_material(versions.material()))
+    await c.bind(t, "server_policy", obj)
+    keep = [DeviceBinding(service="server_policy", object_name=obj.object_name)]
+    assert await c.cleanup(t, "server_policy", keep) == ["www-a-20260101"]
+    assert {"www-used-20260301", "www-old", obj.object_name} <= set(fw.local)
+    assert set(fw.logins) == {ADOM}
+
+
+async def test_adom_remove_when_unused(fw: FakeFortiWeb, versions: Versions) -> None:
+    """A-5: the usage check also reads the binding's own ADOM, listed on the target or not."""
+    install_old_in_adom(fw, versions)
+    result = await agent().run(job(versions, fw, scope=ADOM_POLICY))
+    assert result.outcome is Outcome.SUCCESS, result
+    name = str(fw.adoms[ADOM].policies[POLICY]["certificate"])
+    fingerprint = versions.material().fingerprint
+
+    def removal() -> RemoveJobMessage:
+        # A job's credential is wiped once used: one job per run.
+        return remove_unused_job(fw, "server_policy", [fingerprint], [name], ADOM_POLICY)
+
+    result = await agent().run_remove(removal())
+    assert (result.outcome, result.code) == (Outcome.REJECTED, REMOVE_STILL_BOUND)
+    assert name in fw.local
+
+    policies = fw.adoms[ADOM].policies
+    policies[POLICY].update({"certificate": FACTORY, "intermediate-certificate-group": ""})
+    # Another policy of the ADOM still uses it.
+    policies["other"] = {**default_policy("other"), "certificate": name}
+    result = await agent().run_remove(removal())
+    assert (result.outcome, result.code) == (Outcome.REJECTED, REMOVE_STILL_USED)
+    assert result.inventory is not None
+    [obj] = [o for o in result.inventory.objects if o.name == name]
+    assert obj.used_by == [f"{ADOM}: other"]
+
+    del policies["other"]
+    result = await agent().run_remove(removal())
+    assert (result.outcome, result.code) == (Outcome.SUCCESS, None), result
+    assert name in result.deleted
+    assert name not in fw.local
+    assert group_name(name) not in fw.groups
+
+
+async def test_inventory_reads_every_listed_adom(fw: FakeFortiWeb, versions: Versions) -> None:
+    """A-4 (b): root, then each listed ADOM with its own login; options carry the ADOM."""
+    name = await pushed_to_policy(fw, versions)
+    fw.add_adom(ADOM)
+    fw.adoms[ADOM].policies[POLICY]["certificate"] = name
+    fw.adoms[ADOM].policies["only-here"] = default_policy("only-here")
+    before = len(fw.requests)
+    found = await connector().inventory(target(fw, params={"adoms": ADOM}))
+
+    assert [o.scope for o in found.scopes["server_policy"]] == [
+        POLICY_SCOPE,
+        ADOM_POLICY,
+        {"policy": "only-here", "adom": ADOM},
+    ]
+    # Each option is a scope a binding can take as it is.
+    for option in found.scopes["server_policy"]:
+        assert validate_scope(DEFINITION, "server_policy", option.scope) == option.scope
+    objects = {o.name: o for o in found.objects}
+    assert objects[name].used_by == (POLICY, f"{ADOM}: {POLICY}")
+    assert objects[name].references == 2
+    assert len(found.objects) == len(objects)
+    assert set(fw.logins[before:]) == {"root", ADOM}
+    assert {method for method, *_ in fw.requests[before:]} == {"GET"}
+
+    # Without the list: root only, as before WP-2i.
+    before = len(fw.requests)
+    found = await connector().inventory(target(fw))
+    assert [o.scope for o in found.scopes["server_policy"]] == [POLICY_SCOPE]
+    assert set(fw.logins[before:]) == {"root"}
+
+
+async def test_inventory_with_an_adom_the_device_does_not_have(fw: FakeFortiWeb) -> None:
+    with pytest.raises(ConnectorError) as exc:
+        await connector().inventory(target(fw, params={"adoms": "missing"}))
+    assert exc.value.code == DEVICE_AUTH_FAILED

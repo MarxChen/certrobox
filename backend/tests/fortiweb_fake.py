@@ -27,8 +27,14 @@ between 8.0.8 (``system/certificate.local`` gives the PEM) and 7.6.11 (serial nu
 
 Every ``cmdb`` create of a certificate answers HTTP 500, as on the lab devices (2026-12-18).
 
-Every request is recorded (method, path, query, whether it carried the right login); a TLS
-handshake without a request records nothing.
+ADOMs (M5 WP-2i, from Fortinet's documentation, not seen on a device): ``add_adom`` adds an ADOM
+with its own server policies and SNI configurations. The login's ``vdom`` picks the ADOM
+(``root`` = the fields above); an unknown one answers 401. The certificate stores stay shared,
+as the documentation lists X.509 certificates among the global settings, and ``q_ref`` counts
+the references of every ADOM.
+
+Every request is recorded (method, path, query, whether it carried the right login), and the
+login's ``vdom`` in ``logins``; a TLS handshake without a request records nothing.
 """
 
 import asyncio
@@ -68,9 +74,40 @@ def credential_json(user: str = USER, password: str = PASSWORD) -> str:
     return json.dumps({"username": user, "password": password})
 
 
-def login_header(user: str = USER, password: str = PASSWORD) -> str:
-    login = json.dumps({"username": user, "password": password, "vdom": "root"})
+def login_header(user: str = USER, password: str = PASSWORD, vdom: str = "root") -> str:
+    login = json.dumps({"username": user, "password": password, "vdom": vdom})
     return base64.b64encode(login.encode()).decode("ascii")
+
+
+def _login(header: str | None) -> tuple[str, str, str] | None:
+    """(username, password, vdom) of an ``Authorization`` header, or None."""
+    try:
+        data = json.loads(base64.b64decode(header or "", validate=True))
+        return str(data["username"]), str(data["password"]), str(data["vdom"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def default_policy(name: str = POLICY) -> dict[str, Any]:
+    return {
+        "name": name,
+        "ssl": "enable",
+        "certificate": FACTORY,
+        "intermediate-certificate-group": "",
+        "multi-certificate": "disable",
+        "certificate-type": "disable",
+        "sni": "disable",
+        "sni-certificate": "",
+        "deployment-mode": "server-pool",
+    }
+
+
+@dataclass
+class Adom:
+    """One ADOM's server policies and SNI configurations (M5 WP-2i)."""
+
+    policies: dict[str, dict[str, Any]] = field(default_factory=dict)
+    sni: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 def _key_pem(key: Any) -> str:
@@ -164,6 +201,12 @@ class FakeFortiWeb:
     https_certificate: str = FACTORY
     https_intermediate: str = ""
     gui: _Local = field(init=False)
+    # ADOMs other than root (M5 WP-2i); the policy the HTTPS service presents is in
+    # ``serve_adom`` (None = root); every request's login ``vdom``.
+    adoms: dict[str, Adom] = field(default_factory=dict)
+    serve_adom: str | None = None
+    logins: list[str] = field(default_factory=list)
+    _root: Adom = field(init=False)
 
     def __post_init__(self) -> None:
         key = cf.ec_key()
@@ -173,17 +216,18 @@ class FakeFortiWeb:
         key = cf.ec_key()
         leaf = cf.make_cert("policy", key.public_key(), issuer_key=key, san=(HOST,), ca=False)
         self.local[FACTORY] = self._local(leaf, key)
-        self.policies[POLICY] = {
-            "name": POLICY,
-            "ssl": "enable",
-            "certificate": FACTORY,
-            "intermediate-certificate-group": "",
-            "multi-certificate": "disable",
-            "certificate-type": "disable",
-            "sni": "disable",
-            "sni-certificate": "",
-            "deployment-mode": "server-pool",
-        }
+        self.policies[POLICY] = default_policy()
+        # The same dictionaries: requests in another ADOM swap ``policies`` / ``sni`` only.
+        self._root = Adom(self.policies, self.sni)
+
+    def add_adom(self, name: str, policy: str = POLICY) -> Adom:
+        """An ADOM with one HTTPS server policy on the factory certificate."""
+        adom = Adom(policies={policy: default_policy(policy)})
+        self.adoms[name] = adom
+        return adom
+
+    def _views(self) -> list[Adom]:
+        return [self._root, *self.adoms.values()]
 
     # --- state ----------------------------------------------------------------------------
 
@@ -244,15 +288,27 @@ class FakeFortiWeb:
         return self.sni[SNI_NAME][0]
 
     def q_ref(self, name: str) -> int:
-        refs = sum(p.get("certificate") == name for p in self.policies.values())
-        return refs + sum(m.get("local-cert") == name for ms in self.sni.values() for m in ms)
+        refs = 0
+        for view in self._views():
+            refs += sum(p.get("certificate") == name for p in view.policies.values())
+            refs += sum(m.get("local-cert") == name for ms in view.sni.values() for m in ms)
+        return refs
 
     def group_q_ref(self, name: str) -> int:
-        refs = sum(p.get("intermediate-certificate-group") == name for p in self.policies.values())
-        return refs + sum(m.get("inter-group") == name for ms in self.sni.values() for m in ms)
+        refs = 0
+        for view in self._views():
+            refs += sum(
+                p.get("intermediate-certificate-group") == name for p in view.policies.values()
+            )
+            refs += sum(m.get("inter-group") == name for ms in view.sni.values() for m in ms)
+        return refs
 
     def serving(self, server_name: str | None) -> _Local:
         """What the policy's HTTPS service presents for this server name."""
+        if self.serve_adom is not None:
+            # Only the policy itself (no SNI) in another ADOM.
+            [policy] = self.adoms[self.serve_adom].policies.values()
+            return self.local[policy["certificate"]]
         policy = self.policy
         if policy.get("sni") == "enable" and server_name:
             for member in self.sni.get(policy.get("sni-certificate", ""), []):
@@ -563,8 +619,15 @@ class FakeFortiWeb:
             raw = await reader.readexactly(int(headers["content-length"]))
         url = urlsplit(target)
         path = unquote(url.path)
-        authorized = headers.get("authorization") == login_header()
+        login = _login(headers.get("authorization"))
+        vdom = login[2] if login is not None else ""
+        authorized = (
+            login is not None
+            and login[:2] == (USER, PASSWORD)
+            and (vdom == "root" or vdom in self.adoms)
+        )
         self.requests.append((method, path, url.query, authorized))
+        self.logins.append(vdom)
         if self.restarting > 0:
             self.restarting -= 1
             writer.close()
@@ -585,7 +648,12 @@ class FakeFortiWeb:
                 except ValueError:
                     body = None
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
-            status, results = self._route(method, path[len(prefix) :], body, query)
+            view = self.adoms.get(vdom, self._root)
+            self.policies, self.sni = view.policies, view.sni
+            try:
+                status, results = self._route(method, path[len(prefix) :], body, query)
+            finally:
+                self.policies, self.sni = self._root.policies, self._root.sni
         if status == -1:
             writer.close()
             return
