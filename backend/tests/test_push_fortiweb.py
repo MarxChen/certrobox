@@ -422,6 +422,11 @@ async def test_fortiweb_adom_binding_end_to_end(
     # Kept as typed, without repeats and spaces (WP-2j).
     shown = (await admin.get(f"/api/targets/{target_id}")).json()["params"]
     assert shown == {"adoms": f"root,{adom}"}
+    # Cleared: stored and shown as root (WP-2k).
+    for sent, stored in (("", "root"), (f"root,{adom}", f"root,{adom}")):
+        response = await admin.patch(f"/api/targets/{target_id}", json={"params": {"adoms": sent}})
+        assert response.status_code == 200, response.text
+        assert response.json()["params"] == {"adoms": stored}
 
     inventory_url = f"/api/targets/{target_id}/inventory"
     response = await admin.post(inventory_url)
