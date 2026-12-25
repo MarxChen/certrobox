@@ -406,7 +406,7 @@ async def test_fortiweb_adom_binding_end_to_end(
     fw.add_adom(adom)
     fw.serve_adom = adom
     admin = await as_user(make_client, "acme-admin")
-    # A-4 (b): the target's ADOM list, root and repeats dropped; a bad name is refused.
+    # A-4 (b): the target's ADOM list; a bad name is refused.
     response = await admin.post(
         "/api/targets",
         json={
@@ -419,7 +419,9 @@ async def test_fortiweb_adom_binding_end_to_end(
     )
     assert response.status_code == 422, response.text
     target_id = await pinned_target(admin, world, fw, {"adoms": f"root, {adom},{adom}"})
-    assert (await admin.get(f"/api/targets/{target_id}")).json()["params"] == {"adoms": adom}
+    # Kept as typed, without repeats and spaces (WP-2j).
+    shown = (await admin.get(f"/api/targets/{target_id}")).json()["params"]
+    assert shown == {"adoms": f"root,{adom}"}
 
     inventory_url = f"/api/targets/{target_id}/inventory"
     response = await admin.post(inventory_url)

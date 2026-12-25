@@ -15,6 +15,7 @@ import {
   fieldProblem,
   initialValues,
   inventoryOptions,
+  listsOtherAdoms,
   normalizeFingerprint,
   pickedValues,
   pinExpiryWarning,
@@ -442,6 +443,13 @@ describe('M5 WP-2i FortiWeb ADOM', () => {
     expect(pickedValues(fields, { policy: 'p1' })).toEqual({ policy: 'p1', adom: '' })
     // Only the form's fields.
     expect(pickedValues(fields, { policy: 'p1', other: 'x' })).toEqual({ policy: 'p1', adom: '' })
+  })
+
+  it('tells whether the target lists an ADOM besides root (M5 WP-2j)', () => {
+    expect(listsOtherAdoms(undefined)).toBe(false)
+    expect(listsOtherAdoms('')).toBe(false)
+    expect(listsOtherAdoms('root')).toBe(false)
+    expect(listsOtherAdoms('root,adom-a')).toBe(true)
   })
 
   it('names root for an option without an ADOM', () => {

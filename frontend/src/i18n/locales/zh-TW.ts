@@ -1624,7 +1624,7 @@ export default {
       domain: '這個 SNI 設定裡要換憑證的那一筆網域，照設備上的寫法填。',
       vdom: 'FortiGate 的 VDOM 名稱，大小寫要相同。沒有開多 VDOM 時留空（等同 root）。建立後不能修改。',
       adom: 'FortiWeb 的 ADOM 名稱，大小寫要相同。沒有開 ADOM 時留空（等同 root）。建立後不能修改。',
-      adoms: '有開 ADOM 時，填 root 以外要讀取的 ADOM，用逗號分隔，最多 16 個。FortiWeb 的 API 不提供 ADOM 清單，所以要手動填。沒開 ADOM 就留空。',
+      adoms: '有開 ADOM 時，填要讀取的 ADOM，用逗號分隔，root 以外最多 16 個。root 一律會先讀，填不填都可以。FortiWeb 的 API 不提供 ADOM 清單，所以要手動填。沒開 ADOM 就留空。',
     },
     problems: {
       required: '必填',

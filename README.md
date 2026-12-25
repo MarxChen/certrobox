@@ -325,7 +325,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 說明、權限與專用管理員建立步驟見 [docs/connectors/fortiweb.md](docs/connectors/fortiweb.md)（讀取路徑經唯讀診斷驗證；policy／SNI 庫與管理介面憑證庫的匯入經實驗室寫入測試確認；管理介面庫用 GUI 的上傳方式，完整推送待實機確認）。
 
-- 種類 `fortiweb`，一台 FortiWeb 一個目標：參數 `adoms`（選填，開了 ADOM 時「從設備讀取」要讀的 ADOM，逗號分隔，最多 16 個），帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
+- 種類 `fortiweb`，一台 FortiWeb 一個目標：參數 `adoms`（選填，開了 ADOM 時「從設備讀取」要讀的 ADOM，逗號分隔，`root` 以外最多 16 個；照填的內容保存，`root` 一律先讀），帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
 - 服務：`management`（管理介面，需要 `admingrp` 讀寫）、`server_policy`（範圍 `policy`，選填 `adom`）、`sni`（範圍 `sni`＋`domain`，選填 `adom`）。
 - ADOM（M5 WP-2i，依文件實作、未實機驗證）：範圍有 `adom` 的綁定用那個 ADOM 登入（HA 檢查與 `management` 用 `root`）；`adom` 留空或 `root` 等同沒有 ADOM。
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 `<憑證物件名稱>_chaincagrp`（M5 WP-2d；之前建立的同名群組仍會沿用與清理）→ 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。`management` 從設備移除時換回出廠 `defaulthttpscert`；`server_policy`、`sni` 只在設備上沒有任何地方使用這張憑證時刪除，不改動 policy／SNI 的設定（M5 WP-2b）。

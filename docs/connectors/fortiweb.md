@@ -28,7 +28,7 @@
 | 主機 | FortiWeb 的 DNS 名稱或 IP（SNI 與 Host 用這個） |
 | IP | 管理位址（建議填，agent 只連這個位址） |
 | 埠 | HTTPS 管理埠（預設 443） |
-| 參數 | `adoms`：選填，開了 ADOM 時「從設備讀取」要讀的 ADOM（`root` 以外，逗號分隔，最多 16 個；WP-2i）。沒開 ADOM 時留空 |
+| 參數 | `adoms`：選填，開了 ADOM 時「從設備讀取」要讀的 ADOM（逗號分隔，`root` 以外最多 16 個；WP-2i）。照填的內容保存，只去掉重複與空白；`root` 一律先讀，填不填都可以（WP-2j）。沒開 ADOM 時留空 |
 | 帳密 | `username`、`password`：專用管理員帳號（密碼只能寫入，不會顯示） |
 | 綁定 | 依上表選服務與參數；`server_policy`、`sni` 的 SSL Check 位址填服務位址（例如 `a.lab.example@172.16.0.162:443`） |
 
@@ -136,7 +136,7 @@ FortiWeb HA 的兩台設備管理位址各自獨立、服務 IP 共用；設定�
 - 登入：REST API 的 `Authorization` 是 base64 的 `{"username","password","vdom"}`，`vdom` 填 ADOM 名稱就是在那個 ADOM 裡操作。
 - 綁定有 `adom` 時，這個綁定的讀回、上傳、綁定、清理、移除、讀回確認都用 `vdom: <ADOM>` 登入；HA 檢查（`system/status.hastatus`）與 `management` 服務一律用 `root`。沒有 `adom` 的綁定，請求與 WP-2 完全相同。
 - 範圍的 `adom` 留空或填 `root` 都存成沒有這個鍵：與 ADOM 之前建立的綁定是同一個位置，不會有兩個綁定指向同一條 policy。名稱規則：英數開頭，英數、`.`、`_`、`-`，最長 31 字，大小寫要與設備相同。範圍建立後不能改（W1-c）。
-- 讀取設備：FortiWeb 的 API 沒有列出 ADOM 的路徑，所以在目標參數 `adoms` 手動填。「從設備讀取」先讀 `root`，再逐一用各 ADOM 登入讀 Server Policy 與 SNI；選項的範圍帶 `adom`，憑證的「使用者」寫成 `<ADOM>: <policy>`。各 ADOM 讀到的憑證依名稱合併（憑證若是全域的就是同一個庫）。參數裡的 ADOM 在設備上不存在時，登入失敗（`device_auth_failed`），整次讀取失敗。
+- 讀取設備：FortiWeb 的 API 沒有列出 ADOM 的路徑，所以在目標參數 `adoms` 手動填。「從設備讀取」先讀 `root`，再逐一用各 ADOM 登入讀 Server Policy 與 SNI；選項的範圍帶 `adom`，憑證的「使用者」寫成 `<ADOM>: <policy>`。各 ADOM 讀到的憑證依名稱合併（憑證若是全域的就是同一個庫）。參數裡的 ADOM 在設備上不存在時，登入失敗（`device_auth_failed`），整次讀取失敗。從設備讀出 ADOM 清單的可能來源（`system/admin` 的 `domains`、`system/interface` 的 `adom`）待有設備時用診斷確認，之前維持手動填（專案負責人 2026-12-25 14:01）。
 - 「沒人使用才刪除」的移除，讀取時也會讀這個綁定自己的 ADOM（即使目標參數沒有列）。移除前的提示（刪除對話框）依最後一次「從設備讀取」，綁定的 ADOM 沒有列在參數裡時看不到它的使用狀況，請把 ADOM 加進參數。
 - 清理與移除的規則與 WP-2b／WP-3c 相同，在綁定的 ADOM 內進行：被參照的物件不刪，其他綁定保留的物件不刪。
 - 待確認：

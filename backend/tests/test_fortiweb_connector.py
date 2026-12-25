@@ -1240,16 +1240,23 @@ def test_adom_scope_and_target_list() -> None:
         with pytest.raises(DefinitionError):
             validate_scope(DEFINITION, "server_policy", {"policy": POLICY, "adom": bad})
 
-    # A-4 (b): the target's ADOM list; root and repeats are dropped, empty is not stored.
+    # A-4 (b): the target's ADOM list, kept as typed without repeats and spaces (WP-2j: root
+    # too, so the owner sees what was set); empty is not stored.
     assert validate_params(DEFINITION, {"adoms": ""}) == {}
     assert validate_params(DEFINITION, {"adoms": f" {ADOM}, root,b2,{ADOM}"}) == {
-        "adoms": f"{ADOM},b2"
+        "adoms": f"{ADOM},root,b2"
     }
+    assert validate_params(DEFINITION, {"adoms": "root, root"}) == {"adoms": "root"}
+    # At most 16 besides root.
+    sixteen = ",".join(f"a{i}" for i in range(16))
+    assert validate_params(DEFINITION, {"adoms": f"root,{sixteen}"})["adoms"].startswith("root,")
     for bad_list in ("bad name", ",".join(f"a{i}" for i in range(17))):
         with pytest.raises(DefinitionError):
             validate_params(DEFINITION, {"adoms": bad_list})
     assert target_adoms({}) == ["root"]
-    assert target_adoms({"adoms": f"{ADOM},b2"}) == ["root", ADOM, "b2"]
+    assert target_adoms({"adoms": "root"}) == ["root"]
+    # root is read first, once, wherever it is listed.
+    assert target_adoms({"adoms": f"{ADOM},root,b2"}) == ["root", ADOM, "b2"]
     with pytest.raises(ConnectorError) as exc:
         target_adoms({"adoms": "bad name"})
     assert exc.value.code == DEVICE_INVALID_PARAMS
