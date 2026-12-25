@@ -1629,6 +1629,8 @@ const en: typeof zhTW = {
       sni: 'SNI configuration name',
       domain: 'Domain',
       vdom: 'VDOM',
+      adom: 'ADOM',
+      adoms: 'ADOMs to read',
     },
     fieldHints: {
       node: 'The node name under "Datacenter" in the PVE web UI, same case, e.g. PVE249.',
@@ -1641,6 +1643,8 @@ const en: typeof zhTW = {
       sni: 'The name under "System → Certificates → SNI" in FortiWeb, same case.',
       domain: 'The domain of the SNI entry whose certificate is replaced, as written on the device.',
       vdom: 'The FortiGate VDOM, with the same case. Leave empty without multiple VDOMs (same as root). Cannot be changed later.',
+      adom: 'The FortiWeb ADOM, with the same case. Leave empty without ADOMs (same as root). Cannot be changed later.',
+      adoms: 'With ADOMs enabled, the ADOMs besides root to read, comma-separated, at most 16. The FortiWeb API does not list ADOMs, so type them. Leave empty without ADOMs.',
     },
     problems: {
       required: 'Required',
@@ -1838,6 +1842,7 @@ const en: typeof zhTW = {
         usedBy: 'Used by server policies',
         status: 'Status',
         vdom: 'VDOM',
+        adom: 'ADOM',
         sslvpn: 'SSL VPN certificate',
         auth: 'Authentication certificate',
       },

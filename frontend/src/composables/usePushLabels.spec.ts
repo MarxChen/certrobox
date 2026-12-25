@@ -18,6 +18,18 @@ describe('M5 WP-2e shortScopedText', () => {
       'SNI: SNI_172.16.0.161, 網域: .*',
     )
   })
+
+  it('puts the ADOM last, as JSONB lists it before the policy (M5 WP-2i)', () => {
+    const adom = (key: string) => (key === 'adom' ? 'ADOM' : label(key))
+    expect(shortScopedText('Server Policy', { adom: 'adom-a', policy: 'policy_162' }, adom)).toBe(
+      'Server Policy: policy_162, ADOM: adom-a',
+    )
+    expect(shortScopedText('SNI', { sni: 'S', adom: 'adom-a', domain: '.*' }, adom)).toBe(
+      'SNI: S, 網域: .*, ADOM: adom-a',
+    )
+    // A VDOM alone stays the main value (M5 WP-3).
+    expect(shortScopedText('SSL VPN', { vdom: 'root' }, adom)).toBe('SSL VPN: root')
+  })
 })
 
 describe('M5 WP-1 scopeText', () => {
@@ -34,5 +46,9 @@ describe('M5 WP-1 scopeText', () => {
     expect(scopeText({ policy: 'web1', sni: true, port: 443 }, label)).toBe(
       'policy: web1, sni: true, port: 443',
     )
+  })
+
+  it('puts where the place is after the other fields (M5 WP-2i)', () => {
+    expect(scopeText({ adom: 'adom-a', policy: 'web1' }, label)).toBe('policy: web1, adom: adom-a')
   })
 })

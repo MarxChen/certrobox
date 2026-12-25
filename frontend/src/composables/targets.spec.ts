@@ -9,12 +9,14 @@ import type {
 } from '@/api/targets'
 
 import {
+  adomOf,
   canRemoveFromDevice,
   clearValues,
   fieldProblem,
   initialValues,
   inventoryOptions,
   normalizeFingerprint,
+  pickedValues,
   pinExpiryWarning,
   pinRows,
   problems,
@@ -410,5 +412,45 @@ describe('M5 WP-3 FortiGate VDOM rows', () => {
     }
     expect(vdomRows(inventory)).toEqual([{ vdom: 'cust', sslvpn: null, auth: custAuth }])
     expect(vdomRows(null)).toEqual([])
+  })
+})
+
+describe('M5 WP-2i FortiWeb ADOM', () => {
+  // The server policy scope as GET /api/device-kinds publishes it: `adom` after the policy.
+  const fields = schemaFields({
+    additionalProperties: false,
+    properties: {
+      policy: { title: 'Policy', type: 'string' },
+      adom: { default: '', maxLength: 31, title: 'Adom', type: 'string' },
+    },
+    required: ['policy'],
+    type: 'object',
+  } as ObjectSchema)
+
+  it('lists the ADOM after the policy, as optional', () => {
+    expect(fields.map((f) => [f.name, f.required])).toEqual([
+      ['policy', true],
+      ['adom', false],
+    ])
+  })
+
+  it('fills a picked option from empty fields, so a root option clears the ADOM', () => {
+    expect(pickedValues(fields, { policy: 'p1', adom: 'adom-a' })).toEqual({
+      policy: 'p1',
+      adom: 'adom-a',
+    })
+    expect(pickedValues(fields, { policy: 'p1' })).toEqual({ policy: 'p1', adom: '' })
+    // Only the form's fields.
+    expect(pickedValues(fields, { policy: 'p1', other: 'x' })).toEqual({ policy: 'p1', adom: '' })
+  })
+
+  it('names root for an option without an ADOM', () => {
+    expect(adomOf({ policy: 'p1' })).toBe('root')
+    expect(adomOf({ policy: 'p1', adom: 'adom-a' })).toBe('adom-a')
+  })
+
+  it('tells options of the same policy in two ADOMs apart', () => {
+    expect(scopeKey({ policy: 'p1' })).not.toBe(scopeKey({ policy: 'p1', adom: 'adom-a' }))
+    expect(sameScope({ adom: 'adom-a', policy: 'p1' }, { policy: 'p1', adom: 'adom-a' })).toBe(true)
   })
 })

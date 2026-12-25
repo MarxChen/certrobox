@@ -4,12 +4,26 @@ import { outcomeKey } from './pushJobs'
 
 export type ScopeValues = Record<string, string | number | boolean>
 
-/** "label: value" pairs of a binding's scope, in the API's order; empty when it has none. */
+/** Scope keys that say where on the device (FortiWeb ADOM, FortiGate VDOM), not what. */
+const LOCATION_KEYS = new Set(['adom', 'vdom'])
+
+/** A scope's fields in the API's order, except that where the place is (`adom`, `vdom`) comes
+ * after the other fields (M5 WP-2i); a scope of only a VDOM stays as it is. */
+function scopeEntries(values: ScopeValues | null | undefined): [string, ScopeValues[string]][] {
+  const entries = Object.entries(values ?? {})
+  const main = entries.filter(([key]) => !LOCATION_KEYS.has(key))
+  return main.length > 0
+    ? [...main, ...entries.filter(([key]) => LOCATION_KEYS.has(key))]
+    : entries
+}
+
+/** "label: value" pairs of a binding's scope (scopeEntries order); empty when it has none,
+ * e.g. "Server Policy name: policy_162, ADOM: adom-a". */
 export function scopeText(
   values: ScopeValues | null | undefined,
   label: (key: string) => string,
 ): string {
-  return Object.entries(values ?? {})
+  return scopeEntries(values)
     .map(([key, value]) => `${label(key)}: ${String(value)}`)
     .join(', ')
 }
@@ -19,14 +33,16 @@ export function scopeText(
  * follow-up, owner request 2026-12-21): "Server Policy: policy_162", "SNI: SNI_a, Domain: .*".
  * The service name stands for the first field, so its label is left out; further fields keep
  * theirs. The first field is the binding's main one (scopes are stored as JSONB, which lists
- * shorter keys first: `sni` before `domain`). No scope: the service alone.
+ * shorter keys first: `sni` before `domain`). Where the place is (`adom`, `vdom`) comes last
+ * when there is more ("Server Policy: policy_162, ADOM: adom-a", M5 WP-2i); a scope of only
+ * a VDOM keeps it as the main field ("SSL VPN: root"). No scope: the service alone.
  */
 export function shortScopedText(
   service: string,
   values: ScopeValues | null | undefined,
   label: (key: string) => string,
 ): string {
-  const [first, ...rest] = Object.entries(values ?? {})
+  const [first, ...rest] = scopeEntries(values)
   if (!first) return service
   const parts = [String(first[1]), ...rest.map(([key, value]) => `${label(key)}: ${String(value)}`)]
   return `${service}: ${parts.join(', ')}`

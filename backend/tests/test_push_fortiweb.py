@@ -234,7 +234,9 @@ async def test_fortiweb_policy_and_sni_push_end_to_end(
 # --- M5 WP-2b: reading the device, removing an unused certificate ----------------------------
 
 
-async def pinned_target(admin: AsyncClient, world: World, fw: FakeFortiWeb) -> str:
+async def pinned_target(
+    admin: AsyncClient, world: World, fw: FakeFortiWeb, params: dict[str, str] | None = None
+) -> str:
     response = await admin.post(
         "/api/targets",
         json={
@@ -244,7 +246,7 @@ async def pinned_target(admin: AsyncClient, world: World, fw: FakeFortiWeb) -> s
             "host": HOST,
             "ip": "127.0.0.1",
             "port": fw.port,
-            "params": {},
+            "params": params or {},
         },
     )
     assert response.status_code == 201, response.text
@@ -387,3 +389,103 @@ async def test_inventory_not_offered_while_a_job_runs_or_without_credential(
         "target_credential_missing",
     )
     assert egress.inventory_calls == []
+
+
+# --- M5 WP-2i: ADOMs (from the documentation, not verified on a device) ----------------------
+
+
+async def test_fortiweb_adom_binding_end_to_end(
+    make_client: ClientFactory,
+    world: World,
+    fw: FakeFortiWeb,
+    deps: PushDeps,
+    factory: Factory,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    adom = "adom-a"
+    fw.add_adom(adom)
+    fw.serve_adom = adom
+    admin = await as_user(make_client, "acme-admin")
+    # A-4 (b): the target's ADOM list, root and repeats dropped; a bad name is refused.
+    response = await admin.post(
+        "/api/targets",
+        json={
+            "site_id": str(world.site1.id),
+            "name": "FortiWeb-bad-adom",
+            "kind": "fortiweb",
+            "host": HOST,
+            "params": {"adoms": "bad name"},
+        },
+    )
+    assert response.status_code == 422, response.text
+    target_id = await pinned_target(admin, world, fw, {"adoms": f"root, {adom},{adom}"})
+    assert (await admin.get(f"/api/targets/{target_id}")).json()["params"] == {"adoms": adom}
+
+    inventory_url = f"/api/targets/{target_id}/inventory"
+    response = await admin.post(inventory_url)
+    assert response.status_code == 200, response.text
+    assert [o["scope"] for o in response.json()["inventory"]["scopes"]["server_policy"]] == [
+        {"policy": POLICY},
+        {"policy": POLICY, "adom": adom},
+    ]
+
+    response = await create(admin, "www.example.com", [world.site1.id], upload=bundle()[1])
+    certificate_id = response.json()["certificate"]["id"]
+    url = f"/api/targets/{target_id}/bindings"
+    # A-1: root is stored as no ADOM, so it is the same place as a binding without one.
+    response = await admin.post(
+        url,
+        json={
+            "service": "server_policy",
+            "scope": {"policy": POLICY, "adom": "root"},
+            "certificate_id": certificate_id,
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["scope"] == {"policy": POLICY}
+    response = await admin.post(
+        url,
+        json={
+            "service": "server_policy",
+            "scope": {"policy": POLICY},
+            "certificate_id": certificate_id,
+        },
+    )
+    assert response.status_code == 409, response.text
+
+    # The policy of the same name in the ADOM is another place.
+    response = await admin.post(
+        url,
+        json={
+            "service": "server_policy",
+            "scope": {"policy": POLICY, "adom": adom},
+            "certificate_id": certificate_id,
+            "confirm": fw.confirm("policy.example"),
+        },
+    )
+    assert response.status_code == 201, response.text
+    binding_id = response.json()["id"]
+    response = await admin.post(push_url(binding_id), json={})
+    job = response.json()
+    assert (job["outcome"], job["scope"]) == ("success", {"policy": POLICY, "adom": adom}), job
+    name = fw.adoms[adom].policies[POLICY]["certificate"]
+    assert fw.local[name].comment == MARKER
+    assert fw.policy["certificate"] == FACTORY
+    assert set(fw.logins) == {"root", adom}
+
+    # Removal when unused (A-5): the check finds the ADOM's policy in the stored read.
+    await admin.post(inventory_url)
+    removal_url = f"/api/bindings/{binding_id}/removal"
+    check = (await admin.get(removal_url)).json()
+    assert (check["removable"], check["reason"]) == (False, "still_bound")
+    fw.adoms[adom].policies[POLICY].update(
+        {"certificate": FACTORY, "intermediate-certificate-group": ""}
+    )
+    response = await admin.post(f"/api/bindings/{binding_id}/remove")
+    assert response.json()["outcome"] == "success", response.text
+    assert name not in fw.local
+    async with sessionmaker() as db:
+        assert await db.get(Binding, binding_id) is None
+
+    for entry in await factory.audit():
+        assert PASSWORD not in str(entry.details)

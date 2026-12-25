@@ -19,7 +19,13 @@ import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
-import { inventoryOptions, scopeKey, vdomRows, type VdomRow } from '@/composables/targets'
+import {
+  adomOf,
+  inventoryOptions,
+  scopeKey,
+  vdomRows,
+  type VdomRow,
+} from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
@@ -61,6 +67,18 @@ function status(row: ScopeOption) {
     : h(StatusBadge, { status: 'valid', label: t('bindings.inventory.supported') })
 }
 
+/** FortiWeb ADOMs (M5 WP-2i): which ADOM an option is in; shown by default when the target
+ * lists ADOMs to read. */
+const listsAdoms = computed(() => Boolean(props.target.params.adoms))
+const adomColumn = (): TableColumnDef<ScopeOption> => ({
+  key: 'adom',
+  title: t('bindings.inventory.columns.adom'),
+  defaultVisible: listsAdoms.value,
+  defaultWidth: 140,
+  ellipsis: true,
+  render: (row) => adomOf(row.scope),
+})
+
 const policyColumns = (): TableColumnDef<ScopeOption>[] => [
   {
     key: 'policy',
@@ -71,6 +89,7 @@ const policyColumns = (): TableColumnDef<ScopeOption>[] => [
     ellipsis: true,
     render: (row) => String(row.scope.policy ?? ''),
   },
+  adomColumn(),
   {
     key: 'certificate',
     title: t('bindings.inventory.columns.certificate'),
@@ -114,6 +133,7 @@ const sniColumns = (): TableColumnDef<ScopeOption>[] => [
     ellipsis: true,
     render: (row) => String(row.scope.domain ?? ''),
   },
+  adomColumn(),
   {
     key: 'certificate',
     title: t('bindings.inventory.columns.certificate'),
