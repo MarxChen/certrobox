@@ -3,8 +3,9 @@
  * What the device offers, as last read (M5 WP-2b, W2b-a): the server policies with the
  * certificate each uses, and the SNI entries with the server policies using each SNI
  * configuration (N3). For FortiGate (M5 WP-3) one table of VDOMs with the certificate their
- * SSL VPN and authentication settings use. Read-only; "Read from the device" needs `target.manage` (the agent logs in
- * with the target's credential; the API audits it).
+ * SSL VPN and authentication settings use. For FortiADC (M5 WP-4) one table of certificate
+ * group members with the virtual servers using each group. Read-only; "Read from the device"
+ * needs `target.manage` (the agent logs in with the target's credential; the API audits it).
  */
 import { NAlert, NCard, NDataTable, NText, useMessage } from 'naive-ui'
 import { computed, h, onMounted, ref, watch } from 'vue'
@@ -51,8 +52,19 @@ const loading = ref(false)
 const reading = ref(false)
 const error = ref<string | null>(null)
 
-/** FortiGate (M5 WP-3) lists its VDOMs; FortiWeb its server policies and SNI entries. */
+/** FortiGate (M5 WP-3) lists its VDOMs, FortiADC (M5 WP-4) its certificate group members,
+ * FortiWeb its server policies and SNI entries. */
 const byVdom = computed(() => props.target.kind === 'fortigate')
+const byGroup = computed(() => props.target.kind === 'fortiadc')
+const title = computed(() => {
+  if (byVdom.value) return t('bindings.inventory.titleVdom')
+  return byGroup.value ? t('bindings.inventory.titleGroup') : t('bindings.inventory.title')
+})
+const intro = computed(() => {
+  if (byVdom.value) return t('bindings.inventory.introVdom')
+  return byGroup.value ? t('bindings.inventory.introGroup') : t('bindings.inventory.intro')
+})
+const members = computed(() => inventoryOptions(data.value?.inventory, 'cert_group'))
 const policies = computed(() => inventoryOptions(data.value?.inventory, 'server_policy'))
 const snis = computed(() => inventoryOptions(data.value?.inventory, 'sni'))
 const vdoms = computed(() => vdomRows(data.value?.inventory))
@@ -200,6 +212,60 @@ const vdomColumns = (): TableColumnDef<VdomRow>[] => [
   },
 ]
 
+/** FortiADC (M5 WP-4). The VDOM is shown by default when the device lists one besides root. */
+const memberColumns = (): TableColumnDef<ScopeOption>[] => [
+  {
+    key: 'group',
+    title: t('bindings.inventory.columns.group'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    pin: 'start',
+    ellipsis: true,
+    render: (row) => String(row.scope.group ?? ''),
+  },
+  {
+    key: 'member',
+    title: t('bindings.inventory.columns.member'),
+    defaultVisible: true,
+    defaultWidth: 100,
+    render: (row) => String(row.scope.member ?? ''),
+  },
+  {
+    key: 'vdom',
+    title: t('bindings.inventory.columns.vdom'),
+    defaultVisible: members.value.some((row) => row.scope.vdom !== 'root'),
+    defaultWidth: 140,
+    ellipsis: true,
+    render: (row) => String(row.scope.vdom ?? ''),
+  },
+  {
+    key: 'certificate',
+    title: t('bindings.inventory.columns.certificate'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: (row) => row.details.certificate ?? none(),
+  },
+  {
+    key: 'used_by',
+    title: t('bindings.inventory.columns.usedByVirtualServer'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: (row) =>
+      row.used_by.length > 0
+        ? list(row.used_by)
+        : h(NText, { type: 'warning' }, () => t('bindings.inventory.unusedGroup')),
+  },
+  {
+    key: 'status',
+    title: t('bindings.inventory.columns.status'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    render: status,
+  },
+]
+
 const onSaveError = (e: unknown) =>
   message.error(t('preferences.saveFailed', { error: describe(e) }))
 const policiesCtl = useTableColumns<ScopeOption>(
@@ -209,6 +275,11 @@ const policiesCtl = useTableColumns<ScopeOption>(
 )
 const snisCtl = useTableColumns<ScopeOption>('target_inventory_snis', sniColumns, onSaveError)
 const vdomsCtl = useTableColumns<VdomRow>('target_inventory_vdoms', vdomColumns, onSaveError)
+const membersCtl = useTableColumns<ScopeOption>(
+  'target_inventory_groups',
+  memberColumns,
+  onSaveError,
+)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -244,9 +315,7 @@ onMounted(load)
 <template>
   <n-card>
     <template #header>
-      <card-header
-        :title="byVdom ? t('bindings.inventory.titleVdom') : t('bindings.inventory.title')"
-      >
+      <card-header :title="title">
         <action-button
           v-if="canManage && target.credential_set"
           :loading="reading"
@@ -258,7 +327,7 @@ onMounted(load)
     </template>
     <div class="stack-sm">
       <n-text depth="3">
-        {{ byVdom ? t('bindings.inventory.introVdom') : t('bindings.inventory.intro') }}
+        {{ intro }}
         {{
           data?.read_at
             ? t('bindings.inventory.readAt', { time: labels.dateTime(data.read_at) })
@@ -296,6 +365,29 @@ onMounted(load)
           :scroll-x="vdomsCtl.scrollX.value"
           table-layout="fixed"
           :data-table-key="vdomsCtl.tableKey"
+        >
+          <template #empty>
+            {{ t('bindings.inventory.empty') }}
+          </template>
+        </n-data-table>
+      </template>
+      <template v-else-if="data?.inventory && byGroup">
+        <div class="crx-table-tools">
+          <n-text strong>
+            {{ t('bindings.inventory.groups') }}
+          </n-text>
+          <table-column-settings :controller="membersCtl" />
+        </div>
+        <n-data-table
+          size="small"
+          :single-line="true"
+          :columns="membersCtl.tableColumns.value"
+          :data="members"
+          :loading="loading || reading"
+          :row-key="(row: ScopeOption) => scopeKey(row.scope)"
+          :scroll-x="membersCtl.scrollX.value"
+          table-layout="fixed"
+          :data-table-key="membersCtl.tableKey"
         >
           <template #empty>
             {{ t('bindings.inventory.empty') }}

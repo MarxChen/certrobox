@@ -49,3 +49,23 @@ fortiweb:
     sni_domain: a.lab.example
     # Also replace the GUI certificate (and take it off again). Leave out or false to skip.
     management: true
+
+# One entry per FortiADC; the lab test uses the first, or CRX_LAB_FORTIADC=<name>.
+fortiadc:
+  - name: FortiADC-768
+    # Management API / GUI (net0). Host name sent as SNI / Host: the address itself if none.
+    host: 10.16.0.163
+    address: 10.16.0.163
+    port: 443
+    # REST API administrator's token (docs/connectors/fortiadc.md): Global Admin = Yes,
+    # trusted host = crx-dev.
+    api_token: "<fill in by hand>"
+    # The local certificate group and the number of the member the test replaces. Not a built-in
+    # group; a client SSL profile of a virtual server uses it, whose service answers here (net1).
+    group: crx-lab-group
+    member: 1
+    service_address: 172.16.0.163
+    service_port: 443
+    check_name: adc.lab.example
+    # Also replace the GUI certificate (and take it off again). Leave out or false to skip.
+    management: true

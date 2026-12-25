@@ -1,0 +1,143 @@
+# FortiADC Connector
+
+程式：`backend/app/connectors/fortiadc.py`（M5 WP-4）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）。
+
+> **實機驗證狀態：讀取、匯入、換群組成員、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 本身的完整推送還沒在實機跑過。** 2026-12-25 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與兩次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。**未實機驗證**：換管理介面憑證、VDOM、HA 叢集、Virtual Server 指向 Client SSL Profile 的欄位（實驗室當時沒有 Virtual Server）。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
+
+## 範圍
+
+一個目標＝一台 FortiADC。兩種服務：
+
+| 服務 | 換的是 | 參數（綁定的 scope） | 從設備移除 |
+| --- | --- | --- | --- |
+| `management` | 管理介面（GUI 與 REST API）的憑證，`system_global` 的 `https-server-cert` | 無（`management_service`，推送會改變釘選的指紋） | 換回出廠 `Factory`（F-7） |
+| `cert_group` | Local Certificate Group 一個成員的憑證與中繼 CA 群組（F-2） | `group`：群組名稱；`member`：成員編號；`vdom`：選填，預設 `root`（F-5） | 只在設備上沒有任何地方使用這張憑證時刪除，不改動群組 |
+
+業務憑證的路徑是 Virtual Server → Client SSL Profile → Local Certificate Group → 成員 → 憑證。推送只換成員，Profile 與 Virtual Server 不動；**使用同一個群組的 Virtual Server 會全部換成新憑證**。
+
+不支援（回 `device_unsupported`，不改設備）：
+
+- 內建群組（`LOCAL_CERT_GROUP`、`HTTP2_CERT_GROUP`，設備不給改，F-3）：請先建立自己的群組，並在自己的 Client SSL Profile 選用它。
+- 有第二張憑證的成員（RSA／ECDSA 雙憑證）或設了 OCSP Stapling 的成員（F-4）：OCSP 設定跟著憑證，只換憑證會對不上。
+
+## 目標設定
+
+| 欄位 | 值 |
+| --- | --- |
+| 種類 | `fortiadc` |
+| 主機 | FortiADC 的 DNS 名稱或 IP（SNI 與 Host 用這個） |
+| IP | 管理位址（建議填，agent 只連這個位址） |
+| 埠 | HTTPS 管理埠（預設 443） |
+| 參數 | 無 |
+| 帳密 | `api_token`：REST API 管理員的 Token（只能寫入，不會顯示） |
+| 綁定 | `cert_group` 的 SSL Check 位址填使用這個群組的 Virtual Server（例如 `www.example.com@172.16.0.163:443`）；群組有多張憑證時，網域要對應這個成員的憑證 |
+
+建好目標後先釘選管理介面的指紋（「讀取目前指紋」）。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
+
+### 注意：出廠管理憑證每台都一樣
+
+兩台實驗室 FortiADC（不同版本）的 `Factory` 憑證 SHA-256 都是 `C4:C7:64:87:…:90:27:EB:3C:62`，表示它們共用同一把私鑰。只釘選出廠憑證時：
+
+- 比對指紋**分不出是哪一台 FortiADC**；
+- 拿到這把私鑰的人可以冒充設備，收到 Token。
+
+正式環境請先在 FortiADC 手動換掉管理介面憑證，釘選新的指紋，再把 Token 交給平台。
+
+## 認證與權限
+
+- System > Administrator > Create New > **REST API Admin**，建立專用帳號（例如 `crx`）。
+- **Global Admin = Yes**：管理介面憑證與 VDOM 是全域設定（F-1）。
+- **Trusted Hosts** 只填 crx-agent 連到 FortiADC 的位址。
+- Token 只在建立時顯示一次；以標頭 `APITOKEN: <Token>` 送出（`Authorization: Bearer` 會被拒，HTTP 401），只送到已釘選的管理憑證；只經 `app/vault` 加密保存，不寫 log、例外、稽核與結果。
+
+## 使用的 API
+
+路徑都是 `/api/<資源>`；`?mkey=` 指定物件，`?pkey=` 指定子項目的上層，`?vdom=` 指定 VDOM。**錯誤常以 HTTP 200 加負數的 `payload` 回傳**，每個回應都會檢查：-15 名稱已存在、-23 使用中、-37 沒有權限，其他只記代碼。寫入成功是 `payload: 0`。
+
+狀態：**已驗證**＝唯讀診斷；**寫入探測**＝實際寫入並刪除過；**文件**＝未實機驗證。
+
+### 讀取
+
+| 呼叫 | 用途 | 狀態 |
+| --- | --- | --- |
+| `GET system_ha/status` | `local_state`（單機是 `Standalone`），HA 保護用 | 已驗證（單機） |
+| `GET system_global` | `https-server-cert`、`default-intermediate-ca-group`、`vdom-admin` | 已驗證 |
+| `GET system_vdom` | VDOM 清單（只有開啟 VDOM 時才讀） | 已驗證（只有 `root`） |
+| `GET system_certificate_local` | `mkey`、`comments`、`sn`、`fingerprint`（SHA-1）、`pin-sha256`（公鑰的 SHA-256）；沒有 PEM、沒有憑證的 SHA-256，也沒有參照數 | 已驗證 |
+| `GET system_certificate_intermediate_ca`、`..._group`、`..._group_child_group_member?pkey=` | 中繼 CA 與群組（中繼 CA 沒有註解欄位） | 已驗證、寫入探測 |
+| `GET system_certificate_local_cert_group`、`..._child_group_member?pkey=` | 群組與成員：`local_cert`、`intermediate_cag`、`extra_local_cert`、`OCSP_stapling`、`_noneditable` | 已驗證 |
+| `GET load_balance_client_ssl_profile` | `local_certificate_group` | 已驗證 |
+| `GET load_balance_virtual_server` | 使用群組的 Virtual Server。欄位名稱未知：取名稱含 `ssl`、值是某個 Client SSL Profile 名稱的欄位 | 文件 |
+
+### 寫入
+
+| 步驟 | 呼叫 | 狀態 |
+| --- | --- | --- |
+| `upload` 中繼 | `POST upload/certificate_intmed_ca?vdom=`，multipart：`mkey`、`vdom`、`passwd`（空），檔案 `cert`。名稱 `crx-ca-<SHA-256 前段>`；已有而且是同一張就沿用 | 寫入探測 |
+| `upload` 群組 | `POST system_certificate_intermediate_ca_group` `{"mkey"}`；成員 `POST ..._child_group_member?pkey=` `{"intmed_ca"}`。名稱 `crx-<鏈的 SHA-256 前 16 碼>_chaincagrp`，同一條鏈的憑證共用 | 寫入探測 |
+| `upload` 憑證 | `POST upload/certificate_local?vdom=`，multipart：`type=CertKey`、`mkey`、`passwd`、`vdom`，檔案 `cert`、`key`。私鑰以 PKCS#8、隨機一次性密碼加密 | 寫入探測 |
+| `upload` 標記 | `PUT system_certificate_local?mkey=` `{"comments": "Managed by CertRoboX"}`（F-9）。標記失敗就刪掉剛匯入的憑證，否則之後同名會一直被擋 | 寫入探測 |
+| `bind`／`rollback`（成員） | `PUT system_certificate_local_cert_group_child_group_member?pkey=&mkey=` `{"local_cert", "intermediate_cag"}`，憑證與中繼群組在同一個請求換；之後重新讀取確認 | 寫入探測 |
+| `bind`／`rollback`（管理介面） | `PUT system_global` `{"https-server-cert", "default-intermediate-ca-group"}` | **文件** |
+| `commit` | —（設定即時生效） | |
+| `cleanup` | `DELETE system_certificate_local?mkey=`，再刪沒人使用的 `crx-…_chaincagrp` 群組與它的 `crx-ca-…` 中繼 CA。使用中的物件設備會拒絕刪除（-23） | 寫入探測 |
+
+- 憑證名稱 `<憑證簡稱>-<到期日 yyyymmdd>`，最長 35 字（設備上限）；太長時截短簡稱，保留日期。同名物件只有「有標記而且是同一張憑證」（序號、SHA-1、公鑰 SHA-256 都相同）才沿用，否則拒絕，不覆蓋。
+- 換管理介面憑證後，HTTPS 服務可能重啟。做法同 FortiWeb：先等 10 秒，再每 2 秒讀一次設定，連續兩次讀得到才往下，最多再等 90 秒，逾時回 `device_timeout`；連不上而什麼都還沒送出時，同樣在 90 秒內重試。
+
+## 憑證身分的判斷
+
+設備不回報憑證的 SHA-256，所以：
+
+- `cert_group` 讀回的指紋留空，由 agent 的 TLS 確認（SSL Check 位址）判斷實際出示的憑證。沒有填 SSL Check 位址時，讀回成員設定確認指向新物件，結果是「已寫入，設備設定已確認」（WP-3b B-2）。
+- `management` 的指紋取自已釘選連線上設備出示的憑證。
+- 從設備移除後，清理要連到已換回 `Factory` 的管理介面。推送前就是 `Factory` 時用當時看到的指紋；否則只有在設備（經釘選的連線）回報 `Factory` 的公鑰與實驗室看到的出廠憑證相同時，才多信任那一張已知的出廠憑證。都不符合時清理會停下並警告 `cleanup_failed`，物件留在設備上，下次清理再刪。
+
+## 讀取設備的群組成員（F-6）
+
+`inventory()` 只用 GET，先做 HA 保護：列出每個 Local Certificate Group 的成員、目前的憑證、使用這個群組的 Virtual Server，以及憑證被哪些成員或管理介面（`HTTPS Server Cert`）使用。開啟 VDOM 時逐一讀每個 VDOM，使用者名稱前面加上 `<VDOM>: `。
+
+`unsupported`：`built_in`（內建群組）、`multiple_certificates`（第二張憑證）、`ocsp_stapling`。
+
+設備沒有參照數，所以「沒人使用才刪除」依上面讀到的使用者判斷；清單看不到的使用，由設備拒絕刪除（-23）擋下。
+
+## VDOM（F-5）
+
+> **依文件實作，未實機驗證。** 兩台實驗室 FortiADC 都沒開 VDOM。
+
+- 沒開 VDOM（`vdom-admin` 是 `disable`）：請求不帶 `?vdom=`（只有兩個上傳帶 `vdom=root`，與探測相同）；綁定填了 `root` 以外的 VDOM 時回 `device_invalid_params`。
+- 開了 VDOM：`cert_group` 的請求都帶綁定的 `vdom`，憑證匯入到那個 VDOM；`management` 用 `global`。`global` 不能當成綁定的 VDOM。
+
+## HA（F-8）
+
+設定與憑證由主機同步到其他成員，只能在主機改。每個工作先讀 `system_ha/status`，`local_state` 不是 `Standalone`、`Primary`、`Master` 就以 `device_rejected` 拒絕，不改設備。實驗室沒有 HA，主機與次機實際的文字未驗證：遇到沒看過的文字一律當成不能寫。
+
+目標位址填主機的管理位址；主備切換後要手動改位址並重新釘選。
+
+## 錯誤對照
+
+連不上 `device_unreachable`、逾時 `device_timeout`、指紋不符或沒有釘選 `device_trust_failed`、401 `device_auth_failed`（Token 不對或來源不在 Trusted Hosts）、403／400／405／429／500 與負數 `payload` 是 `device_rejected`、404 `device_unsupported`；群組、成員或 VDOM 不存在 `device_invalid_params`；其他 `device_api_error`。說明只有方法、路徑與代碼，不含設備的回應內容。
+
+## 實驗室測試
+
+```sh
+cd backend
+uv run pytest -m lab tests/test_fortiadc_lab.py -s
+```
+
+只在需要時手動執行。前提：`lab/inventory.yaml` 有 `fortiadc` 項目（格式見 `lab/inventory.example.yaml`）；有一個 Virtual Server 經自己的 Client SSL Profile 使用自己的 Local Certificate Group。有多台時用 `CRX_LAB_FORTIADC=<name>` 選一台。
+
+步驟：1 記下開始的憑證，確認清單看得到 Virtual Server → 2 成功（A）→ 3 已回滾（B）→ 4 回滾失敗（C）→ 5 推送前連不到 → 6 換回開始的憑證並清理；7 管理介面（`management: true` 才跑：成功、已回滾、從設備移除）。
+
+中途失敗時，在 GUI 把群組成員與「System > Settings > Basic」的 HTTPS Server Cert 改回開始時的憑證，再刪除名稱以 `crx-lab-` 開頭、註解為「Managed by CertRoboX」的測試憑證。
+
+## 已知限制
+
+- 上方「未實機驗證」的四項：換管理介面憑證、VDOM、HA 叢集、Virtual Server 的欄位。
+- 出廠管理憑證每台相同（見「注意」）。
+- 內建群組、雙憑證、OCSP Stapling 的成員不支援。
+- Forward Proxy（SSL 檢查用的簽章 CA）、Virtual Server 以外的用途不支援。
+- 中繼 CA 沒有註解欄位，只能靠名稱（`crx-ca-`＋內容的 SHA-256）辨認；清理只刪隨我們的群組一起沒人使用的。
+- 上傳中途失敗時，已匯入的中繼 CA 與群組會留著，下次推送同一條鏈時沿用。
+- HA 只有「次機拒絕寫入」的保護。
+- 私鑰在 Python 記憶體中會有無法覆寫的副本（與其他 Connector 相同）。

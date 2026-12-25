@@ -1,0 +1,563 @@
+"""An in-process FortiADC for the Connector tests (M5 WP-4).
+
+Two HTTPS listeners on 127.0.0.1: the management API and GUI, which presents the GUI
+certificate (``https-server-cert``, from the next connection on; ``Factory`` at first), and one
+virtual server's HTTPS service, which presents the certificate of the group its client SSL
+profile names: the member whose certificate names the client's server name, else the default one.
+
+Paths, fields and answers follow the read-only diagnostics and the write probes on FortiADC
+7.6.8 / 8.0.4 (2026-12-25, ``docs/connectors/fortiadc.md``): a refusal is HTTP 200 with a
+negative number in ``payload`` (-15 the name exists, -23 in use, -1 anything else), a wrong
+token 401, an unknown path 404, and no answer carries a PEM or a reference count.
+
+- ``GET system_ha/status``, ``system_vdom``; ``GET/PUT system_global``
+- ``GET system_certificate_local``, ``PUT ...?mkey=`` (``comments``), ``DELETE ...?mkey=``;
+  ``POST upload/certificate_local`` (multipart, ``type=CertKey``)
+- ``GET/DELETE system_certificate_intermediate_ca``; ``POST upload/certificate_intmed_ca``
+- ``GET/POST/DELETE system_certificate_intermediate_ca_group``, ``GET/POST
+  ..._child_group_member?pkey=``
+- ``GET system_certificate_local_cert_group``, ``GET/PUT ..._child_group_member?pkey=[&mkey=]``
+- ``GET load_balance_client_ssl_profile``, ``GET load_balance_virtual_server``
+
+**Not seen on a device** (written from the documentation): changing ``https-server-cert`` and
+the HTTPS restart after it; virtual domains (``enable_vdoms``: each VDOM has its own objects
+and also sees those of ``global``, where the GUI's certificate must be); the HA states of a
+cluster; the virtual server's field that names the client SSL profile.
+
+Every request is recorded (method, path, query, whether it carried the right token); a TLS
+handshake without a request records nothing.
+"""
+
+import asyncio
+import base64
+import contextlib
+import hashlib
+import json
+import ssl
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+
+from app.certs.parse import fingerprint
+from tests import cert_fixtures as cf
+from tests.fortiweb_fake import _key_pem, _Multipart, _multipart
+
+# Test value, deliberately low-entropy (not a real token; keeps secret scanners quiet).
+TOKEN = "tk" * 16
+HOST = "fortiadc.example"
+SERVICE_HOST = "www.example.com"
+FACTORY = "Factory"
+BUILT_IN_GROUP = "LOCAL_CERT_GROUP"
+MARKER = "Managed by CertRoboX"
+GROUP = "crx-lab-group"
+PROFILE = "crx-lab-ssl"
+VIRTUAL_SERVER = "crx-lab-vs"
+ROOT = "root"
+GLOBAL = "global"
+
+EXISTS = -15
+IN_USE = -23
+REFUSED = -1
+
+
+def credential_json(token: str = TOKEN) -> str:
+    return json.dumps({"api_token": token})
+
+
+def spki(cert: x509.Certificate) -> str:
+    der = cert.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return base64.b64encode(hashlib.sha256(der).digest()).decode("ascii")
+
+
+@dataclass
+class Local:
+    leaf: x509.Certificate
+    context: ssl.SSLContext
+    comments: str = ""
+    built_in: bool = False
+
+    @property
+    def fingerprint(self) -> str:
+        return fingerprint(self.leaf)
+
+
+def member(local_cert: str, group: str = "", *, default: bool = True) -> dict[str, Any]:
+    return {
+        "local_cert": local_cert,
+        "intermediate_cag": group,
+        "default": "enable" if default else "disable",
+        "OCSP_stapling": "",
+        "extra_local_cert": "",
+        "extra_intermediate_cag": "",
+        "extra_OCSP_stapling": "",
+    }
+
+
+@dataclass
+class Group:
+    members: dict[str, dict[str, Any]] = field(default_factory=dict)
+    built_in: bool = False
+
+
+@dataclass
+class View:
+    """The objects of one VDOM (``root`` holds everything while VDOMs are off)."""
+
+    local: dict[str, Local] = field(default_factory=dict)
+    cas: dict[str, x509.Certificate] = field(default_factory=dict)
+    ca_groups: dict[str, dict[str, str]] = field(default_factory=dict)
+    groups: dict[str, Group] = field(default_factory=dict)
+    # Client SSL profile -> certificate group; virtual server -> client SSL profile.
+    profiles: dict[str, str] = field(default_factory=dict)
+    servers: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class FakeFortiADC:
+    tmp: Path
+    # (method, path after /api/) -> the number answered in ``payload`` instead of doing it.
+    refuse: dict[tuple[str, str], int] = field(default_factory=dict)
+    # Accept a binding change but leave the configuration as it was.
+    bind_noop: bool = False
+    # Make the change, then drop the connection without an answer.
+    drop_on_bind: bool = False
+    # After a GUI certificate change, drop this many requests: the HTTPS service restarting.
+    restart_on_bind: int = 0
+    restarting: int = 0
+    # ``local_state`` of system_ha/status.
+    ha_state: str = "Standalone"
+    vdom_admin: bool = False
+    # The VDOM whose virtual server the HTTPS service stands for.
+    serve_vdom: str = ROOT
+    requests: list[tuple[str, str, str, bool]] = field(default_factory=list)
+    imported: list[dict[str, Any]] = field(default_factory=list)
+    port: int = 0
+    service_port: int = 0
+    views: dict[str, View] = field(default_factory=lambda: {ROOT: View(), GLOBAL: View()})
+    settings: dict[str, str] = field(
+        default_factory=lambda: {
+            "hostname": "FortiADC",
+            "https-port": "443",
+            "https-server-cert": FACTORY,
+            "default-intermediate-ca-group": "",
+        }
+    )
+    gui: Local = field(init=False)
+
+    def __post_init__(self) -> None:
+        key = cf.ec_key()
+        leaf = cf.make_cert("FortiADC", key.public_key(), issuer_key=key, san=(HOST,), ca=False)
+        shared = self.views[GLOBAL]
+        shared.local[FACTORY] = self._local(leaf, key)
+        shared.local[FACTORY].built_in = True
+        shared.groups[BUILT_IN_GROUP] = Group({"1": member(FACTORY)}, built_in=True)
+        shared.profiles["LB_CLIENT_SSL_PROF_DEFAULT"] = BUILT_IN_GROUP
+        self.gui = self.factory
+        self._lab_objects(self.root)
+
+    @staticmethod
+    def _lab_objects(view: View) -> None:
+        """A group, profile and virtual server as in the lab preparation list."""
+        view.groups[GROUP] = Group({"1": member(FACTORY)})
+        view.profiles[PROFILE] = GROUP
+        view.servers[VIRTUAL_SERVER] = PROFILE
+
+    # --- state ----------------------------------------------------------------------------
+
+    @property
+    def root(self) -> View:
+        return self.views[ROOT]
+
+    def enable_vdoms(self, *names: str) -> None:
+        self.vdom_admin = True
+        for name in names:
+            self.views[name] = View()
+            self._lab_objects(self.views[name])
+
+    def _local(self, leaf: x509.Certificate, key: Any, comments: str = "") -> Local:
+        stem = self.tmp / uuid.uuid4().hex
+        cert_file, key_file = stem.with_suffix(".crt"), stem.with_suffix(".key")
+        cert_file.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+        key_file.write_text(_key_pem(key))
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert_file, key_file)
+        return Local(leaf, ctx, comments)
+
+    def add_local(
+        self,
+        name: str,
+        leaf: x509.Certificate,
+        key: Any,
+        comments: str = "",
+        *,
+        vdom: str = ROOT,
+    ) -> None:
+        self.views[vdom].local[name] = self._local(leaf, key, comments)
+
+    def bind_gui(self, name: str, group: str = "") -> None:
+        self.settings.update({"https-server-cert": name, "default-intermediate-ca-group": group})
+        self.gui = self._find(self._gui_view(), name)
+
+    @property
+    def factory(self) -> Local:
+        return self.views[GLOBAL].local[FACTORY]
+
+    @property
+    def management(self) -> Local:
+        """What the management API presents now."""
+        return self.gui
+
+    def member(self, vdom: str = ROOT, group: str = GROUP, number: str = "1") -> dict[str, Any]:
+        return self.views[vdom].groups[group].members[number]
+
+    def _gui_view(self) -> str:
+        return GLOBAL if self.vdom_admin else ROOT
+
+    def _find(self, vdom: str, name: str) -> Local:
+        return self.views[vdom].local.get(name) or self.views[GLOBAL].local[name]
+
+    def _seen(self, vdom: str) -> Iterator[View]:
+        yield self.views[GLOBAL]
+        if vdom != GLOBAL:
+            yield self.views[vdom]
+
+    def serving(self, server_name: str | None) -> Local:
+        """What the virtual server presents for this server name."""
+        view = self.views[self.serve_vdom]
+        group = view.groups[view.profiles[view.servers[VIRTUAL_SERVER]]]
+        chosen: Local | None = None
+        for entry in group.members.values():
+            held = self._find(self.serve_vdom, entry["local_cert"])
+            names = held.leaf.extensions.get_extension_for_class(
+                x509.SubjectAlternativeName
+            ).value.get_values_for_type(x509.DNSName)
+            if server_name in names:
+                return held
+            if entry["default"] == "enable":
+                chosen = held
+        assert chosen is not None
+        return chosen
+
+    def confirm(self, server_name: str = SERVICE_HOST) -> str:
+        return f"{server_name}@127.0.0.1:{self.service_port}"
+
+    # --- references -----------------------------------------------------------------------
+
+    def _members(self) -> Iterator[dict[str, Any]]:
+        for view in self.views.values():
+            for group in view.groups.values():
+                yield from group.members.values()
+
+    def _local_used(self, name: str) -> bool:
+        return self.settings["https-server-cert"] == name or any(
+            name in (m["local_cert"], m["extra_local_cert"]) for m in self._members()
+        )
+
+    def _ca_group_used(self, name: str) -> bool:
+        return self.settings["default-intermediate-ca-group"] == name or any(
+            name in (m["intermediate_cag"], m["extra_intermediate_cag"]) for m in self._members()
+        )
+
+    def _ca_used(self, name: str) -> bool:
+        return any(name in g.values() for v in self.views.values() for g in v.ca_groups.values())
+
+    # --- answers --------------------------------------------------------------------------
+
+    @staticmethod
+    def _info(name: str, cert: x509.Certificate, built_in: bool = False) -> dict[str, Any]:
+        sha1 = cert.fingerprint(hashes.SHA1()).hex().upper()  # noqa: S303
+        serial = f"{cert.serial_number:X}"
+        return {
+            "mkey": name,
+            "sn": "0" * (len(serial) % 2) + serial,
+            "fingerprint": ":".join(sha1[i : i + 2] for i in range(0, len(sha1), 2)),
+            "pin-sha256": spki(cert),
+            "issuer": cert.issuer.rfc4514_string(),
+            "subject": cert.subject.rfc4514_string(),
+            "status": "OK",
+            "_nondeletable": int(built_in),
+            "_noneditable": int(built_in),
+        }
+
+    def _import_local(self, body: Any, view: View) -> int:
+        if not isinstance(body, _Multipart) or body.form.get("type") != "CertKey":
+            return REFUSED
+        name, password = body.form.get("mkey", ""), body.form.get("passwd", "")
+        if not name or len(name) > 35:
+            return REFUSED
+        if name in view.local:
+            return EXISTS
+        key_pem = body.files.get("key", ("", b""))[1]
+        try:
+            leaf = x509.load_pem_x509_certificate(body.files.get("cert", ("", b""))[1])
+            key = serialization.load_pem_private_key(key_pem, password.encode() or None)
+        except (ValueError, TypeError):
+            return -4450
+        self.imported.append(
+            {
+                "name": name,
+                "vdom": body.form.get("vdom", ""),
+                "encrypted": b"BEGIN ENCRYPTED PRIVATE KEY" in key_pem,
+            }
+        )
+        view.local[name] = self._local(leaf, key)
+        return 0
+
+    def _import_ca(self, body: Any, view: View) -> int:
+        if not isinstance(body, _Multipart):
+            return REFUSED
+        name = body.form.get("mkey", "")
+        if not name or len(name) > 35:
+            return REFUSED
+        if name in view.cas:
+            return EXISTS
+        try:
+            view.cas[name] = x509.load_pem_x509_certificate(body.files.get("cert", ("", b""))[1])
+        except ValueError:
+            return -4450
+        return 0
+
+    @staticmethod
+    def _delete(store: dict[str, Any], name: str, used: bool) -> int:
+        if name not in store:
+            return REFUSED
+        if used:
+            return IN_USE
+        del store[name]
+        return 0
+
+    def _set_global(self, body: Any) -> int:
+        """HTTP status -1 = drop the connection after the change."""
+        certificate = body.get("https-server-cert", self.settings["https-server-cert"])
+        group = body.get(
+            "default-intermediate-ca-group", self.settings["default-intermediate-ca-group"]
+        )
+        view = self._gui_view()
+        seen = list(self._seen(view))
+        if not any(certificate in v.local for v in seen):
+            return REFUSED
+        if group and not any(group in v.ca_groups for v in seen):
+            return REFUSED
+        if not self.bind_noop:
+            self.bind_gui(certificate, group)
+            self.restarting = self.restart_on_bind
+        return 0
+
+    def _set_member(self, view: View, vdom: str, query: dict[str, str], body: Any) -> int:
+        group = view.groups.get(query.get("pkey", ""))
+        entry = group.members.get(query.get("mkey", "")) if group is not None else None
+        if entry is None:
+            return REFUSED
+        seen = list(self._seen(vdom))
+        certificate = body.get("local_cert", entry["local_cert"])
+        ca_group = body.get("intermediate_cag", entry["intermediate_cag"])
+        if not any(certificate in v.local for v in seen):
+            return REFUSED
+        if ca_group and not any(ca_group in v.ca_groups for v in seen):
+            return REFUSED
+        if not self.bind_noop:
+            entry.update({k: v for k, v in body.items() if k in entry})
+        return 0
+
+    def _route(self, method: str, path: str, body: Any, query: dict[str, str]) -> tuple[int, Any]:
+        """(HTTP status, ``payload``); status -1 drops the connection without an answer."""
+        if (method, path) in self.refuse:
+            return 200, self.refuse[(method, path)]
+        vdom = query.get("vdom", ROOT) if self.vdom_admin else ROOT
+        if vdom not in self.views:
+            return 200, REFUSED
+        view = self.views[vdom]
+        seen = list(self._seen(vdom))
+        name, parent = query.get("mkey", ""), query.get("pkey", "")
+        local, ca = "system_certificate_local", "system_certificate_intermediate_ca"
+        answer: Any = None
+        match method, path:
+            case "GET", "system_ha/status":
+                answer = {"mode": "standalone", "local_state": self.ha_state, "peers": []}
+            case "GET", "system_vdom":
+                answer = [{"mkey": v} for v in self.views if v != GLOBAL]
+            case "GET", "system_global":
+                state = "enable" if self.vdom_admin else "disable"
+                answer = {**self.settings, "vdom-admin": state}
+            case "PUT", "system_global":
+                answer = self._set_global(body)
+                if answer == 0 and self.drop_on_bind:
+                    return -1, None
+            case "GET", "system_certificate_local":
+                answer = [
+                    {**self._info(n, c.leaf, c.built_in), "comments": c.comments}
+                    for v in seen
+                    for n, c in v.local.items()
+                ]
+            case "PUT", "system_certificate_local":
+                answer = REFUSED
+                if name in view.local:
+                    view.local[name].comments = body["comments"]
+                    answer = 0
+            case "DELETE", "system_certificate_local":
+                answer = self._delete(view.local, name, self._local_used(name))
+            case "POST", "upload/certificate_local":
+                answer = self._import_local(body, view)
+            case "GET", "system_certificate_intermediate_ca":
+                answer = [self._info(n, c) for v in seen for n, c in v.cas.items()]
+            case "DELETE", "system_certificate_intermediate_ca":
+                answer = self._delete(view.cas, name, self._ca_used(name))
+            case "POST", "upload/certificate_intmed_ca":
+                answer = self._import_ca(body, view)
+            case "GET", p if p == f"{ca}_group":
+                answer = [
+                    {"mkey": n, "member_count": len(m)}
+                    for v in seen
+                    for n, m in v.ca_groups.items()
+                ]
+            case "POST", p if p == f"{ca}_group":
+                answer = EXISTS if body["mkey"] in view.ca_groups else 0
+                view.ca_groups.setdefault(body["mkey"], {})
+            case "DELETE", p if p == f"{ca}_group":
+                answer = self._delete(view.ca_groups, name, self._ca_group_used(name))
+            case "GET", p if p == f"{ca}_group_child_group_member":
+                answer = [
+                    {"mkey": n, "intmed_ca": c}
+                    for v in seen
+                    for n, c in v.ca_groups.get(parent, {}).items()
+                ]
+            case "POST", p if p == f"{ca}_group_child_group_member":
+                answer = REFUSED
+                if parent in view.ca_groups and any(body["intmed_ca"] in v.cas for v in seen):
+                    members = view.ca_groups[parent]
+                    members[str(len(members) + 1)] = body["intmed_ca"]
+                    answer = 0
+            case "GET", p if p == f"{local}_cert_group":
+                answer = [
+                    {
+                        "mkey": n,
+                        "member_count": len(g.members),
+                        "_noneditable": int(g.built_in),
+                    }
+                    for v in seen
+                    for n, g in v.groups.items()
+                ]
+            case "GET", p if p == f"{local}_cert_group_child_group_member":
+                answer = [
+                    {"mkey": n, "_noneditable": int(g.built_in), **m}
+                    for v in seen
+                    for key, g in v.groups.items()
+                    if key == parent
+                    for n, m in g.members.items()
+                ]
+            case "PUT", p if p == f"{local}_cert_group_child_group_member":
+                answer = self._set_member(view, vdom, query, body)
+                if answer == 0 and self.drop_on_bind:
+                    return -1, None
+            case "GET", "load_balance_client_ssl_profile":
+                answer = [
+                    {"mkey": n, "local_certificate_group": g}
+                    for v in seen
+                    for n, g in v.profiles.items()
+                ]
+            case "GET", "load_balance_virtual_server":
+                answer = [
+                    {"mkey": n, "status": "enable", "client_ssl_profile": p}
+                    for v in seen
+                    for n, p in v.servers.items()
+                ]
+            case _:
+                return 404, None
+        return 200, answer
+
+    # --- HTTP -----------------------------------------------------------------------------
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, OSError):
+            writer.close()
+            return
+        lines = head.decode("latin-1").split("\r\n")
+        method, target, _ = lines[0].split(" ", 2)
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        raw = b""
+        if "content-length" in headers:
+            raw = await reader.readexactly(int(headers["content-length"]))
+        url = urlsplit(target)
+        path = unquote(url.path)
+        authorized = headers.get("apitoken") == TOKEN
+        self.requests.append((method, path, url.query, authorized))
+        if self.restarting > 0:
+            self.restarting -= 1
+            writer.close()
+            return
+        body: Any
+        content_type = headers.get("content-type", "")
+        if content_type.startswith("multipart/form-data"):
+            body = _multipart(content_type, raw)
+        else:
+            body = json.loads(raw) if raw else {}
+        status: int
+        payload: Any
+        if not authorized:
+            status, payload = 401, None
+        elif not path.startswith("/api/"):
+            status, payload = 404, None
+        else:
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            status, payload = self._route(method, path.removeprefix("/api/"), body, query)
+        if status == -1:
+            writer.close()
+            return
+        content = json.dumps({"payload": payload}).encode()
+        writer.write(
+            f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(content)}\r\nConnection: close\r\n\r\n".encode()
+            + content
+        )
+        with contextlib.suppress(OSError):
+            await writer.drain()
+        writer.close()
+
+    async def _service(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        # The agent's TLS check only needs the handshake.
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(reader.read(1), 2)
+        writer.close()
+
+    def _front(self) -> ssl.SSLContext:
+        # Any certificate: the SNI callback swaps in the right one before the handshake ends.
+        key = cf.ec_key()
+        leaf = cf.make_cert("front", key.public_key(), issuer_key=key, san=(HOST,), ca=False)
+        return self._local(leaf, key).context
+
+    @contextlib.asynccontextmanager
+    async def serve(self) -> AsyncIterator["FakeFortiADC"]:
+        def management(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
+            sslobj.context = self.gui.context
+
+        def service(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
+            sslobj.context = self.serving(name).context
+
+        api, https = self._front(), self._front()
+        api.sni_callback = management
+        https.sni_callback = service
+        server = await asyncio.start_server(self._handle, "127.0.0.1", 0, ssl=api)
+        virtual = await asyncio.start_server(self._service, "127.0.0.1", 0, ssl=https)
+        self.port = server.sockets[0].getsockname()[1]
+        self.service_port = virtual.sockets[0].getsockname()[1]
+        try:
+            yield self
+        finally:
+            for s in (server, virtual):
+                s.close()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(s.wait_closed(), 2)

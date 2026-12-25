@@ -58,6 +58,27 @@ describe('M5 WP-2e serviceUsage', () => {
     expect(usage?.text).toContain('topology.node.unused')
   })
 
+  it('names the virtual servers using a FortiADC certificate group (M5 WP-4)', () => {
+    const group = {
+      service: 'cert_group',
+      scope: { vdom: 'root', group: 'crx-lab-group', member: 1 },
+      target_name: 'FADC-768',
+    }
+    const usage = serviceUsage(
+      serviceNode({ ...group, usage: { used_by: ['crx-lab-vs'], read_at: READ_AT } }),
+      t,
+    )
+    expect(usage?.warn).toBe(false)
+    expect(usage?.text).toContain('topology.node.usedByVirtualServer')
+    expect(usage?.text).toContain('crx-lab-vs')
+    const idle = serviceUsage(
+      serviceNode({ ...group, usage: { used_by: [], read_at: READ_AT } }),
+      t,
+    )
+    expect(idle?.warn).toBe(true)
+    expect(idle?.text).toContain('topology.node.unusedGroup')
+  })
+
   it('shows nothing without a stored read, for other services and other cards', () => {
     expect(serviceUsage(serviceNode({ usage: null }), t)).toBeNull()
     expect(serviceUsage(serviceNode({}), t)).toBeNull()

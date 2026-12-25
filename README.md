@@ -277,7 +277,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 規則見 [docs/decisions.md](docs/decisions.md) 的「M4 WP-2a：推送目標與綁定」章節。
 
-- **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前有 `proxmox`（M4 WP-5b）、`fortigate`（M4 WP-6）與 `fortiweb`（M5 WP-2）。
+- **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前有 `proxmox`（M4 WP-5b）、`fortigate`（M4 WP-6）、`fortiweb`（M5 WP-2）與 `fortiadc`（M5 WP-4）。
 - **帳密**：`PUT /api/targets/{id}/credential`，經 vault 加密，**只能寫不能讀**；API 只回「已設定／未設定」與時間。
 - **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全組織共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。
 - **權限**：`target.manage`（系統管理員、組織管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
@@ -293,7 +293,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - **自動重試與整理**：設備連不上、逾時、API 錯誤時 60 分鐘後自動重試一次（系統設定 `push_retry_minutes`，5～1440 分鐘）；執行超過 30 分鐘的工作記為「未確認」（`worker_lost`）；成功推送 30 天後（`push_cleanup_days`，1～365 天）自動清理更舊的物件，永遠保留目前與前一版；沒有 SSL Check 位址、讀回設定確認的推送也一樣（M5 WP-3c）。同一台設備有多個綁定時，清理與從設備移除都保留其他綁定的目前與前一版，工作明細列出刪除的物件。兩個值都在「系統設定」畫面修改（M5 WP-2d）。
 - **設備網段**：`deploy/.env` 的 `CRX_AGENT_DEVICE_NETWORKS`（CIDR，逗號分隔）。**空值＝不連任何設備**。開發與實驗室設 `10.16.0.0/24,172.16.0.0/24`，改完重建 worker。
 - **稽核**：Site 管理員可以看自己 Site 的稽核 Log。
-- 支援的設備：Proxmox VE、FortiGate（管理介面、SSL VPN、防火牆認證）、FortiWeb（見下面三節）。Ubuntu／AlmaLinux 等整個系統完成後再做。
+- 支援的設備：Proxmox VE、FortiGate（管理介面、SSL VPN、防火牆認證）、FortiWeb、FortiADC（見下面四節）。Ubuntu／AlmaLinux 等整個系統完成後再做。
 
 ### 管理介面指紋釘選與重傳回滾（M4 WP-5a）
 
@@ -331,6 +331,17 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 `<憑證物件名稱>_chaincagrp`（M5 WP-2d；之前建立的同名群組仍會沿用與清理）→ 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。`management` 從設備移除時換回出廠 `defaulthttpscert`；`server_policy`、`sni` 只在設備上沒有任何地方使用這張憑證時刪除，不改動 policy／SNI 的設定（M5 WP-2b）。
 - 讀取設備（M5 WP-2b）：`POST /api/targets/{id}/inventory`（權限 `target.manage`，寫稽核）經 agent 讀取 server policy、SNI 成員（含使用它的 policy）與憑證，`GET` 取最後一次讀取；新增綁定時可從下拉清單選範圍。`GET /api/bindings/{id}/removal` 回答刪除綁定時能不能從設備刪除憑證。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiweb_lab.py -s`（只在需要時手動執行）。
+
+### FortiADC（M5 WP-4）
+
+說明、權限與 Token 建立步驟見 [docs/connectors/fortiadc.md](docs/connectors/fortiadc.md)（讀取、匯入與換群組成員經 7.6.8、8.0.4 的實驗室探測確認；完整推送、換管理介面憑證、VDOM、HA **尚未實機驗證**）。
+
+- 種類 `fortiadc`，一台 FortiADC 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，Global Admin = Yes，信任主機只填中控台），埠 443。
+- **出廠的管理介面憑證每台都一樣**，只釘選它分不出是哪一台；正式環境先換掉它再釘選、交出 Token。
+- 服務：`management`（管理介面）、`cert_group`（範圍 `group` 群組名稱＋`member` 成員編號，選填 `vdom`）。內建群組、雙憑證與 OCSP Stapling 的成員不支援；請先建立自己的 Local Certificate Group，並在 Client SSL Profile 選用。
+- 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。使用同一個群組的 Virtual Server 會一起換。
+- 從設備移除時，管理介面換回出廠 `Factory`；`cert_group` 只在設備上沒有任何地方使用這張憑證時刪除。讀取設備的 API 與 FortiWeb 相同，列出群組成員與使用它的 Virtual Server。
+- 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
 
