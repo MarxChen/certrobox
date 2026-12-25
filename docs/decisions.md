@@ -4208,3 +4208,52 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`tests/test_fortiweb_connector.py`（沒填、空白都存成 `root`，格式帶預設值）；`tests/test_push_fortiweb.py`（API 清空後存成 `root`）；前端 `composables/targets.spec.ts`（先填預設值、已有的值優先、機密欄位不套用）。
 
+結果：已合併 PR #95（2026-12-25 15:25，main `d90245d`）；crx-dev 實測 8 項通過、手動檢查 4 項通過（15:34）。
+
+## M5 WP-4：FortiADC Connector（2026-12-25）
+
+範圍：專案負責人 2026-12-25 15:35 選 FortiADC 為下一種設備（回答 M5-Q13）。15:42 在卡片選「照計畫，換群組成員」核准（AUTH-WP-4，外部檔案 `WP-4-Plan.md`，F-1～F-10）。原始設計 v5 寫「更新 Local Cert Group **或** Client SSL Profile」，本 WP 選前者。分支 `feat/m5-wp4-fortiadc`，從 main `d90245d` 開。
+
+### 決定（AUTH-WP-4）
+
+| 編號 | 決定 |
+| --- | --- |
+| F-1 帳密 | API Token：專用的 REST API 管理員、Global Admin = Yes、信任主機只填中控台。先比對釘選的指紋才送 Token |
+| F-2 業務憑證的綁定對象 | Local Certificate Group 的一個成員（服務 `cert_group`，範圍 `group`＋`member`）。Client SSL Profile 與 Virtual Server 不動 |
+| F-3 內建群組 | 標示不支援，請先建立自己的群組與 Profile |
+| F-4 雙憑證、OCSP Stapling 的成員 | 不支援，回報原因、不改設備 |
+| F-5 VDOM | 一開始就有選填的 `vdom`（預設 `root`），憑證匯入該 VDOM；未實機驗證 |
+| F-6 從設備讀取 | 群組成員、目前的憑證、使用它的 Virtual Server |
+| F-7 從設備移除 | `management` 換回出廠 `Factory`；群組成員只刪沒有任何地方使用的憑證 |
+| F-8 HA | 連到次機就拒絕工作，不改設備 |
+| F-9 辨認自己匯入的憑證 | 憑證物件的註解（`comments`）標記「Managed by CertRoboX」 |
+| F-10 中繼 CA | 匯入中繼 CA、建自己的群組，與憑證在同一個請求一起換；鏈不完整只警告 |
+
+### 寫程式前的實機探測
+
+FortiWeb 當時合併後才發現匯入方式不對，補了三個修正 PR，所以這次先探測再寫。腳本是外部檔案，不在 repo，由專案負責人在兩台實驗室 FortiADC（7.6.8 build0711、8.0.4 build0136）執行，兩台結果相同：
+
+| 步驟 | 結果 |
+| --- | --- |
+| 唯讀診斷（15:49） | Token 用標頭 `APITOKEN`（`Authorization: Bearer` 回 401）；管理介面憑證的欄位是 `https-server-cert`；憑證清單有序號、SHA-1、公鑰的 SHA-256，沒有 PEM 與參照數 |
+| 寫入探測 1（15:52） | 憑證與加密的私鑰可以匯入、35 字的名稱可用、同名回 -15 不覆蓋、使用中刪除回 -23、可以寫註解、群組成員可以改也可以改回 |
+| 寫入探測 2（16:00） | 中繼 CA 的上傳路徑是 `upload/certificate_intmed_ca`（沒有公開文件）；中繼 CA 沒有註解欄位；憑證與中繼 CA 群組可以在同一個請求換。換管理介面憑證的選做步驟沒有執行 |
+
+**安全發現**：兩台的出廠管理憑證 `Factory` 完全相同（同一把私鑰）。只釘選它分不出是哪一台，拿到這把私鑰的人也能冒充設備收到 Token。正式環境要先換掉管理介面憑證再交出 Token；寫在 `docs/connectors/fortiadc.md`。
+
+【判讀】
+- 設備不回報憑證的 SHA-256：同名沿用時比對序號、SHA-1 與公鑰的 SHA-256 三者；`cert_group` 讀回的指紋留空，實際出示的憑證由 agent 的 TLS 確認判斷。
+- 名稱上限 35 字：太長時截短憑證簡稱，保留 `-<yyyymmdd>`。中繼 CA 群組不能照 FortiWeb 用「憑證名稱＋`_chaincagrp`」（會超過長度），改用鏈內容的 SHA-256：`crx-<16 碼>_chaincagrp`，同一條鏈的憑證共用。
+- 中繼 CA 沒有註解欄位，以名稱 `crx-ca-<SHA-256 前段>` 辨認；清理只在有刪除憑證時，順帶刪沒人使用的群組與中繼 CA。
+- 換 `Factory` 後清理要信任出廠憑證：推送前就是 `Factory` 時用當時看到的指紋；否則只有設備經釘選的連線回報相同的出廠公鑰時，才信任已知的出廠指紋。
+- 換管理介面憑證可能重啟 HTTPS，沿用 FortiWeb 的等待方式（10 秒後每 2 秒讀一次，連續兩次讀得到，最多再 90 秒）。
+- HA 狀態只接受 `Standalone`、`Primary`、`Master`，沒看過的文字一律拒絕。
+- 畫面上從設備移除的說明原本寫「Server Policy／SNI」，改成適用兩種設備的「綁定的服務位置」；稽核事件 `target_discover` 的名稱改為「從設備讀取可綁定的項目」。
+- 修正既有問題：新增綁定時，選到沒有人使用的項目（FortiWeb 的 SNI 也是）會出現提醒，但手動填寫的範圍欄位跟著消失；改為兩者都顯示。
+
+內容：後端 `app/connectors/fortiadc.py`（新）、`devices.py`（登記）；前端 `BindingDialog.vue`、`TargetInventoryCard.vue`、`composables/targets.ts`、`useTopologyText.ts`、中英文文字；`lab/inventory.example.yaml`；`docs/connectors/fortiadc.md`、`status.md`、README、`.claude/rules/connectors.md`。不改：Connector 介面、工作協定、資料表、權限與租戶過濾、回滾邏輯。
+
+測試：`tests/test_fortiadc_connector.py`（以模擬 FortiADC `tests/fortiadc_fake.py` 測兩種服務的四種情境、HTTP 200 加負數視為失敗、指紋不符不送 Token、Token 與私鑰不出現在例外、次機拒絕、VDOM、清理只刪自己的）；`tests/test_push_fortiadc.py`（從建目標、讀取設備、推送到移除，含跨租戶讀不到）；`tests/test_fortiadc_lab.py`（實機，只在專案負責人明確要求時執行，**尚未執行**）；前端 `targets.spec.ts`、`useTopologyText.spec.ts`。
+
+未實機驗證：換管理介面憑證、VDOM、HA 叢集、Virtual Server 指向 Client SSL Profile 的欄位。
+
