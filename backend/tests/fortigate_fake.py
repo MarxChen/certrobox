@@ -103,6 +103,9 @@ class FakeFortiGate:
     token: str = TOKEN
     # Paths (after /api/v2/) answered with 403 (no permission / not a trusted host).
     forbidden: set[str] = field(default_factory=set)
+    # VDOMs the API administrator is not assigned to: ``?vdom=`` there is answered with 403
+    # (Fortinet "API error 403 … in multi-VDOM environment"; M5 WP-3d).
+    denied_vdoms: set[str] = field(default_factory=set)
     # Accept a certificate change but keep presenting the old certificate.
     bind_noop: bool = False
     # Switch certificates, then drop the connection without an answer (W6-e).
@@ -226,6 +229,8 @@ class FakeFortiGate:
         if path in self.forbidden:
             return 403, None
         vdom = query.get("vdom", ROOT)
+        if vdom in self.denied_vdoms:
+            return 403, None
         if vdom not in self.vdoms:
             return 400, None
         vd = self.vdoms[vdom]

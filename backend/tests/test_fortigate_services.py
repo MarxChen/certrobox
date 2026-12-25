@@ -414,6 +414,25 @@ async def test_errors_carry_no_token(fg: FakeFortiGate, versions: Versions) -> N
     assert all(r[3] and "access_token" not in r[2] for r in fg.requests)
 
 
+async def test_a_vdom_the_api_administrator_is_not_assigned_to(fg: FakeFortiGate) -> None:
+    """M5 WP-3d (V-3): FortiOS answers 403 when the API administrator lacks the VDOM; the
+    detail says so, with the VDOM name. root keeps the M4 detail."""
+    fg.denied_vdoms.add(CUST)
+    with pytest.raises(ConnectorError) as exc:
+        await connector().read_binding(target(fg, CUST), "sslvpn")
+    assert exc.value.code == DEVICE_REJECTED
+    assert f"not assigned to VDOM {CUST}" in (exc.value.detail or "")
+    assert TOKEN not in (exc.value.detail or "")
+
+    fg.forbidden.add("cmdb/vpn.ssl/settings")
+    with pytest.raises(ConnectorError) as exc:
+        await connector().read_binding(target(fg), "sslvpn")
+    assert (
+        exc.value.detail
+        == "permission denied or source not a trusted host: GET cmdb/vpn.ssl/settings"
+    )
+
+
 # --- through the agent: removal back to Fortinet_Factory (W3-e) -----------------------------------
 
 
