@@ -254,6 +254,9 @@ class BindingRecord(_Message):
     details: dict[str, ShortText] = Field(default_factory=dict)
 
 
+# M5 WP-3c: at most 4 objects for each of 100 other bindings of the target.
+ALSO_KEEP_MAX = 400
+
 ScopeKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 ServiceName = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
 # Same limits as ``app.connectors.base.INVENTORY_MAX`` / ``USED_BY_MAX``.
@@ -326,6 +329,11 @@ class CleanupPayload(_Message):
     target: TargetSpec
     service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
     keep: Annotated[list[BindingRecord], Field(min_length=1, max_length=4)]
+    # M5 WP-3c (C-1): the objects the target's other bindings keep (their current and previous
+    # ones). Never deleted; not part of the "service still uses one of them" check.
+    also_keep: Annotated[list[BindingRecord], Field(max_length=ALSO_KEEP_MAX)] = Field(
+        default_factory=list
+    )
 
 
 class CleanupJobMessage(_Message):
@@ -367,6 +375,11 @@ class RemovePayload(_Message):
     default: BindingRecord | None = None
     # Without ``default``: the names of the objects pushes of this binding uploaded.
     objects: Annotated[list[ShortText], Field(max_length=100)] = Field(default_factory=list)
+    # M5 WP-3c (C-1): the objects the target's other bindings keep. Never deleted; with no
+    # ``default``, they are not this binding's to delete even when it uploaded them too.
+    also_keep: Annotated[list[BindingRecord], Field(max_length=ALSO_KEEP_MAX)] = Field(
+        default_factory=list
+    )
     postcheck: PostcheckPlan = Field(default_factory=PostcheckPlan)
 
     @field_validator("confirm")

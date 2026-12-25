@@ -6,10 +6,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from app.agent.channel import LocalChannel
 from app.agent.policy import AgentPolicy
 from app.agent.protocol import (
+    ALSO_KEEP_MAX,
     BindingRecord,
     CleanupJobMessage,
     CleanupPayload,
@@ -54,7 +56,13 @@ def device(tmp_path: Path, versions: Versions) -> Device:
     return dev
 
 
-def cleanup_job(keep: list[str], *, kind: str = "fake", ip: str = "127.0.0.1") -> CleanupJobMessage:
+def cleanup_job(
+    keep: list[str],
+    *,
+    kind: str = "fake",
+    ip: str = "127.0.0.1",
+    also_keep: tuple[str, ...] = (),
+) -> CleanupJobMessage:
     now = datetime.now(UTC)
     return CleanupJobMessage(
         job_id=uuid.uuid4(),
@@ -71,6 +79,7 @@ def cleanup_job(keep: list[str], *, kind: str = "fake", ip: str = "127.0.0.1") -
             ),
             service=SERVICE,
             keep=[BindingRecord(service=SERVICE, object_name=name) for name in keep],
+            also_keep=[BindingRecord(service="other", object_name=name) for name in also_keep],
         ),
     )
 
@@ -98,6 +107,35 @@ async def test_cleanup_deletes_older_objects(device: Device) -> None:
     # Secrets wiped on both sides, never in the result.
     assert job.cleanup.target.credential.reveal() == b""
     assert CREDENTIAL_CANARY not in result.model_dump_json()
+
+
+async def test_cleanup_keeps_what_other_bindings_keep(device: Device) -> None:
+    """M5 WP-3c (C-1): the objects of the target's other bindings are not deleted, and they
+    do not count as "the service still uses one of them"."""
+    connector = FakeConnector(device)
+    job = cleanup_job(["old-object", "previous"], also_keep=("older-2",))
+    result = await agent(connector).submit(job)
+    assert (result.outcome, result.code) == (Outcome.SUCCESS, None)
+    assert result.deleted == ["older-1"]
+    assert "older-2" in device.objects
+
+    device.bound = "older-2"
+    result = await agent(FakeConnector(device)).submit(
+        cleanup_job(["old-object", "previous"], also_keep=("older-2",))
+    )
+    assert (result.outcome, result.code) == (Outcome.REJECTED, CLEANUP_BINDING_CHANGED)
+
+
+def test_also_keep_is_optional_and_bounded() -> None:
+    """An older console sends no ``also_keep``; at most ``ALSO_KEEP_MAX`` entries."""
+    raw = cleanup_job(["old-object"]).model_dump(mode="json", context={REVEAL: True})
+    del raw["cleanup"]["also_keep"]
+    assert CleanupJobMessage.model_validate(raw).cleanup.also_keep == []
+    raw["cleanup"]["also_keep"] = [
+        {"service": "other", "object_name": f"o-{i}"} for i in range(ALSO_KEEP_MAX + 1)
+    ]
+    with pytest.raises(ValidationError):
+        CleanupJobMessage.model_validate(raw)
 
 
 async def test_cleanup_refused_when_the_binding_changed(device: Device) -> None:

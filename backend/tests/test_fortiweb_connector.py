@@ -32,6 +32,7 @@ from app.agent.protocol import (
     TargetSpec,
 )
 from app.agent.runner import (
+    REMOVE_KEPT_FOR_OTHERS,
     REMOVE_NOT_OURS,
     REMOVE_NOTHING_LEFT,
     REMOVE_SCOPE_GONE,
@@ -1134,6 +1135,44 @@ async def test_remove_unused_when_the_policy_is_gone(fw: FakeFortiWeb, versions:
     assert result.outcome is Outcome.SUCCESS, result
     assert REMOVE_SCOPE_GONE in [s.code for s in result.steps]
     assert name not in fw.local
+
+
+def keeping(job: RemoveJobMessage, *names: str) -> RemoveJobMessage:
+    """``job`` with the objects another binding of the target keeps (M5 WP-3c, C-1)."""
+    also = [BindingRecord(service="sni", object_name=name) for name in names]
+    return job.model_copy(update={"remove": job.remove.model_copy(update={"also_keep": also})})
+
+
+async def test_remove_unused_leaves_what_another_binding_keeps(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    """The SNI binding pushed the same certificate (same object): it is not the policy
+    binding's to delete, even though the SNI entry uses it."""
+    name = await pushed_to_policy(fw, versions)
+    fw.add_sni(SERVICE_HOST, name)
+    fw.policy.update({"certificate": FACTORY, "intermediate-certificate-group": ""})
+    job = remove_unused_job(fw, "server_policy", [versions.material().fingerprint], [name])
+    result = await agent().run_remove(keeping(job, name))
+    assert (result.outcome, result.code) == (Outcome.SUCCESS, REMOVE_KEPT_FOR_OTHERS), result
+    assert name in fw.local
+    assert result.deleted == []
+    assert "cleanup" not in [s.step.value for s in result.steps]
+
+
+async def test_remove_unused_when_the_policy_is_gone_keeps_the_others(
+    fw: FakeFortiWeb, versions: Versions
+) -> None:
+    """With objects to keep, a policy that is gone still uses nothing (the Connector no longer
+    takes a non-empty ``keep`` for "not a removal")."""
+    name = await pushed_to_policy(fw, versions)
+    fw.add_local("sni-previous", versions.old, versions.old_key, MARKER)
+    del fw.policies[POLICY]
+    job = remove_unused_job(fw, "server_policy", [versions.material().fingerprint], [name])
+    result = await agent().run_remove(keeping(job, "sni-previous"))
+    assert (result.outcome, result.code) == (Outcome.SUCCESS, None), result
+    assert name not in fw.local
+    assert "sni-previous" in fw.local
+    assert result.deleted == [name]
 
 
 async def test_remove_unused_with_nothing_left_on_the_device(fw: FakeFortiWeb) -> None:

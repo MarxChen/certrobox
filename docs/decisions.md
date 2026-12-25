@@ -4089,3 +4089,33 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`tests/test_agent_runner.py`（讀回確認、讀回不符、讀不到、推送前連不到只再試一次、推送前連得到照舊重試）；`tests/test_fortigate_services.py`（防火牆認證沒有位址時由設定確認）；前端 `composables/pushJobs.spec.ts`。
 
+結果：WP-3b 已合併 PR #90（2026-12-23 16:31，main `62c15d5`）；crx-dev 實測 7 項通過（2026-12-23 16:52）。手動檢查 1～4、7 項通過；第 5、6 項發現多個綁定時的清理問題（舊憑證一直留著、移除 SSL VPN 時刪掉防火牆認證保留的上一版、工作明細看不出刪了什麼），由 WP-3c 處理。
+
+## M5 WP-3c：同一台設備多個綁定時的清理（2026-12-23）
+
+範圍：專案負責人 2026-12-23 16:52 回報 WP-3b 手動檢查的三項發現（FG-VM）：
+1. 防火牆認證從 `wp5-aia-…` 換成 `crx-renewal-certs-…` 後，舊的 `wp5-aia-…` 一直留在設備上。
+2. 刪除 SSL VPN 綁定並「從設備移除」：`crx-renewal-certs-…` 仍被防火牆認證使用，所以沒刪（正確，W3-h），但工作明細只寫「清理舊憑證 完成」，看不出刪了什麼、留了什麼。
+3. 同一次移除的清理把 `wp5-aia-…`（防火牆認證綁定的上一版）刪掉了。
+
+原因：延後清理（M4-Q09）只排給最近一次推送是成功的綁定，沒有 SSL Check 位址的推送（「已寫入，…」）從來不排（發現 1）；清理與移除只把「這個綁定」的物件放進保留清單，Connector 刪的是有標記、不在保留清單、沒被使用的所有物件，同一台設備有多個綁定時就刪到別的綁定保留的上一版（發現 3；M4 只有管理介面一個服務，所以沒遇到）。16:56 在卡片選「照計畫做」核准（AUTH-WP-3c，外部檔案 `WP-3c-Plan.md`，C-1～C-4）。分支 `feat/m5-wp3c-cleanup-keep`，從 main `62c15d5` 開。
+
+### 決定（AUTH-WP-3c）
+
+| 編號 | 決定 |
+| --- | --- |
+| C-1 整台設備的保留清單 | 清理與移除工作另外帶 `also_keep`：同一台設備其他綁定（最多 100 個）各自最近一次「計入清理」的推送（見 C-2），以及最近一次設備可能已在使用新物件的推送（成功、已寫入未確認、未確認、回滾失敗、失敗未回滾）的新物件與上一版。agent 把它和保留清單一起交給 `cleanup`；「服務是否還在用保留物件」的檢查仍只看這個綁定自己的。工作協定在 `CleanupPayload`、`RemovePayload` 各加選填欄位 `also_keep`（最多 400 筆），版本不變；Connector 介面不變 |
+| C-2 讀回確認的推送也排延後清理 | 「已寫入，設備設定已確認」（`written_unconfirmed` + `binding_verified`，WP-3b）和成功一樣，`push_cleanup_days` 天後排延後清理，保留它的新物件與上一版。沒有讀回確認的「已寫入，未能確認」不排 |
+| C-3 清理步驟寫出結果 | 工作明細的「清理舊憑證」步驟下列出刪除的物件名稱（取自結果的 `deleted`），沒有刪除時寫「沒有刪除任何物件」，並註明目前版本、上一版、其他綁定保留的物件與設備上仍在使用的物件都會保留 |
+| C-4 舊物件保留天數 | 維持原設計：推送後 `push_cleanup_days`（預設 30 天，「系統設定」可改，最少 1 天）才清理，保留目前與上一版。不在推送成功後馬上刪：回滾與人工換回要用上一版 |
+
+【判讀】
+- C-1 除了計畫寫的「最近一次寫入成功」，也保留其他綁定最近一次「設備可能已在使用新物件」的推送（例如「已寫入，未能確認」）的物件：這種推送的上一版同樣可能要換回，多保留只是延後刪除，少保留會刪到別人要用的物件。
+- 沒有出廠物件的移除（FortiWeb `server_policy`、`sni`）：這個綁定上傳過、但其他綁定也保留的物件（同名沿用）不算這個綁定的，不刪，也不因為別的綁定在使用而拒絕移除；只剩這種物件時結果為成功，代碼 `remove_kept_for_others`（「這張憑證還有同一台設備的其他綁定保留，沒有從設備刪除」）。
+- FortiWeb `cleanup` 原本以「保留清單是空的」判斷是移除、允許 policy／SNI 已不在設備上；移除現在會帶其他綁定的物件，所以改為 policy／SNI 不在時一律視為沒有使用任何物件。延後清理在呼叫 `cleanup` 前已先讀回綁定，policy 不在時不會走到這裡。
+- `also_keep` 是選填欄位，但工作協定拒絕不認得的欄位：之後 crx-agent 與中控台分開部署時，兩邊要一起更新到這一版。
+
+內容：後端 `app/agent/protocol.py`（`also_keep`、`ALSO_KEEP_MAX`）、`app/agent/runner.py`（清理與移除交給 `cleanup` 的保留清單、`REMOVE_KEPT_FOR_OTHERS`）、`app/connectors/fortiweb.py`（policy／SNI 不在時的判斷）、`app/push/run.py`（`kept_push()`、`others_keep()`）、`app/push/sweep.py`（延後清理改用 `kept_push()`）；前端 `composables/pushJobs.ts`（`deletedObjects`）、`PushJobDetailView.vue`；i18n；`docs/connectors/fortigate.md`、`fortiweb.md`、README。不改：Connector 介面、資料表、回滾邏輯。
+
+測試：`tests/test_push_cleanup_keep.py`（其他綁定的保留清單、只取同一台設備、延後清理不刪其他綁定的上一版、讀回確認的推送排延後清理而未確認的不排）；`tests/test_agent_cleanup.py`（`also_keep` 不刪、不算服務在用；舊訊息沒有這個欄位也接受、上限）；`tests/test_fortigate_services.py`（實機情境：移除 SSL VPN 不刪防火牆認證的目前版與上一版）；`tests/test_fortiweb_connector.py`（其他綁定保留的物件不刪、policy 不在時仍保留其他綁定的物件）；前端 `composables/pushJobs.spec.ts`。
+

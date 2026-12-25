@@ -428,3 +428,35 @@ async def test_remove_binds_fortinet_factory(fg: FakeFortiGate, versions: Versio
     assert result.deleted == [name]
     assert name not in fg.vdoms[CUST].local
     no_secrets(result)
+
+
+async def test_remove_keeps_what_the_other_binding_keeps(
+    fg: FakeFortiGate, versions: Versions
+) -> None:
+    """M5 WP-3c (C-1), the lab case of 2026-12-23: authentication uses the new certificate and
+    kept the one before it; taking the certificate off SSL VPN deletes neither."""
+    fg.add_local("wp5-old", versions.old, versions.old_key, MARKER, vdom=CUST)
+    fg.add_local("stale", versions.old, versions.old_key, MARKER, vdom=CUST)
+    assert (await agent().run(job(versions, fg, "sslvpn", CUST))).outcome is Outcome.SUCCESS
+    name = object_name(cert_material(versions.material()))
+    fg.vdoms[CUST].auth_cert = name
+    removal = remove_job(fg, "sslvpn", CUST, [versions.material().fingerprint])
+    removal = removal.model_copy(
+        update={
+            "remove": removal.remove.model_copy(
+                update={
+                    "also_keep": [
+                        BindingRecord(service="auth", object_name=name),
+                        BindingRecord(service="auth", object_name="wp5-old"),
+                    ]
+                }
+            )
+        }
+    )
+    result = await agent().run_remove(removal)
+    assert result.outcome is Outcome.SUCCESS, result
+    assert fg.vdoms[CUST].servercert == FACTORY_SERVICE
+    # Only what no binding keeps; the certificate authentication uses was never tried.
+    assert result.deleted == ["stale"]
+    assert {name, "wp5-old"} <= set(fg.vdoms[CUST].local)
+    no_secrets(result)
