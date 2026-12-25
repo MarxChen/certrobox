@@ -88,6 +88,7 @@ from tests.fortiadc_fake import (
     GLOBAL,
     GROUP,
     HOST,
+    PROFILE,
     ROOT,
     SERVICE_HOST,
     TOKEN,
@@ -924,7 +925,14 @@ async def test_inventory_lists_members_and_certificates(
     assert writes(adc) == []
     options = {(o.scope["group"], o.scope["member"]): o for o in found.scopes["cert_group"]}
     assert all(o.scope["vdom"] == ROOT for o in options.values())
-    assert options[(GROUP, 1)].details == {"certificate": name}
+    # The profile that leads there from the virtual server, and the default member (WP-4b).
+    assert options[(GROUP, 1)].details == {
+        "certificate": name,
+        "default": "enable",
+        "profile": PROFILE,
+    }
+    assert options[(GROUP, 2)].details == {"certificate": FACTORY, "profile": PROFILE}
+    assert "profile" not in options[("spare", 1)].details
     assert options[(GROUP, 1)].unsupported is None
     # Which virtual servers use the group (through their client SSL profile).
     assert options[(GROUP, 1)].used_by == (VIRTUAL_SERVER,)

@@ -338,6 +338,40 @@ export function unusedOption(
   return servedThrough(service) !== null && option != null && option.used_by.length === 0
 }
 
+/** One FortiADC virtual server with the members of the certificate group it serves from. */
+export interface VirtualServerChoice {
+  name: string
+  members: ScopeOption[]
+}
+
+/** The virtual servers of a FortiADC read, by name, each with its group's members in the
+ * device's order (M5 WP-4b S-1): `used_by` of a member names the servers using its group.
+ * Groups no virtual server uses are not here; they can be entered by hand. */
+export function virtualServers(options: readonly ScopeOption[]): VirtualServerChoice[] {
+  const found = new Map<string, ScopeOption[]>()
+  for (const option of options) {
+    for (const name of option.used_by) {
+      found.set(name, [...(found.get(name) ?? []), option])
+    }
+  }
+  return [...found]
+    .map(([name, members]) => ({ name, members }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+/** The member to pick with its virtual server: the only one, if it can be bound. With several
+ * (SNI) the person says which. */
+export function soleMember(members: readonly ScopeOption[]): ScopeOption | null {
+  const [only] = members
+  return members.length === 1 && only && only.unsupported === null ? only : null
+}
+
+/** Why no certificate of a virtual server's group can be replaced (the first member's code),
+ * or null when at least one can or there is none. */
+export function blockedReason(members: readonly ScopeOption[]): string | null {
+  return members.some((m) => m.unsupported === null) ? null : (members[0]?.unsupported ?? null)
+}
+
 /** What the delete dialog offers for removing the certificate from the device (W2b-b):
  * `factory` (bind the device's own again), `removable`, `blocked` (still used), `unknown`
  * (the device has not been read), `none` (not offered). */

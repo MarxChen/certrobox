@@ -101,6 +101,18 @@
 
 設備沒有參照數，所以「沒人使用才刪除」依上面讀到的使用者判斷；清單看不到的使用，由設備拒絕刪除（-23）擋下。
 
+新增綁定的畫面以 Virtual Server 為起點（M5 WP-4b）：從 `used_by` 找出 Virtual Server，選了以後帶出 `details` 的 `profile`（Client SSL Profile）、群組、成員與使用中憑證。沒有 Virtual Server 使用的群組不在這個清單，要手動填寫。
+
+## SNI
+
+FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多張憑證，設備依用戶端送來的主機名稱選用。
+
+1. 每個網域在群組裡加一個成員，其中一個設為 Default。
+2. Client SSL Profile 選這個群組，Virtual Server 選這個 Profile。「Client SNI Required」開啟後，會要求用戶端一定要送主機名稱。
+3. 在 CertRoboX 每個成員建一個綁定，SSL Check 位址填該成員的網域，例如 `api.example.com@172.16.0.163:443`。
+
+文件沒有寫比對的是 CN 還是 SAN，也沒有寫都不符合時用哪一張，**未實機驗證**。
+
 ## VDOM（F-5）
 
 > **依文件實作，未實機驗證。** 兩台實驗室 FortiADC 都沒開 VDOM。

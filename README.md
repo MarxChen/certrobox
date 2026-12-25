@@ -341,6 +341,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 服務：`management`（管理介面）、`cert_group`（範圍 `group` 群組名稱＋`member` 成員編號，選填 `vdom`）。內建群組、雙憑證與 OCSP Stapling 的成員不支援；請先建立自己的 Local Certificate Group，並在 Client SSL Profile 選用。
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。使用同一個群組的 Virtual Server 會一起換。
 - 從設備移除時，管理介面換回出廠 `Factory`；`cert_group` 只在設備上沒有任何地方使用這張憑證時刪除。讀取設備的 API 與 FortiWeb 相同，列出群組成員與使用它的 Virtual Server。
+- 新增綁定（M5 WP-4b）：按「從設備讀取」後選 Virtual Server，自動帶出 Client SSL Profile、憑證群組與成員；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備時可以手動填寫。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。

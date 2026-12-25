@@ -7,8 +7,20 @@
  * M5 WP-2b (W2b-a): for a device that can be read, a new binding's scope can be picked from the
  * last read of the device (server policies, SNI entries with the policies using them); the
  * picked scope fills the fields below, which stay editable (manual entry still works).
+ * FortiADC's certificate group is picked by virtual server (M5 WP-4b): the group and member are
+ * filled in and their fields shown only for manual entry.
  */
-import { NAlert, NButton, NForm, NFormItem, NInput, NModal, NSelect, NSpace } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NForm,
+  NFormItem,
+  NInput,
+  NModal,
+  NSelect,
+  NSpace,
+  NSwitch,
+} from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -24,6 +36,7 @@ import {
 } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
+import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
 import { targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
 import {
   initialValues,
@@ -108,6 +121,14 @@ const picked = ref<string | null>(null)
 const offersInventory = computed(
   () => props.binding === null && props.kind?.inventory === true && scopeFields.value.length > 0,
 )
+/** FortiADC (M5 WP-4b): the place is picked by virtual server; `manual` shows the fields. */
+const byServer = computed(() => offersInventory.value && service.value === 'cert_group')
+const manual = ref(false)
+const readText = computed(() =>
+  inventory.value?.read_at
+    ? t('bindings.inventory.readAt', { time: labels.dateTime(inventory.value.read_at) })
+    : t('bindings.inventory.never'),
+)
 const options = computed(() => inventoryOptions(inventory.value?.inventory, service.value))
 const pickedOption = computed(
   () => options.value.find((o) => scopeKey(o.scope) === picked.value) ?? null,
@@ -163,6 +184,14 @@ watch(pickedOption, (option) => {
   // From empty fields: a root option has no `adom` / `vdom`, and one picked before must not
   // leave its own (M5 WP-2i).
   if (option) scopeValues.value = pickedValues(scopeFields.value, option.scope)
+  // Hidden fields must not keep the place of a server picked before (WP-4b).
+  else if (byServer.value && !manual.value) scopeValues.value = initialValues(scopeFields.value)
+})
+watch(manual, (on) => {
+  if (on || !byServer.value) return
+  scopeValues.value = pickedOption.value
+    ? pickedValues(scopeFields.value, pickedOption.value.scope)
+    : initialValues(scopeFields.value)
 })
 
 /** A failed read of the device: its code in words (a 502 carries the Connector's code). */
@@ -244,6 +273,7 @@ watch(show, (open) => {
   certificateId.value = props.binding?.certificate_id ?? null
   confirmAddress.value = props.binding?.confirm ?? ''
   picked.value = null
+  manual.value = false
   void loadCertificates()
   void loadInventory()
 })
@@ -279,6 +309,8 @@ async function save(): Promise<void> {
   } catch (e) {
     if (e instanceof ApiError && e.code === 'binding_scope_invalid') {
       serverFields.value = [...e.items]
+      // The refused fields are named on the form.
+      manual.value = true
       error.value = t('errors.binding_scope_invalid')
     } else {
       error.value = describe(e)
@@ -322,8 +354,25 @@ async function save(): Promise<void> {
       >
         {{ pushLabels.scope(binding.scope) }}
       </n-form-item>
+      <template v-if="byServer">
+        <virtual-server-picker
+          v-model="picked"
+          :options="options"
+          :read="inventory?.inventory != null"
+          :read-text="readText"
+          :reading="reading"
+          :missing="!manual && Object.keys(scopeProblems).length > 0"
+          @read="readNow"
+        />
+        <n-form-item
+          :label="t('bindings.virtualServer.manual')"
+          :feedback="t('bindings.virtualServer.manualHint')"
+        >
+          <n-switch v-model:value="manual" />
+        </n-form-item>
+      </template>
       <n-form-item
-        v-if="offersInventory"
+        v-else-if="offersInventory"
         :label="t('bindings.inventory.pick')"
         :feedback="pickFeedback"
       >
@@ -353,7 +402,7 @@ async function save(): Promise<void> {
         {{ unusedWarning }}
       </n-alert>
       <device-form-fields
-        v-if="!binding && scopeFields.length > 0"
+        v-if="!binding && scopeFields.length > 0 && (!byServer || manual)"
         v-model="scopeValues"
         :fields="scopeFields"
         :problems="scopeProblems"

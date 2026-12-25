@@ -4257,3 +4257,31 @@ FortiWeb 當時合併後才發現匯入方式不對，補了三個修正 PR，�
 
 未實機驗證：換管理介面憑證、VDOM、HA 叢集、Virtual Server 指向 Client SSL Profile 的欄位。
 
+結果：已合併 PR #96（2026-12-25 16:32，main `32f7ce9`）；crx-dev 實測 8 項通過（21:28）。手動檢查在新增綁定時提出意見，由 WP-4b 處理。
+
+## M5 WP-4b：FortiADC 從 Virtual Server 選綁定位置（2026-12-25）
+
+範圍：專案負責人 2026-12-25 21:28 手動檢查 WP-4 時提出，綁定不該要求知道憑證群組與成員編號，希望選 Virtual Server 就帶出設定；設備沒有自己的群組時希望能自動建立。21:37 在卡片選「自動建立群組」核准（AUTH-WP-4b，外部檔案 `WP-4b-Plan.md`，S-1～S-10），分兩個 PR：先做選 Virtual Server（本節），自動建立另做。21:40 補充：自動建立要可以選，關閉時設備上要先設定好 Client SSL Profile 與 Local Certificate Group。分支 `feat/m5-wp4b-fortiadc-virtual-server`，從 main `32f7ce9` 開。
+
+### 決定（AUTH-WP-4b，第一階段）
+
+| 編號 | 決定 |
+| --- | --- |
+| S-1 | 新增綁定時先選 Virtual Server，畫面帶出 Client SSL Profile、憑證群組、成員與使用中憑證。群組只有一張憑證時直接選好 |
+| S-2 | 群組有多張憑證（SNI）時，再選要換哪一張，並標出預設的那一張 |
+| S-3 | 群組名稱與成員編號平常不顯示；開啟「手動填寫」才顯示 |
+| S-4 | 同一個群組也被其他 Virtual Server 使用時，列出名稱，提醒會一起換 |
+| S-5 | 綁定存的仍是群組＋成員，避免共用群組的兩個 Virtual Server 各有一個綁定、搶同一個成員 |
+
+第二階段（S-6～S-10 與可以選的開關）**Planned**：要先用寫入探測確認能不能只改 Client SSL Profile 的群組欄位。內建的 Client SSL Profile 不自動複製，畫面說明要先在設備上複製一份。
+
+【判讀】
+- `inventory()` 的選項 `details` 多兩個公開欄位：`profile`（使用這個群組的 Client SSL Profile）、`default`（群組的預設成員）。工作協定的格式不變（`details` 本來就是名稱與文字）。之前存下的讀取結果沒有這兩項，重新讀取後才有。
+- 之後在設備上把 Virtual Server 換到別的群組時，綁定仍指向原本的群組，要重新建立綁定；有 SSL Check 位址時，推送會發現對外的不是新憑證。
+- 換選另一個 Virtual Server、或關閉手動填寫時，先清掉之前帶出的群組與成員，避免看不到的欄位留著舊位置。
+- FortiADC 沒有獨立的 SNI 設定：一個群組放多張憑證，依用戶端的主機名稱選用。沒有符合時用哪一張，文件沒寫，待實機確認。
+
+內容：後端 `app/connectors/fortiadc.py`（`inventory()`）；前端 `VirtualServerPicker.vue`（新）、`BindingDialog.vue`、`TargetInventoryCard.vue`（「Client SSL Profile」欄與預設成員）、`composables/targets.ts`、中英文文字；`docs/connectors/fortiadc.md`、`status.md`、README。不改：Connector 介面、工作協定、資料表、推送與回滾。
+
+測試：`tests/test_fortiadc_connector.py`（`profile`、`default`）；前端 `composables/targets.spec.ts`（依 Virtual Server 分組、共用群組、只有一張才自動選、不支援的原因）。
+

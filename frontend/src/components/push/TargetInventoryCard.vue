@@ -227,8 +227,20 @@ const memberColumns = (): TableColumnDef<ScopeOption>[] => [
     key: 'member',
     title: t('bindings.inventory.columns.member'),
     defaultVisible: true,
-    defaultWidth: 100,
-    render: (row) => String(row.scope.member ?? ''),
+    defaultWidth: 130,
+    // The default member answers clients no other certificate of the group matches.
+    render: (row) =>
+      row.details.default
+        ? `${row.scope.member ?? ''} · ${t('bindings.virtualServer.default')}`
+        : String(row.scope.member ?? ''),
+  },
+  {
+    key: 'profile',
+    title: t('bindings.inventory.columns.profile'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    ellipsis: true,
+    render: (row) => row.details.profile ?? none(),
   },
   {
     key: 'vdom',
