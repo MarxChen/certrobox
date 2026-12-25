@@ -248,9 +248,10 @@ class _InAdom(BaseModel):
 
 
 class FortiWebParams(BaseModel):
-    """Target parameters (M5 WP-2i, A-4): the ADOMs besides ``root`` that "read from the
-    device" lists, comma-separated (at most ``ADOMS_MAX``). Empty = ``root`` only, and left
-    out of the stored parameters."""
+    """Target parameters (M5 WP-2i, A-4): the ADOMs that "read from the device" lists,
+    comma-separated (at most ``ADOMS_MAX`` besides ``root``). ``root`` is always read first
+    whether listed or not. Kept as typed, without repeats and spaces (WP-2j: the owner sees
+    what was set); empty is left out of the stored parameters."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -262,9 +263,9 @@ class FortiWebParams(BaseModel):
         names: list[str] = []
         for part in value.split(","):
             name = part.strip()
-            if name and name != ROOT_ADOM and name not in names:
-                names.append(_adom_name(name))
-        if len(names) > ADOMS_MAX:
+            if name and name not in names:
+                names.append(name if name == ROOT_ADOM else _adom_name(name))
+        if sum(name != ROOT_ADOM for name in names) > ADOMS_MAX:
             raise ValueError("too many ADOMs")
         return ",".join(names)
 
@@ -277,12 +278,12 @@ class FortiWebParams(BaseModel):
 
 
 def target_adoms(params: Mapping[str, Any]) -> list[str]:
-    """The ADOMs "read from the device" lists: ``root``, then the target's ``adoms``."""
+    """The ADOMs "read from the device" lists: ``root``, then the target's other ``adoms``."""
     try:
         text = FortiWebParams.model_validate(dict(params)).adoms
     except ValueError:
         raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid ADOM list") from None
-    return [ROOT_ADOM, *(text.split(",") if text else [])]
+    return [ROOT_ADOM, *(n for n in (text.split(",") if text else []) if n != ROOT_ADOM)]
 
 
 class ServerPolicyScope(_InAdom):

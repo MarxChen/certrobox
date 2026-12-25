@@ -1644,7 +1644,7 @@ const en: typeof zhTW = {
       domain: 'The domain of the SNI entry whose certificate is replaced, as written on the device.',
       vdom: 'The FortiGate VDOM, with the same case. Leave empty without multiple VDOMs (same as root). Cannot be changed later.',
       adom: 'The FortiWeb ADOM, with the same case. Leave empty without ADOMs (same as root). Cannot be changed later.',
-      adoms: 'With ADOMs enabled, the ADOMs besides root to read, comma-separated, at most 16. The FortiWeb API does not list ADOMs, so type them. Leave empty without ADOMs.',
+      adoms: 'With ADOMs enabled, the ADOMs to read, comma-separated, at most 16 besides root. root is always read first, listed or not. The FortiWeb API does not list ADOMs, so type them. Leave empty without ADOMs.',
     },
     problems: {
       required: 'Required',

@@ -22,6 +22,7 @@ import {
 import {
   adomOf,
   inventoryOptions,
+  listsOtherAdoms,
   scopeKey,
   vdomRows,
   type VdomRow,
@@ -68,8 +69,8 @@ function status(row: ScopeOption) {
 }
 
 /** FortiWeb ADOMs (M5 WP-2i): which ADOM an option is in; shown by default when the target
- * lists ADOMs to read. */
-const listsAdoms = computed(() => Boolean(props.target.params.adoms))
+ * lists an ADOM besides root to read. */
+const listsAdoms = computed(() => listsOtherAdoms(props.target.params.adoms))
 const adomColumn = (): TableColumnDef<ScopeOption> => ({
   key: 'adom',
   title: t('bindings.inventory.columns.adom'),
