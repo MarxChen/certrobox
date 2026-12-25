@@ -63,7 +63,7 @@
 
 認證：`Authorization: Bearer <token>` 標頭；**不用** `access_token` 查詢參數（網址會進 log）。Token 與 PKCS#12 密碼不寫 log、例外與結果。
 
-錯誤對照：連不上 `device_unreachable`、連線逾時 `device_timeout`、指紋不符或沒有釘選 `device_trust_failed`、401 `device_auth_failed`、403 `device_rejected`（權限不足或來源不在信任主機）、400／405／424／500 與 `status: error` 都是 `device_rejected`、404 `device_unsupported`、其他 `device_api_error`。錯誤說明只有方法與路徑，不含 FortiGate 的回應內容。
+錯誤對照：連不上 `device_unreachable`、連線逾時 `device_timeout`、指紋不符或沒有釘選 `device_trust_failed`、401 `device_auth_failed`、403 `device_rejected`（權限不足或來源不在信任主機）、400／405／424／500 與 `status: error` 都是 `device_rejected`、404 `device_unsupported`、其他 `device_api_error`。錯誤說明只有方法與路徑，不含 FortiGate 的回應內容。不是 `root` 的 VDOM 回 403 時，說明另外寫「或 API 管理員沒有這個 VDOM（VDOM 名稱）」（M5 WP-3d，V-3）。
 
 ## 權限與 Token
 
@@ -74,6 +74,21 @@
 實機測試時確認：上面的設定檔權限是否足夠匯入憑證、修改 `admin-server-cert`（不足時記在這裡）。
 
 SSL VPN 與防火牆認證（M5 WP-3，W3-i，未實機驗證）：同一個 Token 服務管理介面與每個 VDOM，所以 REST API 管理員要能管理全域設定與所有要綁的 VDOM；設定檔另外要有「VPN」（`vpngrp`）與「使用者與認證」（`authgrp`）的讀寫。只綁管理介面的目標不需要這兩項。
+
+開多 VDOM 時（M5 WP-3d，依文件、未實機驗證）：
+
+- REST API 管理員的 VDOM 清單要包含每個要綁的 VDOM，否則帶 `?vdom=<名稱>` 的請求回 HTTP 403（Fortinet 社群技術文章「API error 403 … in multi-VDOM environment」）：
+
+  ```text
+  config system api-user
+      edit "crx-api"
+          set vdom "root" "vd1"
+      next
+  end
+  ```
+
+- FortiOS 7.2.9、7.2.10 的已知問題 830538：在 global 匯入的 local 憑證可能只出現在第一個 VDOM（7.2.11 修正；Fortinet 社群技術文章「Certificate does not populate in all VDOMs …」）。CertRoboX 在 `root` 以 `scope=global` 匯入、只在 `root` 使用；其他 VDOM 以 `scope=vdom` 匯入該 VDOM，不依賴 global 憑證出現在其他 VDOM。
+- 實體 FortiGate 到了先跑唯讀診斷 `fgt-vdom-diag.py`（不在 repo，只有 GET，不印 Token）：`vdom-mode`、VDOM 清單、每個 VDOM 是否能存取、SSL VPN 與認證的憑證、`root` 不帶參數與各 VDOM 的憑證清單（`range`、`source`）。
 
 ## 實驗室測試
 
@@ -94,12 +109,16 @@ end
 
 步驟：記下開始的憑證 → 成功（A）→ 已回滾（B，故障注入 `postcheck_mismatch`，綁回 A）→ 回滾失敗（C，再加 `skip_rollback`）→ 推送前連不到（關閉的埠）→ 推送 E 後從設備移除（回到 `Fortinet_GUI_Server`，清理刪掉 E，沒有 `cleanup_failed`）→ 綁回開始的憑證並清理。
 
-SSL VPN 與防火牆認證（M5 WP-3，`root` VDOM，不改管理介面的憑證）：
+SSL VPN 與防火牆認證（M5 WP-3，預設 `root` VDOM，不改管理介面的憑證）：
 
 ```sh
 cd backend
 uv run pytest -m lab tests/test_fortigate_services_lab.py -s
+# 開多 VDOM 的 FortiGate：在指定的 VDOM 跑同樣的步驟（M5 WP-3d，V-2）
+CRX_LAB_VDOM=vd1 uv run pytest -m lab tests/test_fortigate_services_lab.py -s
 ```
+
+`CRX_LAB_VDOM` 的 VDOM 要在「讀取設備」的清單裡，否則第一步就停下；測試 CA 會留在那個 VDOM 的 CA 庫。
 
 步驟：讀取設備（VDOM 清單與兩個設定目前的憑證）→ SSL VPN：匯入 F、綁定、讀回、綁回開始的憑證、清理刪掉 F → 防火牆認證：同樣用 G（開始時沒有設定憑證就設回空）→ 同一張 H 綁兩種服務：第二次上傳沿用同一個物件，綁回後刪掉 H。這些步驟直接呼叫 Connector，不經 agent，也不確認服務埠。中途失敗時，到「VPN → SSL-VPN 設定」與「使用者與認證 → 認證設定」換回開始的憑證。
 
@@ -109,7 +128,7 @@ uv run pytest -m lab tests/test_fortigate_services_lab.py -s
 
 - 換管理憑證時是否斷線（W6-e）還沒觀察到：兩次實機測試的綁定都直接收到回應。
 - FG-VM 的 CA 庫有一張序號不是正數的 CA，cryptography 讀取時發出棄用警告；未來版本會改成 `ValueError`，那時這張 CA 會被當成讀不到而略過比對（不影響推送）。
-- 開多 VDOM 的 FortiGate 還沒測過（FG-VM、FG100F 都沒有開；FG-VM 的授權不能開，專案負責人會另加一台實體 FortiGate，W3-j）。`?vdom=`、`scope=vdom` 匯入、VDOM 清單都只依文件撰寫。
+- 開多 VDOM 的 FortiGate 還沒測過（FG-VM、FG100F 都沒有開；FG-VM 的授權不能開，專案負責人會另加一台實體 FortiGate，W3-j）。`?vdom=`、`scope=vdom` 匯入、VDOM 清單都只依文件撰寫。實機準備（M5 WP-3d）：先跑 `fgt-vdom-diag.py`，再用 `CRX_LAB_VDOM` 跑 SSL VPN 與認證的實驗室測試。
 - SSL VPN、防火牆認證兩種服務還沒有實機驗證（包括 `auth-cert` 設回空字串、權限設定檔）。
 - `root` 的 `sslvpn`／`auth` 清單用的是全域的 local 憑證列表；開多 VDOM 時，全域憑證與 `root` 憑證怎麼列出，待實體 FortiGate 確認。
 - 實機測試用的 REST API 管理員設定檔權限，尚未記錄是否為上面「權限與 Token」的最小權限。

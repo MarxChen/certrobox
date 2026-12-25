@@ -79,7 +79,7 @@ import re
 import secrets
 from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 import httpx
 from cryptography import x509
@@ -268,6 +268,13 @@ def _name(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _vdom_of(path: str) -> str | None:
+    """The VDOM a request path names with ``vdom=`` (``_in``), or None."""
+    query = path.split("?", 1)[1] if "?" in path else ""
+    values = parse_qs(query).get("vdom")
+    return values[0] if values else None
+
+
 def _in(path: str, vdom: str | None) -> str:
     """``path`` in ``vdom`` (``None``: as in M4, the administrator's own VDOM, ``root``)."""
     if vdom is None:
@@ -341,8 +348,16 @@ class FortiGateConnector:
         if status == 401:
             raise ConnectorError(DEVICE_AUTH_FAILED, "API token rejected")
         if status == 403:
+            # M5 WP-3d (V-3): in another VDOM, a 403 also means the API administrator is not
+            # assigned to it (``config system api-user`` → ``set vdom``). The VDOM name is
+            # ours (checked before anything is sent), not the device's answer.
+            vdom = _vdom_of(path)
             raise ConnectorError(
-                DEVICE_REJECTED, f"permission denied or source not a trusted host: {where}"
+                DEVICE_REJECTED,
+                f"permission denied, source not a trusted host, or the API administrator "
+                f"is not assigned to VDOM {vdom}: {where}"
+                if vdom
+                else f"permission denied or source not a trusted host: {where}",
             )
         if status == 404:
             if missing_ok:

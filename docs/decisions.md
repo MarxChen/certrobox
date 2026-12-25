@@ -4168,3 +4168,26 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`tests/test_fortiweb_connector.py`（照填保存、只有 `root`、`root` 以外 16 個的上限、`root` 只讀一次）；`tests/test_push_fortiweb.py`（API 保存的參數）；前端 `composables/targets.spec.ts`。
 
+## M5 WP-3d：FortiGate 多 VDOM 的實機準備（2026-12-25）
+
+範圍：專案負責人 2026-12-25 14:01 要求「先寫 FortiGate VDOM，跟 FortiWeb ADOM 一樣，等有設備再回來測試」。VDOM 的功能 WP-3（PR #89）已依文件寫好並以模擬 FortiGate 測試，所以這次只補實體 FortiGate 到了以後能馬上驗證的東西，加上文件查到的兩個風險。14:08 在卡片選「照計畫做」核准（AUTH-WP-3d，外部檔案 `WP-3d-VDOM-Plan.md`，V-1～V-4）。分支 `feat/m5-wp3d-fortigate-vdom-lab`，從 main `043b2dd` 開；PR #93（WP-2j）合併後把 main 合併進來。
+
+依據（文件，未實機驗證）：API 管理員的 VDOM 清單沒有某個 VDOM 時，帶 `?vdom=` 的請求回 HTTP 403（Fortinet 社群技術文章「API error 403 … in multi-VDOM environment」）；FortiOS 7.2.9、7.2.10 已知問題 830538（global 匯入的 local 憑證可能只出現在第一個 VDOM，7.2.11 修正）。
+
+### 決定（AUTH-WP-3d）
+
+| 編號 | 決定 |
+| --- | --- |
+| V-1 唯讀診斷 | `fgt-vdom-diag.py`（外部檔案，不在 repo，只有 GET，不印 Token；位址限實驗室網段，先顯示管理介面憑證指紋，確認後才送 Token）：`vdom-mode`、VDOM 清單、每個 VDOM 能否存取、SSL VPN 與認證的憑證、`root` 不帶參數與各 VDOM 的憑證清單（`range`、`source`）。實體 FortiGate 到了先跑 |
+| V-2 實機測試加 VDOM | `tests/test_fortigate_services_lab.py` 讀環境變數 `CRX_LAB_VDOM`：有設定時同樣的步驟在那個 VDOM 跑，沒設定時照舊跑 `root`。名稱格式不對時直接失敗，不連設備 |
+| V-3 403 的說明 | 不是 `root` 的 VDOM 回 403 時，錯誤說明加上「或 API 管理員沒有這個 VDOM」與 VDOM 名稱；`root` 的說明不變 |
+| V-4 文件 | `docs/connectors/fortigate.md` 的權限一節補 API 管理員的 VDOM 清單設定、已知問題 830538、實驗室測試的 `CRX_LAB_VDOM` 與診斷腳本 |
+
+【判讀】
+- V-3 的 VDOM 名稱從請求路徑的 `?vdom=` 取出（`root` 不帶參數），錯誤碼仍是 `device_rejected`。說明只有方法、路徑與 VDOM 名稱，不含 FortiGate 的回應內容。
+- 已知問題 830538 不影響目前的做法：`root` 以 `scope=global` 匯入、只在 `root` 使用；其他 VDOM 以 `scope=vdom` 匯入。FortiGate 的版本到了要記下來。
+
+內容：後端 `app/connectors/fortigate.py`（403 的說明）；`tests/fortigate_fake.py`（`denied_vdoms`：API 管理員沒有的 VDOM 回 403）；`tests/test_fortigate_services_lab.py`（`CRX_LAB_VDOM`）；`docs/connectors/fortigate.md`、`status.md`。不改：Connector 介面、工作協定、資料表、回滾邏輯、`root` 的請求（M4 錄下的回應重播不變）。
+
+測試：`tests/test_fortigate_services.py`（API 管理員沒有的 VDOM 回 403 時說明帶 VDOM 名稱、不含 Token；`root` 的說明不變）。實機測試只在專案負責人明確要求時執行。
+
