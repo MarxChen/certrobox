@@ -4149,3 +4149,22 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`tests/test_fortiweb_connector.py`（範圍與參數驗證、`root` 與空白相同；沒有 ADOM 的推送只用 `root` 登入；ADOM 綁定的每個請求用 ADOM 登入、只有 HA 檢查用 `root`；在 ADOM 裡的成功、回滾、回滾失敗、推送前連不到；不存在的 ADOM；ADOM 內的清理；ADOM 內的「沒人使用才刪除」，參數沒列 ADOM 也看得到 ADOM 裡的使用；讀取各 ADOM）；`tests/test_push_fortiweb.py`（API 端到端：參數正規化、`root` 範圍存成沒有鍵且與既有綁定衝突、ADOM 綁定推送、移除前的檢查與移除）；前端 `composables/targets.spec.ts`、`usePushLabels.spec.ts`。
 
+結果：WP-2i 已合併 PR #92（2026-12-25 12:48，main `043b2dd`）；crx-dev 實測 8 項通過、手動檢查 5 項通過（2026-12-25 13:06，FortiWeb 沒有開 ADOM：沒有 ADOM 的推送照舊、欄位與清單）。ADOM 的實際行為待有開 ADOM 的 FortiWeb。
+
+## M5 WP-2j：目標的 ADOM 清單照填的內容保存（2026-12-25）
+
+範圍：專案負責人 2026-12-25 13:06 看完 WP-2i 手動檢查第 1 項提出：清單填 `root, root`，再打開編輯卻是空的，看不出之前設了什麼。14:01 同意改成照填的內容保存。屬 WP-2i 的後續修正；分支 `feat/m5-wp2j-fortiweb-adom-list`，從 main `043b2dd` 開。
+
+| 項目 | 決定 |
+| --- | --- |
+| 目標參數 `adoms` | 照填的內容保存，只去掉重複與前後空白；`root` 留著。上限改寫為「`root` 以外最多 16 個」。留空仍不存 |
+| 讀取 | 不變：先讀 `root`，再依清單順序讀其他 ADOM；清單裡的 `root` 不會讀第二次 |
+| 綁定範圍的 `adom` | 不變：留空或 `root` 存成沒有這個鍵（A-1），否則同一條 policy 會有兩個綁定 |
+| 從設備讀出 ADOM 清單 | 等有開 ADOM 的設備時，用 `fwb-adom-diag.py` 確認 `system/admin` 的 `domains`（CertRoboX 帳號能進的 ADOM）或 `system/interface` 的 `adom` 能不能用；之前維持手動填（14:01） |
+
+【判讀】讀取清單卡片的 ADOM 欄，原本在參數有值時預設顯示；現在參數可能只有 `root`，改為「列了 `root` 以外的 ADOM」才預設顯示（`listsOtherAdoms()`）。
+
+內容：`app/connectors/fortiweb.py`（`FortiWebParams`、`target_adoms()`）；前端 `TargetInventoryCard.vue`、`composables/targets.ts`；i18n 欄位說明；`docs/connectors/fortiweb.md`、README。不改：Connector 介面、工作協定、資料表、回滾邏輯。
+
+測試：`tests/test_fortiweb_connector.py`（照填保存、只有 `root`、`root` 以外 16 個的上限、`root` 只讀一次）；`tests/test_push_fortiweb.py`（API 保存的參數）；前端 `composables/targets.spec.ts`。
+
