@@ -4119,3 +4119,33 @@ WP-5 與兩次後續修正的實測：crx-dev 2026-12-14 18:09 全部通過（WP
 
 測試：`tests/test_push_cleanup_keep.py`（其他綁定的保留清單、只取同一台設備、延後清理不刪其他綁定的上一版、讀回確認的推送排延後清理而未確認的不排）；`tests/test_agent_cleanup.py`（`also_keep` 不刪、不算服務在用；舊訊息沒有這個欄位也接受、上限）；`tests/test_fortigate_services.py`（實機情境：移除 SSL VPN 不刪防火牆認證的目前版與上一版）；`tests/test_fortiweb_connector.py`（其他綁定保留的物件不刪、policy 不在時仍保留其他綁定的物件）；前端 `composables/pushJobs.spec.ts`。
 
+結果：WP-3c 已合併 PR #91（2026-12-25 09:57，main `c80ec6c`）；crx-dev 實測 8 項通過（2026-12-25 10:40，pytest 108、vitest 462）。手動檢查 1～4 項通過（2026-12-25 10:41）：移除 SSL VPN 綁定的清理顯示「沒有刪除任何物件」；移除防火牆認證綁定（沒有 SSL Check 位址，「已寫入，未能確認」）的清理刪除 `crx-renewal-certs-20270110` 與 `wp5-aia-crx-dev-test-6e199-20270202`。第 5 項（隔天確認延後清理）為選做。
+
+## M5 WP-2i：FortiWeb ADOM（2026-12-25）
+
+範圍：W3-k（2026-12-22 01:08）決定 ADOM 在 WP-3 之後另開 WP。專案負責人 2026-12-25 10:49 在卡片選「FortiWeb ADOM 依文件先做」（手上沒有開了 ADOM 的 FortiWeb，先依文件與規格寫程式和模擬測試）；10:56 在卡片選「照計畫，加 ADOM 清單」核准（AUTH-WP-2i，外部檔案 `WP-2i-ADOM-Plan.md`，A-1～A-6，A-4 採 (b)）。編號放在 WP-2 系列：開工計畫的「WP-4 之後」（Palo Alto、FortiADC、模式 B）不受影響。取代 W2-d（ADOM 不支援、`vdom` 固定 `root`）。分支 `feat/m5-wp2i-fortiweb-adom`，從 main `c80ec6c` 開。
+
+依據（文件，未實機驗證）：REST API 登入的 `vdom` 欄位就是 ADOM（Fortinet 社群技術文章）；`system/global` 的 `adom-admin`、`system/admin` 的 `domains`（7.6.0、8.0.0 設定 API 規格）；規格沒有列出 ADOM 清單的 API；CLI 參考與管理手冊把 X.509 憑證列為全域設定（不確定，待實機確認）。
+
+### 決定（AUTH-WP-2i）
+
+| 編號 | 決定 |
+| --- | --- |
+| A-1 範圍 | `server_policy`、`sni` 的範圍加選填 `adom`（英數開頭，英數、`.`、`_`、`-`，最長 31 字）。留空或 `root` 存成沒有這個鍵：既有綁定的 JSON 不變，不會有兩個綁定指向同一處。`management` 不加 |
+| A-2 請求 | 有 `adom` 的綁定，所有請求用 `vdom: <ADOM>` 登入；沒有 `adom` 的請求不變。HA 檢查與 `management` 用 `root` |
+| A-3 憑證放哪裡 | 用 ADOM 的登入上傳，設備放在哪裡就用哪裡；實機若證實不行，改成上傳用 `root`、綁定用 ADOM（只改 Connector 內部） |
+| A-4 (b) ADOM 清單 | 目標參數 `adoms`（逗號分隔，最多 16 個，`root` 與重複的自動去掉，留空不存）。「從設備讀取」先讀 `root`，再逐一用各 ADOM 登入讀 Server Policy 與 SNI |
+| A-5 清理與移除 | 照 WP-2b／WP-3c 的規則，在綁定的 ADOM 內進行 |
+| A-6 驗證狀態 | 文件與 status 標「依文件實作、未實機驗證」；唯讀診斷腳本 `fwb-adom-diag.py`（外部檔案，只有 GET），有設備時先跑，再決定 A-3 |
+
+【判讀】
+- 「沒人使用才刪除」的移除工作，`inventory()` 除了目標參數的 ADOM，也讀這個綁定自己的 ADOM（範圍有 `adom` 時）：否則參數沒列這個 ADOM 時，看不到 ADOM 裡其他 policy／SNI 對憑證的使用，可能刪到還在用的物件。「從設備讀取」（沒有範圍）只讀參數列的 ADOM。
+- 讀取設備的結果：選項的範圍帶 `adom`（可直接當綁定的範圍），憑證的使用者寫成 `<ADOM>: <名稱>`，各 ADOM 的憑證依名稱合併（第一個讀到的參照數為準）。參數裡的 ADOM 在設備上不存在時整次讀取失敗（`device_auth_failed`），不跳過，免得清單看起來完整但少了一個 ADOM。
+- 計畫寫「設備清單卡片依 ADOM 分組」：做成 Server Policy 與 SNI 兩個表格各加一欄「ADOM」（沒有 ADOM 時寫 `root`），目標參數有 ADOM 清單時預設顯示，否則預設隱藏、可在「欄位」打開；列的順序就是讀取順序（`root` 在前，再依參數順序），所以同一 ADOM 的列排在一起。
+- 範圍的欄位順序：`adom` 放在各範圍自己的欄位後面（表單先填 policy 再填 ADOM）。資料庫 JSONB 依鍵長排序會把 `adom` 排在 `policy` 前面，所以畫面的範圍文字（`scopeText`、拓撲圖的短寫法）把 `adom`、`vdom` 放到最後：「Server Policy: policy_162, ADOM: adom-a」；只有 VDOM 的範圍不變（「SSL VPN: root」）。
+- 從設備清單選範圍時，表單從空白開始填入選項的值：原本是疊加在目前的值上，先選了有 ADOM（或 VDOM）的選項、再選 `root` 的選項，會留下前一個的 ADOM／VDOM。這個問題 FortiGate VDOM（WP-3）也有，一起修正。
+
+內容：後端 `app/connectors/fortiweb.py`（`FortiWebParams`、`target_adoms()`、範圍的 `adom`、依綁定的 ADOM 登入、HA 檢查用 `root`、`inventory()` 逐一讀 ADOM）；`tests/fortiweb_fake.py`（多個 ADOM：登入的 `vdom` 決定看到哪個 ADOM 的 policy／SNI，不存在的 ADOM 回 401；憑證庫共用）；前端 `components/push/BindingDialog.vue`、`TargetInventoryCard.vue`（ADOM 欄）、`composables/targets.ts`（`pickedValues()`、`adomOf()`）、`usePushLabels.ts`（範圍文字的順序）；i18n 欄位 `adom`、`adoms`；`docs/connectors/fortiweb.md`（「ADOM」一節）、`status.md`、README。不改：Connector 介面、工作協定、資料表（範圍存在既有的 jsonb）、回滾邏輯。
+
+測試：`tests/test_fortiweb_connector.py`（範圍與參數驗證、`root` 與空白相同；沒有 ADOM 的推送只用 `root` 登入；ADOM 綁定的每個請求用 ADOM 登入、只有 HA 檢查用 `root`；在 ADOM 裡的成功、回滾、回滾失敗、推送前連不到；不存在的 ADOM；ADOM 內的清理；ADOM 內的「沒人使用才刪除」，參數沒列 ADOM 也看得到 ADOM 裡的使用；讀取各 ADOM）；`tests/test_push_fortiweb.py`（API 端到端：參數正規化、`root` 範圍存成沒有鍵且與既有綁定衝突、ADOM 綁定推送、移除前的檢查與移除）；前端 `composables/targets.spec.ts`、`usePushLabels.spec.ts`。
+

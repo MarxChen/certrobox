@@ -321,12 +321,13 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 從設備移除時，管理介面換回出廠的 `Fortinet_GUI_Server`，SSL VPN 與防火牆認證換回 `Fortinet_Factory`。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortigate_lab.py -s`（管理介面）、`tests/test_fortigate_services_lab.py`（`root` 的 SSL VPN 與防火牆認證）（只在需要時手動執行）。
 
-### FortiWeb（M5 WP-2、WP-2b）
+### FortiWeb（M5 WP-2、WP-2b、WP-2i）
 
 說明、權限與專用管理員建立步驟見 [docs/connectors/fortiweb.md](docs/connectors/fortiweb.md)（讀取路徑經唯讀診斷驗證；policy／SNI 庫與管理介面憑證庫的匯入經實驗室寫入測試確認；管理介面庫用 GUI 的上傳方式，完整推送待實機確認）。
 
-- 種類 `fortiweb`，一台 FortiWeb 一個目標：沒有參數，帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
-- 服務：`management`（管理介面，需要 `admingrp` 讀寫）、`server_policy`（範圍 `policy`）、`sni`（範圍 `sni`＋`domain`）。
+- 種類 `fortiweb`，一台 FortiWeb 一個目標：參數 `adoms`（選填，開了 ADOM 時「從設備讀取」要讀的 ADOM，逗號分隔，最多 16 個），帳密 `username`／`password`（FortiWeb REST API 沒有 Token，用專用管理員，信任主機只填中控台），埠 443。
+- 服務：`management`（管理介面，需要 `admingrp` 讀寫）、`server_policy`（範圍 `policy`，選填 `adom`）、`sni`（範圍 `sni`＋`domain`，選填 `adom`）。
+- ADOM（M5 WP-2i，依文件實作、未實機驗證）：範圍有 `adom` 的綁定用那個 ADOM 登入（HA 檢查與 `management` 用 `root`）；`adom` 留空或 `root` 等同沒有 ADOM。
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 `<憑證物件名稱>_chaincagrp`（M5 WP-2d；之前建立的同名群組仍會沿用與清理）→ 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上憑證與群組 → TLS 確認；失敗時綁回推送前的憑證與群組。`management` 從設備移除時換回出廠 `defaulthttpscert`；`server_policy`、`sni` 只在設備上沒有任何地方使用這張憑證時刪除，不改動 policy／SNI 的設定（M5 WP-2b）。
 - 讀取設備（M5 WP-2b）：`POST /api/targets/{id}/inventory`（權限 `target.manage`，寫稽核）經 agent 讀取 server policy、SNI 成員（含使用它的 policy）與憑證，`GET` 取最後一次讀取；新增綁定時可從下拉清單選範圍。`GET /api/bindings/{id}/removal` 回答刪除綁定時能不能從設備刪除憑證。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiweb_lab.py -s`（只在需要時手動執行）。

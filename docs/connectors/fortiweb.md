@@ -1,19 +1,19 @@
 # FortiWeb Connector
 
-程式：`backend/app/connectors/fortiweb.py`（M5 WP-2）。設計與決定見 `docs/decisions.md`「M5 WP-2：FortiWeb Connector」（W2-a～W2-k）與「M5 WP-2b：FortiWeb 讀取設備與移除」（W2b-a～W2b-c）。
+程式：`backend/app/connectors/fortiweb.py`（M5 WP-2）。設計與決定見 `docs/decisions.md`「M5 WP-2：FortiWeb Connector」（W2-a～W2-k）、「M5 WP-2b：FortiWeb 讀取設備與移除」（W2b-a～W2b-c）與「M5 WP-2i：FortiWeb ADOM」（A-1～A-6）。
 
 > **實機驗證狀態：讀取路徑已驗證；policy／SNI 庫與管理介面憑證庫的匯入經實驗室寫入測試確認（2026-12-18；管理介面庫用 GUI 的上傳方式）。** 2026-12-16～17 在實驗室 FortiWeb 7.6.11（FortiWeb-7611）與 8.0.8（FortiWeb-808）跑唯讀診斷（只有 GET，`fwb-lab-diag.py` v1～v5，使用者 `crx`），確認了下方「讀取」的路徑與欄位。寫入路徑依 Fortinet 的設定 API 規格（Swagger，`/api/v2.0/cmdb`，FortiWeb 7.6.0 與 8.0.0 的 system／waf／wad，專案負責人 2026-12-17 提供），`pytest -m lab tests/test_fortiweb_lab.py` 還沒在實機跑過。自動測試用程式內的模擬 FortiWeb（`backend/tests/fortiweb_fake.py`），依診斷結果撰寫。實機錄製的 fixtures 之後另開 PR（見「實驗室測試」）。
 
 ## 範圍
 
-- 一個目標＝一台 FortiWeb（只驗證反向代理模式；W2-h）。ADOM 不支援，`vdom` 一律 `root`（W2-d）。
+- 一個目標＝一台 FortiWeb（只驗證反向代理模式；W2-h）。ADOM：`server_policy`、`sni` 可以指定 ADOM（M5 WP-2i，依文件實作、**未實機驗證**），見下方「ADOM」；沒有指定時與 WP-2 相同，一律 `root`。
 - 三種服務（W2-b、W2-j）：
 
 | 服務 | 換的是 | 參數（綁定的 scope） | 從設備移除 |
 | --- | --- | --- | --- |
 | `management` | 管理介面（GUI 與 REST API）的憑證，`config system global` 的 `https-certificate` | 無（`management_service`，推送會改變釘選的指紋） | 可以：換回出廠 `defaulthttpscert` |
-| `server_policy` | 一條 server policy 的 HTTPS 憑證 | `policy`：policy 名稱 | 只在設備上沒有任何地方使用這張憑證時刪除（沒有出廠憑證可綁回；W2b-b，修訂 W2-f） |
-| `sni` | SNI 設定中一個網域的憑證 | `sni`：SNI 設定名稱；`domain`：成員的網域（完全相同，含正規表示式寫法） | 同上（W2b-b） |
+| `server_policy` | 一條 server policy 的 HTTPS 憑證 | `policy`：policy 名稱；`adom`：選填，ADOM 名稱（WP-2i） | 只在設備上沒有任何地方使用這張憑證時刪除（沒有出廠憑證可綁回；W2b-b，修訂 W2-f） |
+| `sni` | SNI 設定中一個網域的憑證 | `sni`：SNI 設定名稱；`domain`：成員的網域（完全相同，含正規表示式寫法）；`adom`：選填（WP-2i） | 同上（W2b-b） |
 
 - 讀取設備（M5 WP-2b，W2b-a）：`inventory()` 列出 server policy、SNI 成員（含使用該 SNI 設定的 policy）與 policy 庫的憑證，供新增綁定時從下拉清單選擇，見下方「讀取設備的 Server Policy 與 SNI」。
 
@@ -28,7 +28,7 @@
 | 主機 | FortiWeb 的 DNS 名稱或 IP（SNI 與 Host 用這個） |
 | IP | 管理位址（建議填，agent 只連這個位址） |
 | 埠 | HTTPS 管理埠（預設 443） |
-| 參數 | 無 |
+| 參數 | `adoms`：選填，開了 ADOM 時「從設備讀取」要讀的 ADOM（`root` 以外，逗號分隔，最多 16 個；WP-2i）。沒開 ADOM 時留空 |
 | 帳密 | `username`、`password`：專用管理員帳號（密碼只能寫入，不會顯示） |
 | 綁定 | 依上表選服務與參數；`server_policy`、`sni` 的 SSL Check 位址填服務位址（例如 `a.lab.example@172.16.0.162:443`） |
 
@@ -38,7 +38,7 @@
 
 ## 認證與帳密
 
-FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `Authorization: base64({"username": …, "password": …, "vdom": "root"})`（不是 `Basic`）。所以中控台保存的是**管理員密碼**，不是可單獨撤銷的 Token：
+FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `Authorization: base64({"username": …, "password": …, "vdom": "root"})`（不是 `Basic`；綁定指定 ADOM 時 `vdom` 是那個 ADOM，見「ADOM」）。所以中控台保存的是**管理員密碼**，不是可單獨撤銷的 Token：
 
 - 用專用管理員（例如 `crx`），不要用 `admin`；信任主機只填 crx-agent 連到 FortiWeb 的位址。
 - 密碼只經 `app/vault` 加密保存，只送到已釘選的管理憑證；不寫 log、例外、稽核與結果。
@@ -129,6 +129,21 @@ FortiWeb HA 的兩台設備管理位址各自獨立、服務 IP 共用；設定�
 - 每張清單最多 500 筆、每個 `used_by` 最多 20 個名稱，超過時 `truncated`，畫面提示仍可手動輸入。出廠 `defaulthttpscert` 不在 cmdb 清單裡，所以不會列出。
 - 讀取結果存在 `target_inventory`（每個目標只留最後一次成功的讀取）；`details` 只有名稱，不含設備回應的其他內容。
 
+## ADOM（M5 WP-2i）
+
+> **依文件實作，未實機驗證。** 實驗室沒有開了 ADOM 的 FortiWeb；以下依 Fortinet 的文件與設定 API 規格撰寫，自動測試用模擬 FortiWeb。有設備時先跑唯讀診斷（`fwb-adom-diag.py`，只有 GET），確認下面「待確認」的兩點。
+
+- 登入：REST API 的 `Authorization` 是 base64 的 `{"username","password","vdom"}`，`vdom` 填 ADOM 名稱就是在那個 ADOM 裡操作。
+- 綁定有 `adom` 時，這個綁定的讀回、上傳、綁定、清理、移除、讀回確認都用 `vdom: <ADOM>` 登入；HA 檢查（`system/status.hastatus`）與 `management` 服務一律用 `root`。沒有 `adom` 的綁定，請求與 WP-2 完全相同。
+- 範圍的 `adom` 留空或填 `root` 都存成沒有這個鍵：與 ADOM 之前建立的綁定是同一個位置，不會有兩個綁定指向同一條 policy。名稱規則：英數開頭，英數、`.`、`_`、`-`，最長 31 字，大小寫要與設備相同。範圍建立後不能改（W1-c）。
+- 讀取設備：FortiWeb 的 API 沒有列出 ADOM 的路徑，所以在目標參數 `adoms` 手動填。「從設備讀取」先讀 `root`，再逐一用各 ADOM 登入讀 Server Policy 與 SNI；選項的範圍帶 `adom`，憑證的「使用者」寫成 `<ADOM>: <policy>`。各 ADOM 讀到的憑證依名稱合併（憑證若是全域的就是同一個庫）。參數裡的 ADOM 在設備上不存在時，登入失敗（`device_auth_failed`），整次讀取失敗。
+- 「沒人使用才刪除」的移除，讀取時也會讀這個綁定自己的 ADOM（即使目標參數沒有列）。移除前的提示（刪除對話框）依最後一次「從設備讀取」，綁定的 ADOM 沒有列在參數裡時看不到它的使用狀況，請把 ADOM 加進參數。
+- 清理與移除的規則與 WP-2b／WP-3c 相同，在綁定的 ADOM 內進行：被參照的物件不刪，其他綁定保留的物件不刪。
+- 待確認：
+  1. 憑證放在哪裡：CLI 參考與管理手冊的「全域設定」清單把 X.509 憑證列為全域，但這份清單從 5.x 沿用至今。目前用 ADOM 的登入上傳，設備放在哪裡就用哪裡；若實機證實 ADOM 登入不能上傳，改成上傳用 `root`、綁定用 ADOM（只改 Connector 內部）。
+  2. 參照數：憑證若是全域，`q_ref` 是否包含其他 ADOM 的使用；清理靠它保護其他 ADOM 正在用的物件。
+- 開 ADOM：`config system global` → `set adom-admin enable`；管理員所屬的 ADOM 在 `system/admin` 的 `domains`。CertRoboX 的帳號要能進入綁定用到的每個 ADOM。
+
 ## 從設備移除
 
 `management`：刪除綁定時勾選「也從設備移除這張憑證」：agent 以 `rollback` 綁回出廠 `defaulthttpscert`，確認管理埠不再出示這張憑證。成功後綁定刪除、指紋從釘選中移除，要重新「讀取目前指紋」比對後釘選（出廠憑證各台相同，見上方注意）。清理只多信任 `default_fingerprint` 這一張；讀不到時物件留在設備上並警告 `cleanup_failed`。
@@ -170,7 +185,7 @@ uv run pytest -m lab tests/test_fortiweb_lab.py -s
 - 7.6.11 讀不到 policy／SNI 憑證的 PEM，`read_binding` 的指紋留空，以序號／主體判斷是否同一張。
 - policy 庫的中繼 CA 不會被刪除（可能有其他群組使用）；群組不寫標記（診斷沒有看到群組的註解欄位），清理只刪屬於有標記的憑證（`<名稱>_chaincagrp` 或 WP-2d 之前的同名群組）、而且沒有被參照的群組。
 - 只驗證反向代理模式。
-- 不支援 ADOM（W2-d）：請求一律帶 `vdom: root`，開了 ADOM 的 FortiWeb 只能管理 `root` 的 Server Policy 與 SNI。專案負責人 2026-12-22 決定先記為已知限制，M5 WP-3 之後另開一個 WP 補上：`server_policy`、`sni` 加選填的範圍 `adom`（做法與 FortiGate 的 VDOM 相同），管理介面憑證仍是全域；需要開了 ADOM 的實驗室 FortiWeb。
+- ADOM（M5 WP-2i）依文件實作、未實機驗證；憑證放在全域或各 ADOM、參照數是否跨 ADOM 都待實機確認（見「ADOM」）。ADOM 清單要手動填在目標參數（API 沒有列出 ADOM 的路徑）。
 - HA 只有「次機拒絕寫入」的保護，主備切換後要手動改目標位址（見「HA」）。
 - 讀取設備的結果是當時的快照：下拉清單與刪除前的提示依最後一次讀取，推送與移除工作都會在設備上再確認。
 - `server_policy`／`sni` 的移除不會解除 policy／SNI 的設定；要先在設備上改用其他憑證。
