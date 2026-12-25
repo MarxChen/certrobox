@@ -26,10 +26,11 @@ import {
   sameScope,
   schemaFields,
   scopeKey,
+  servedThrough,
   serviceAvailable,
   targetGaps,
   toBody,
-  unusedSni,
+  unusedOption,
   vdomRows,
   withPin,
   withoutPin,
@@ -361,11 +362,26 @@ describe('M5 WP-2b what the device offers', () => {
     expect(inventoryOptions(inventory, null)).toEqual([])
   })
 
-  it('warns only about an SNI entry no server policy uses', () => {
-    expect(unusedSni('sni', idleSni)).toBe(true)
-    expect(unusedSni('sni', usedSni)).toBe(false)
-    expect(unusedSni('server_policy', policy)).toBe(false)
-    expect(unusedSni('sni', null)).toBe(false)
+  it('warns only about a place that nothing on the device uses', () => {
+    expect(unusedOption('sni', idleSni)).toBe(true)
+    expect(unusedOption('sni', usedSni)).toBe(false)
+    expect(unusedOption('server_policy', policy)).toBe(false)
+    expect(unusedOption('sni', null)).toBe(false)
+    expect(unusedOption(null, idleSni)).toBe(false)
+  })
+
+  it('warns about a FortiADC certificate group no virtual server uses (M5 WP-4)', () => {
+    const idle: ScopeOption = {
+      scope: { group: 'crx-lab-group', member: 1, vdom: 'root' },
+      details: { certificate: 'Factory' },
+      used_by: [],
+      unsupported: null,
+    }
+    expect(unusedOption('cert_group', idle)).toBe(true)
+    expect(unusedOption('cert_group', { ...idle, used_by: ['crx-lab-vs'] })).toBe(false)
+    expect(servedThrough('cert_group')?.unused).toBe('unusedGroup')
+    expect(servedThrough('sslvpn')).toBeNull()
+    expect(servedThrough('constructor')).toBeNull()
   })
 
   const check = (over: Partial<RemovalCheck>): RemovalCheck => ({

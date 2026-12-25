@@ -311,10 +311,31 @@ export function scopeKey(scope: BindingScope): string {
   return JSON.stringify(Object.keys(scope).sort().map((k) => [k, scope[k]]))
 }
 
-/** An SNI entry whose SNI configuration no server policy uses: a certificate pushed there is
- * not served (W2b-a, N3). */
-export function unusedSni(service: string | null, option: ScopeOption | null | undefined): boolean {
-  return service === 'sni' && option != null && option.used_by.length === 0
+/** The services whose place serves clients only through what uses it (`used_by`): a FortiWeb SNI
+ * configuration through server policies, a FortiADC certificate group through virtual servers
+ * (M5 WP-4). With the keys of their texts in `topology.node`; `unused` also in
+ * `bindings.inventory`. */
+const SERVED_THROUGH: Record<string, { usedBy: string; unused: string }> = {
+  sni: { usedBy: 'usedBy', unused: 'unused' },
+  cert_group: { usedBy: 'usedByVirtualServer', unused: 'unusedGroup' },
+}
+
+/** The text keys of a service served through something else, or null for the others. */
+export function servedThrough(
+  service: string | null | undefined,
+): { usedBy: string; unused: string } | null {
+  return service != null && Object.hasOwn(SERVED_THROUGH, service)
+    ? (SERVED_THROUGH[service] ?? null)
+    : null
+}
+
+/** An SNI entry no server policy uses, or a certificate group no virtual server uses: a
+ * certificate pushed there is not served (W2b-a N3; M5 WP-4 F-6). */
+export function unusedOption(
+  service: string | null,
+  option: ScopeOption | null | undefined,
+): boolean {
+  return servedThrough(service) !== null && option != null && option.used_by.length === 0
 }
 
 /** What the delete dialog offers for removing the certificate from the device (W2b-b):

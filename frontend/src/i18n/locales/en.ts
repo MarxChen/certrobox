@@ -1091,7 +1091,7 @@ const en: typeof zhTW = {
       target_credential_update: 'Set device credential',
       target_pins_fetch: 'Read management certificate fingerprint',
       target_pins_update: 'Change pinned fingerprints',
-      target_discover: 'Read server policies / SNI from the device',
+      target_discover: 'Read what can be bound from the device',
       target_unlock: 'Unlock target',
       binding_create: 'Create binding',
       binding_update: 'Change binding',
@@ -1610,6 +1610,7 @@ const en: typeof zhTW = {
       proxmox: 'Proxmox VE',
       fortigate: 'FortiGate',
       fortiweb: 'FortiWeb',
+      fortiadc: 'FortiADC',
     },
     services: {
       management: 'Management',
@@ -1617,6 +1618,7 @@ const en: typeof zhTW = {
       sni: 'SNI',
       sslvpn: 'SSL VPN',
       auth: 'Firewall authentication',
+      cert_group: 'Certificate group',
     },
     fields: {
       node: 'Node name',
@@ -1631,20 +1633,24 @@ const en: typeof zhTW = {
       vdom: 'VDOM',
       adom: 'ADOM',
       adoms: 'ADOMs to read',
+      group: 'Certificate group name',
+      member: 'Member number',
     },
     fieldHints: {
       node: 'The node name under "Datacenter" in the PVE web UI, same case, e.g. PVE249.',
       token_id: 'Format: user{\'@\'}realm!token name, e.g. crx{\'@\'}pve!certrobox.',
       token_secret: 'The secret shown once when the token was created.',
-      api_token: 'The token FortiGate shows once when you generate the key of a REST API admin.',
+      api_token: 'The token the device shows once when you generate the key of a REST API administrator: "Administrators → REST API Admin" on FortiGate, "System → Administrator" on FortiADC.',
       username: 'A FortiWeb administrator for CertRoboX only, with the console as its only trusted host.',
       password: 'The administrator\'s password. FortiWeb\'s API has no token: every connection sends the user name and password.',
       policy: 'The name under "Policy → Server Policy" in FortiWeb, same case.',
       sni: 'The name under "System → Certificates → SNI" in FortiWeb, same case.',
       domain: 'The domain of the SNI entry whose certificate is replaced, as written on the device.',
-      vdom: 'The FortiGate VDOM, with the same case. The default is root; keep it without multiple VDOMs. Cannot be changed later.',
+      vdom: 'The VDOM on the device, with the same case. The default is root; keep it without multiple VDOMs. Cannot be changed later.',
       adom: 'The FortiWeb ADOM, with the same case. Leave empty without ADOMs (same as root). Cannot be changed later.',
       adoms: 'With ADOMs enabled, the ADOMs to read, comma-separated, at most 16 besides root. The default is root, which is always read first. The FortiWeb API does not list ADOMs, so type them. Keep root without ADOMs.',
+      group: 'The name under "System → Manage Certificates → Local Certificate Group" in FortiADC, same case. Built-in groups cannot be changed: create your own and select it in the client SSL profile.',
+      member: 'The number of the group member whose certificate is replaced, from 1. The other members are not touched.',
     },
     problems: {
       required: 'Required',
@@ -1758,6 +1764,7 @@ const en: typeof zhTW = {
     confirmHintService: {
       sslvpn: 'SSL VPN listens on the port set in "VPN → SSL-VPN Settings", for example vpn.example.com:10443.',
       auth: 'The firewall authentication page (port 1003) only answers while an authentication prompt is up; leave this empty: the push reads the device settings back instead.',
+      cert_group: 'A virtual server that uses this group, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate.',
     },
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
@@ -1797,14 +1804,14 @@ const en: typeof zhTW = {
     removeFromDeviceUnused:
       'Also delete this certificate from the device (only when nothing on the device uses it)',
     removeFromDeviceUnusedHint:
-      'A remove job checks that this server policy / SNI entry no longer uses the certificate and that nothing else on the device does, then deletes the certificate and its intermediate group. The policy and SNI settings are not changed. The binding is deleted only when it succeeds; otherwise it stays and the push records show why.',
+      'A remove job checks that the bound location no longer uses the certificate and that nothing else on the device does, then deletes the certificate and its intermediate group. Nothing else on the device is changed. The binding is deleted only when it succeeds; otherwise it stays and the push records show why.',
     removal: {
       checking: 'Checking whether it can be deleted from the device…',
       unknown:
         'The device has not been read yet, so this cannot be checked beforehand. You can still tick it; the remove job checks on the device.',
       removable: 'As read at {time}, nothing uses this certificate: it can be deleted.',
       still_bound:
-        'As read at {time}, this binding\'s server policy / SNI entry still uses this certificate: it cannot be deleted. Switch it to another certificate on the device first, then read again.',
+        'As read at {time}, the bound location still uses this certificate: it cannot be deleted. Switch it to another certificate on the device first, then read again.',
       still_used: 'As read at {time}, {users} still use this certificate: it cannot be deleted.',
       reread: 'Read the device again',
     },
@@ -1825,12 +1832,19 @@ const en: typeof zhTW = {
       unused: 'No server policy uses it',
       unusedWarning:
         'No server policy uses this SNI configuration: a certificate pushed here is not served.',
+      unusedGroup: 'No virtual server uses it',
+      unusedGroupWarning:
+        'No virtual server uses this certificate group: a certificate pushed here is not served.',
       truncated: 'The device has too many entries; only the first part is listed.',
       policies: 'Server policies',
       snis: 'SNI',
       titleVdom: 'VDOMs and certificates on the device',
       introVdom: 'Read from the device: pick a VDOM when adding a binding, and see which certificate the SSL VPN and firewall authentication of each VDOM use. Read only; the device is not changed.',
       vdoms: 'VDOMs',
+      titleGroup: 'Certificate groups on the device',
+      introGroup:
+        'Read from the device: pick from it when adding a binding, and see which virtual servers use each group. A new certificate on a member takes effect on every virtual server using the group. Read-only; nothing on the device changes.',
+      groups: 'Certificate group members',
       empty: 'None',
       supported: 'Can be bound',
       columns: {
@@ -1845,6 +1859,9 @@ const en: typeof zhTW = {
         adom: 'ADOM',
         sslvpn: 'SSL VPN certificate',
         auth: 'Authentication certificate',
+        group: 'Certificate group',
+        member: 'Member number',
+        usedByVirtualServer: 'Used by virtual servers',
       },
       unsupported: {
         no_https: 'HTTPS not enabled',
@@ -1852,6 +1869,8 @@ const en: typeof zhTW = {
         lets_encrypt: 'Let\'s Encrypt (not supported)',
         duplicate_domain: 'Duplicate domain (not supported)',
         sslvpn_unavailable: 'No SSL VPN',
+        built_in: 'Built-in group, cannot be changed',
+        ocsp_stapling: 'OCSP stapling (not supported)',
       },
     },
     certificateIntro:
@@ -1941,13 +1960,13 @@ const en: typeof zhTW = {
       remove_already_default: 'The device already uses its own certificate; nothing to remove',
       remove_still_served: 'The device still presents this certificate after the removal',
       remove_not_confirmed: 'SSL Check address unreachable after the removal; not confirmed',
-      remove_still_bound: 'This server policy / SNI entry still uses the certificate; nothing deleted',
+      remove_still_bound: 'The bound location still uses the certificate; nothing deleted',
       remove_still_used: 'Something else on the device still uses the certificate; nothing deleted',
       remove_not_deleted: 'The device did not delete every object of the certificate',
       remove_nothing_left: 'The certificate is no longer on the device',
       remove_kept_for_others:
         'Another binding of the same device keeps this certificate, so it was not deleted from the device',
-      remove_scope_gone: 'This server policy / SNI entry is no longer on the device',
+      remove_scope_gone: 'The bound location is no longer on the device',
       inventory_unsupported: 'This kind of device cannot be read for lists',
       agent_channel_error: 'Lost the connection to the push agent',
       worker_lost: 'The running job was interrupted',
@@ -2129,6 +2148,8 @@ const en: typeof zhTW = {
       serviceMeta: '{version} · SSL Check {check}',
       usedBy: 'Server Policy: {names}',
       unused: 'No server policy uses it',
+      usedByVirtualServer: 'Virtual Server: {names}',
+      unusedGroup: 'No virtual server uses it',
       readAt: '{text} · read {time}',
       confirmedByCheck: 'Confirmed by SSL Check',
       viewHere: 'View in the topology',

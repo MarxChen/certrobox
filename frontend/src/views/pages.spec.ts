@@ -985,6 +985,7 @@ describe('every table has column settings', () => {
         'push_jobs',
         'replacement_policies',
         'target_bindings',
+        'target_inventory_groups',
         'target_inventory_policies',
         'target_inventory_snis',
         'target_inventory_vdoms',

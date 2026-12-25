@@ -32,9 +32,10 @@ import {
   problems,
   schemaFields,
   scopeKey,
+  servedThrough,
   serviceAvailable,
   toBody,
-  unusedSni,
+  unusedOption,
   type FieldValue,
 } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
@@ -119,13 +120,14 @@ function optionLabel(option: ScopeOption): string {
   if (option.details.certificate) {
     parts.push(t('bindings.inventory.uses', { certificate: option.details.certificate }))
   }
-  if (service.value === 'sni') {
+  const through = servedThrough(service.value)
+  if (through) {
     parts.push(
       option.used_by.length > 0
         ? t('bindings.inventory.usedBy', {
             names: option.used_by.join(t('common.listSeparator')),
           })
-        : t('bindings.inventory.unused'),
+        : t(`bindings.inventory.${through.unused}`),
     )
   }
   if (option.unsupported) parts.push(unsupportedLabel(option.unsupported))
@@ -147,7 +149,12 @@ const pickFeedback = computed(() => {
   parts.push(t('bindings.inventory.pickHint'))
   return parts.join(' ')
 })
-const pickedUnusedSni = computed(() => unusedSni(service.value, pickedOption.value))
+/** The picked place serves nobody (an SNI configuration or certificate group nothing uses). */
+const unusedWarning = computed(() =>
+  unusedOption(service.value, pickedOption.value)
+    ? t(`bindings.inventory.${servedThrough(service.value)?.unused}Warning`)
+    : null,
+)
 
 watch(service, () => {
   picked.value = null
@@ -338,15 +345,15 @@ async function save(): Promise<void> {
         </div>
       </n-form-item>
       <n-alert
-        v-if="offersInventory && pickedUnusedSni"
+        v-if="offersInventory && unusedWarning"
         type="warning"
         :show-icon="false"
         class="gap"
       >
-        {{ t('bindings.inventory.unusedWarning') }}
+        {{ unusedWarning }}
       </n-alert>
       <device-form-fields
-        v-else-if="!binding && scopeFields.length > 0"
+        v-if="!binding && scopeFields.length > 0"
         v-model="scopeValues"
         :fields="scopeFields"
         :problems="scopeProblems"

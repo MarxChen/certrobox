@@ -1,6 +1,7 @@
 import { useI18n } from 'vue-i18n'
 
 import type { StatusLevel } from '@/components/status'
+import { servedThrough } from '@/composables/targets'
 import { confirmedByCheck, type TopologyNode } from '@/composables/topology'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
@@ -28,21 +29,22 @@ export function shortTime(iso: string): string {
 type Translate = (key: string, values?: Record<string, unknown>) => string
 
 /**
- * SNI cards only: which server policies use the SNI configuration, from the target's last
- * device read with its time (M5 WP-2e). `warn` when none does: the certificate then serves
- * nobody. Null when there is nothing to show (another card or service, never read, scope not
- * in the read).
+ * SNI and certificate group cards only: which server policies use the SNI configuration, or
+ * which virtual servers the group (M5 WP-4), from the target's last device read with its time
+ * (M5 WP-2e). `warn` when none does: the certificate then serves nobody. Null when there is
+ * nothing to show (another card or service, never read, scope not in the read).
  */
 export function serviceUsage(
   node: TopologyNode,
   t: Translate,
 ): { text: string; warn: boolean } | null {
   const b = node.binding
-  if (node.kind !== 'service' || b?.service !== 'sni' || !b.usage) return null
+  const through = servedThrough(b?.service)
+  if (node.kind !== 'service' || !through || !b?.usage) return null
   const names = b.usage.used_by
   const text = names.length
-    ? t('topology.node.usedBy', { names: names.join(', ') })
-    : t('topology.node.unused')
+    ? t(`topology.node.${through.usedBy}`, { names: names.join(', ') })
+    : t(`topology.node.${through.unused}`)
   return {
     text: t('topology.node.readAt', { text, time: shortTime(b.usage.read_at) }),
     warn: names.length === 0,
