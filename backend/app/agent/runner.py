@@ -7,6 +7,9 @@ decision (``app.agent.decision``) -> if needed Rollback -> check the old certifi
 device's response text or an exception message in the result; unexpected errors are logged by
 type only. The secrets in the job are wiped when it ends.
 
+Several servers sharing the certificate may each have an address (``confirms``, M5 WP-4m): all
+are checked, at the same time, before and after; ``app.agent.decision`` has the rules.
+
 Deadline: checked before the upload, the first step that changes the device. Once the device
 may have changed, the job runs to the end (a rollback is never skipped for time); each
 Connector keeps its own time limits.
@@ -21,11 +24,12 @@ the one the device reported). Without a matching copy the push is refused before
 changes (``rollback_unavailable``), unless the person accepted pushing without a rollback.
 """
 
+import asyncio
 import contextlib
 import ipaddress
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
@@ -34,6 +38,7 @@ from pydantic import ValidationError
 
 from app.agent.address_guard import (
     AddressVerdict,
+    is_gone,
     is_management,
     judge_certificate,
     judge_place,
@@ -47,12 +52,19 @@ from app.agent.confirm import (
     check_until_match,
     check_with_keys,
 )
-from app.agent.decision import Next, after_error, after_push, after_rollback
+from app.agent.decision import (
+    Next,
+    after_error,
+    after_push_servers,
+    after_rollback,
+    together,
+)
 from app.agent.policy import AgentPolicy, IPAddress, Resolver, normalize
 from app.agent.protocol import (
     PROTOCOL_VERSION,
     AnyJob,
     BindingRecord,
+    CheckAttempt,
     CheckRecord,
     CleanupJobMessage,
     DiscoverJobMessage,
@@ -68,6 +80,8 @@ from app.agent.protocol import (
     RemoveJobMessage,
     ResultMessage,
     ScopeOptionRecord,
+    ServerCheck,
+    ServerConfirm,
     Step,
     StepRecord,
     TargetSpec,
@@ -155,6 +169,10 @@ CONFIRM_WRONG_CERTIFICATE = "confirm_wrong_certificate"
 # the device could not be asked, so nothing was compared.
 CONFIRM_OTHER_ADDRESS = "confirm_other_address"
 CONFIRM_NOT_COMPARED = "confirm_not_compared"
+# M5 WP-4m, warnings of jobs with one address per server: a server no longer uses the place (not
+# checked after the push); a server that did not answer before did not after either.
+CONFIRM_SERVER_GONE = "confirm_server_gone"
+CONFIRM_SERVER_UNREACHABLE = "confirm_server_unreachable"
 
 Clock = Callable[[], datetime]
 
@@ -177,9 +195,86 @@ class AgentDeps:
 
 
 class _Rejected(Exception):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, detail: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.detail = detail
+
+
+@dataclass
+class _Check:
+    """One confirmation address of a job and what was seen there."""
+
+    address: str
+    where: Target
+    # M5 WP-4m: the server it is for; None for the job's only address (``confirm``).
+    server: str | None = None
+    precheck: CheckRecord | None = None
+    # The public key of each leaf the precheck saw.
+    leaf_keys: Mapping[str, str] = field(default_factory=dict)
+    postcheck: CheckRecord | None = None
+    rollback_check: CheckRecord | None = None
+    gone: bool = False
+
+    @property
+    def before(self) -> Verdict:
+        return Verdict.UNREACHABLE if self.precheck is None else self.precheck.verdict
+
+    @property
+    def after(self) -> Verdict:
+        return Verdict.UNREACHABLE if self.postcheck is None else self.postcheck.verdict
+
+    @property
+    def detail(self) -> str | None:
+        """What a step says it is about."""
+        return None if self.server is None else f"{self.server} · {self.address}"[:DETAIL_MAX]
+
+
+def _checks(confirm: str | None, confirms: Sequence[ServerConfirm]) -> list[_Check]:
+    if confirm is not None:
+        return [_Check(confirm, parse_target(confirm))]
+    return [_Check(c.address, parse_target(c.address), c.server) for c in confirms]
+
+
+def _joined(checks: Sequence[_Check], records: Sequence[CheckRecord | None]) -> CheckRecord | None:
+    """The checks of a job as one record: the only one, or every server's last attempt."""
+    if len(checks) == 1 and checks[0].server is None:
+        return records[0]
+    known = [r for r in records if r is not None]
+    verdict = together([r.verdict for r in known])
+    if verdict is None:
+        return None
+    # The confirmed ones first: the console shows the first certificate seen.
+    known.sort(key=lambda r: r.verdict is not Verdict.MATCH)
+    last = [r.attempts[-1] for r in known]
+    return CheckRecord(
+        expected=sorted({f for r in known for f in r.expected}),
+        absent=sorted({f for r in known for f in r.absent}),
+        verdict=verdict,
+        attempts=[
+            CheckAttempt(
+                at=max(a.at for a in last),
+                verdict=verdict,
+                addresses=[address for a in last for address in a.addresses],
+                error=next((a.error for a in last if a.error is not None), None),
+            )
+        ],
+    )
+
+
+def _server_records(checks: Sequence[_Check]) -> list[ServerCheck]:
+    return [
+        ServerCheck(
+            server=c.server,
+            address=c.address,
+            precheck=c.precheck,
+            postcheck=c.postcheck,
+            rollback_check=c.rollback_check,
+            gone=c.gone,
+        )
+        for c in checks
+        if c.server is not None
+    ]
 
 
 @dataclass
@@ -191,17 +286,32 @@ class _Run:
     started_at: datetime
     steps: list[StepRecord] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    precheck: CheckRecord | None = None
+    checks: list[_Check] = field(default_factory=list)
     previous: DeviceBinding | None = None
     uploaded: UploadedObject | None = None
-    postcheck: CheckRecord | None = None
-    rollback_check: CheckRecord | None = None
     # Set before the first call that may change the device (the upload).
     touched: bool = False
     # The previous object cannot be bound again: roll back by re-uploading this copy (None:
     # no rollback possible, accepted by the person).
     reupload: bool = False
     rollback_with: CertMaterial | None = None
+
+    @property
+    def active(self) -> list[_Check]:
+        """The addresses that count: not those of servers that left the place."""
+        return [c for c in self.checks if not c.gone]
+
+    @property
+    def reached(self) -> Verdict | None:
+        """The precheck for ``after_error``: ``mismatch`` when any address answered."""
+        if not self.active:
+            return None
+        answered = any(c.before is not Verdict.UNREACHABLE for c in self.active)
+        return Verdict.MISMATCH if answered else Verdict.UNREACHABLE
+
+    def warn(self, code: str) -> None:
+        if code not in self.warnings:
+            self.warnings.append(code)
 
     def record(
         self,
@@ -210,12 +320,13 @@ class _Run:
         ok: bool,
         code: str | None = None,
         detail: str | None = None,
+        finished: datetime | None = None,
     ) -> None:
         self.steps.append(
             StepRecord(
                 step=step,
                 started_at=started,
-                finished_at=self.deps.clock(),
+                finished_at=finished or self.deps.clock(),
                 ok=ok,
                 code=code,
                 detail=detail,
@@ -239,7 +350,7 @@ class _Run:
             code=code,
             started_at=self.started_at,
             finished_at=self.deps.clock(),
-            precheck=self.precheck,
+            precheck=_joined(self.checks, [c.precheck for c in self.checks]),
             previous=binding(self.previous),
             uploaded=None
             if self.uploaded is None
@@ -249,8 +360,9 @@ class _Run:
                 fingerprint=self.job.push.material.fingerprint,
                 details=dict(self.uploaded.details),
             ),
-            postcheck=self.postcheck,
-            rollback_check=self.rollback_check,
+            postcheck=_joined(self.checks, [c.postcheck for c in self.checks]),
+            rollback_check=_joined(self.checks, [c.rollback_check for c in self.checks]),
+            servers=_server_records(self.checks),
             steps=self.steps,
             warnings=self.warnings,
             faults=list(self.job.push.faults),
@@ -331,17 +443,27 @@ class Agent:
         steps: list[StepRecord] = []
         warnings: list[str] = []
         current: DeviceBinding | None = None
-        precheck: CheckRecord | None = None
-        postcheck: CheckRecord | None = None
+        checks: list[_Check] = []
         deleted: list[str] = []
         inventory: InventoryRecord | None = None
         touched = False
         absent = set(remove.fingerprints)
 
-        def record(step: Step, started: datetime, ok: bool, code: str | None = None) -> None:
+        def record(
+            step: Step,
+            started: datetime,
+            ok: bool,
+            code: str | None = None,
+            detail: str | None = None,
+        ) -> None:
             steps.append(
                 StepRecord(
-                    step=step, started_at=started, finished_at=deps.clock(), ok=ok, code=code
+                    step=step,
+                    started_at=started,
+                    finished_at=deps.clock(),
+                    ok=ok,
+                    code=code,
+                    detail=detail,
                 )
             )
 
@@ -352,7 +474,7 @@ class Agent:
                 code=code,
                 started_at=started_at,
                 finished_at=deps.clock(),
-                precheck=precheck,
+                precheck=_joined(checks, [c.precheck for c in checks]),
                 previous=None
                 if current is None
                 else BindingRecord(
@@ -361,7 +483,8 @@ class Agent:
                     fingerprint=current.fingerprint,
                     details=dict(current.details),
                 ),
-                postcheck=postcheck,
+                postcheck=_joined(checks, [c.postcheck for c in checks]),
+                servers=_server_records(checks),
                 steps=steps,
                 warnings=warnings,
                 deleted=deleted[:100],
@@ -378,14 +501,15 @@ class Agent:
                 address = await self._management_address(
                     remove.target.host, remove.target.port, remove.target.ip
                 )
-                confirm = None if remove.confirm is None else parse_target(remove.confirm)
-                if confirm is not None:
-                    await self._check_confirm_addresses(confirm)
+                wanted = _checks(remove.confirm, remove.confirms)
+                for check in wanted:
+                    await self._check_confirm_addresses(check)
+                checks = wanted
             except ConnectorError as error:
                 record(Step.POLICY, started, False, error.code)
                 return result(Outcome.FAILED_UNCHANGED, error.code)
             except _Rejected as rejected:
-                record(Step.POLICY, started, False, rejected.code)
+                record(Step.POLICY, started, False, rejected.code, rejected.detail)
                 return result(Outcome.REJECTED, rejected.code)
             record(Step.POLICY, started, True)
             if deps.clock() >= job.deadline:
@@ -462,17 +586,20 @@ class Agent:
                 details=dict(remove.default.details),
             )
 
-            served: set[str] = set()
-            if confirm is not None:
-                started = deps.clock()
-                attempt = await check_once(confirm, (), deps.tools(), absent=absent)
-                precheck = CheckRecord(
+            async def before(check: _Check) -> None:
+                attempt = await check_once(check.where, (), deps.tools(), absent=absent)
+                check.precheck = CheckRecord(
                     expected=[], verdict=attempt.verdict, attempts=[attempt], absent=sorted(absent)
                 )
-                served = {
-                    a.leaf for a in attempt.addresses if a.result == OK and a.leaf is not None
-                }
-                record(Step.PRECHECK, started, bool(served))
+
+            served: set[str] = set()
+            if checks:
+                started = deps.clock()
+                await asyncio.gather(*(before(check) for check in checks))
+                for check in checks:
+                    leaves = _leaves(check.precheck)
+                    record(Step.PRECHECK, started, bool(leaves), detail=check.detail)
+                    served |= leaves
 
             started = deps.clock()
             try:
@@ -532,7 +659,7 @@ class Agent:
             record(Step.REMOVE, started, True)
 
             verified: str | None = None
-            if restores and confirm is None:
+            if restores and not checks:
                 # As a push without an SSL Check address (WP-3b B-2): read the setting back.
                 started = deps.clock()
                 try:
@@ -544,18 +671,33 @@ class Agent:
                         verified = BINDING_VERIFIED
                     record(Step.VERIFY_BINDING, started, verified is not None)
 
-            if confirm is not None:
+            async def gone(check: _Check) -> None:
+                check.postcheck = await check_until_gone(
+                    check.where, absent, remove.postcheck, deps.tools()
+                )
+
+            if checks:
                 started = deps.clock()
-                postcheck = await check_until_gone(confirm, absent, remove.postcheck, deps.tools())
-                if postcheck.verdict is not Verdict.MATCH:
-                    code = (
-                        REMOVE_STILL_SERVED
-                        if postcheck.verdict is Verdict.MISMATCH
-                        else REMOVE_NOT_CONFIRMED
-                    )
-                    record(Step.POSTCHECK, started, False, code)
+                await asyncio.gather(*(gone(check) for check in checks))
+                failures = {
+                    Verdict.MISMATCH: REMOVE_STILL_SERVED,
+                    Verdict.UNREACHABLE: REMOVE_NOT_CONFIRMED,
+                }
+                for check in checks:
+                    code = failures.get(check.after)
+                    record(Step.POSTCHECK, started, code is None, code, check.detail)
+                # M5 WP-4m: a server that did not answer before the change either does not
+                # count, unless no server confirms the removal.
+                silent = [c for c in checks if c.before is c.after is Verdict.UNREACHABLE]
+                counted = [c for c in checks if c not in silent] or checks
+                left = {c.after for c in counted} - {Verdict.MATCH}
+                if left:
+                    code = failures[
+                        Verdict.MISMATCH if Verdict.MISMATCH in left else Verdict.UNREACHABLE
+                    ]
                     return result(Outcome.UNCONFIRMED, code)
-                record(Step.POSTCHECK, started, True)
+                if silent:
+                    warnings.append(CONFIRM_SERVER_UNREACHABLE)
 
             started = deps.clock()
             try:
@@ -571,7 +713,7 @@ class Agent:
                 # The certificate is off the service; leftover objects are only untidy.
                 record(Step.CLEANUP, started, False, error.code)
                 warnings.append(CLEANUP_FAILED)
-            if confirm is not None:
+            if checks:
                 return result(Outcome.SUCCESS)
             return result(Outcome.WRITTEN_UNCONFIRMED, verified)
         except Exception as exc:
@@ -783,14 +925,15 @@ class Agent:
             address = await self._management_address(
                 push.target.host, push.target.port, push.target.ip
             )
-            confirm = None if push.confirm is None else parse_target(push.confirm)
-            if confirm is not None:
-                await self._check_confirm_addresses(confirm)
+            for check in _checks(push.confirm, push.confirms):
+                await self._check_confirm_addresses(check)
+                run.checks.append(check)
         except ConnectorError as error:
             run.record(Step.POLICY, started, False, error.code)
             return run.result(Outcome.FAILED_UNCHANGED, error.code)
         except _Rejected as rejected:
-            run.record(Step.POLICY, started, False, rejected.code)
+            run.checks = []
+            run.record(Step.POLICY, started, False, rejected.code, rejected.detail)
             raise
         run.record(Step.POLICY, started, True)
 
@@ -808,17 +951,23 @@ class Agent:
         new = {material.fingerprint}
 
         # Precheck: TLS, then the binding.
-        pre: Verdict | None = None
-        leaf_keys: dict[str, str] = {}
-        if confirm is not None:
-            started = deps.clock()
-            attempt, leaf_keys = await check_with_keys(confirm, new, deps.tools())
-            run.precheck = CheckRecord(
+        async def before(check: _Check) -> None:
+            attempt, check.leaf_keys = await check_with_keys(check.where, new, deps.tools())
+            check.precheck = CheckRecord(
                 expected=sorted(new), verdict=attempt.verdict, attempts=[attempt]
             )
-            pre = attempt.verdict
-            run.record(Step.PRECHECK, started, True, None if pre is Verdict.MISMATCH else pre.value)
-            if pre is Verdict.MATCH:
+
+        if run.checks:
+            await self._each(
+                run,
+                Step.PRECHECK,
+                run.checks,
+                before,
+                lambda c: (True, None if c.before is Verdict.MISMATCH else c.before.value),
+            )
+            if together([c.before for c in run.checks]) is Verdict.MATCH:
+                if any(c.before is Verdict.UNREACHABLE for c in run.checks):
+                    run.warn(CONFIRM_SERVER_UNREACHABLE)
                 return run.result(Outcome.ALREADY_CURRENT)
 
         started = deps.clock()
@@ -843,8 +992,8 @@ class Agent:
                 run.warnings.append(ROLLBACK_UNAVAILABLE)
         run.record(Step.READ_BINDING, started, True)
 
-        if confirm is not None:
-            wrong = await self._check_place(run, connector, target, confirm, leaf_keys, material)
+        if run.checks:
+            wrong = await self._check_places(run, connector, target, material)
             if wrong is not None:
                 return run.result(Outcome.FAILED_UNCHANGED, wrong)
 
@@ -858,94 +1007,137 @@ class Agent:
             unchanged = False
             if failed_step in (Step.UPLOAD, Step.BIND):
                 unchanged = await self._binding_unchanged(run, connector, target)
-            decision = after_error(pre, unchanged)
+            decision = after_error(run.reached, unchanged)
             if decision is Next.ROLLBACK:
-                return await self._rollback(run, connector, target, confirm, change_error.code)
+                return await self._rollback(run, connector, target, change_error.code)
             return run.result(decision, change_error.code)
 
-        if confirm is None:
+        if not run.active:
             # B-2: nothing to measure over TLS; the device's own setting is the next best thing.
             verified = await self._binding_written(run, connector, target, material)
             return run.result(Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED if verified else None)
 
         # Postcheck.
-        post: Verdict | None = None
-        if confirm is not None:
-            started = deps.clock()
+        fault = Fault.POSTCHECK_MISMATCH in push.faults
+
+        async def after(check: _Check) -> None:
             plan = push.postcheck
-            if pre is Verdict.UNREACHABLE:
+            if check.before is Verdict.UNREACHABLE:
                 # M5 WP-3b (B-5): the address did not answer before the change either (a
                 # captive portal that is not open): one try after the first wait, so the device
                 # is not held for minutes of retries.
                 plan = PostcheckPlan(first_wait=plan.first_wait, intervals=[])
-            run.postcheck = await check_until_match(confirm, new, plan, deps.tools())
-            post = run.postcheck.verdict
-            if post is Verdict.MATCH and not chain_complete(
-                run.postcheck, _intermediates(material)
-            ):
-                run.warnings.append(CHAIN_INCOMPLETE)
-            if Fault.POSTCHECK_MISMATCH in push.faults:
-                post = Verdict.MISMATCH
-            run.record(
-                Step.POSTCHECK,
-                started,
-                post is Verdict.MATCH,
-                None if post is Verdict.MATCH else post.value,
-            )
-        decision = after_push(pre, post)
+            check.postcheck = await check_until_match(check.where, new, plan, deps.tools())
+
+        def seen(check: _Check) -> Verdict:
+            return Verdict.MISMATCH if fault else check.after
+
+        await self._each(
+            run,
+            Step.POSTCHECK,
+            run.active,
+            after,
+            lambda c: _judged(seen(c)),
+        )
+        confirmed = [c.postcheck for c in run.active if c.after is Verdict.MATCH and c.postcheck]
+        if not all(chain_complete(record, _intermediates(material)) for record in confirmed):
+            run.warn(CHAIN_INCOMPLETE)
+        decision = after_push_servers([(c.before, seen(c)) for c in run.active])
         if decision is Next.ROLLBACK:
-            return await self._rollback(run, connector, target, confirm, None)
+            return await self._rollback(run, connector, target, None)
+        silent = [c for c in run.active if c.before is c.after is Verdict.UNREACHABLE]
+        if confirmed and silent:
+            run.warn(CONFIRM_SERVER_UNREACHABLE)
         return run.result(decision)
 
-    async def _check_place(
+    async def _each(
         self,
         run: _Run,
-        connector: Connector,
-        target: TargetInfo,
-        confirm: Target,
-        leaf_keys: Mapping[str, str],
-        material: CertMaterial,
+        step: Step,
+        checks: Sequence[_Check],
+        make: Callable[[_Check], Awaitable[None]],
+        judged: Callable[[_Check], tuple[bool, str | None]],
+    ) -> None:
+        """Make the check on every address at the same time, then record a step for each."""
+        clock = self._deps.clock
+
+        async def timed(check: _Check) -> tuple[datetime, datetime]:
+            started = clock()
+            await make(check)
+            return started, clock()
+
+        times = await asyncio.gather(*(timed(check) for check in checks))
+        for check, (started, finished) in zip(checks, times, strict=True):
+            ok, code = judged(check)
+            run.record(step, started, ok, code, check.detail, finished)
+
+    async def _check_places(
+        self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
     ) -> str | None:
-        """M5 WP-4e: the code to stop with when the SSL Check address is not the place this push
-        changes, else ``None``. Only reads."""
+        """M5 WP-4e: the code to stop with when an SSL Check address is not the place this push
+        changes, else ``None``. Only reads. With an address per server (WP-4m) each must be its
+        own server's; a server that left the place is not checked any further."""
         service = run.job.push.service
         previous = run.previous
-        if previous is None or run.precheck is None:
+        if previous is None:
             return None
-        attempt = run.precheck.attempts[-1]
         serves = previous.details.get(SERVES_DETAIL)
-        if serves == SERVES_ELSEWHERE or (
-            service == MANAGEMENT_SERVICE
-            and is_management(confirm, attempt, target.address, target.port)
-        ):
+        if serves == SERVES_ELSEWHERE:
+            return None
+        checks = [
+            c
+            for c in run.checks
+            if c.precheck is not None
+            and not (
+                service == MANAGEMENT_SERVICE
+                and is_management(c.where, c.precheck.attempts[-1], target.address, target.port)
+            )
+        ]
+        if not checks:
             return None
         started = self._deps.clock()
-        listed: str | None = None
-        if previous.fingerprint is not None:
-            judged = judge_certificate(attempt, previous.fingerprint, material.fingerprint)
-        elif serves != SERVES_LISTED or (reader := inventory_of(connector)) is None:
-            return None  # The device does not tell what it uses now.
-        else:
-            try:
-                place = place_of(await reader.inventory(target), service, target.scope)
-            except ConnectorError:
-                # As before this check: the one after the push decides.
-                place = None
-            if place is None:
-                run.warnings.append(CONFIRM_NOT_COMPARED)
-                return None
-            new_key = public_key_pin(x509.load_pem_x509_certificate(material.leaf_pem.encode()))
-            judged = judge_place(confirm, attempt, leaf_keys, place, new_key)
-            listed = place.listed()[:DETAIL_MAX] or None
-        if judged is AddressVerdict.ELSEWHERE:
-            run.warnings.append(CONFIRM_OTHER_ADDRESS)
-        code = {
-            AddressVerdict.WRONG_ADDRESS: CONFIRM_WRONG_ADDRESS,
-            AddressVerdict.WRONG_CERTIFICATE: CONFIRM_WRONG_CERTIFICATE,
-        }.get(judged)
-        if code is not None:
-            run.record(Step.PRECHECK, started, False, code, listed)
-        return code
+        found: DeviceInventory | None = None
+        if previous.fingerprint is None:
+            if serves != SERVES_LISTED or (reader := inventory_of(connector)) is None:
+                return None  # The device does not tell what it uses now.
+            # Without an answer, as before this check: the one after the push decides.
+            with contextlib.suppress(ConnectorError):
+                found = await reader.inventory(target)
+        first: str | None = None
+        for check in checks:
+            if check.precheck is None:
+                continue
+            attempt = check.precheck.attempts[-1]
+            listed: str | None = None
+            if previous.fingerprint is not None:
+                judged = judge_certificate(attempt, previous.fingerprint, material.fingerprint)
+            else:
+                if found is not None and check.server is not None:
+                    check.gone = is_gone(found, service, target.scope, check.server)
+                if check.gone:
+                    run.warn(CONFIRM_SERVER_GONE)
+                    run.record(Step.PRECHECK, started, True, CONFIRM_SERVER_GONE, check.detail)
+                    continue
+                place = (
+                    None if found is None else place_of(found, service, target.scope, check.server)
+                )
+                if place is None:
+                    run.warn(CONFIRM_NOT_COMPARED)
+                    continue
+                new_key = public_key_pin(x509.load_pem_x509_certificate(material.leaf_pem.encode()))
+                judged = judge_place(check.where, attempt, check.leaf_keys, place, new_key)
+                listed = place.listed() or None
+            if judged is AddressVerdict.ELSEWHERE:
+                run.warn(CONFIRM_OTHER_ADDRESS)
+            code = {
+                AddressVerdict.WRONG_ADDRESS: CONFIRM_WRONG_ADDRESS,
+                AddressVerdict.WRONG_CERTIFICATE: CONFIRM_WRONG_CERTIFICATE,
+            }.get(judged)
+            if code is not None:
+                said = " · ".join(s for s in (check.server, listed) if s)[:DETAIL_MAX]
+                run.record(Step.PRECHECK, started, False, code, said or None)
+                first = first or code
+        return first
 
     async def _change(
         self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
@@ -1012,11 +1204,12 @@ class Agent:
         run: _Run,
         connector: Connector,
         target: TargetInfo,
-        confirm: Target | None,
         code: str | None,
     ) -> ResultMessage:
         push = run.job.push
-        if run.previous is None or run.precheck is None or confirm is None:
+        # One that did not answer before the push has nothing to compare with.
+        checks = [c for c in run.active if c.before is not Verdict.UNREACHABLE]
+        if run.previous is None or not checks:
             # Unreachable: decision only rolls back after a precheck that saw the service.
             return run.result(Outcome.UNCONFIRMED, code)
         started = self._deps.clock()
@@ -1030,16 +1223,20 @@ class Agent:
                 run.record(Step.ROLLBACK, started, True)
             except ConnectorError as error:
                 run.record(Step.ROLLBACK, started, False, error.code, error.detail)
-        old = {a.leaf for a in run.precheck.attempts[-1].addresses if a.leaf is not None}
-        started = self._deps.clock()
-        run.rollback_check = await check_until_match(
-            confirm, old, push.postcheck, self._deps.tools()
-        )
-        ok = run.rollback_check.verdict is Verdict.MATCH
-        run.record(
-            Step.ROLLBACK_CHECK, started, ok, None if ok else run.rollback_check.verdict.value
-        )
-        return run.result(after_rollback(run.rollback_check.verdict), code)
+
+        async def back(check: _Check) -> None:
+            check.rollback_check = await check_until_match(
+                check.where, _leaves(check.precheck), push.postcheck, self._deps.tools()
+            )
+
+        def verdict(check: _Check) -> Verdict:
+            record = check.rollback_check
+            return Verdict.UNREACHABLE if record is None else record.verdict
+
+        await self._each(run, Step.ROLLBACK_CHECK, checks, back, lambda c: _judged(verdict(c)))
+        # Every server has to present its old certificate again.
+        failed = next((v for v in map(verdict, checks) if v is not Verdict.MATCH), None)
+        return run.result(after_rollback(failed or Verdict.MATCH), code)
 
     async def _reupload(
         self, run: _Run, connector: Connector, target: TargetInfo, started: datetime
@@ -1081,9 +1278,10 @@ class Agent:
             raise _Rejected(ADDRESS_NOT_ALLOWED)
         return normalize(addresses[0])
 
-    async def _check_confirm_addresses(self, confirm: Target) -> None:
+    async def _check_confirm_addresses(self, check: _Check) -> None:
         """Refuse before touching the device if the confirmation address is not allowed (the
         probe would skip such an address, and a push then could never be confirmed)."""
+        confirm = check.where
         if confirm.ip is not None:
             addresses: list[IPAddress] = [confirm.ip]
         elif confirm.host_ip is not None:
@@ -1094,7 +1292,19 @@ class Agent:
             except Exception:
                 return  # Not resolvable now: the precheck reports it unreachable.
         if not all(self._deps.policy.allows(a) for a in addresses):
-            raise _Rejected(ADDRESS_NOT_ALLOWED)
+            raise _Rejected(ADDRESS_NOT_ALLOWED, check.detail)
+
+
+def _leaves(record: CheckRecord | None) -> set[str]:
+    """The certificates the record's last attempt saw."""
+    seen = () if record is None else record.attempts[-1].addresses
+    return {a.leaf for a in seen if a.result == OK and a.leaf is not None}
+
+
+def _judged(verdict: Verdict) -> tuple[bool, str | None]:
+    """A step's ok and code for a check that should match."""
+    ok = verdict is Verdict.MATCH
+    return ok, None if ok else verdict.value
 
 
 def _cert_material(material: Material) -> CertMaterial:

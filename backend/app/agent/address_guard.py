@@ -10,6 +10,9 @@ anything is written:
   unless that is a factory certificate every such device has (M5 WP-4h);
 - otherwise the address must present what the place uses now.
 
+Where each virtual server has its own address (M5 WP-4m), each must be that server's, not another
+one's of the same certificate.
+
 What cannot be judged (no answer, or the device does not tell) is left to the check after the
 push, as before. Pure functions: the runner does the reading.
 """
@@ -25,6 +28,7 @@ from app.connectors.base import (
     ADDRESSES_DETAIL,
     FACTORY_KEY_DETAIL,
     PUBLIC_KEY_DETAIL,
+    USED_BY_MAX,
     DeviceInventory,
     ParamValue,
     ScopeOption,
@@ -55,15 +59,38 @@ class Place:
     incomplete: bool = False
     # Those of ``public_keys`` that every device of the kind has (``FACTORY_KEY_DETAIL``).
     factory_keys: frozenset[str] = frozenset()
+    # With ``server`` (``place_of``): where the other virtual servers of the scope listen.
+    others: tuple[str, ...] = ()
 
     def listed(self) -> str:
         return ", ".join(self.addresses)
 
 
-def place_of(found: DeviceInventory, service: str, scope: Mapping[str, ParamValue]) -> Place | None:
-    """The scope in what the device offers; ``None`` when it is not listed."""
+def _option(
+    found: DeviceInventory, service: str, scope: Mapping[str, ParamValue]
+) -> ScopeOption | None:
     options = found.scopes.get(service, ())
-    mine = next((o for o in options if dict(o.scope) == dict(scope)), None)
+    return next((o for o in options if dict(o.scope) == dict(scope)), None)
+
+
+def is_gone(
+    found: DeviceInventory, service: str, scope: Mapping[str, ParamValue], server: str
+) -> bool:
+    """The device lists the scope and all its users, and ``server`` is not one (M5 WP-4m)."""
+    mine = _option(found, service, scope)
+    return mine is not None and server not in mine.used_by and len(mine.used_by) < USED_BY_MAX
+
+
+def place_of(
+    found: DeviceInventory,
+    service: str,
+    scope: Mapping[str, ParamValue],
+    server: str | None = None,
+) -> Place | None:
+    """The scope in what the device offers; ``None`` when it is not listed. With ``server`` (one
+    of its users, M5 WP-4m) only the address of that one."""
+    options = found.scopes.get(service, ())
+    mine = _option(found, service, scope)
     if mine is None:
         return None
 
@@ -73,11 +100,18 @@ def place_of(found: DeviceInventory, service: str, scope: Mapping[str, ParamValu
 
     details = [o.details for o in options if together(o) and o.details.get(PUBLIC_KEY_DETAIL)]
     segments = mine.details.get(ADDRESSES_DETAIL, "").split(";")
+    others: list[str] = []
+    if server is not None:
+        # One segment per name in ``used_by``; none for those that did not fit.
+        of = dict(zip(mine.used_by, segments, strict=False))
+        segments = [of.pop(server, "")]
+        others = [s for s in of.values() if s and s != ADDRESSES_CUT]
     return Place(
         public_keys=frozenset(d[PUBLIC_KEY_DETAIL] for d in details),
         factory_keys=frozenset(d[PUBLIC_KEY_DETAIL] for d in details if FACTORY_KEY_DETAIL in d),
         addresses=tuple(s for s in segments if s and s != ADDRESSES_CUT),
         incomplete=any(s in ("", ADDRESSES_CUT) for s in segments),
+        others=tuple(others),
     )
 
 
@@ -117,8 +151,16 @@ def judge_place(
         if a.result == OK and a.leaf is not None
     }
     ours = bool(presented) and presented <= place.public_keys | {new_key}
+
+    def listed(ip: str, segments: Sequence[str]) -> bool:
+        return any(_includes(s, ip, confirm.port) for s in segments)
+
+    # Another virtual server of the scope presents the same certificate: that proves nothing
+    # about this one.
+    if any(listed(ip, place.others) and not listed(ip, place.addresses) for ip in ips):
+        return AddressVerdict.WRONG_ADDRESS
     if place.addresses and ips:
-        if all(any(_includes(s, ip, confirm.port) for s in place.addresses) for ip in ips):
+        if all(listed(ip, place.addresses) for ip in ips):
             return AddressVerdict.OK
         if not place.incomplete:
             proven = ours and presented.isdisjoint(place.factory_keys - {new_key})
