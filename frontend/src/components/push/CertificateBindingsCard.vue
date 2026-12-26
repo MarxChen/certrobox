@@ -24,9 +24,8 @@ import {
 import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { canCheck } from '@/composables/bindingCheck'
-import { colonHex, shortHex } from '@/composables/certificateList'
+import type { BindingRow } from '@/composables/bindingRows'
 import { useApiError } from '@/composables/useApiError'
-import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
 import { useAuthStore } from '@/stores/auth'
 
@@ -41,11 +40,13 @@ const router = useRouter()
 const auth = useAuthStore()
 const message = useMessage()
 const describe = useApiError()
-const labels = useLabels()
 const pushLabels = usePushLabels()
 
 const bindings = ref<Binding[]>([])
 const checks = useBindingCheck(bindings)
+/** FortiADC (M5 WP-4m): a row per virtual server. */
+const { rows } = checks
+const hasServers = computed(() => rows.value.some((row) => row.server !== null))
 const loading = ref(false)
 const error = ref<string | null>(null)
 const pushing = ref<Binding | null>(null)
@@ -66,7 +67,7 @@ function versionLabel(id: string | null): string {
   return version ? t('bindings.versionNo', { no: version.version_no }) : t('common.none')
 }
 
-const columns = (): TableColumnDef<Binding>[] => [
+const columns = (): TableColumnDef<BindingRow>[] => [
   {
     key: 'target',
     title: t('bindings.target'),
@@ -74,7 +75,8 @@ const columns = (): TableColumnDef<Binding>[] => [
     defaultWidth: 200,
     pin: 'start',
     ellipsis: true,
-    render: (row) => tableLink({ name: 'target-detail', params: { id: row.target_id } }, row.target_name),
+    render: ({ binding }) =>
+      tableLink({ name: 'target-detail', params: { id: binding.target_id } }, binding.target_name),
   },
   {
     key: 'kind',
@@ -82,15 +84,24 @@ const columns = (): TableColumnDef<Binding>[] => [
     defaultVisible: true,
     defaultWidth: 130,
     ellipsis: true,
-    render: (row) => pushLabels.kind(row.target_kind),
+    render: ({ binding }) => pushLabels.kind(binding.target_kind),
   },
   {
     key: 'service',
     title: t('bindings.service'),
     defaultVisible: true,
-    defaultWidth: 120,
+    // Room for a virtual server's name with its VDOM.
+    defaultWidth: hasServers.value ? 260 : 120,
     ellipsis: true,
-    render: (row) => pushLabels.placed(row),
+    render: (row) => pushLabels.row(row),
+  },
+  {
+    key: 'ssl_profile',
+    title: t('bindings.virtualServer.sslProfile'),
+    defaultVisible: hasServers.value,
+    defaultWidth: 200,
+    ellipsis: true,
+    render: ({ server }) => pushLabels.sslProfile(server?.profile ?? null),
   },
   {
     key: 'version',
@@ -98,28 +109,9 @@ const columns = (): TableColumnDef<Binding>[] => [
     defaultVisible: true,
     defaultWidth: 120,
     ellipsis: true,
-    render: (row) => versionLabel(row.current_version_id),
+    render: ({ binding }) => versionLabel(binding.current_version_id),
   },
   ...checks.columns(),
-  {
-    key: 'observed',
-    title: t('bindings.observed'),
-    defaultVisible: true,
-    defaultWidth: 200,
-    ellipsis: true,
-    render: (row) =>
-      row.observed_fingerprint
-        ? h('span', { title: colonHex(row.observed_fingerprint) }, shortHex(colonHex(row.observed_fingerprint), 23))
-        : t('common.none'),
-  },
-  {
-    key: 'observed_at',
-    title: t('bindings.observedAt'),
-    defaultVisible: true,
-    defaultWidth: 170,
-    ellipsis: true,
-    render: (row) => labels.dateTime(row.observed_at),
-  },
   {
     key: 'actions',
     title: t('common.actions'),
@@ -128,22 +120,22 @@ const columns = (): TableColumnDef<Binding>[] => [
     pin: 'end',
     className: 'crx-nowrap',
     render: (row) =>
-      canPush(row)
+      canPush(row.binding)
         ? h(NSpace, { size: 4, wrap: false }, () => [
-            tableButton(t('push.pushNow'), () => openPush(row), {
+            tableButton(t('push.pushNow'), () => openPush(row.binding), {
               ariaLabel: t('push.pushNowLabel', {
-                target: row.target_name,
-                service: pushLabels.placed(row),
+                target: row.binding.target_name,
+                service: pushLabels.row(row),
               }),
             }),
-            canCheck(row)
+            canCheck(row.check)
               ? tableButton(
-                  checks.running.value.has(row.id) ? t('bindings.checking') : t('bindings.checkNow'),
+                  checks.running.value.has(row.key) ? t('bindings.checking') : t('bindings.checkNow'),
                   () => void checks.check(row),
                   {
                     ariaLabel: t('bindings.checkNowLabel', {
-                      target: row.target_name,
-                      service: pushLabels.placed(row),
+                      target: row.binding.target_name,
+                      service: pushLabels.row(row),
                     }),
                   },
                 )
@@ -153,7 +145,7 @@ const columns = (): TableColumnDef<Binding>[] => [
   },
 ]
 
-const columnsCtl = useTableColumns<Binding>('certificate_bindings', columns, (e) =>
+const columnsCtl = useTableColumns<BindingRow>('certificate_bindings', columns, (e) =>
   message.error(t('preferences.saveFailed', { error: describe(e) })),
 )
 
@@ -203,9 +195,9 @@ onMounted(async () => {
       size="small"
       :single-line="true"
       :columns="columnsCtl.tableColumns.value"
-      :data="bindings"
+      :data="rows"
       :loading="loading"
-      :row-key="(row: Binding) => row.id"
+      :row-key="(row: BindingRow) => row.key"
       :scroll-x="columnsCtl.scrollX.value"
       table-layout="fixed"
       :data-table-key="columnsCtl.tableKey"

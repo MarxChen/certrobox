@@ -8,10 +8,11 @@
  * last read of the device (server policies, SNI entries with the policies using them); the
  * picked scope fills the fields below, which stay editable (manual entry still works).
  * FortiADC's certificate group is picked by virtual server (M5 WP-4b): the group and member are
- * filled in; manual entry shows their fields instead of the virtual server. The server's address
- * is filled in as the SSL Check address, and another address gets a warning, also when editing
- * (M5 WP-4e; it may be right behind NAT, so it can be saved). For the management service the
- * target's own address is filled in, and stored as "empty" while unchanged (M5 WP-4h).
+ * filled in; manual entry shows their fields instead of the virtual server. Every virtual server
+ * that has the certificate gets an SSL Check address of its own (M5 WP-4m), filled in with where
+ * it listens; another address gets a warning, also when editing (M5 WP-4e; it may be right behind
+ * NAT, so it can be saved). For the management service the target's own address is filled in, and
+ * stored as "empty" while unchanged (M5 WP-4h).
  *
  * M5 WP-4j: the certificate a picked virtual server uses now is selected by itself when it is in
  * the library. A virtual server whose certificate group is already bound opens that binding: the
@@ -48,7 +49,19 @@ import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
 import { storedAddress, targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
-import { addressOfServer, otherAddress, refilled } from '@/composables/sslCheckAddress'
+import {
+  addressLeftOut,
+  confirmsChanged,
+  listeningAlone,
+  listeningAt,
+  listeningOf,
+  otherAddress,
+  serverAddresses,
+  serverConfirms,
+  type Listening,
+  type ServerAddress,
+} from '@/composables/serverAddresses'
+import { refilled } from '@/composables/sslCheckAddress'
 import {
   initialValues,
   inventoryOptions,
@@ -290,30 +303,43 @@ watch(ownAddress, (next) => {
   filled.value = next
 })
 
-// A FortiADC virtual server's (M5 WP-4e).
+// FortiADC: one address per virtual server that has the certificate (M5 WP-4e, WP-4m).
 /** The place in the last read: the bound one when editing, else the picked or typed one. */
 const place = computed(() => {
   if (pickedOption.value) return pickedOption.value
   const scope = props.binding?.scope ?? toBody(scopeFields.value, scopeValues.value)
   return options.value.find((o) => sameScope(o.scope, scope as ScopeOption['scope'])) ?? null
 })
-watch([options, server, () => bound.value?.id], ([list, name, id], [, , before]) => {
-  if (!byServer.value || manual.value) return
-  const next = bound.value?.confirm ?? addressOfServer(list, name)
-  const entered = id !== undefined && id !== before
-  // A new read with the same address: one the person emptied stays empty.
-  if (next === filled.value && !entered) return
-  confirmAddress.value = entered
-    ? (next ?? '')
-    : refilled(confirmAddress.value, filled.value, next)
-  filled.value = next
+const perServer = computed(
+  () => service.value !== null && (props.kind?.checks_per_server ?? []).includes(service.value),
+)
+/** The virtual servers to ask an address for; null: the service has one address, also for a place
+ * typed in that the last read does not have. */
+const servers = computed<Listening | null>(() => {
+  if (!perServer.value) return null
+  if (place.value && place.value.used_by.length > 0) return listeningAt(place.value)
+  if (props.binding) return listeningOf(props.binding)
+  return server.value === null ? null : listeningAlone(options.value, server.value)
 })
-const addressWarning = computed(() => {
-  const right = otherAddress(place.value, confirmAddress.value)
+const addresses = ref<ServerAddress[]>([])
+function fillAddresses(from: readonly ServerAddress[]): void {
+  addresses.value = servers.value ? serverAddresses(servers.value, existing.value, from) : []
+}
+watch([servers, () => existing.value?.id], ([, id], [, before]) =>
+  // A binding that exists shows its own addresses.
+  fillAddresses(id === before ? addresses.value : []),
+)
+/** Nothing to ask for until a virtual server is picked. */
+const asksAddress = computed(
+  () => !(perServer.value && byServer.value && !manual.value && server.value === null),
+)
+const leftOut = computed(() => addressLeftOut(existing.value, addresses.value))
+function addressWarning(address: ServerAddress): string | null {
+  const right = otherAddress(address)
   return right === null
     ? null
-    : t('bindings.confirmOtherAddress', { addresses: right.join(t('common.listSeparator')) })
-})
+    : t('bindings.confirmOtherServer', { server: serverText(address.server), address: right })
+}
 
 // --- reading the device (by the button, or by itself: M5 WP-4f) --------------------------------
 
@@ -417,6 +443,7 @@ watch(show, (open) => {
   filled.value = ownAddress.value
   manual.value = false
   gone.value = false
+  fillAddresses([])
   void loadCertificates()
   void loadLast()
 })
@@ -430,15 +457,22 @@ async function save(): Promise<void> {
   if (props.binding === null && Object.keys(scopeProblems.value).length > 0) return
   saving.value = true
   error.value = null
-  const confirm = storedAddress(confirmAddress.value, ownAddress.value)
   const current = existing.value
+  const confirms = serverConfirms(addresses.value)
+  const unchanged = current !== null && !confirmsChanged(current, confirms)
+  const checks =
+    confirms.length > 0
+      ? unchanged
+        ? {}
+        : { confirms }
+      : { confirm: storedAddress(confirmAddress.value, ownAddress.value) }
   try {
     const saved = current
       ? await targetsApi.updateBinding(current.id, {
           ...(certificateId.value !== current.certificate_id
             ? { certificate_id: certificateId.value }
             : {}),
-          confirm,
+          ...checks,
         })
       : await targetsApi.createBinding(props.target.id, {
           service: service.value,
@@ -446,7 +480,7 @@ async function save(): Promise<void> {
             ? { scope: toBody(scopeFields.value, scopeValues.value) }
             : {}),
           certificate_id: certificateId.value,
-          confirm,
+          ...checks,
         })
     show.value = false
     emit('saved', saved)
@@ -601,7 +635,43 @@ async function save(): Promise<void> {
           filterable
         />
       </n-form-item>
+      <n-alert
+        v-if="leftOut"
+        type="info"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('bindings.confirmBefore', { address: leftOut }) }}
+      </n-alert>
       <n-form-item
+        v-if="addresses.length > 0"
+        :label="t('bindings.confirm')"
+        :feedback="t('bindings.confirmServersHint')"
+      >
+        <div class="servers">
+          <div
+            v-for="address in addresses"
+            :key="address.server"
+            class="server"
+          >
+            <span>{{ serverText(address.server) }}</span>
+            <n-input
+              v-model:value="address.text"
+              :maxlength="300"
+              :placeholder="t('bindings.checkAddressNotSet')"
+              :input-props="{ spellcheck: false, 'aria-label': serverText(address.server) }"
+            />
+            <n-text
+              v-if="addressWarning(address)"
+              type="warning"
+            >
+              {{ addressWarning(address) }}
+            </n-text>
+          </div>
+        </div>
+      </n-form-item>
+      <n-form-item
+        v-else-if="asksAddress"
         :label="t('bindings.confirm')"
         :feedback="confirmHint"
       >
@@ -612,14 +682,6 @@ async function save(): Promise<void> {
           :input-props="{ spellcheck: false }"
         />
       </n-form-item>
-      <n-alert
-        v-if="addressWarning"
-        type="warning"
-        :show-icon="false"
-        class="gap"
-      >
-        {{ addressWarning }}
-      </n-alert>
       <n-space justify="end">
         <action-button @click="show = false">
           {{ t('common.cancel') }}
@@ -657,5 +719,18 @@ async function save(): Promise<void> {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+.servers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.server {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 </style>

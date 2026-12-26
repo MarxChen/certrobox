@@ -36,6 +36,9 @@ const loading = ref(false)
 const sending = ref(false)
 const error = ref<string | null>(null)
 
+/** FortiADC (M5 WP-4m): the virtual servers this push changes together. */
+const sharing = computed(() => (props.binding ? pushLabels.sharing(props.binding) : null))
+
 const versionOptions = computed(() =>
   versions.value.map((v) => ({
     label: t(v.is_current ? 'push.dialog.versionCurrent' : 'push.dialog.version', {
@@ -103,6 +106,14 @@ async function send(): Promise<void> {
           })
         }}
       </n-text>
+      <n-alert
+        v-if="sharing"
+        type="info"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('push.dialog.shared', { names: sharing }) }}
+      </n-alert>
       <n-alert
         v-if="error"
         type="error"

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from 'vue'
 
+import type { Binding } from '@/api/targets'
 import { i18n } from '@/i18n'
 
+import { bindingRows } from './bindingRows'
 import { scopeText, shortScopedText, usePushLabels } from './usePushLabels'
 
 describe('M5 WP-4j where a FortiADC binding is', () => {
@@ -27,12 +29,23 @@ describe('M5 WP-4j where a FortiADC binding is', () => {
     expect(labels.placed({ service: 'cert_group', scope: second, usage })).toBe(
       'Virtual Server（www-vs (root)、www-vs (vd1) · 成員 2）',
     )
-    // M5 WP-4l: a line for each where the list shows the VDOM beside it.
-    expect(labels.placedServers({ service: 'cert_group', scope, usage })).toEqual([
-      'Virtual Server（www-vs）',
-      'Virtual Server（www-vs）',
-    ])
     expect([true, false, null].map(labels.clientSni)).toEqual(['啟用', '停用', '—'])
+  })
+
+  it('is one virtual server on its row, and names those that share it (M5 WP-4m)', () => {
+    const own = { service: 'cert_group', scope: { ...scope, member: 2 }, usage }
+    const binding = own as unknown as Binding
+    const names = bindingRows([binding]).map(labels.row)
+    expect(names).toEqual([
+      'Virtual Server（www-vs (root) · 成員 2）',
+      'Virtual Server（www-vs (vd1) · 成員 2）',
+    ])
+    expect(labels.sharing(binding)).toBe('www-vs (root)、www-vs (vd1)')
+    const alone = { ...binding, usage: { ...usage, used_by: ['www-vs'] } }
+    expect(labels.sharing(alone)).toBeNull()
+    const management = { service: 'management', scope: {} } as unknown as Binding
+    expect(labels.row({ binding: management, server: null })).toBe('管理介面')
+    expect(['p1', null].map(labels.sslProfile)).toEqual(['p1（Client）', '—'])
   })
 
   it('is the certificate group when the read does not tell, never `global`', () => {

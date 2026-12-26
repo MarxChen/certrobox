@@ -250,7 +250,14 @@ describe('SSL Check after an unconfirmed push (M5 WP-2f K-3)', () => {
     expect(confirmedByCheck(checked(null, 'not_checked'))).toBe(false)
   })
 
-  it('applies to "written, unconfirmed" only', () => {
+  it('also after a push that some virtual servers did not confirm (M5 WP-4m)', () => {
+    const partly = { last_job: job({ outcome: 'partly_confirmed' }) }
+    const later = { check_state: 'match', checked_at: '2026-12-01T00:05:00Z' } as const
+    expect(serviceLevel(binding({ ...partly, ...later }))).toBe('valid')
+    expect(serviceLevel(binding({ ...partly, ...later, check_state: 'mismatch' }))).toBe('urgent')
+  })
+
+  it('applies to those two only', () => {
     for (const outcome of ['unconfirmed', 'rolled_back', 'failed_unchanged'] as const) {
       const b = binding({
         last_job: job({ outcome }),

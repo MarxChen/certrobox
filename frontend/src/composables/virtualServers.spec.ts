@@ -101,15 +101,22 @@ describe('M5 WP-4j FortiADC by virtual server', () => {
   it('names the virtual servers and VDOMs of a binding from the last read', () => {
     const usage = { used_by: shared.used_by, read_at: '2026-12-26T10:00:00Z' }
     const placed = { service: 'cert_group', scope: shared.scope, usage }
+    const root = { id: 'root: www-vs', name: 'www-vs', vdom: 'root' }
+    const vd1 = { id: 'vd1: www-vs', name: 'www-vs', vdom: 'vd1' }
     expect(serversOf(placed)).toEqual([
-      { name: 'www-vs', vdom: 'root', address: null, clientSni: null },
-      { name: 'www-vs', vdom: 'vd1', address: null, clientSni: null },
+      { ...root, address: null, profile: null, clientSni: null },
+      { ...vd1, address: null, profile: null, clientSni: null },
     ])
-    // M5 WP-4l: where each listens, and whether it requires SNI.
-    const full = { ...usage, addresses: ['10.16.0.64:443', null], client_sni: [false, true] }
+    // M5 WP-4l, WP-4m: where each listens, its SSL profile and whether that requires SNI.
+    const full = {
+      ...usage,
+      addresses: ['10.16.0.64:443', null],
+      client_sni: [false, true],
+      profiles: ['own', null],
+    }
     expect(serversOf({ ...placed, usage: full })).toEqual([
-      { name: 'www-vs', vdom: 'root', address: '10.16.0.64:443', clientSni: false },
-      { name: 'www-vs', vdom: 'vd1', address: null, clientSni: true },
+      { ...root, address: '10.16.0.64:443', profile: 'own', clientSni: false },
+      { ...vd1, address: null, profile: null, clientSni: true },
     ])
     expect(vdomsOf(placed)).toEqual(['root', 'vd1'])
     // Not read: a global group says nothing about the servers, a VDOM's own does.

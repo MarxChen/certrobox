@@ -55,7 +55,7 @@ import { cellLines } from '@/components/cellLines'
 import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { canCheck } from '@/composables/bindingCheck'
-import { colonHex, shortHex } from '@/composables/certificateList'
+import type { BindingRow } from '@/composables/bindingRows'
 import {
   canRemoveFromDevice,
   removalNote,
@@ -73,7 +73,6 @@ import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
 import {
   BY_VIRTUAL_SERVER,
-  serversOf,
   shownScope,
   vdomsOf,
 } from '@/composables/virtualServers'
@@ -95,6 +94,7 @@ const labels = useLabels()
 const target = ref<Target | null>(null)
 const bindings = ref<Binding[]>([])
 const checks = useBindingCheck(bindings)
+const { rows } = checks
 const kinds = ref<DeviceKind[]>([])
 const tenants = ref<Tenant[]>([])
 const sites = ref<Site[]>([])
@@ -373,24 +373,34 @@ function removeBinding(binding: Binding): void {
         : null,
     ]
   }
+  const removePart = () => [
+    h(
+      NCheckbox,
+      {
+        checked: fromDevice.value,
+        disabled: unused && (checking.value || state.value === 'blocked'),
+        'onUpdate:checked': setFromDevice,
+      },
+      checkboxText,
+    ),
+    ...(unused ? unusedPart() : []),
+    fromDevice.value ? h(NText, { depth: 3 }, hintText) : null,
+  ]
+  // M5 WP-4m: the list has a row for each, and all of them go.
+  const sharing = pushLabels.sharing(binding)
+  const sharedNote = () =>
+    sharing === null
+      ? null
+      : h(NText, { type: 'warning' }, () => t('bindings.deleteShared', { names: sharing }))
   const dialog = confirm({
     danger: true,
     title: t('bindings.deleteTitle'),
-    content: offerRemove
+    content: offerRemove || sharing !== null
       ? () =>
           h(NSpace, { vertical: true, size: 'small' }, () => [
             h('div', text()),
-            h(
-              NCheckbox,
-              {
-                checked: fromDevice.value,
-                disabled: unused && (checking.value || state.value === 'blocked'),
-                'onUpdate:checked': setFromDevice,
-              },
-              checkboxText,
-            ),
-            ...(unused ? unusedPart() : []),
-            fromDevice.value ? h(NText, { depth: 3 }, hintText) : null,
+            sharedNote(),
+            ...(offerRemove ? removePart() : []),
           ])
       : text(),
     positiveText: t('common.delete'),
@@ -421,37 +431,48 @@ function removeBinding(binding: Binding): void {
   if (unused) void loadCheck()
 }
 
-/** FortiADC (M5 WP-4j, WP-4l): a binding is shown by its virtual servers, one line each, with the
- * address, the SNI setting and the VDOM of each beside it. */
+/** FortiADC (M5 WP-4j, WP-4l; WP-4m: one row per virtual server): what the last read tells of the
+ * row's virtual server. */
 const byVirtualServer = computed(() =>
   (kind.value?.services ?? []).includes(BY_VIRTUAL_SERVER),
 )
-const serverColumns = (): TableColumnDef<Binding>[] => [
+const vdomOf = ({ binding, server }: BindingRow) =>
+  server === null ? vdomsOf(binding)[0] : (server.vdom ?? undefined)
+const serverColumns = (): TableColumnDef<BindingRow>[] => [
   {
     key: 'server_address',
     title: t('bindings.virtualServer.address'),
     defaultVisible: true,
     defaultWidth: 190,
-    render: (row) =>
-      cellLines(serversOf(row).map((s) => s.address ?? t('common.none'))) ?? t('common.none'),
+    ellipsis: true,
+    render: ({ server }) => server?.address ?? t('common.none'),
+  },
+  {
+    key: 'ssl_profile',
+    title: t('bindings.virtualServer.sslProfile'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: ({ server }) => pushLabels.sslProfile(server?.profile ?? null),
   },
   {
     key: 'client_sni',
     title: t('bindings.virtualServer.sni'),
     defaultVisible: true,
     defaultWidth: 90,
-    render: (row) =>
-      cellLines(serversOf(row).map((s) => pushLabels.clientSni(s.clientSni))) ?? t('common.none'),
+    ellipsis: true,
+    render: ({ server }) => pushLabels.clientSni(server?.clientSni ?? null),
   },
   {
     key: 'vdom',
     title: t('bindings.inventory.columns.vdom'),
     // Not on a unit without virtual domains, where every place is `root`.
-    defaultVisible: bindings.value.some(
-      (b) => serversOf(b).some((s) => s.vdom !== null) || vdomsOf(b).some((v) => v !== 'root'),
+    defaultVisible: rows.value.some(
+      (row) => (row.server?.vdom ?? null) !== null || (vdomOf(row) ?? 'root') !== 'root',
     ),
     defaultWidth: 130,
-    render: (row) => cellLines(vdomsOf(row)) ?? t('common.none'),
+    ellipsis: true,
+    render: (row) => vdomOf(row) ?? t('common.none'),
   },
   {
     key: 'group',
@@ -459,33 +480,33 @@ const serverColumns = (): TableColumnDef<Binding>[] => [
     defaultVisible: true,
     defaultWidth: 210,
     ellipsis: true,
-    render: (row) => groupText(row),
+    render: ({ binding }) => groupText(binding),
   },
 ]
 
-/** The service with its virtual servers; when none is shown, with the certificate group and why:
- * no virtual server uses it, or the last read does not tell. */
-function serverCell(row: Binding) {
-  const lines = cellLines(pushLabels.placedServers(row))
-  if (lines || row.service !== BY_VIRTUAL_SERVER) return lines ?? pushLabels.service(row.service)
-  const [type, why] = row.usage
+/** The service with the row's virtual server (its VDOM has a column); when none is known, with the
+ * certificate group and why: no virtual server uses it, or the last read does not tell. */
+function serverCell({ binding, server }: BindingRow) {
+  if (server !== null) return cellLines([pushLabels.scoped(binding.service, server.name)])
+  if (binding.service !== BY_VIRTUAL_SERVER) return pushLabels.service(binding.service)
+  const [type, why] = binding.usage
     ? (['warning', t('bindings.inventory.unusedGroup')] as const)
     : (['default', t('bindings.virtualServer.unread')] as const)
   return [
-    cellLines([serviceLabel(row)]),
-    h(NText, { type, depth: row.usage ? undefined : 3 }, () => cellLines([why])),
+    cellLines([serviceLabel(binding)]),
+    h(NText, { type, depth: binding.usage ? undefined : 3 }, () => cellLines([why])),
   ]
 }
 
-function groupText(row: Binding): string {
-  if (row.service !== BY_VIRTUAL_SERVER) return t('common.none')
-  const { group, member } = shownScope(row.scope)
+function groupText(binding: Binding): string {
+  if (binding.service !== BY_VIRTUAL_SERVER) return t('common.none')
+  const { group, member } = shownScope(binding.scope)
   return member === undefined
     ? String(group)
     : `${group} · ${t('bindings.virtualServer.member', { member })}`
 }
 
-const bindingColumns = (): TableColumnDef<Binding>[] => [
+const bindingColumns = (): TableColumnDef<BindingRow>[] => [
   {
     key: 'service',
     title: t('bindings.service'),
@@ -494,7 +515,7 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     defaultWidth: byVirtualServer.value ? 300 : 130,
     pin: 'start',
     ellipsis: !byVirtualServer.value,
-    render: (row) => (byVirtualServer.value ? serverCell(row) : serviceLabel(row)),
+    render: (row) => (byVirtualServer.value ? serverCell(row) : serviceLabel(row.binding)),
   },
   ...(byVirtualServer.value ? serverColumns() : []),
   {
@@ -503,29 +524,13 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     defaultVisible: true,
     defaultWidth: 200,
     ellipsis: true,
-    render: (row) =>
-      tableLink({ name: 'certificate-detail', params: { id: row.certificate_id } }, row.certificate_name),
+    render: ({ binding }) =>
+      tableLink(
+        { name: 'certificate-detail', params: { id: binding.certificate_id } },
+        binding.certificate_name,
+      ),
   },
   ...checks.columns(),
-  {
-    key: 'observed',
-    title: t('bindings.observed'),
-    defaultVisible: true,
-    defaultWidth: 200,
-    ellipsis: true,
-    render: (row) =>
-      row.observed_fingerprint
-        ? h('span', { title: colonHex(row.observed_fingerprint) }, shortHex(colonHex(row.observed_fingerprint), 23))
-        : t('common.none'),
-  },
-  {
-    key: 'observed_at',
-    title: t('bindings.observedAt'),
-    defaultVisible: true,
-    defaultWidth: 170,
-    ellipsis: true,
-    render: (row) => labels.dateTime(row.observed_at),
-  },
   {
     key: 'actions',
     title: t('common.actions'),
@@ -537,21 +542,21 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
       canManage.value || canPush.value
         ? h(NSpace, { size: 4, wrap: false }, () => [
             canPush.value && !target.value?.locked_at
-              ? tableButton(t('push.pushNow'), () => openPush(row), {
+              ? tableButton(t('push.pushNow'), () => openPush(row.binding), {
                   ariaLabel: t('push.pushNowLabel', {
-                    target: row.target_name,
-                    service: serviceLabel(row),
+                    target: row.binding.target_name,
+                    service: pushLabels.row(row),
                   }),
                 })
               : null,
-            canPush.value && canCheck(row)
+            canPush.value && canCheck(row.check)
               ? tableButton(
-                  checks.running.value.has(row.id) ? t('bindings.checking') : t('bindings.checkNow'),
+                  checks.running.value.has(row.key) ? t('bindings.checking') : t('bindings.checkNow'),
                   () => void checks.check(row),
                   {
                     ariaLabel: t('bindings.checkNowLabel', {
-                      target: row.target_name,
-                      service: serviceLabel(row),
+                      target: row.binding.target_name,
+                      service: pushLabels.row(row),
                     }),
                   },
                 )
@@ -562,14 +567,14 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
   },
 ]
 
-function manageButtons(row: Binding) {
+function manageButtons(row: BindingRow) {
   return [
-    tableButton(t('common.edit'), () => openBinding(row), {
-      ariaLabel: t('bindings.editLabel', { service: serviceLabel(row) }),
+    tableButton(t('common.edit'), () => openBinding(row.binding), {
+      ariaLabel: t('bindings.editLabel', { service: pushLabels.row(row) }),
     }),
-    tableButton(t('common.delete'), () => removeBinding(row), {
+    tableButton(t('common.delete'), () => removeBinding(row.binding), {
       danger: true,
-      ariaLabel: t('bindings.deleteLabel', { service: serviceLabel(row) }),
+      ariaLabel: t('bindings.deleteLabel', { service: pushLabels.row(row) }),
     }),
   ]
 }
@@ -585,12 +590,12 @@ const pushing = ref<Binding | null>(null)
 const showPush = ref(false)
 const historyError = ref<string | null>(null)
 
-function openPush(row: Binding): void {
-  pushing.value = row
+function openPush(binding: Binding): void {
+  pushing.value = binding
   showPush.value = true
 }
 
-const bindingsCtl = useTableColumns<Binding>('target_bindings', bindingColumns, (e) =>
+const bindingsCtl = useTableColumns<BindingRow>('target_bindings', bindingColumns, (e) =>
   message.error(t('preferences.saveFailed', { error: describe(e) })),
 )
 
@@ -812,9 +817,9 @@ onMounted(async () => {
         size="small"
         :single-line="true"
         :columns="bindingsCtl.tableColumns.value"
-        :data="bindings"
+        :data="rows"
         :loading="loading"
-        :row-key="(row: Binding) => row.id"
+        :row-key="(row: BindingRow) => row.key"
         :scroll-x="bindingsCtl.scrollX.value"
         table-layout="fixed"
         :data-table-key="bindingsCtl.tableKey"

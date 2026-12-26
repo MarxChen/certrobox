@@ -1766,7 +1766,10 @@ const en: typeof zhTW = {
       auth: 'The firewall authentication page (port 1003) only answers while an authentication prompt is up; leave this empty: the push reads the device settings back instead.',
       cert_group: 'Picking a virtual server fills in its IP and port; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate.',
     },
-    confirmOtherAddress: 'This address is not a virtual server that uses this group; on the device it is {addresses}. That is fine behind NAT or a load balancer. If it is wrong, a push stops before the device is changed.',
+    confirmServersHint:
+      'Where each virtual server presents its certificate; each is checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; with all empty, the push reads the device settings back instead.',
+    confirmOtherServer: 'This address is not "{server}"; on the device it is {address}. That is fine behind NAT or a load balancer. If it is wrong, a push stops before the device is changed.',
+    confirmBefore: 'The SSL Check address used so far, {address}, belongs to none of these virtual servers. Once saved, the addresses below are used.',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
     checkStates: {
@@ -1798,6 +1801,7 @@ const en: typeof zhTW = {
       'Delete the binding of "{service}" to certificate "{certificate}"? The certificate on the device stays.',
     deleteConfirmRemove:
       'Remove certificate "{certificate}" from the device and delete the binding of "{service}"?',
+    deleteShared: '{names} share one certificate on the device and this binding: this applies to all of them.',
     removeFromDevice: 'Also remove this certificate from the device (restore the device\'s own)',
     removeFromDeviceHint:
       'A remove job checks that the device uses this certificate, restores the device\'s own and checks it. The binding is deleted only when it succeeds; otherwise it stays and the push records show why. Nothing is rolled back. For the management interface the fingerprint changes: read and pin it again afterwards.',
@@ -1883,7 +1887,6 @@ const en: typeof zhTW = {
         auth: 'Authentication certificate',
         group: 'Certificate group',
         member: 'Member number',
-        profile: 'Client SSL profile',
       },
       unsupported: {
         no_https: 'HTTPS not enabled',
@@ -1899,6 +1902,8 @@ const en: typeof zhTW = {
     virtualServer: {
       server: 'Virtual server',
       address: 'Virtual server IP',
+      sslProfile: 'SSL profile',
+      clientProfile: '{name} (Client)',
       sni: 'SNI',
       clientSni: {
         enabled: 'Enabled',
@@ -1930,7 +1935,7 @@ const en: typeof zhTW = {
       willCreate:
         'This client SSL profile uses the built-in certificate group "{group}" now. The push creates the certificate group above with the new certificate and makes the client SSL profile use it. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push.',
       shared:
-        '{names} also use this certificate. A push gives them the new one too; if the check after it fails, they all go back to the previous one.',
+        '{names} also use this certificate. A push gives them the new one too; only if none of them presents it afterwards do they all go back to the previous one.',
       bound:
         'This virtual server is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
       boundShared:
@@ -1980,6 +1985,7 @@ const en: typeof zhTW = {
       already_current: 'Already this version',
       success: 'Succeeded',
       success_unverified_before: 'Succeeded (not checked before)',
+      partly_confirmed: 'Partly succeeded',
       rolled_back: 'Rolled back',
       rollback_failed: 'Rollback failed',
       unconfirmed: 'Not confirmed',
@@ -2084,12 +2090,14 @@ const en: typeof zhTW = {
       match: 'Already this version',
       mismatch: 'The SSL Check address does not present the expected certificate',
       unreachable: 'The SSL Check address does not answer',
-      confirm_wrong_address: 'The SSL Check address is not where the device serves this service, and does not present a certificate of its own (a factory certificate is the same on every device and proves nothing). Check the address, or clear it when no check is needed',
+      confirm_wrong_address: 'The SSL Check address is not where the device serves this service, and does not present a certificate of its own (a factory certificate is the same on every device and proves nothing); or it is another virtual server\'s, even one with the same certificate. Check the address, or clear it when no check is needed',
       confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service uses now. Check the address, or clear it when no check is needed',
     },
     warnings: {
       binding_not_new: 'Read back after the push, the device settings use another certificate (someone may have changed them meanwhile)',
       confirm_other_address: 'The SSL Check address is not where the device serves this service, but it presented its certificate before the push (normal behind NAT or a load balancer)',
+      confirm_server_unreachable: 'the SSL Check address does not answer; the certificate was not confirmed there',
+      confirm_server_gone: 'no longer uses this certificate group; not checked',
       confirm_not_compared: 'The addresses on the device could not be read; the SSL Check address was not compared before the push',
       chain_incomplete: 'The device sends an incomplete chain',
       rollback_unavailable: 'The device\'s previous certificate is not in the vault; it cannot be restored on failure',
@@ -2101,8 +2109,10 @@ const en: typeof zhTW = {
       title: 'Push now',
       intro:
         'Push certificate "{certificate}" to "{service}" on "{target}". The site is checked before and after the push, and the previous certificate is restored on failure.',
+      shared:
+        '{names} share one certificate on the device and all get the new one. If at least one presents it after the push, it stays and the others are named; only if none does, the previous certificate is restored.',
       versionLabel: 'Version',
-      version: 'Version {no} (expires {date})',
+      version:'Version {no} (expires {date})',
       versionCurrent: 'Version {no} · current (expires {date})',
       acceptNoRollback: 'Accept no rollback',
       acceptWarning:
@@ -2143,6 +2153,10 @@ const en: typeof zhTW = {
       rollbackUnavailableBody:
         'The device\'s previous certificate is not in the vault and could not be restored on failure, so nothing was pushed. If you accept that, push again with "Accept no rollback" ticked.',
       retryAccepting: 'Accept no rollback and push again',
+      partlyTitle: 'Some virtual servers do not have the new certificate',
+      partlyBody:
+        '{names}: not the new certificate, or unreachable after the push. The others present it, so it stays and nothing was rolled back. Look into the ones named here, then run their SSL Check again on the target page.',
+      serverWarning: '{names}: {text}',
     },
   },
   search: {
@@ -2445,6 +2459,9 @@ const en: typeof zhTW = {
       'This certificate belongs to another organization, or is not shared with this site',
     binding_service_unsupported: 'This kind of device has no such service',
     binding_service_taken: 'This service already has a certificate bound',
+    binding_confirms_invalid: 'This service does not take an SSL Check address per virtual server',
+    binding_server_unknown:
+      'As last read from the device, one of these virtual servers does not use this certificate group. Read the device again before changing the SSL Check addresses',
     binding_scope_invalid: 'The service location is not valid; check the marked fields',
     inventory_unsupported: 'This kind of device cannot be read for lists',
     push_in_progress: 'A push job is queued or running on this target; wait for it to finish',

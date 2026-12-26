@@ -74,6 +74,7 @@ const KIND = {
   kind: 'fortiadc',
   inventory: true,
   services: ['cert_group'],
+  checks_per_server: ['cert_group'],
   scopes: {
     cert_group: {
       type: 'object',
@@ -131,7 +132,11 @@ const BOUND = {
   scope: SHARED,
   certificate_id: 'c-www',
   certificate_name: 'www.example.com',
-  confirm: 'www.example.com@10.16.0.64:443',
+  confirm: null,
+  checks: [
+    { server: 'root: www-vs', confirm: 'www.example.com@10.16.0.64:443' },
+    { server: 'vd1: www-vs', confirm: null },
+  ],
 } as unknown as Binding
 
 let app: VueApp | null = null
@@ -169,7 +174,21 @@ const selects = () => [...el.querySelectorAll('select')]
 const optionsOf = (at: number) => [...(selects()[at]?.options ?? [])].map((o) => o.textContent)
 /** The certificate select is the last one. */
 const certificate = () => selects().at(-1)?.dataset.value ?? null
-const address = () => [...el.querySelectorAll('input')].map((i) => i.value)
+/** SSL Check address by virtual server. */
+const address = () =>
+  Object.fromEntries(
+    [...el.querySelectorAll<HTMLInputElement>('input[aria-label]')].map((i) => [
+      i.getAttribute('aria-label'),
+      i.value,
+    ]),
+  )
+async function type(server: string, value: string): Promise<void> {
+  const input = el.querySelector<HTMLInputElement>(`input[aria-label="${server}"]`)
+  if (!input) throw new Error(`no address for ${server}`)
+  input.value = value
+  input.dispatchEvent(new Event('input'))
+  await settle()
+}
 const text = () => el.textContent ?? ''
 
 async function pick(at: number, value: string): Promise<void> {
@@ -216,14 +235,41 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     expect(text()).toContain('設備上的名稱：www-20270202')
     // The other virtual server of the group is named before saving.
     expect(text()).toContain('www-vs (root) 也使用這張憑證')
-    expect(address()).toContain('172.16.0.164:443')
+    // Each of the two has its own address (M5 WP-4m).
+    expect(address()).toEqual({
+      'www-vs (root)': '10.16.0.64:443',
+      'www-vs (vd1)': '172.16.0.164:443',
+    })
+    await type('www-vs (vd1)', 'www.example.com@172.16.0.164:443')
+    await type('www-vs (root)', '')
     await save('新增')
     expect(createBinding).toHaveBeenCalledWith('t1', {
       service: 'cert_group',
       scope: SHARED,
       certificate_id: 'c-www',
-      confirm: '172.16.0.164:443',
+      confirms: [
+        { server: 'root: www-vs', confirm: null },
+        { server: 'vd1: www-vs', confirm: 'www.example.com@172.16.0.164:443' },
+      ],
     })
+  })
+
+  it("warns of another virtual server's address, naming the one it is entered for", async () => {
+    await open([])
+    expect(text()).not.toContain('SSL Check 位址')
+    await pick(1, 'vd1: www-vs')
+    expect(text()).not.toContain('這個位址不是')
+    await type('www-vs (vd1)', 'www.example.com@10.16.0.64:443')
+    expect(text()).toContain('這個位址不是「www-vs (vd1)」，設備上的位址是 172.16.0.164:443')
+  })
+
+  it('asks for one address for a group typed in that the read does not have', async () => {
+    await open([])
+    const manual = el.querySelector<HTMLElement>('[role="switch"]')
+    manual?.click()
+    await settle()
+    expect(address()).toEqual({})
+    expect(text()).toContain('SSL Check 位址')
   })
 
   it('keeps a certificate the person chose, and asks for one the library does not have', async () => {
@@ -244,14 +290,16 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     await pick(1, 'vd1: www-vs')
     expect(text()).toContain('www-vs (root)、www-vs (vd1) 共用設備上的同一張憑證')
     expect(certificate()).toBe('c-www')
-    expect(address()).toContain('www.example.com@10.16.0.64:443')
+    // What is stored, also that one is not checked.
+    expect(address()).toEqual({
+      'www-vs (root)': 'www.example.com@10.16.0.64:443',
+      'www-vs (vd1)': '',
+    })
     await pick(2, 'c-other')
     await save('儲存')
     expect(createBinding).not.toHaveBeenCalled()
-    expect(updateBinding).toHaveBeenCalledWith('b1', {
-      certificate_id: 'c-other',
-      confirm: 'www.example.com@10.16.0.64:443',
-    })
+    // The addresses did not change: they are not sent.
+    expect(updateBinding).toHaveBeenCalledWith('b1', { certificate_id: 'c-other' })
   })
 
   it('goes back to adding when another virtual server is picked', async () => {
@@ -259,7 +307,7 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     await pick(1, 'root: www-vs')
     await pick(1, 'vd1: api-vs')
     expect(certificate()).toBeNull()
-    expect(address()).toContain('172.16.0.165:443')
+    expect(address()).toEqual({ 'api-vs (vd1)': '172.16.0.165:443' })
     expect(text()).not.toContain('共用設備上的同一張憑證')
     await pick(2, 'c-other')
     await save('新增')
@@ -272,7 +320,27 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     await open([BOUND], { ...BOUND, usage })
     expect(text()).toContain('www-vs (root)、www-vs (vd1)')
     expect(text()).not.toMatch(/global|全域/)
+    await type('www-vs (vd1)', 'www.example.com@172.16.0.164:443')
     await save('儲存')
-    expect(updateBinding).toHaveBeenCalledWith('b1', { confirm: BOUND.confirm })
+    expect(updateBinding).toHaveBeenCalledWith('b1', {
+      confirms: [
+        { server: 'root: www-vs', confirm: 'www.example.com@10.16.0.64:443' },
+        { server: 'vd1: www-vs', confirm: 'www.example.com@172.16.0.164:443' },
+      ],
+    })
+  })
+
+  it('replaces the one address of a binding from before, and says which (M5 WP-4m)', async () => {
+    const usage = { used_by: ['root: www-vs', 'vd1: www-vs'], read_at: READ.read_at ?? '' }
+    const before = { ...BOUND, checks: [], confirm: 'www.example.com:443', usage }
+    await open([before], before)
+    expect(text()).toContain('原本的 SSL Check 位址 www.example.com:443 沒有對應到')
+    await save('儲存')
+    expect(updateBinding).toHaveBeenCalledWith('b1', {
+      confirms: [
+        { server: 'root: www-vs', confirm: '10.16.0.64:443' },
+        { server: 'vd1: www-vs', confirm: '172.16.0.164:443' },
+      ],
+    })
   })
 })

@@ -34,10 +34,20 @@ export interface Placed {
 
 /** A virtual server as the lists show it (M5 WP-4l); null where the last read does not tell. */
 export interface ListedServer extends ServerName {
+  /** As `used_by` names it, unique on the device. */
+  id: string
   /** Where it listens: `<ip>:<ports>`. */
   address: string | null
-  /** "Client SNI Required" of its client SSL profile. */
+  /** Its client SSL profile (M5 WP-4m). */
+  profile: string | null
+  /** "Client SNI Required" of that profile. */
   clientSni: boolean | null
+}
+
+/** root's first, then by VDOM and name; servers without VDOMs by name. */
+export function compareServers(a: ServerName, b: ServerName): number {
+  const order = (vdom: string | null) => (vdom === null || vdom === 'root' ? '' : vdom)
+  return order(a.vdom).localeCompare(order(b.vdom)) || a.name.localeCompare(b.name)
 }
 
 /** The virtual servers of a FortiADC binding or job, from the target's last read; empty for
@@ -46,8 +56,10 @@ export function serversOf(placed: Placed): ListedServer[] {
   if (placed.service !== BY_VIRTUAL_SERVER) return []
   const { usage } = placed
   return (usage?.used_by ?? []).map((name, index) => ({
+    id: name,
     ...serverName(name),
     address: usage?.addresses?.[index] ?? null,
+    profile: usage?.profiles?.[index] ?? null,
     clientSni: usage?.client_sni?.[index] ?? null,
   }))
 }
@@ -73,7 +85,6 @@ export function vdomsOf(placed: Placed): string[] {
 
 /** One row of the virtual servers on the device: a server with one certificate of its group. */
 export interface VirtualServerRow extends ListedServer {
-  profile: string | null
   group: string
   option: ScopeOption
   /** Its certificate cannot be replaced, but a push can create this group for it. */
@@ -84,11 +95,11 @@ export interface VirtualServerRow extends ListedServer {
  * certificates (SNI) has a row for each. Groups no virtual server uses are not listed, nor are
  * those an outdated read could not tell (`readIsOutdated`). */
 export function virtualServerRows(options: readonly ScopeOption[]): VirtualServerRow[] {
-  const order = (vdom: string | null) => (vdom === null || vdom === 'root' ? '' : vdom)
   return virtualServers(options.filter((o) => !isOutdated(o)))
     .flatMap(({ name, members, create }) =>
       // Only the group to create when the list was cut before the built-in one.
       (members.length > 0 ? members : create ? [create] : []).map((option) => ({
+        id: name,
         ...serverName(name),
         address: serverDetail(name, option, 'addresses'),
         clientSni: sniOf(name, option),
@@ -99,7 +110,7 @@ export function virtualServerRows(options: readonly ScopeOption[]): VirtualServe
         create: option === create || option.unsupported === 'built_in' ? create : null,
       })),
     )
-    .sort((a, b) => order(a.vdom).localeCompare(order(b.vdom)) || a.name.localeCompare(b.name))
+    .sort(compareServers)
 }
 
 function sniOf(server: string, option: ScopeOption): boolean | null {

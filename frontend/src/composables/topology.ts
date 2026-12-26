@@ -194,11 +194,14 @@ export function worstLevel(levels: readonly StatusLevel[]): StatusLevel {
 /**
  * The last push wrote the certificate but could not confirm it (no SSL Check address at the
  * time), and an SSL Check made after that push found the device presenting the current version
- * (M5 WP-2f K-3). The push record itself stays as it was; only the topology shows it confirmed.
+ * (M5 WP-2f K-3). The same for a push that some virtual servers did not confirm (M5 WP-4m): the
+ * binding's state is the worst of theirs, its time the oldest. The push record itself stays as it
+ * was; only the topology shows it confirmed.
  */
 export function confirmedByCheck(binding: TopologyBinding): boolean {
   const job = binding.last_job
-  if (!job || job.status !== 'done' || job.outcome !== 'written_unconfirmed') return false
+  if (!job || job.status !== 'done') return false
+  if (job.outcome !== 'written_unconfirmed' && job.outcome !== 'partly_confirmed') return false
   if (binding.check_state !== 'match' || !binding.checked_at || !job.finished_at) return false
   return new Date(binding.checked_at).getTime() >= new Date(job.finished_at).getTime()
 }
