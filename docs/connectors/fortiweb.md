@@ -104,7 +104,8 @@ FortiWeb REST API（`/api/v2.0`）沒有 API Token（W2-a）。每個請求帶 `
 
 FortiWeb 的 policy 開啟 SNI 時，用戶端連線的 SNI 名稱符合某個 SNI 成員（含正規表示式，例如 `.*`）就會拿到該成員的憑證，不是 policy 的憑證。所以：
 
-- `server_policy` 綁定的 SSL Check 名稱不能符合同一 policy 的 SNI 成員，否則推送後確認會不符並回滾。
+- `server_policy` 綁定的 SSL Check 名稱不能符合同一 policy 的 SNI 成員，否則位址出示的是 SNI 的憑證：8.0.8 在推送前就停下（`confirm_wrong_certificate`，M5 WP-4e）；7.6.11 不回報憑證內容，無法事先比對，推送後確認會不符並回滾。
+- `sni` 推送前不比對：新網域在換憑證前，本來就可能出示 Server Policy 的憑證。
 - `sni` 綁定要求 policy 已開啟 SNI（`sni enable`），SSL Check 名稱要符合該成員。
 
 ## HA

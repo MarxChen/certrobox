@@ -8,7 +8,9 @@
  * last read of the device (server policies, SNI entries with the policies using them); the
  * picked scope fills the fields below, which stay editable (manual entry still works).
  * FortiADC's certificate group is picked by virtual server (M5 WP-4b): the group and member are
- * filled in; manual entry shows their fields instead of the virtual server.
+ * filled in; manual entry shows their fields instead of the virtual server. The server's address
+ * is filled in as the SSL Check address, and another address gets a warning, also when editing
+ * (M5 WP-4e; it may be right behind NAT, so it can be saved).
  */
 import {
   NAlert,
@@ -39,11 +41,13 @@ import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
 import { targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
+import { otherAddress, refilled, serverAddress } from '@/composables/sslCheckAddress'
 import {
   initialValues,
   inventoryOptions,
   pickedValues,
   problems,
+  sameScope,
   schemaFields,
   scopeKey,
   servedThrough,
@@ -196,12 +200,35 @@ watch(manual, (on) => {
   if (!on) scopeValues.value = initialValues(scopeFields.value)
 })
 
+// --- the SSL Check address of a FortiADC virtual server (M5 WP-4e) ----------------------------
+
+const server = ref<string | null>(null)
+const filled = ref<string | null>(null)
+/** The place in the last read: the bound one when editing, else the picked or typed one. */
+const place = computed(() => {
+  if (pickedOption.value) return pickedOption.value
+  const scope = props.binding?.scope ?? toBody(scopeFields.value, scopeValues.value)
+  return options.value.find((o) => sameScope(o.scope, scope as ScopeOption['scope'])) ?? null
+})
+watch([pickedOption, server], ([option, name]) => {
+  if (!byServer.value || manual.value) return
+  const next = serverAddress(option, name)
+  confirmAddress.value = refilled(confirmAddress.value, filled.value, next)
+  filled.value = next
+})
+const addressWarning = computed(() => {
+  const right = otherAddress(place.value, confirmAddress.value)
+  return right === null
+    ? null
+    : t('bindings.confirmOtherAddress', { addresses: right.join(t('common.listSeparator')) })
+})
+
 /** A failed read of the device: its code in words (a 502 carries the Connector's code). */
 const describeRead = useInventoryReadError()
 
 async function loadInventory(): Promise<void> {
   inventory.value = null
-  if (props.kind?.inventory !== true || props.binding !== null) return
+  if (props.kind?.inventory !== true) return
   try {
     inventory.value = await targetsApi.inventory(props.target.id)
   } catch {
@@ -275,6 +302,8 @@ watch(show, (open) => {
   certificateId.value = props.binding?.certificate_id ?? null
   confirmAddress.value = props.binding?.confirm ?? ''
   picked.value = null
+  server.value = null
+  filled.value = null
   manual.value = false
   void loadCertificates()
   void loadInventory()
@@ -360,6 +389,7 @@ async function save(): Promise<void> {
         <virtual-server-picker
           v-if="!manual"
           v-model="picked"
+          v-model:server="server"
           :options="options"
           :read="inventory?.inventory != null"
           :read-text="readText"
@@ -436,6 +466,14 @@ async function save(): Promise<void> {
           :input-props="{ spellcheck: false }"
         />
       </n-form-item>
+      <n-alert
+        v-if="addressWarning"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ addressWarning }}
+      </n-alert>
       <n-space justify="end">
         <action-button @click="show = false">
           {{ t('common.cancel') }}

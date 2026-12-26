@@ -18,9 +18,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 
 from app.agent.policy import AgentPolicy, Resolver
 from app.agent.protocol import AddressCheck, CheckAttempt, CheckRecord, PostcheckPlan, Verdict
+from app.certs.parse import public_key_pin
 from app.checker.order import pick_leaf
 from app.probe import AddressResult, Target, probe
 from app.probe.result import OK
@@ -39,18 +41,23 @@ class CheckTools:
     sleep: Sleep = asyncio.sleep
 
 
-def _leaf(address: AddressResult) -> str | None:
+def _leaf(address: AddressResult) -> tuple[str | None, str | None]:
+    """The leaf's fingerprint and its public key's pin (``None`` when it cannot be read)."""
     if not address.chain:
-        return None
+        return None, None
     try:
         certs = [x509.load_der_x509_certificate(sent.der()) for sent in address.chain]
     except ValueError:
-        return address.chain[0].sha256
+        return address.chain[0].sha256, None
     leaf = pick_leaf(certs)
-    return next(
+    sha256 = next(
         (sent.sha256 for sent, cert in zip(address.chain, certs, strict=True) if cert is leaf),
         address.chain[0].sha256,
     )
+    try:
+        return sha256, None if leaf is None else public_key_pin(leaf)
+    except (ValueError, UnsupportedAlgorithm):
+        return sha256, None
 
 
 def verdict(addresses: Sequence[AddressCheck], expected: Collection[str]) -> Verdict:
@@ -81,6 +88,17 @@ async def check_once(
     absent: Collection[str] | None = None,
 ) -> CheckAttempt:
     """One check; with ``absent`` the verdict is ``verdict_gone`` instead."""
+    return (await check_with_keys(target, expected, tools, absent=absent))[0]
+
+
+async def check_with_keys(
+    target: Target,
+    expected: Collection[str],
+    tools: CheckTools,
+    *,
+    absent: Collection[str] | None = None,
+) -> tuple[CheckAttempt, dict[str, str]]:
+    """``check_once``, and the public key's pin of each leaf seen (M5 WP-4e; not reported)."""
     at = datetime.now(UTC)
     result = await probe(
         target,
@@ -90,17 +108,20 @@ async def check_once(
         deadline_seconds=CHECK_DEADLINE_SECONDS,
         details=False,
     )
-    addresses = [
-        AddressCheck(
-            ip=a.ip,
-            result=a.result,
-            leaf=_leaf(a),
-            chain=[sent.sha256 for sent in a.chain],
+    addresses: list[AddressCheck] = []
+    keys: dict[str, str] = {}
+    for a in result.addresses:
+        leaf, key = _leaf(a)
+        if leaf is not None and key is not None:
+            keys[leaf] = key
+        addresses.append(
+            AddressCheck(
+                ip=a.ip, result=a.result, leaf=leaf, chain=[sent.sha256 for sent in a.chain]
+            )
         )
-        for a in result.addresses
-    ]
     judged = verdict(addresses, expected) if absent is None else verdict_gone(addresses, absent)
-    return CheckAttempt(at=at, verdict=judged, addresses=addresses, error=result.error)
+    attempt = CheckAttempt(at=at, verdict=judged, addresses=addresses, error=result.error)
+    return attempt, keys
 
 
 async def check_until_match(

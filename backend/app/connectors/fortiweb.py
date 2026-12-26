@@ -132,6 +132,8 @@ from app.connectors.base import (
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
     INVENTORY_MAX,
+    SERVES_DETAIL,
+    SERVES_ELSEWHERE,
     USED_BY_MAX,
     CertMaterial,
     ConnectorError,
@@ -1057,6 +1059,9 @@ class FortiWebConnector:
             certificate, group = await self._bound(target, service)
             info = (await self._infos(target, service)).get(certificate) if certificate else None
             fingerprint = None if info is None else _fingerprint_pem(info.get("certificate"))
+            if service == SNI:
+                # A domain new to the entry is served with the policy's certificate until now.
+                details[SERVES_DETAIL] = SERVES_ELSEWHERE
         details[GROUP_DETAIL] = group
         return DeviceBinding(
             service=service,

@@ -51,6 +51,8 @@ from app.connectors.base import (
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
+    SERVES_DETAIL,
+    SERVES_ELSEWHERE,
     CertMaterial,
     ConnectorError,
     ConnectorRegistry,
@@ -332,13 +334,18 @@ async def test_read_binding_policy_and_sni(fw: FakeFortiWeb, versions: Versions)
     c = connector()
     install_old(fw, versions, sni=True)
     old_fp = fw.local["www-old"].fingerprint
-    for scope, service in ((POLICY_SCOPE, "server_policy"), (SNI_SCOPE, "sni")):
+    # WP-4e: a domain of an SNI entry may be served with another certificate before the push.
+    sni_only = {SERVES_DETAIL: SERVES_ELSEWHERE}
+    for scope, service, more in (
+        (POLICY_SCOPE, "server_policy", {}),
+        (SNI_SCOPE, "sni", sni_only),
+    ):
         binding = await c.read_binding(target(fw, scope), service)
         assert binding == DeviceBinding(
             service=service,
             object_name="www-old",
             fingerprint=old_fp,
-            details={GROUP_DETAIL: "old-group"},
+            details={GROUP_DETAIL: "old-group", **more},
         )
     assert await c.services(target(fw)) == ["management", "server_policy", "sni"]
     assert all(authorized for _, _, _, authorized in fw.requests)

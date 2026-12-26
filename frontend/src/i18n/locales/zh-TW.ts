@@ -1731,8 +1731,9 @@ export default {
     confirmHintService: {
       sslvpn: 'SSL VPN 在 FortiGate「VPN → SSL-VPN 設定」的監聽埠，例如 vpn.example.com:10443。',
       auth: '防火牆認證的頁面（1003 埠）平常不開放，只有跳出認證畫面時才連得到，建議留空：推送後會讀回設備的設定確認。',
-      cert_group: '填使用這個群組的 Virtual Server，例如 www.example.com{\'@\'}172.16.0.163:443。群組裡有多張憑證時，網域要對應這個成員的憑證。',
+      cert_group: '選了 Virtual Server 會自動帶入它的 IP 與埠，請在前面補上網域，例如 www.example.com{\'@\'}172.16.0.163:443。群組裡有多張憑證時，網域要對應這個成員的憑證。',
     },
+    confirmOtherAddress: '這個位址不是使用這個群組的 Virtual Server，設備上的位址是 {addresses}。經過 NAT 或負載平衡時可以照填；如果填錯，推送會在改動設備之前停止。',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check 狀態',
     checkStates: {
@@ -1999,9 +2000,16 @@ export default {
       binding_check_not_set: '沒有 SSL Check 位址',
       binding_verified: '沒有 SSL Check 位址，已讀回設備的設定確認',
       binding_not_new: '讀回設備的設定，用的不是這次推送的憑證',
+      match: '已經是這個版本',
+      mismatch: 'SSL Check 位址出示的不是預期的憑證',
+      unreachable: '連不到 SSL Check 位址',
+      confirm_wrong_address: 'SSL Check 位址不是這個服務在設備上的位址，也沒有出示它目前的憑證。請檢查位址；不需要確認時可以清空',
+      confirm_wrong_certificate: 'SSL Check 位址出示的不是這個服務目前使用的憑證。請檢查位址；不需要確認時可以清空',
     },
     warnings: {
       binding_not_new: '推送後讀回設備的設定，用的不是這次推送的憑證（可能有人同時修改了設定）',
+      confirm_other_address: 'SSL Check 位址不是這個服務在設備上的位址，但推送前出示的是它的憑證（經過 NAT 或負載平衡時屬於正常）',
+      confirm_not_compared: '讀不到設備上的位址清單，推送前沒有比對 SSL Check 位址',
       chain_incomplete: '設備送出的憑證鏈不完整',
       rollback_unavailable: '設備上原本的憑證不在憑證庫中，失敗時無法換回',
       remove_unverified_before: '移除前無法確認設備上的是這張憑證（設備沒有回報指紋，也沒有 SSL Check 位址）',

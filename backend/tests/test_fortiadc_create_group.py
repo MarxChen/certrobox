@@ -12,11 +12,15 @@ import pytest
 
 from app.agent.protocol import Fault, Outcome
 from app.connectors.base import (
+    ADDRESSES_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
     DEVICE_UNSUPPORTED,
+    PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
+    SERVES_DETAIL,
+    SERVES_LISTED,
     ConnectorError,
 )
 from app.connectors.devices import validate_scope
@@ -40,6 +44,7 @@ from tests.fortiadc_fake import (
     FakeFortiADC,
     Group,
     member,
+    spki,
 )
 from tests.test_fortiadc_connector import (
     MEMBERS,
@@ -99,7 +104,11 @@ async def test_push_creates_the_group(bare: FakeFortiADC, versions: Versions) ->
     assert result.outcome is Outcome.SUCCESS, result
     assert result.previous is not None
     assert result.previous.object_name == FACTORY
-    assert result.previous.details == {GROUP_DETAIL: "", REPLACED_DETAIL: BUILT_IN_GROUP}
+    assert result.previous.details == {
+        GROUP_DETAIL: "",
+        REPLACED_DETAIL: BUILT_IN_GROUP,
+        SERVES_DETAIL: SERVES_LISTED,
+    }
     assert result.uploaded is not None
     name = result.uploaded.object_name
     assert bare.root.groups[CREATED].members == {
@@ -279,6 +288,8 @@ async def test_inventory_offers_the_group_to_create(bare: FakeFortiADC) -> None:
         "default": "enable",
         "profile": PROFILE,
         REPLACED_DETAIL: BUILT_IN_GROUP,
+        ADDRESSES_DETAIL: f"127.0.0.1:{bare.service_port}",
+        PUBLIC_KEY_DETAIL: spki(bare.factory.leaf),
     }
     assert built_in.unsupported == "built_in"
     assert set(built_in.used_by) == {VIRTUAL_SERVER, "vs-built-in"}

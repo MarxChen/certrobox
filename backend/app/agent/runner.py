@@ -25,19 +25,27 @@ import contextlib
 import ipaddress
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from cryptography import x509
 from pydantic import ValidationError
 
+from app.agent.address_guard import (
+    AddressVerdict,
+    is_management,
+    judge_certificate,
+    judge_place,
+    place_of,
+)
 from app.agent.confirm import (
     CheckTools,
     chain_complete,
     check_once,
     check_until_gone,
     check_until_match,
+    check_with_keys,
 )
 from app.agent.decision import Next, after_error, after_push, after_rollback
 from app.agent.policy import AgentPolicy, IPAddress, Resolver, normalize
@@ -65,15 +73,20 @@ from app.agent.protocol import (
     TargetSpec,
     Verdict,
 )
-from app.certs.parse import fingerprint
+from app.certs.parse import fingerprint, public_key_pin
 from app.checker.certs import is_self_signed
 from app.connectors.base import (
     DEFAULT_FINGERPRINT_DETAIL,
+    DETAIL_MAX,
     DEVICE_INVALID_PARAMS,
     DEVICE_UNREACHABLE,
     INVENTORY_MAX,
+    MANAGEMENT_SERVICE,
     ROLLBACK_DETAIL,
     ROLLBACK_REUPLOAD,
+    SERVES_DETAIL,
+    SERVES_ELSEWHERE,
+    SERVES_LISTED,
     USED_BY_MAX,
     CertMaterial,
     Connector,
@@ -134,6 +147,14 @@ REMOVE_PREVIOUS_GONE = "remove_previous_gone"
 # says it names something else (not rolled back: the bind call succeeded).
 BINDING_VERIFIED = "binding_verified"
 BINDING_NOT_NEW = "binding_not_new"
+# M5 WP-4e: refused before any change, the SSL Check address is not the place being changed
+# (K-12: neither one of its addresses nor presenting its certificate; K-1: another certificate).
+CONFIRM_WRONG_ADDRESS = "confirm_wrong_address"
+CONFIRM_WRONG_CERTIFICATE = "confirm_wrong_certificate"
+# Warnings: the address presents the right certificate but is not one the device names (K-11);
+# the device could not be asked, so nothing was compared.
+CONFIRM_OTHER_ADDRESS = "confirm_other_address"
+CONFIRM_NOT_COMPARED = "confirm_not_compared"
 
 Clock = Callable[[], datetime]
 
@@ -788,9 +809,10 @@ class Agent:
 
         # Precheck: TLS, then the binding.
         pre: Verdict | None = None
+        leaf_keys: dict[str, str] = {}
         if confirm is not None:
             started = deps.clock()
-            attempt = await check_once(confirm, new, deps.tools())
+            attempt, leaf_keys = await check_with_keys(confirm, new, deps.tools())
             run.precheck = CheckRecord(
                 expected=sorted(new), verdict=attempt.verdict, attempts=[attempt]
             )
@@ -820,6 +842,11 @@ class Agent:
             else:
                 run.warnings.append(ROLLBACK_UNAVAILABLE)
         run.record(Step.READ_BINDING, started, True)
+
+        if confirm is not None:
+            wrong = await self._check_place(run, connector, target, confirm, leaf_keys, material)
+            if wrong is not None:
+                return run.result(Outcome.FAILED_UNCHANGED, wrong)
 
         if deps.clock() >= run.job.deadline:
             return run.result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
@@ -869,6 +896,56 @@ class Agent:
         if decision is Next.ROLLBACK:
             return await self._rollback(run, connector, target, confirm, None)
         return run.result(decision)
+
+    async def _check_place(
+        self,
+        run: _Run,
+        connector: Connector,
+        target: TargetInfo,
+        confirm: Target,
+        leaf_keys: Mapping[str, str],
+        material: CertMaterial,
+    ) -> str | None:
+        """M5 WP-4e: the code to stop with when the SSL Check address is not the place this push
+        changes, else ``None``. Only reads."""
+        service = run.job.push.service
+        previous = run.previous
+        if previous is None or run.precheck is None:
+            return None
+        attempt = run.precheck.attempts[-1]
+        serves = previous.details.get(SERVES_DETAIL)
+        if serves == SERVES_ELSEWHERE or (
+            service == MANAGEMENT_SERVICE
+            and is_management(confirm, attempt, target.address, target.port)
+        ):
+            return None
+        started = self._deps.clock()
+        listed: str | None = None
+        if previous.fingerprint is not None:
+            judged = judge_certificate(attempt, previous.fingerprint, material.fingerprint)
+        elif serves != SERVES_LISTED or (reader := inventory_of(connector)) is None:
+            return None  # The device does not tell what it uses now.
+        else:
+            try:
+                place = place_of(await reader.inventory(target), service, target.scope)
+            except ConnectorError:
+                # As before this check: the one after the push decides.
+                place = None
+            if place is None:
+                run.warnings.append(CONFIRM_NOT_COMPARED)
+                return None
+            new_key = public_key_pin(x509.load_pem_x509_certificate(material.leaf_pem.encode()))
+            judged = judge_place(confirm, attempt, leaf_keys, place, new_key)
+            listed = place.listed()[:DETAIL_MAX] or None
+        if judged is AddressVerdict.ELSEWHERE:
+            run.warnings.append(CONFIRM_OTHER_ADDRESS)
+        code = {
+            AddressVerdict.WRONG_ADDRESS: CONFIRM_WRONG_ADDRESS,
+            AddressVerdict.WRONG_CERTIFICATE: CONFIRM_WRONG_CERTIFICATE,
+        }.get(judged)
+        if code is not None:
+            run.record(Step.PRECHECK, started, False, code, listed)
+        return code
 
     async def _change(
         self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
