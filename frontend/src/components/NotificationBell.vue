@@ -138,7 +138,7 @@ onBeforeUnmount(() => bell.stop())
                 <span class="crx-bell__title">{{
                   t('notifications.pushTitle', {
                     target: job.target_name,
-                    service: pushLabels.scoped(job.service, job.scope),
+                    service: pushLabels.placed(job),
                   })
                 }}</span>
                 <span class="crx-bell__sub">{{ when(job.finished_at ?? job.created_at)

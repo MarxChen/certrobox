@@ -13,6 +13,10 @@
  * (M5 WP-4e; it may be right behind NAT, so it can be saved). For the management service the
  * target's own address is filled in, and stored as "empty" while unchanged (M5 WP-4h).
  *
+ * M5 WP-4j: the certificate a picked virtual server uses now is selected by itself when it is in
+ * the library. A virtual server whose certificate group is already bound opens that binding: the
+ * device has one certificate there, so saving changes the binding instead of adding another.
+ *
  * A new binding whose place is picked from a read older than ten minutes reads the device by
  * itself, once per opening (M5 WP-4f): the last list stays usable meanwhile, and after a failure.
  */
@@ -54,6 +58,7 @@ import {
   schemaFields,
   scopeKey,
   servedThrough,
+  serverText,
   serviceAvailable,
   toBody,
   unusedOption,
@@ -64,6 +69,12 @@ import { placeIsGone, readIsStale, useDeviceInventory } from '@/composables/useD
 import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
+import {
+  BY_VIRTUAL_SERVER,
+  bindingAt,
+  knownCertificate,
+  refill,
+} from '@/composables/virtualServers'
 
 const props = defineProps<{
   target: Target
@@ -72,6 +83,8 @@ const props = defineProps<{
   binding: Binding | null
   /** Services already bound (a service takes one binding). */
   taken: readonly string[]
+  /** The target's bindings. */
+  bindings: readonly Binding[]
 }>()
 
 const show = defineModel<boolean>('show', { required: true })
@@ -137,7 +150,7 @@ const offersInventory = computed(
   () => props.binding === null && props.kind?.inventory === true && scopeFields.value.length > 0,
 )
 /** FortiADC (M5 WP-4b): the place is picked by virtual server; `manual` shows the fields. */
-const byServer = computed(() => offersInventory.value && service.value === 'cert_group')
+const byServer = computed(() => offersInventory.value && service.value === BY_VIRTUAL_SERVER)
 const manual = ref(false)
 /** FortiADC: the picked virtual server. */
 const server = ref<string | null>(null)
@@ -229,6 +242,38 @@ watch(manual, (on) => {
   if (!on) scopeValues.value = initialValues(scopeFields.value)
 })
 
+// --- FortiADC: the binding and the certificate the picked place has (M5 WP-4j) -----------------
+
+/** The picked place's binding: the form then changes it. */
+const bound = computed(() =>
+  byServer.value && !manual.value ? bindingAt(pickedOption.value, props.bindings) : null,
+)
+/** The binding a save changes; null: it adds one. */
+const existing = computed(() => props.binding ?? bound.value)
+const boundText = computed(() => {
+  if (!bound.value) return null
+  const servers = pickedOption.value?.used_by ?? []
+  return t(`bindings.virtualServer.${servers.length > 1 ? 'boundShared' : 'bound'}`, {
+    certificate: bound.value.certificate_name,
+    names: servers.map(serverText).join(t('common.listSeparator')),
+  })
+})
+/** The certificate the picked place uses now, when it is in the library. */
+const inUse = computed(() =>
+  offersInventory.value
+    ? knownCertificate(pickedOption.value, inventory.value?.certificates)
+    : null,
+)
+let filledCertificate: string | null = null
+watch(
+  [() => bound.value?.id, () => bound.value?.certificate_id ?? inUse.value?.certificate_id ?? null],
+  ([id, next], [before]) => {
+    const entered = id !== undefined && id !== before
+    certificateId.value = refill(certificateId.value, filledCertificate, next, entered)
+    filledCertificate = next
+  },
+)
+
 // --- the SSL Check address filled in ----------------------------------------------------------
 
 /** What the form filled in by itself; anything else in the field is the person's own. */
@@ -252,12 +297,15 @@ const place = computed(() => {
   const scope = props.binding?.scope ?? toBody(scopeFields.value, scopeValues.value)
   return options.value.find((o) => sameScope(o.scope, scope as ScopeOption['scope'])) ?? null
 })
-watch([options, server], ([list, name]) => {
+watch([options, server, () => bound.value?.id], ([list, name, id], [, , before]) => {
   if (!byServer.value || manual.value) return
-  const next = addressOfServer(list, name)
+  const next = bound.value?.confirm ?? addressOfServer(list, name)
+  const entered = id !== undefined && id !== before
   // A new read with the same address: one the person emptied stays empty.
-  if (next === filled.value) return
-  confirmAddress.value = refilled(confirmAddress.value, filled.value, next)
+  if (next === filled.value && !entered) return
+  confirmAddress.value = entered
+    ? (next ?? '')
+    : refilled(confirmAddress.value, filled.value, next)
   filled.value = next
 })
 const addressWarning = computed(() => {
@@ -324,11 +372,16 @@ const confirmHint = computed(() => {
 })
 const confirmPlaceholder = computed(() => ownAddress.value ?? t('bindings.confirmPlaceholder'))
 
-const certificateOptions = computed(() =>
-  certificates.value
+const certificateOptions = computed(() => {
+  const listed = certificates.value
     .filter((c) => c.site_ids.length === 0 || c.site_ids.includes(props.target.site_id))
-    .map((c) => ({ label: c.name, value: c.id })),
-)
+    .map((c) => ({ label: c.name, value: c.id }))
+  // One the form selects by itself may be beyond the page of certificates loaded here.
+  const own = existing.value ?? inUse.value
+  return own === null || loadingCerts.value || listed.some((c) => c.value === own.certificate_id)
+    ? listed
+    : [{ label: own.certificate_name, value: own.certificate_id }, ...listed]
+})
 
 async function loadCertificates(): Promise<void> {
   loadingCerts.value = true
@@ -357,6 +410,7 @@ watch(show, (open) => {
     serviceOptions.value.find((o) => !o.disabled)?.value ??
     null
   certificateId.value = props.binding?.certificate_id ?? null
+  filledCertificate = null
   confirmAddress.value = props.binding?.confirm ?? ownAddress.value ?? ''
   picked.value = null
   server.value = null
@@ -377,10 +431,11 @@ async function save(): Promise<void> {
   saving.value = true
   error.value = null
   const confirm = storedAddress(confirmAddress.value, ownAddress.value)
+  const current = existing.value
   try {
-    const saved = props.binding
-      ? await targetsApi.updateBinding(props.binding.id, {
-          ...(certificateId.value !== props.binding.certificate_id
+    const saved = current
+      ? await targetsApi.updateBinding(current.id, {
+          ...(certificateId.value !== current.certificate_id
             ? { certificate_id: certificateId.value }
             : {}),
           confirm,
@@ -453,7 +508,14 @@ async function save(): Promise<void> {
         />
       </n-form-item>
       <n-form-item
-        v-if="binding && Object.keys(binding.scope).length > 0"
+        v-if="binding && binding.service === BY_VIRTUAL_SERVER"
+        :label="t('bindings.virtualServer.server')"
+        :feedback="t('bindings.scopeHint')"
+      >
+        {{ pushLabels.place(binding) }}
+      </n-form-item>
+      <n-form-item
+        v-else-if="binding && Object.keys(binding.scope).length > 0"
         :label="t('bindings.scope')"
         :feedback="t('bindings.scopeHint')"
       >
@@ -465,12 +527,22 @@ async function save(): Promise<void> {
           v-model="picked"
           v-model:server="server"
           :options="options"
+          :certificates="inventory?.certificates ?? []"
+          :bindings="bindings"
           :read="inventory?.inventory != null"
           :read-text="readText"
           :reading="reading"
           :missing="Object.keys(scopeProblems).length > 0"
           @read="readNow"
         />
+        <n-alert
+          v-if="boundText"
+          type="info"
+          :show-icon="false"
+          class="gap"
+        >
+          {{ boundText }}
+        </n-alert>
         <n-form-item :label="t('bindings.virtualServer.manual')">
           <div class="switch-row">
             <n-switch v-model:value="manual" />
@@ -520,7 +592,7 @@ async function save(): Promise<void> {
       <n-form-item
         :label="t('bindings.certificate')"
         required
-        :feedback="binding ? t('bindings.certificateChangeHint') : t('bindings.certificateHint')"
+        :feedback="existing ? t('bindings.certificateChangeHint') : t('bindings.certificateHint')"
       >
         <n-select
           v-model:value="certificateId"
@@ -558,7 +630,7 @@ async function save(): Promise<void> {
           :loading="saving"
           :disabled="!ready"
         >
-          {{ binding ? t('common.save') : t('common.create') }}
+          {{ existing ? t('common.save') : t('common.create') }}
         </n-button>
       </n-space>
     </n-form>

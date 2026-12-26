@@ -1,6 +1,10 @@
 import { useI18n } from 'vue-i18n'
 
+import type { KnownCertificate } from '@/api/targets'
+
 import { outcomeKey } from './pushJobs'
+import { serverText } from './targets'
+import { BY_VIRTUAL_SERVER, serversOf, shownScope, type Placed } from './virtualServers'
 
 export type ScopeValues = Record<string, string | number | boolean>
 
@@ -61,16 +65,41 @@ export function usePushLabels() {
   /** A binding's scope (M5 WP-1), e.g. "VDOM: root"; empty when it has none. */
   const scope = (values: ScopeValues | null | undefined) =>
     scopeText(values, (key) => lookup(`targets.fields.${key}`, key))
+  /** A FortiADC place: its virtual servers, and which member when it is not the first (SNI); the
+   * certificate group when the last read does not tell. */
+  function place(item: Placed): string {
+    const { member } = shownScope(item.scope)
+    if (serversOf(item).length === 0) return scope(shownScope(item.scope))
+    const names = (item.usage?.used_by ?? []).map(serverText).join(i18n.t('common.listSeparator'))
+    return member === undefined
+      ? names
+      : `${names} · ${i18n.t('bindings.virtualServer.member', { member })}`
+  }
 
   return {
     kind: (kind: string) => lookup(`targets.kinds.${kind}`, kind),
     service,
     scope,
-    /** The service with its scope, e.g. "SSL VPN (VDOM: root)", or just the service. */
-    scoped: (name: string, values: ScopeValues | null | undefined) => {
-      const text = scope(values)
-      return text ? i18n.t('bindings.scoped', { service: service(name), scope: text }) : service(name)
+    place,
+    /** Where a binding or a job is: the service with its scope, e.g. "SSL VPN (VDOM: root)", or
+     * just the service. FortiADC (M5 WP-4j): the virtual servers when the last read tells them,
+     * "Virtual server: www-vs (root)"; else the certificate group. */
+    placed: (item: Placed) => {
+      const name = service(item.service)
+      if (serversOf(item).length > 0) {
+        return i18n.t('bindings.placed', { service: name, place: place(item) })
+      }
+      const text = item.service === BY_VIRTUAL_SERVER ? place(item) : scope(item.scope)
+      return text ? i18n.t('bindings.scoped', { service: name, scope: text }) : name
     },
+    /** A certificate on the device as the library knows it: "www.example.com (version 3)". */
+    knownCertificate: (known: KnownCertificate) =>
+      known.version_no === null
+        ? known.certificate_name
+        : i18n.t('bindings.inventory.knownVersion', {
+            name: known.certificate_name,
+            no: known.version_no,
+          }),
     /** The short form for narrow places, e.g. "Server Policy: policy_162" (shortScopedText). */
     scopedShort: (name: string, values: ScopeValues | null | undefined) =>
       shortScopedText(service(name), values, (key) => lookup(`targets.fields.${key}`, key)),

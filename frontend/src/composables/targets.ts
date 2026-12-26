@@ -326,16 +326,16 @@ export function scopeKey(scope: BindingScope): string {
 /** The services whose place serves clients only through what uses it (`used_by`): a FortiWeb SNI
  * configuration through server policies, a FortiADC certificate group through virtual servers
  * (M5 WP-4). With the keys of their texts in `topology.node`; `unused` also in
- * `bindings.inventory`. */
-const SERVED_THROUGH: Record<string, { usedBy: string; unused: string }> = {
+ * `bindings.inventory`. No `usedBy` text: the place itself is shown by what uses it (WP-4j). */
+const SERVED_THROUGH: Record<string, { usedBy: string | null; unused: string }> = {
   sni: { usedBy: 'usedBy', unused: 'unused' },
-  cert_group: { usedBy: 'usedByVirtualServer', unused: 'unusedGroup' },
+  cert_group: { usedBy: null, unused: 'unusedGroup' },
 }
 
 /** The text keys of a service served through something else, or null for the others. */
 export function servedThrough(
   service: string | null | undefined,
-): { usedBy: string; unused: string } | null {
+): { usedBy: string | null; unused: string } | null {
   return service != null && Object.hasOwn(SERVED_THROUGH, service)
     ? (SERVED_THROUGH[service] ?? null)
     : null
@@ -396,68 +396,42 @@ export function offeredMembers(
 
 /** A FortiADC certificate group created in `global` (M5 WP-4i): every VDOM shares it, so a push
  * changes the certificate of all of them at once. */
-export function isGlobalGroup(scope: BindingScope | null | undefined): boolean {
+function isGlobalGroup(scope: BindingScope | null | undefined): boolean {
   return scope?.vdom === 'global'
 }
 
-/** The client SSL profiles between a virtual server and its group. Those of a global group are
- * written `<vdom>: <profile>`, like the servers: only the server's own VDOM's are shown. */
-function profileOf(server: string, option: ScopeOption): string | null {
+export interface ServerName {
+  name: string
+  /** Null on a unit without virtual domains. */
+  vdom: string | null
+}
+
+/** A virtual server as `used_by` names it: `<vdom>: <name>` with virtual domains, else the name
+ * alone. */
+export function serverName(text: string): ServerName {
+  const at = text.indexOf(': ')
+  return at < 0
+    ? { name: text, vdom: null }
+    : { name: text.slice(at + 2), vdom: text.slice(0, at) }
+}
+
+/** The same as the screens write it: "www-vs (vd1)", or the name alone. */
+export function serverText(text: string): string {
+  const { name, vdom } = serverName(text)
+  return vdom === null ? name : `${name} (${vdom})`
+}
+
+/** The client SSL profile between a virtual server and its group. When the group has several
+ * and the read does not tell which is this server's (M5 WP-4j; a list that was cut, an older
+ * read), all that can be it; those of a global group are written `<vdom>: <profile>`. */
+export function profileOf(server: string, option: ScopeOption): string | null {
+  const own = option.details.server_profiles?.split(';')[option.used_by.indexOf(server)]
+  if (own && own !== '...') return own
   const profiles = option.details.profile
   if (!profiles || !isGlobalGroup(option.scope)) return profiles ?? null
-  const vdom = server.slice(0, server.indexOf(': ') + 2)
-  const own = profiles.split(', ').filter((name) => name.startsWith(vdom))
-  return own.length > 0 ? own.map((name) => name.slice(vdom.length)).join(', ') : profiles
-}
-
-/** One row of the certificate groups on a FortiADC (M5 WP-4i): a group member, listed once
- * however many VDOMs use it. */
-export interface CertGroupRow {
-  option: ScopeOption
-  /** `global`: one group every VDOM shares; `every`: a built-in one each of several VDOMs
-   * lists; else the VDOM that owns it. */
-  place: 'global' | 'every' | 'vdom'
-  /** The client SSL profiles and the virtual servers using the group, each with its VDOM in
-   * front when the unit has several. */
-  profiles: string[]
-  servers: string[]
-}
-
-/** The rows of a FortiADC read. With VDOMs: the global groups first, as they are the shared
- * ones, and the built-in ones, which cannot be changed, last and merged. */
-export function certGroupRows(options: readonly ScopeOption[]): CertGroupRow[] {
-  const vdoms = options.some((o) => o.scope.vdom !== 'root')
-  const builtIn = new Map<string, CertGroupRow>()
-  const rows: CertGroupRow[] = []
-  for (const option of options) {
-    const { group, member, vdom } = option.scope
-    const global = isGlobalGroup(option.scope)
-    const names = option.details.profile?.split(', ') ?? []
-    const row: CertGroupRow = {
-      option,
-      place: global ? 'global' : 'vdom',
-      profiles: vdoms && !global ? names.map((name) => `${vdom}: ${name}`) : names,
-      servers: [...option.used_by],
-    }
-    if (!vdoms || option.unsupported !== 'built_in') {
-      rows.push(row)
-      continue
-    }
-    const key = scopeKey({ group: group ?? '', member: member ?? 0 })
-    const before = builtIn.get(key)
-    if (before) {
-      before.place = 'every'
-      before.profiles.push(...row.profiles)
-      before.servers.push(...row.servers)
-    } else {
-      builtIn.set(key, row)
-    }
-  }
-  return [
-    ...rows.filter((row) => row.place === 'global'),
-    ...rows.filter((row) => row.place !== 'global'),
-    ...builtIn.values(),
-  ]
+  const vdom = `${serverName(server).vdom}: `
+  const near = profiles.split(', ').filter((name) => name.startsWith(vdom))
+  return near.length > 0 ? near.map((name) => name.slice(vdom.length)).join(', ') : profiles
 }
 
 /** One step of the way from a virtual server to the certificate it serves, outermost first. */
@@ -465,22 +439,20 @@ export interface PlaceStep {
   kind: 'server' | 'profile' | 'group' | 'member' | 'certificate'
   /** Null when the device did not tell. */
   name: string | null
-  /** `create`: a push creates it; `global`: every VDOM shares it; `default`: the group's default
-   * member. */
-  note: 'create' | 'global' | 'default' | null
-}
-
-function groupNote(option: ScopeOption): PlaceStep['note'] {
-  if (replacedGroup(option) !== null) return 'create'
-  return isGlobalGroup(option.scope) ? 'global' : null
+  /** `create`: a push creates it; `default`: the group's default member. */
+  note: 'create' | 'default' | null
 }
 
 /** Where the picked member is on the device, for the form's tree. */
 export function placeSteps(server: string, option: ScopeOption): PlaceStep[] {
   return [
-    { kind: 'server', name: server, note: null },
+    { kind: 'server', name: serverText(server), note: null },
     { kind: 'profile', name: profileOf(server, option), note: null },
-    { kind: 'group', name: String(option.scope.group), note: groupNote(option) },
+    {
+      kind: 'group',
+      name: String(option.scope.group),
+      note: replacedGroup(option) === null ? null : 'create',
+    },
     {
       kind: 'member',
       name: String(option.scope.member),

@@ -3,18 +3,24 @@
  * What the device offers, as last read (M5 WP-2b, W2b-a): the server policies with the
  * certificate each uses, and the SNI entries with the server policies using each SNI
  * configuration (N3). For FortiGate (M5 WP-3) one table of VDOMs with the certificate their
- * SSL VPN and authentication settings use. For FortiADC (M5 WP-4) one table of certificate
- * group members with the virtual servers using each group, a group every VDOM shares listed
- * once (M5 WP-4i). Read-only; "Read from the device"
- * needs `target.manage` (the agent logs in with the target's credential; the API audits it).
+ * SSL VPN and authentication settings use. For FortiADC (M5 WP-4j) one table of virtual servers
+ * with the certificate each uses. Read-only; "Read from the device" needs `target.manage` (the
+ * agent logs in with the target's credential; the API audits it).
  */
 import { NAlert, NCard, NDataTable, NText, useMessage } from 'naive-ui'
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { targetsApi, type ScopeOption, type Target, type TargetInventory } from '@/api/targets'
+import {
+  targetsApi,
+  type Binding,
+  type ScopeOption,
+  type Target,
+  type TargetInventory,
+} from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import CardHeader from '@/components/CardHeader.vue'
+import { cellLines } from '@/components/cellLines'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -23,25 +29,33 @@ import {
 } from '@/components/table-columns/useTableColumns'
 import {
   adomOf,
-  certGroupRows,
   inventoryOptions,
   listsOtherAdoms,
-  replacedGroup,
   scopeKey,
   vdomRows,
-  type CertGroupRow,
   type VdomRow,
 } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
+import { usePushLabels } from '@/composables/usePushLabels'
+import {
+  BY_VIRTUAL_SERVER,
+  bindingAt,
+  knownCertificate,
+  readIsOutdated,
+  virtualServerRows,
+  type VirtualServerRow,
+} from '@/composables/virtualServers'
 
 const props = defineProps<{
   target: Target
   canManage: boolean
   /** Changed by the page after it read the device itself (the delete dialog). */
   version?: number
+  bindings: readonly Binding[]
 }>()
+const emit = defineEmits<{ read: [] }>()
 
 const i18n = useI18n()
 const { t } = i18n
@@ -50,25 +64,27 @@ const message = useMessage()
 const describe = useApiError()
 const describeRead = useInventoryReadError()
 const labels = useLabels()
+const pushLabels = usePushLabels()
 
 const data = ref<TargetInventory | null>(null)
 const loading = ref(false)
 const reading = ref(false)
 const error = ref<string | null>(null)
 
-/** FortiGate (M5 WP-3) lists its VDOMs, FortiADC (M5 WP-4) its certificate group members,
- * FortiWeb its server policies and SNI entries. */
+/** FortiGate (M5 WP-3) lists its VDOMs, FortiADC (M5 WP-4j) its virtual servers, FortiWeb its
+ * server policies and SNI entries. */
 const byVdom = computed(() => props.target.kind === 'fortigate')
-const byGroup = computed(() => props.target.kind === 'fortiadc')
+const byServer = computed(() => props.target.kind === 'fortiadc')
 const title = computed(() => {
   if (byVdom.value) return t('bindings.inventory.titleVdom')
-  return byGroup.value ? t('bindings.inventory.titleGroup') : t('bindings.inventory.title')
+  return byServer.value ? t('bindings.inventory.titleServer') : t('bindings.inventory.title')
 })
 const intro = computed(() => {
   if (byVdom.value) return t('bindings.inventory.introVdom')
-  return byGroup.value ? t('bindings.inventory.introGroup') : t('bindings.inventory.intro')
+  return byServer.value ? t('bindings.inventory.introServer') : t('bindings.inventory.intro')
 })
-const members = computed(() => certGroupRows(inventoryOptions(data.value?.inventory, 'cert_group')))
+const groups = computed(() => inventoryOptions(data.value?.inventory, BY_VIRTUAL_SERVER))
+const servers = computed(() => virtualServerRows(groups.value))
 const policies = computed(() => inventoryOptions(data.value?.inventory, 'server_policy'))
 const snis = computed(() => inventoryOptions(data.value?.inventory, 'sni'))
 const vdoms = computed(() => vdomRows(data.value?.inventory))
@@ -82,12 +98,7 @@ function status(row: ScopeOption) {
   if (row.unsupported) {
     return h(StatusBadge, { status: 'unknown', label: unsupportedLabel(row.unsupported) })
   }
-  // FortiADC (M5 WP-4b, WP-4c): not on the device; a push creates it if the binding says so.
-  const label =
-    replacedGroup(row) === null
-      ? t('bindings.inventory.supported')
-      : t('bindings.inventory.canCreate')
-  return h(StatusBadge, { status: 'valid', label })
+  return h(StatusBadge, { status: 'valid', label: t('bindings.inventory.supported') })
 }
 
 /** FortiWeb ADOMs (M5 WP-2i): which ADOM an option is in; shown by default when the target
@@ -222,36 +233,73 @@ const vdomColumns = (): TableColumnDef<VdomRow>[] => [
   },
 ]
 
-/** Who shares a certificate group: every VDOM, or the one that owns it (M5 WP-4i). */
-function placeText(row: CertGroupRow): string {
-  if (row.place === 'global') return t('topology.node.globalGroup')
-  return row.place === 'every'
-    ? t('bindings.inventory.everyVdom')
-    : String(row.option.scope.vdom ?? '')
+/** The certificate a virtual server uses: under the library's name and version when it is there,
+ * with its name on the device below. */
+function serverCertificate({ option }: VirtualServerRow) {
+  const name = option.details.certificate
+  if (!name) return none()
+  const known = knownCertificate(option, data.value?.certificates)
+  return known
+    ? [
+        cellLines([pushLabels.knownCertificate(known)]),
+        h(NText, { depth: 3 }, () => cellLines([name])),
+      ]
+    : cellLines([name])
 }
 
-/** One name per line, each cut to the column's width with the whole name as its tooltip. */
-const lines = (names: readonly string[]) =>
-  names.map((name) =>
-    h('div', { title: name, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap' }, name),
-  )
+function serverStatus(row: VirtualServerRow) {
+  if (bindingAt(row.option, props.bindings) ?? bindingAt(row.create, props.bindings)) {
+    return h(StatusBadge, { status: 'valid', label: t('bindings.inventory.bound') })
+  }
+  return row.create
+    ? h(StatusBadge, { status: 'valid', label: t('bindings.inventory.canCreate') })
+    : status(row.option)
+}
 
-/** FortiADC (M5 WP-4). The place is shown by default when the device lists one besides root. */
-const memberColumns = (): TableColumnDef<CertGroupRow>[] => [
+const serverKey = (row: VirtualServerRow) =>
+  `${row.vdom ?? ''}/${row.name}/${scopeKey(row.option.scope)}`
+
+/** FortiADC (M5 WP-4j, the owner's order of 2026-12-26). */
+const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
+  {
+    key: 'server',
+    title: t('bindings.virtualServer.server'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    pin: 'start',
+    ellipsis: true,
+    render: (row) => row.name,
+  },
+  {
+    key: 'profile',
+    title: t('bindings.inventory.columns.profile'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    ellipsis: true,
+    render: (row) => row.profile ?? none(),
+  },
+  {
+    key: 'vdom',
+    title: t('bindings.inventory.columns.vdom'),
+    // A unit without virtual domains names none.
+    defaultVisible: servers.value.some((row) => row.vdom !== null),
+    defaultWidth: 120,
+    ellipsis: true,
+    render: (row) => row.vdom ?? none(),
+  },
   {
     key: 'group',
     title: t('bindings.inventory.columns.group'),
     defaultVisible: true,
     defaultWidth: 220,
-    pin: 'start',
     ellipsis: true,
-    render: (row) => String(row.option.scope.group ?? ''),
+    render: (row) => row.group,
   },
   {
     key: 'member',
     title: t('bindings.inventory.columns.member'),
     defaultVisible: true,
-    defaultWidth: 130,
+    defaultWidth: 120,
     // The default member answers clients no other certificate of the group matches.
     render: ({ option }) =>
       option.details.default
@@ -259,45 +307,18 @@ const memberColumns = (): TableColumnDef<CertGroupRow>[] => [
         : String(option.scope.member ?? ''),
   },
   {
-    // The key of the column as it was, so stored column settings still apply.
-    key: 'vdom',
-    title: t('bindings.inventory.columns.place'),
-    defaultVisible: members.value.some((row) => row.option.scope.vdom !== 'root'),
-    defaultWidth: 190,
-    ellipsis: true,
-    render: placeText,
-  },
-  {
     key: 'certificate',
     title: t('bindings.inventory.columns.certificate'),
     defaultVisible: true,
-    defaultWidth: 220,
-    ellipsis: true,
-    render: (row) => row.option.details.certificate ?? none(),
-  },
-  {
-    key: 'profile',
-    title: t('bindings.inventory.columns.profile'),
-    defaultVisible: true,
-    defaultWidth: 220,
-    render: (row) => (row.profiles.length > 0 ? lines(row.profiles) : none()),
-  },
-  {
-    key: 'used_by',
-    title: t('bindings.inventory.columns.usedByVirtualServer'),
-    defaultVisible: true,
-    defaultWidth: 220,
-    render: (row) =>
-      row.servers.length > 0
-        ? lines(row.servers)
-        : h(NText, { type: 'warning' }, () => t('bindings.inventory.unusedGroup')),
+    defaultWidth: 280,
+    render: serverCertificate,
   },
   {
     key: 'status',
     title: t('bindings.inventory.columns.status'),
     defaultVisible: true,
     defaultWidth: 200,
-    render: (row) => status(row.option),
+    render: serverStatus,
   },
 ]
 
@@ -310,9 +331,9 @@ const policiesCtl = useTableColumns<ScopeOption>(
 )
 const snisCtl = useTableColumns<ScopeOption>('target_inventory_snis', sniColumns, onSaveError)
 const vdomsCtl = useTableColumns<VdomRow>('target_inventory_vdoms', vdomColumns, onSaveError)
-const membersCtl = useTableColumns<CertGroupRow>(
-  'target_inventory_groups',
-  memberColumns,
+const serversCtl = useTableColumns<VirtualServerRow>(
+  'target_inventory_servers',
+  serverColumns,
   onSaveError,
 )
 
@@ -333,6 +354,7 @@ async function readNow(): Promise<void> {
   try {
     data.value = await targetsApi.readInventory(props.target.id)
     message.success(t('bindings.inventory.readDone'))
+    emit('read')
   } catch (e) {
     error.value = describeRead(e)
   } finally {
@@ -406,23 +428,30 @@ onMounted(load)
           </template>
         </n-data-table>
       </template>
-      <template v-else-if="data?.inventory && byGroup">
+      <template v-else-if="data?.inventory && byServer">
+        <n-alert
+          v-if="readIsOutdated(groups)"
+          type="warning"
+          :show-icon="false"
+        >
+          {{ t('bindings.inventory.outdated') }}
+        </n-alert>
         <div class="crx-table-tools">
           <n-text strong>
-            {{ t('bindings.inventory.groups') }}
+            {{ t('bindings.virtualServer.server') }}
           </n-text>
-          <table-column-settings :controller="membersCtl" />
+          <table-column-settings :controller="serversCtl" />
         </div>
         <n-data-table
           size="small"
           :single-line="true"
-          :columns="membersCtl.tableColumns.value"
-          :data="members"
+          :columns="serversCtl.tableColumns.value"
+          :data="servers"
           :loading="loading || reading"
-          :row-key="(row: CertGroupRow) => scopeKey(row.option.scope)"
-          :scroll-x="membersCtl.scrollX.value"
+          :row-key="serverKey"
+          :scroll-x="serversCtl.scrollX.value"
           table-layout="fixed"
-          :data-table-key="membersCtl.tableKey"
+          :data-table-key="serversCtl.tableKey"
         >
           <template #empty>
             {{ t('bindings.inventory.empty') }}

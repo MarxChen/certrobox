@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { TopologyBinding } from '@/api/topology'
 import type { TopologyNode } from '@/composables/topology'
 
-import { groupLines, serviceUsage, shortTime, titleScope } from './useTopologyText'
+import { groupLines, serverTitle, serviceUsage, shortTime } from './useTopologyText'
 
 /** Echoes the key and its values, so the tests see what would be translated. */
 const t = (key: string, values: Record<string, unknown> = {}) =>
@@ -39,26 +39,33 @@ describe('M5 WP-2e shortTime', () => {
   })
 })
 
-describe('M5 WP-4d FortiADC certificate group cards', () => {
-  const scope = { vdom: 'root', group: 'crx-lab-group', member: 2 }
+describe('M5 WP-4j FortiADC virtual server cards', () => {
+  const card = {
+    service: 'cert_group',
+    scope: { vdom: 'vd1', group: 'crx-lab-group', member: 2 },
+    certificate_name: 'api-example',
+  }
+  const lines = [
+    'topology.node.group{"name":"crx-lab-group"}',
+    'topology.node.boundCertificate{"name":"api-example"}',
+  ]
 
-  it('leaves the member and the VDOM out of the title, for this service only', () => {
-    expect(titleScope('cert_group', scope)).toEqual({ group: 'crx-lab-group' })
-    expect(titleScope('sslvpn', { vdom: 'root' })).toEqual({ vdom: 'root' })
-    expect(titleScope('management', null)).toEqual({})
+  it('names the virtual servers in the title, with their VDOM', () => {
+    expect(serverTitle('VS', ['www-vs'])).toBe('VS: www-vs')
+    expect(serverTitle('VS', ['root: www-vs', 'vd1: www-vs'])).toBe('VS: www-vs (root), www-vs (vd1)')
+    expect(serverTitle('VS', ['a', 'b', 'c', 'd', 'e'])).toBe('VS: a, b, c +2')
+    expect(serverTitle('VS', [])).toBe('VS')
   })
 
-  it('tells the bindings of one group apart by their certificate', () => {
-    const node = serviceNode({ service: 'cert_group', scope, certificate_name: 'api-example' })
-    expect(groupLines(node, t)).toEqual({
-      certificate: 'topology.node.boundCertificate{"name":"api-example"}',
-      vdom: 'topology.node.vdom{"name":"root"}',
-    })
+  it('has the certificate group and the bound certificate below it', () => {
+    const usage = { used_by: ['vd1: www-vs'], read_at: READ_AT }
+    expect(groupLines(serviceNode({ ...card, usage }), t)).toEqual(lines)
   })
 
-  it('says that every VDOM shares a global group (M5 WP-4i)', () => {
-    const node = serviceNode({ service: 'cert_group', scope: { ...scope, vdom: 'global' } })
-    expect(groupLines(node, t)?.vdom).toBe('topology.node.globalGroup')
+  it('adds the VDOM only when the title cannot tell it, and never `global`', () => {
+    expect(groupLines(serviceNode(card), t)).toEqual([...lines, 'topology.node.vdom{"name":"vd1"}'])
+    const global = { ...card, scope: { ...card.scope, vdom: 'global' } }
+    expect(groupLines(serviceNode(global), t)).toEqual(lines)
   })
 
   it('adds nothing to other cards', () => {
@@ -86,7 +93,7 @@ describe('M5 WP-2e serviceUsage', () => {
     expect(usage?.text).toContain('topology.node.unused')
   })
 
-  it('names the virtual servers using a FortiADC certificate group (M5 WP-4)', () => {
+  it('says when a FortiADC was read, and warns when no virtual server uses the group', () => {
     const group = {
       service: 'cert_group',
       scope: { vdom: 'root', group: 'crx-lab-group', member: 1 },
@@ -97,8 +104,8 @@ describe('M5 WP-2e serviceUsage', () => {
       t,
     )
     expect(usage?.warn).toBe(false)
-    expect(usage?.text).toContain('topology.node.usedByVirtualServer')
-    expect(usage?.text).toContain('crx-lab-vs')
+    // The title names the virtual servers (M5 WP-4j).
+    expect(usage?.text).toBe('topology.node.lastRead{"time":"12/21 09:19"}')
     const idle = serviceUsage(
       serviceNode({ ...group, usage: { used_by: [], read_at: READ_AT } }),
       t,

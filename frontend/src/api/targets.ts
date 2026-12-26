@@ -79,6 +79,26 @@ export interface TargetInventory {
   supported: boolean
   read_at: string | null
   inventory: InventoryRecord | null
+  /** The certificates of the read that are in the certificate library (M5 WP-4j); only those a
+   * binding of this target could have. */
+  certificates?: KnownCertificate[]
+}
+
+/** A certificate on the device that is in the certificate library. */
+export interface KnownCertificate {
+  /** Its name on the device. */
+  object_name: string
+  certificate_id: string
+  certificate_name: string
+  /** Null when the read does not tell which version it is. */
+  version_no: number | null
+}
+
+/** Where a scope is used on the device, from the target's last device read (M5 WP-2e); stored
+ * data, not live. */
+export interface ScopeUsage {
+  used_by: string[]
+  read_at: string
 }
 
 /** Whether deleting a binding can also remove its certificate from the device (M5 WP-2b). */
@@ -226,6 +246,8 @@ export interface Binding {
   agent_id: string | null
   created_at: string
   updated_at: string
+  /** Null when the target was never read or the read does not list this scope. */
+  usage?: ScopeUsage | null
 }
 
 export interface BindingCreate {

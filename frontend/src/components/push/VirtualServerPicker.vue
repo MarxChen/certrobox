@@ -4,31 +4,36 @@
  * server. The device's own path is virtual server -> client SSL profile -> certificate group ->
  * member; picking the server fills in the rest from the last read of the device and shows it as
  * a stair of steps. A group with several certificates (SNI) asks which one. The binding still
- * stores the group and the member (S-5), so two virtual servers sharing a group never get two
- * bindings on one member; a group of `global` is shared by the servers of every VDOM, which are
- * named before saving (M5 WP-4i). For a server whose own profile uses a built-in group, a switch (off
- * at first) leads to the group a push will create (S-6, M5 WP-4c T-1): the binding then names
- * that group, which is the person's consent.
+ * stores the group and the member (S-5), so two virtual servers sharing a group, in one VDOM or
+ * in several, share one binding (M5 WP-4j); they are named before saving. For a server whose own
+ * profile uses a built-in group, a switch (off at first) leads to the group a push will create
+ * (S-6, M5 WP-4c T-1): the binding then names that group, which is the person's consent.
  */
 import { NAlert, NFormItem, NSelect, NSwitch, NText } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { ScopeOption } from '@/api/targets'
+import type { Binding, KnownCertificate, ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import {
   blockedReason,
-  isGlobalGroup,
   offeredMembers,
   placeSteps,
   replacedGroup,
   scopeKey,
+  serverText,
   soleMember,
   virtualServers,
 } from '@/composables/targets'
+import { usePushLabels } from '@/composables/usePushLabels'
+import { bindingAt, knownCertificate } from '@/composables/virtualServers'
 
 const props = defineProps<{
   options: readonly ScopeOption[]
+  /** The certificates of the read that are in the library. */
+  certificates: readonly KnownCertificate[]
+  /** The target's bindings: a place that has one is opened with it. */
+  bindings: readonly Binding[]
   /** When the device was last read, under the list. */
   readText: string
   read: boolean
@@ -44,6 +49,7 @@ const emit = defineEmits<{ read: [] }>()
 const i18n = useI18n()
 const { t } = i18n
 const te = (key: string) => i18n.te(key)
+const pushLabels = usePushLabels()
 
 /** The picked virtual server: the form fills in its address (M5 WP-4e). */
 const server = defineModel<string | null>('server', { default: null })
@@ -60,7 +66,8 @@ function pickSole(): void {
   picked.value = only ? scopeKey(only.scope) : null
 }
 watch(server, () => {
-  create.value = false
+  // Already bound to the group its next push creates: that was agreed to then.
+  create.value = bindingAt(choice.value?.create, props.bindings) !== null
   pickSole()
 })
 watch(create, pickSole)
@@ -71,7 +78,16 @@ watch(choices, (list) => {
   else if (!member.value) pickSole()
 })
 
-const serverOptions = computed(() => choices.value.map((c) => ({ label: c.name, value: c.name })))
+const serverOptions = computed(() =>
+  choices.value.map((c) => ({ label: serverText(c.name), value: c.name })),
+)
+
+/** A member's certificate under the library's name when it is there, else the device's. */
+function certificateName(option: ScopeOption): string {
+  const known = knownCertificate(option, props.certificates)
+  if (known) return pushLabels.knownCertificate(known)
+  return option.details.certificate ?? t('common.none')
+}
 
 const reason = (code: string) =>
   te(`bindings.inventory.unsupported.${code}`) ? t(`bindings.inventory.unsupported.${code}`) : code
@@ -79,7 +95,7 @@ const reason = (code: string) =>
 const memberOptions = computed(() =>
   members.value.map((m) => ({
     label: [
-      m.details.certificate ?? t('common.none'),
+      certificateName(m),
       t('bindings.virtualServer.member', { member: m.scope.member }),
       ...(m.details.default ? [t('bindings.virtualServer.default')] : []),
       ...(m.unsupported ? [reason(m.unsupported)] : []),
@@ -100,16 +116,28 @@ const blocked = computed(() => {
     : t('bindings.virtualServer.builtInProfile')
 })
 
-const steps = computed(() =>
-  server.value !== null && member.value ? placeSteps(server.value, member.value) : [],
-)
+const steps = computed(() => {
+  const option = member.value
+  if (server.value === null || option === null) return []
+  const known = knownCertificate(option, props.certificates)
+  return placeSteps(server.value, option).map((step) => {
+    const inLibrary = step.kind === 'certificate' && known !== null
+    return {
+      kind: step.kind,
+      name: inLibrary ? pushLabels.knownCertificate(known) : (step.name ?? t('common.none')),
+      note: inLibrary
+        ? t('bindings.virtualServer.onDevice', { name: step.name })
+        : step.note && t(`bindings.virtualServer.notes.${step.note}`),
+    }
+  })
+})
 const replaced = computed(() => replacedGroup(member.value))
 
 const others = computed(() => (member.value?.used_by ?? []).filter((n) => n !== server.value))
 const shared = computed(() => {
-  if (others.value.length === 0) return null
-  const names = others.value.join(t('common.listSeparator'))
-  if (isGlobalGroup(member.value?.scope)) return t('bindings.virtualServer.globalShared', { names })
+  // The form says so itself for a place that is already bound.
+  if (others.value.length === 0 || bindingAt(member.value, props.bindings)) return null
+  const names = others.value.map(serverText).join(t('common.listSeparator'))
   return replaced.value === null
     ? t('bindings.virtualServer.shared', { names })
     : t('bindings.virtualServer.sharedProfile', { names })
@@ -194,11 +222,11 @@ const feedback = computed(() => {
         :style="{ '--place-depth': Math.max(index - 1, 0) }"
       >
         <span class="place-kind">{{ t(`bindings.virtualServer.steps.${step.kind}`) }}</span>
-        <span class="place-name">{{ step.name ?? t('common.none') }}</span>
+        <span class="place-name">{{ step.name }}</span>
         <span
           v-if="step.note"
           class="place-note"
-        >{{ t(`bindings.virtualServer.notes.${step.note}`) }}</span>
+        >{{ step.note }}</span>
       </li>
     </ol>
   </div>

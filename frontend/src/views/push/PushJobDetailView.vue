@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
           {{
             t('push.detail.targetSuffix', {
               kind: pushLabels.kind(job.target_kind),
-              service: pushLabels.scoped(job.service, job.scope),
+              service: pushLabels.placed(job),
             })
           }}
         </n-descriptions-item>

@@ -264,8 +264,7 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     defaultVisible: true,
     defaultWidth: 120,
     ellipsis: true,
-    render: (row) =>
-      row.binding ? pushLabels.scoped(row.binding.service, row.binding.scope) : '',
+    render: (row) => (row.binding ? pushLabels.placed(row.binding) : ''),
   },
   {
     key: 'site',
