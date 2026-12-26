@@ -21,10 +21,19 @@ token 401, an unknown path 404, and no answer carries a PEM or a reference count
 - ``GET/PUT load_balance_client_ssl_profile`` (``local_certificate_group``), ``GET
   load_balance_virtual_server``
 
+With virtual domains (``enable_vdoms``; write probes 4 and 5 on 8.0.4, 2026-12-26):
+
+- no ``?vdom=`` is the global view: only the objects of ``global``; a VDOM's view adds its own;
+- a read with ``?vdom=global`` is refused for the certificates and empty for everything else;
+  only an upload names ``global``, and one that names no VDOM is refused (-56);
+- the names of certificates, intermediates and groups are unique on the whole device (-15);
+- a VDOM uses the objects of ``global`` but does not change them, nor another VDOM's (-37).
+
 **Not seen on a device** (written from the documentation): changing ``https-server-cert`` and
-the HTTPS restart after it; virtual domains (``enable_vdoms``: each VDOM has its own objects
-and also sees those of ``global``, where the GUI's certificate must be); the HA states of a
-cluster; the virtual server's field that names the client SSL profile.
+the HTTPS restart after it; the HA states of a cluster; the virtual server's field that names
+the client SSL profile. Not probed either: client SSL profiles of ``global``, and whether two
+VDOMs may use one name for an intermediate CA group (here refused, like the other names) or a
+profile (here allowed).
 
 Every request is recorded (method, path, query, whether it carried the right token); a TLS
 handshake without a request records nothing.
@@ -56,6 +65,7 @@ HOST = "fortiadc.example"
 SERVICE_HOST = "www.example.com"
 FACTORY = "Factory"
 BUILT_IN_GROUP = "LOCAL_CERT_GROUP"
+BUILT_IN_PROFILE = "LB_CLIENT_SSL_PROF_DEFAULT"
 MARKER = "Managed by CertRoboX"
 GROUP = "crx-lab-group"
 PROFILE = "crx-lab-ssl"
@@ -65,7 +75,14 @@ GLOBAL = "global"
 
 EXISTS = -15
 IN_USE = -23
+DENIED = -37
+EMPTY = -56
 REFUSED = -1
+
+
+def group_of(vdom: str) -> str:
+    """The name of a VDOM's own certificate group: no two VDOMs share one."""
+    return GROUP if vdom == ROOT else f"{vdom}-group"
 
 
 def credential_json(token: str = TOKEN) -> str:
@@ -164,15 +181,15 @@ class FakeFortiADC:
         shared.local[FACTORY] = self._local(leaf, key)
         shared.local[FACTORY].built_in = True
         shared.groups[BUILT_IN_GROUP] = Group({"1": member(FACTORY)}, built_in=True)
-        shared.profiles["LB_CLIENT_SSL_PROF_DEFAULT"] = BUILT_IN_GROUP
+        shared.profiles[BUILT_IN_PROFILE] = BUILT_IN_GROUP
         self.gui = self.factory
-        self._lab_objects(self.root)
+        self._lab_objects(ROOT)
 
-    @staticmethod
-    def _lab_objects(view: View) -> None:
+    def _lab_objects(self, vdom: str) -> None:
         """A group, profile and virtual server as in the lab preparation list."""
-        view.groups[GROUP] = Group({"1": member(FACTORY)})
-        view.profiles[PROFILE] = GROUP
+        view = self.views[vdom]
+        view.groups[group_of(vdom)] = Group({"1": member(FACTORY)})
+        view.profiles[PROFILE] = group_of(vdom)
         view.servers[VIRTUAL_SERVER] = PROFILE
 
     # --- state ----------------------------------------------------------------------------
@@ -185,7 +202,7 @@ class FakeFortiADC:
         self.vdom_admin = True
         for name in names:
             self.views[name] = View()
-            self._lab_objects(self.views[name])
+            self._lab_objects(name)
 
     def _local(self, leaf: x509.Certificate, key: Any, comments: str = "") -> Local:
         stem = self.tmp / uuid.uuid4().hex
@@ -220,8 +237,8 @@ class FakeFortiADC:
         """What the management API presents now."""
         return self.gui
 
-    def member(self, vdom: str = ROOT, group: str = GROUP, number: str = "1") -> dict[str, Any]:
-        return self.views[vdom].groups[group].members[number]
+    def member(self, vdom: str = ROOT, group: str = "", number: str = "1") -> dict[str, Any]:
+        return self.views[vdom].groups[group or group_of(vdom)].members[number]
 
     def _gui_view(self) -> str:
         return GLOBAL if self.vdom_admin else ROOT
@@ -233,6 +250,14 @@ class FakeFortiADC:
         yield self.views[GLOBAL]
         if vdom != GLOBAL:
             yield self.views[vdom]
+
+    def _named(self, kind: str, name: str) -> bool:
+        """Some view has an object of this kind (a field of ``View``) with this name."""
+        return any(name in getattr(view, kind) for view in self.views.values())
+
+    def _missing(self, kind: str, name: str) -> int:
+        """The answer to changing an object the asked view does not own."""
+        return DENIED if self._named(kind, name) else REFUSED
 
     def serving(self, server_name: str | None) -> Local:
         """What the virtual server presents for this server name."""
@@ -299,7 +324,7 @@ class FakeFortiADC:
         name, password = body.form.get("mkey", ""), body.form.get("passwd", "")
         if not name or len(name) > 35:
             return REFUSED
-        if name in view.local:
+        if self._named("local", name):
             return EXISTS
         key_pem = body.files.get("key", ("", b""))[1]
         try:
@@ -323,7 +348,7 @@ class FakeFortiADC:
         name = body.form.get("mkey", "")
         if not name or len(name) > 35:
             return REFUSED
-        if name in view.cas:
+        if self._named("cas", name):
             return EXISTS
         try:
             view.cas[name] = x509.load_pem_x509_certificate(body.files.get("cert", ("", b""))[1])
@@ -331,10 +356,10 @@ class FakeFortiADC:
             return -4450
         return 0
 
-    @staticmethod
-    def _delete(store: dict[str, Any], name: str, used: bool) -> int:
+    def _delete(self, view: View, kind: str, name: str, used: bool) -> int:
+        store = getattr(view, kind)
         if name not in store:
-            return REFUSED
+            return self._missing(kind, name)
         if used:
             return IN_USE
         del store[name]
@@ -368,7 +393,9 @@ class FakeFortiADC:
 
     def _set_profile(self, view: View, vdom: str, name: str, body: Any) -> int:
         group = body["local_certificate_group"]
-        if name not in view.profiles or not any(group in v.groups for v in self._seen(vdom)):
+        if name not in view.profiles:
+            return self._missing("profiles", name)
+        if not any(group in v.groups for v in self._seen(vdom)):
             return REFUSED
         if not self.bind_noop:
             view.profiles[name] = group
@@ -376,7 +403,9 @@ class FakeFortiADC:
 
     def _set_member(self, view: View, vdom: str, query: dict[str, str], body: Any) -> int:
         group = view.groups.get(query.get("pkey", ""))
-        entry = group.members.get(query.get("mkey", "")) if group is not None else None
+        if group is None:
+            return self._missing("groups", query.get("pkey", ""))
+        entry = group.members.get(query.get("mkey", ""))
         if entry is None:
             return REFUSED
         seen = list(self._seen(vdom))
@@ -394,10 +423,17 @@ class FakeFortiADC:
         """(HTTP status, ``payload``); status -1 drops the connection without an answer."""
         if (method, path) in self.refuse:
             return 200, self.refuse[(method, path)]
-        vdom = query.get("vdom", ROOT) if self.vdom_admin else ROOT
+        vdom = query.get("vdom", GLOBAL) if self.vdom_admin else ROOT
         if vdom not in self.views:
             return 200, REFUSED
-        view, shared = self.views[vdom], self.views[GLOBAL]
+        if self.vdom_admin:
+            if path.startswith("upload/"):
+                if "vdom" not in query or not body.form.get("vdom"):
+                    return 200, EMPTY
+            elif query.get("vdom") == GLOBAL:
+                empty = method == "GET" and path != "system_certificate_local"
+                return 200, [] if empty else REFUSED
+        view = self.views[vdom]
         seen = list(self._seen(vdom))
         name, parent = query.get("mkey", ""), query.get("pkey", "")
         local, ca = "system_certificate_local", "system_certificate_intermediate_ca"
@@ -421,18 +457,18 @@ class FakeFortiADC:
                     for n, c in v.local.items()
                 ]
             case "PUT", "system_certificate_local":
-                answer = REFUSED
+                answer = self._missing("local", name)
                 if name in view.local:
                     view.local[name].comments = body["comments"]
                     answer = 0
             case "DELETE", "system_certificate_local":
-                answer = self._delete(view.local, name, self._local_used(name))
+                answer = self._delete(view, "local", name, self._local_used(name))
             case "POST", "upload/certificate_local":
                 answer = self._import_local(body, view)
             case "GET", "system_certificate_intermediate_ca":
                 answer = [self._info(n, c) for v in seen for n, c in v.cas.items()]
             case "DELETE", "system_certificate_intermediate_ca":
-                answer = self._delete(view.cas, name, self._ca_used(name))
+                answer = self._delete(view, "cas", name, self._ca_used(name))
             case "POST", "upload/certificate_intmed_ca":
                 answer = self._import_ca(body, view)
             case "GET", p if p == f"{ca}_group":
@@ -442,10 +478,11 @@ class FakeFortiADC:
                     for n, m in v.ca_groups.items()
                 ]
             case "POST", p if p == f"{ca}_group":
-                answer = EXISTS if body["mkey"] in view.ca_groups else 0
-                view.ca_groups.setdefault(body["mkey"], {})
+                answer = EXISTS if self._named("ca_groups", body["mkey"]) else 0
+                if answer == 0:
+                    view.ca_groups[body["mkey"]] = {}
             case "DELETE", p if p == f"{ca}_group":
-                answer = self._delete(view.ca_groups, name, self._ca_group_used(name))
+                answer = self._delete(view, "ca_groups", name, self._ca_group_used(name))
             case "GET", p if p == f"{ca}_group_child_group_member":
                 answer = [
                     {"mkey": n, "intmed_ca": c}
@@ -481,19 +518,24 @@ class FakeFortiADC:
                 if answer == 0 and self.drop_on_bind:
                     return -1, None
             case "POST", p if p == f"{local}_cert_group":
-                answer = EXISTS if any(body["mkey"] in v.groups for v in seen) else 0
-                view.groups.setdefault(body["mkey"], Group())
+                answer = EXISTS if self._named("groups", body["mkey"]) else 0
+                if answer == 0:
+                    view.groups[body["mkey"]] = Group()
             case "DELETE", p if p == f"{local}_cert_group":
                 used = any(name in v.profiles.values() for v in self.views.values())
-                answer = self._delete(view.groups, name, used)
+                answer = self._delete(view, "groups", name, used)
             case "POST", p if p == f"{local}_cert_group_child_group_member":
                 answer = self._add_member(view.groups.get(parent), vdom, body)
             case "DELETE", p if p == f"{local}_cert_group_child_group_member":
                 held = view.groups.get(parent, Group()).members
-                answer = self._delete(held, name, False)
+                answer = REFUSED if held.pop(name, None) is None else 0
             case "GET", "load_balance_client_ssl_profile":
                 answer = [
-                    {"mkey": n, "local_certificate_group": g, "_noneditable": int(v is shared)}
+                    {
+                        "mkey": n,
+                        "local_certificate_group": g,
+                        "_noneditable": int(n == BUILT_IN_PROFILE),
+                    }
                     for v in seen
                     for n, g in v.profiles.items()
                 ]

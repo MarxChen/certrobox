@@ -108,6 +108,7 @@ from tests.fortiadc_fake import (
     FakeFortiADC,
     Group,
     credential_json,
+    group_of,
     member,
     spki,
 )
@@ -1219,10 +1220,11 @@ async def test_remove_unused_when_the_group_is_gone(adc: FakeFortiADC, versions:
     assert name not in adc.root.local
 
 
-# --- virtual domains (F-5): from the documentation, not verified on a device ---------------------
+# --- virtual domains (F-5); one certificate in several of them: ``test_fortiadc_vdom`` -----------
 
 VDOM = "vd-a"
-VDOM_SCOPE: dict[str, str | int] = {**SCOPE, "vdom": VDOM}
+VDOM_GROUP = group_of(VDOM)
+VDOM_SCOPE: dict[str, str | int] = {"group": VDOM_GROUP, "member": 1, "vdom": VDOM}
 
 
 async def test_a_member_in_a_vdom(adc: FakeFortiADC, versions: Versions) -> None:
@@ -1236,38 +1238,21 @@ async def test_a_member_in_a_vdom(adc: FakeFortiADC, versions: Versions) -> None
     assert (adc.root.local, adc.root.cas, adc.root.ca_groups) == ({}, {}, {})
     assert adc.member(ROOT) == member(FACTORY)
     assert adc.imported[0]["vdom"] == VDOM
-    # Besides that VDOM, which groups are ``global`` (V-2); ``root`` only by the inventory that
-    # tells whether the SSL Check address is the right one (WP-4e).
-    assert views_asked(adc) == {VDOM, GLOBAL, ROOT}
+    # The other places are only read: what is global (V-2), and which names are taken (WP-4g).
+    assert views_asked(adc) == {VDOM, None, ROOT}
     assert views_written(adc) == {VDOM}
 
     # The inventory reads every VDOM; names in ``used_by`` say which.
     found = await connector().inventory(target(adc, {}))
-    [option] = [o for o in found.scopes["cert_group"] if o.scope == {**VDOM_SCOPE, "group": GROUP}]
+    [option] = [o for o in found.scopes["cert_group"] if o.scope == VDOM_SCOPE]
     assert option.used_by == (f"{VDOM}: {VIRTUAL_SERVER}",)
     [obj] = [o for o in found.objects if o.name == name]
-    assert obj.used_by == (f"{VDOM}: {GROUP} #1",)
+    assert obj.used_by == (f"{VDOM}: {VDOM_GROUP} #1",)
 
     adc.member(VDOM).update(member(FACTORY))
     result = await agent().run_remove(remove_unused_job(adc, versions, [name], scope=VDOM_SCOPE))
     assert (result.outcome, result.deleted) == (Outcome.SUCCESS, [name]), result
     assert set(adc.views[VDOM].local) == {"www-old"}
-
-
-async def test_the_root_vdom_and_the_gui_with_vdoms_enabled(
-    adc: FakeFortiADC, versions: Versions
-) -> None:
-    adc.enable_vdoms(VDOM)
-    name = await pushed(adc, versions)
-    assert name in adc.root.local
-    assert views_written(adc) == {ROOT}
-    # The GUI's certificate goes to ``global``.
-    adc.requests.clear()
-    result = await agent().run(job(versions, adc, "management"))
-    assert result.outcome is Outcome.SUCCESS, result
-    assert adc.settings["https-server-cert"] == name
-    assert name in adc.views[GLOBAL].local
-    assert views_asked(adc) == {GLOBAL}
 
 
 async def test_a_vdom_the_device_does_not_have(adc: FakeFortiADC, versions: Versions) -> None:

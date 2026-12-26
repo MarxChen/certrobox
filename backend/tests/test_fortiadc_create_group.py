@@ -296,7 +296,7 @@ async def test_inventory_offers_the_group_to_create(bare: FakeFortiADC) -> None:
     assert writes(bare) == []
 
 
-# --- virtual domains (V-2..V-4): from the documentation, not verified on a device -----------------
+# --- virtual domains (V-2..V-4) -------------------------------------------------------------------
 
 
 async def test_a_global_group_is_not_changed_from_a_vdom(adc: FakeFortiADC) -> None:
@@ -317,6 +317,26 @@ async def test_a_global_group_is_not_changed_from_a_vdom(adc: FakeFortiADC) -> N
     assert options[(VDOM, "shared")].used_by == (f"{VDOM}: {VIRTUAL_SERVER}",)
     assert options[(VDOM, BUILT_IN_GROUP)].unsupported == "built_in"
     assert (VDOM, CREATED) not in options
+    assert writes(adc) == []
+
+
+async def test_no_group_is_created_for_a_global_profile(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """WP-4g G-5: a VDOM cannot change a client SSL profile of ``global``."""
+    adc.enable_vdoms(VDOM)
+    adc.views[GLOBAL].profiles["shared-ssl"] = BUILT_IN_GROUP
+    adc.views[VDOM].servers[VIRTUAL_SERVER] = "shared-ssl"
+    created = profile_group_name("shared-ssl")
+    scope = {"group": created, "member": 1, "vdom": VDOM}
+    with pytest.raises(ConnectorError) as exc:
+        await connector().read_binding(target(adc, scope), "cert_group")
+    assert exc.value.code == DEVICE_UNSUPPORTED
+    assert "client SSL profile belongs to every VDOM" in (exc.value.detail or "")
+    result = await agent().run(job(versions, adc, scope=scope))
+    assert result.outcome is Outcome.FAILED_UNCHANGED, result
+    found = await connector().inventory(target(adc, {}))
+    assert created not in {o.scope["group"] for o in found.scopes["cert_group"]}
     assert writes(adc) == []
 
 

@@ -41,10 +41,20 @@ Confirmed on FortiADC 7.6.8 and 8.0.4 by the read-only diagnostics and the write
   gets number 1), and ``PUT load_balance_client_ssl_profile?mkey=`` with only
   ``local_certificate_group``: the profile's other fields stay (write probe 3).
 
-**Not verified on a device**: changing ``https-server-cert`` (from the documentation), virtual
-domains (``?vdom=<name>``, ``global`` for the GUI's certificate; F-5) and an HA cluster (F-8).
-The virtual server's field that names its client SSL profile is found by its value (confirmed
-in the console on 7.6.8, 2026-12-26; its name was not recorded).
+Virtual domains (F-5), confirmed on 8.0.4 by write probes 4 and 5 (2026-12-26, WP-4g):
+
+- a call without ``?vdom=`` concerns the global objects only, which every VDOM sees and may use
+  but not change (-37); ``vdom=global`` is right for the two uploads only;
+- the names of certificates, intermediates and certificate groups are unique on the whole
+  device: one taken by another VDOM is refused (-15) and not visible from here.
+
+So each VDOM, and ``global`` for the GUI, has its own objects: a push uses and a cleanup deletes
+only those of its place. A certificate whose name is taken elsewhere is named
+``<short name>-<vdom>-<yyyymmdd>``, and its intermediates and their group after that.
+
+**Not verified on a device**: changing ``https-server-cert`` (from the documentation), a push in
+a VDOM and an HA cluster (F-8). The virtual server's field that names its client SSL profile is
+found by its value (confirmed in the console on 7.6.8, 2026-12-26; its name was not recorded).
 
 Objects on the device: the certificate ``<short name>-<yyyymmdd>`` with the marker in
 ``comments`` (F-9); its intermediates ``<certificate>_chainca`` (``_chainca1``, ... when there
@@ -144,7 +154,8 @@ GROUP_DETAIL = "intermediate_group"
 PROFILE_GROUP_SUFFIX = "_certgrp"
 CREATED_MEMBER = 1
 ROOT_VDOM = "root"
-# The view of the objects every VDOM sees, where the GUI's certificate must be.
+# The place of the objects every VDOM sees, where the GUI's certificate must be. Named only by
+# the uploads: any other call reaches it without ``?vdom=``.
 GLOBAL = "global"
 DETAIL_VALUE_MAX = 64
 USED_BY_NAME_MAX = 130
@@ -272,6 +283,21 @@ def object_name(material: CertMaterial) -> str:
     return short + suffix
 
 
+def vdom_object_name(material: CertMaterial, vdom: str) -> str:
+    """``object_name`` with the VDOM (or ``global``), for a name taken elsewhere on the device
+    (WP-4g). When it does not fit, both names are cut and an identifier is added, so two
+    certificates or VDOMs never share one."""
+    date = f"{material.not_after:%Y%m%d}"
+    name = f"{material.short_name}-{vdom}-{date}"
+    if len(name) <= NAME_MAX:
+        return name
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:4]
+    room = NAME_MAX - len(digest) - len(date) - 3
+    short = material.short_name[: max(room // 2, room - len(vdom))].rstrip("-._") or "cert"
+    place = vdom[: room - len(short)].rstrip("-._")
+    return f"{short}-{place}-{digest}-{date}"
+
+
 def chain_base(name: str) -> str:
     """What the intermediates of certificate object ``name`` and their group are named after
     (WP-4d N-2): the name itself when it fits; else with a two-digit year; else the short name
@@ -297,14 +323,22 @@ def group_name(name: str) -> str:
     return chain_base(name) + GROUP_SUFFIX
 
 
-def content_ca_name(cert: x509.Certificate) -> str:
-    return CA_PREFIX + _sha256(cert)[: NAME_MAX - len(CA_PREFIX)]
+def content_ca_name(cert: x509.Certificate, store: str = "") -> str:
+    """``store``: the VDOM (or ``global``) when virtual domains are enabled, as two of them
+    cannot share a name."""
+    digest = _sha256(cert)
+    if store:
+        digest = hashlib.sha256(f"{store}:{digest}".encode()).hexdigest()
+    return CA_PREFIX + digest[: NAME_MAX - len(CA_PREFIX)]
 
 
-def content_group_name(chain: Sequence[x509.Certificate]) -> str:
+def content_group_name(chain: Sequence[x509.Certificate], store: str = "") -> str:
     """The group's name after the chain's content (before WP-4d, or when ``group_name`` is
-    taken): one name never stands for two chains."""
-    digest = hashlib.sha256("".join(_sha256(c) for c in chain).encode("ascii")).hexdigest()
+    taken): one name never stands for two chains. ``store`` as in ``content_ca_name``."""
+    content = "".join(_sha256(c) for c in chain)
+    if store:
+        content = f"{store}:{content}"
+    digest = hashlib.sha256(content.encode()).hexdigest()
     return f"{GROUP_PREFIX}{digest[:16]}{GROUP_SUFFIX}"
 
 
@@ -669,32 +703,50 @@ class FortiADCConnector:
         return payload
 
     def _view(self, target: TargetInfo, service: str, settings: Mapping[str, Any]) -> str | None:
-        """The ``vdom=`` of the service's calls (F-5): none while virtual domains are off (as
-        probed in the lab), else the scope's VDOM, or ``global`` for the GUI's certificate."""
-        enabled = _enabled(settings.get("vdom-admin"))
+        """The ``vdom=`` of the service's calls (F-5): the scope's VDOM. ``None`` (left out)
+        while virtual domains are off, and for the GUI's certificate: that is the global view."""
         if service == MANAGEMENT:
-            return GLOBAL if enabled else None
+            return None
         vdom = self._scope(target).vdom
-        if enabled:
+        if _enabled(settings.get("vdom-admin")):
             return vdom
         if vdom != ROOT_VDOM:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "virtual domains are not enabled")
         return None
 
-    async def _global_groups(self, target: TargetInfo, vdom: str | None) -> set[str]:
-        """The owner's certificate groups in ``global`` (V-2): every VDOM sees them, but they
-        are changed in ``global`` only, and for every VDOM at once. None without VDOMs."""
+    async def _vdoms(self, target: TargetInfo) -> list[str]:
+        names = _by_key(await self._list(target, "system_vdom", None))
+        return [n for n in names if _VDOM_RE.fullmatch(n) and n != GLOBAL]
+
+    async def _global(self, target: TargetInfo, path: str) -> set[str]:
+        """The owner's global objects of a list (V-2), with virtual domains enabled: every VDOM
+        sees them, but they are changed globally only, and for every VDOM at once."""
+        entries = _by_key(await self._list(target, path, None))
+        return {name for name, entry in entries.items() if not _built_in(entry)}
+
+    async def _own(
+        self, target: TargetInfo, path: str, vdom: str | None
+    ) -> dict[str, Mapping[str, Any]]:
+        """The objects that belong to the view: without the global ones a VDOM sees too."""
+        entries = _by_key(await self._list(target, path, vdom))
         if vdom is None:
-            return set()
-        groups = _by_key(await self._list(target, _LOCAL_GROUP, GLOBAL))
-        return {name for name, entry in groups.items() if not _built_in(entry)}
+            return entries
+        shared = _by_key(await self._list(target, path, None))
+        return {name: entry for name, entry in entries.items() if name not in shared}
+
+    async def _elsewhere(self, target: TargetInfo, path: str, vdom: str | None) -> set[str]:
+        """The names of a list taken outside the view, with virtual domains enabled."""
+        taken: set[str] = set()
+        for view in (None, *await self._vdoms(target)):
+            taken |= set(_by_key(await self._list(target, path, view)))
+        return taken - set(await self._own(target, path, vdom))
 
     async def _place(self, target: TargetInfo, vdom: str | None) -> _Place:
         """The member the scope names, if this Connector may change it, or the group it will
         create there."""
         scope = self._scope(target)
         groups = _by_key(await self._list(target, _LOCAL_GROUP, vdom))
-        shared = await self._global_groups(target, vdom)
+        shared = await self._global(target, _LOCAL_GROUP) if vdom is not None else set()
         if scope.group in shared:
             raise ConnectorError(DEVICE_UNSUPPORTED, _UNSUPPORTED_DETAIL[UNSUPPORTED_GLOBAL])
         if scope.group.endswith(PROFILE_GROUP_SUFFIX):
@@ -731,6 +783,11 @@ class FortiADCConnector:
         now = used[profile]
         if scope.group in used.values() or now in shared or not _built_in(groups.get(now, {})):
             return None
+        if vdom is not None and profile in await self._global(target, _PROFILE):
+            raise ConnectorError(
+                DEVICE_UNSUPPORTED,
+                "the client SSL profile belongs to every VDOM and is changed in global only",
+            )
         if scope.member != CREATED_MEMBER:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "group member not found")
         leftover = scope.group in groups
@@ -930,28 +987,36 @@ class FortiADCConnector:
         self,
         target: TargetInfo,
         vdom: str | None,
+        store: str,
         certificate: str,
         chain: Sequence[x509.Certificate],
     ) -> str:
         """The intermediates of the certificate object and their group on the device; returns
         the group. A name taken by something else (the chain was replaced since, or an object
-        made by hand) is left alone: the content's name is used instead."""
+        made by hand) is left alone: the content's name is used instead. ``store``: the VDOM
+        (or ``global``) that gets them, empty while virtual domains are off."""
         present = _by_key(await self._list(target, _CA, vdom))
         names = [
-            name if name not in present or _holds(present[name], cert) else content_ca_name(cert)
+            name
+            if name not in present or _holds(present[name], cert)
+            else content_ca_name(cert, store)
             for name, cert in zip(ca_names(certificate, len(chain)), chain, strict=True)
         ]
         group = group_name(certificate)
         if group in _by_key(await self._list(target, _CA_GROUP, vdom)):
             members = await self._members(target, _CA_GROUP, vdom, group)
             if not {_text(m.get("intmed_ca")) for m in members} <= set(names):
-                group = content_group_name(chain)
-        await self._intermediates(target, vdom, dict(zip(names, chain, strict=True)))
+                group = content_group_name(chain, store)
+        await self._intermediates(target, vdom, store, dict(zip(names, chain, strict=True)))
         await self._ensure_group(target, vdom, group, names)
         return group
 
     async def _intermediates(
-        self, target: TargetInfo, vdom: str | None, wanted: Mapping[str, x509.Certificate]
+        self,
+        target: TargetInfo,
+        vdom: str | None,
+        store: str,
+        wanted: Mapping[str, x509.Certificate],
     ) -> None:
         """Each certificate of ``wanted`` on the device under its name, added when missing."""
         present = _by_key(await self._list(target, _CA, vdom))
@@ -962,8 +1027,8 @@ class FortiADCConnector:
                     target,
                     "POST",
                     _CA_UPLOAD,
-                    vdom=vdom or ROOT_VDOM,
-                    form={"mkey": name, "passwd": "", "vdom": vdom or ROOT_VDOM},
+                    vdom=store or ROOT_VDOM,
+                    form={"mkey": name, "passwd": "", "vdom": store or ROOT_VDOM},
                     files={"cert": (f"{name}.crt", _pem(cert), "application/octet-stream")},
                 )
             elif not _holds(entry, cert):
@@ -1002,6 +1067,7 @@ class FortiADCConnector:
         self,
         target: TargetInfo,
         vdom: str | None,
+        store: str,
         name: str,
         leaf: x509.Certificate,
         material: CertMaterial,
@@ -1013,7 +1079,7 @@ class FortiADCConnector:
             "type": "CertKey",
             "mkey": name,
             "passwd": password,
-            "vdom": vdom or ROOT_VDOM,
+            "vdom": store or ROOT_VDOM,
         }
         key = _encrypted_key(material, password.encode("ascii"))
         del password
@@ -1022,7 +1088,7 @@ class FortiADCConnector:
                 target,
                 "POST",
                 _LOCAL_UPLOAD,
-                vdom=vdom or ROOT_VDOM,
+                vdom=store or ROOT_VDOM,
                 form=form,
                 files={
                     "cert": (f"{name}.crt", _pem(leaf), "application/octet-stream"),
@@ -1112,33 +1178,68 @@ class FortiADCConnector:
         entry = _by_key(await self._list(target, _LOCAL, vdom)).get(FACTORY_CERT, {})
         return FACTORY_SHA256 if _text(entry.get("pin-sha256")) == FACTORY_SPKI else None
 
+    async def _name(
+        self,
+        target: TargetInfo,
+        vdom: str | None,
+        store: str,
+        material: CertMaterial,
+        leaf: x509.Certificate,
+        chain_length: int,
+    ) -> tuple[str, bool]:
+        """(the certificate object's name, whether it is there already: ours, with the same
+        certificate). With virtual domains (``store``) a name that another place uses, for the
+        certificate or its chain, is given the VDOM's; refused before anything is written when
+        that is taken too (WP-4g)."""
+        names = [object_name(material)]
+        if store:
+            names.append(vdom_object_name(material, store))
+        if not all(_NAME_RE.fullmatch(name) for name in names):
+            raise ConnectorError(DEVICE_REJECTED, "certificate name not accepted by FortiADC")
+        own = await self._own(target, _LOCAL, vdom)
+        for name in names:
+            entry = own.get(name, {})
+            if _text(entry.get("comments")) == MARKER and _holds(entry, leaf):
+                return name, True
+        if store and names[0] not in own:
+            certificates = await self._elsewhere(target, _LOCAL, vdom)
+            cas = await self._elsewhere(target, _CA, vdom)
+            groups = await self._elsewhere(target, _CA_GROUP, vdom)
+            for name in names:
+                if name in own or name in certificates:
+                    continue
+                if chain_length and (
+                    group_name(name) in groups or cas & set(ca_names(name, chain_length))
+                ):
+                    continue
+                return name, False
+        elif names[0] not in own:
+            return names[0], False
+        raise ConnectorError(DEVICE_REJECTED, "an object with this name already exists")
+
     async def upload(
         self, target: TargetInfo, service: str, material: CertMaterial
     ) -> UploadedObject:
         self._service(service)
-        vdom = self._view(target, service, await self._settings(target))
+        settings = await self._settings(target)
+        vdom = self._view(target, service, settings)
+        # The place that gets the objects; empty while virtual domains are off.
+        store = (vdom or GLOBAL) if _enabled(settings.get("vdom-admin")) else ""
         # The scope must exist and be one this Connector handles before anything is written.
         await self._bound(target, service, vdom)
         leaf = _load(material.leaf_pem)
         if leaf is None or _sha256(leaf) != material.fingerprint:
             raise ConnectorError(DEVICE_API_ERROR, "certificate material is not consistent")
-        name = object_name(material)
-        if not _NAME_RE.fullmatch(name):
-            raise ConnectorError(DEVICE_REJECTED, "certificate name not accepted by FortiADC")
-        existing = _by_key(await self._list(target, _LOCAL, vdom)).get(name)
-        if existing is not None and (
-            _text(existing.get("comments")) != MARKER or not _holds(existing, leaf)
-        ):
-            raise ConnectorError(DEVICE_REJECTED, "an object with this name already exists")
         chain = [
             c
             for pem in material.chain_pem
             if (c := _load(pem)) is not None and not _is_self_signed(c)
         ]
-        group = await self._chain(target, vdom, name, chain) if chain else ""
-        if existing is None:
+        name, existing = await self._name(target, vdom, store, material, leaf, len(chain))
+        group = await self._chain(target, vdom, store, name, chain) if chain else ""
+        if not existing:
             try:
-                await self._import(target, vdom, name, leaf, material)
+                await self._import(target, vdom, store, name, leaf, material)
             except ConnectorError:
                 # Without its marker the object would block every later push of this
                 # certificate. The name was free before, so what is there now is ours.
@@ -1187,9 +1288,14 @@ class FortiADCConnector:
                 raise
         ours = {
             name
-            for name, entry in _by_key(await self._list(target, _LOCAL, vdom)).items()
+            for name, entry in (await self._own(target, _LOCAL, vdom)).items()
             if _text(entry.get("comments")) == MARKER
         }
+        if vdom is None and ours - kept and _enabled(settings.get("vdom-admin")):
+            # A VDOM's group may use a global certificate (put there by hand).
+            certificates, used_groups = await self._used_by_vdoms(target)
+            kept |= certificates
+            groups |= used_groups
         deleted = [n for n in sorted(ours - kept) if await self._delete(target, _LOCAL, vdom, n)]
         # A kept certificate of ours whose group was not recorded: which group it needs for a
         # rollback is unknown, so leave the groups alone.
@@ -1197,6 +1303,18 @@ class FortiADCConnector:
         if deleted and not unknown:
             await self._drop_groups(target, vdom, groups, deleted)
         return deleted
+
+    async def _used_by_vdoms(self, target: TargetInfo) -> tuple[set[str], set[str]]:
+        """(certificates, intermediate CA groups) the certificate groups of any VDOM use."""
+        certificates: set[str] = set()
+        groups: set[str] = set()
+        for view in await self._vdoms(target):
+            for group in _by_key(await self._list(target, _LOCAL_GROUP, view)):
+                for member in await self._members(target, _LOCAL_GROUP, view, group):
+                    for extra in ("", "extra_"):
+                        certificates.add(_text(member.get(f"{extra}local_cert")))
+                        groups.add(_text(member.get(f"{extra}intermediate_cag")))
+        return certificates, groups
 
     async def _drop_groups(
         self, target: TargetInfo, vdom: str | None, kept: set[str], deleted: Sequence[str]
@@ -1207,7 +1325,7 @@ class FortiADCConnector:
         when they hold nothing but intermediates of ours (WP-4d N-4), and those named after
         their content."""
         bases = {group_name(name): chain_base(name) for name in deleted}
-        for group in _by_key(await self._list(target, _CA_GROUP, vdom)):
+        for group in await self._own(target, _CA_GROUP, vdom):
             base = bases.get(group)
             if group in kept or (base is None and not _OUR_GROUP_RE.fullmatch(group)):
                 continue
@@ -1250,11 +1368,13 @@ class FortiADCConnector:
         await self._ha_guard(target)
         settings = await self._settings(target)
         views: list[str | None] = [None]
+        # Global ones cannot be changed from a VDOM (V-2, WP-4g).
         shared: set[str] = set()
+        shared_profiles: set[str] = set()
         if _enabled(settings.get("vdom-admin")):
-            names = _by_key(await self._list(target, "system_vdom", None))
-            views = [n for n in names if _VDOM_RE.fullmatch(n) and n != GLOBAL]
-            shared = await self._global_groups(target, GLOBAL)
+            views = list(await self._vdoms(target))
+            shared = await self._global(target, _LOCAL_GROUP)
+            shared_profiles = await self._global(target, _PROFILE)
         truncated = False
         options: list[ScopeOption] = []
         users: dict[str, list[str]] = {_text(settings.get("https-server-cert")): [GUI_SETTING]}
@@ -1275,6 +1395,7 @@ class FortiADCConnector:
                 name = profile_group_name(profile)
                 if (
                     not _built_in(profiles[profile])
+                    and profile not in shared_profiles
                     and _built_in(groups.get(used, {}))
                     and not {used, name} & shared
                 ):
