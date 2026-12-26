@@ -87,6 +87,7 @@ SSL VPN 與防火牆認證（M5 WP-3，W3-i，未實機驗證）：同一個 Tok
   end
   ```
 
+- 沒有指派的 VDOM 也不會出現在「從設備讀取」的清單，畫面只看得到 `root`（2026-12-26 實機確認：指派 `vd1` 後就讀得到）。清單少了 VDOM 時，先檢查這個設定。
 - FortiOS 7.2.9、7.2.10 的已知問題 830538：在 global 匯入的 local 憑證可能只出現在第一個 VDOM（7.2.11 修正；Fortinet 社群技術文章「Certificate does not populate in all VDOMs …」）。CertRoboX 在 `root` 以 `scope=global` 匯入、只在 `root` 使用；其他 VDOM 以 `scope=vdom` 匯入該 VDOM，不依賴 global 憑證出現在其他 VDOM。
 - 實體 FortiGate 到了先跑唯讀診斷 `fgt-vdom-diag.py`（不在 repo，只有 GET，不印 Token）：`vdom-mode`、VDOM 清單、每個 VDOM 是否能存取、SSL VPN 與認證的憑證、`root` 不帶參數與各 VDOM 的憑證清單（`range`、`source`）。
 

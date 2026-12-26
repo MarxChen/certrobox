@@ -4406,3 +4406,41 @@ VDOM 的部分依文件實作，未實機驗證。
 內容：後端 `app/connectors/fortiadc.py`（`_drop_groups` 是**清理邏輯**，請人工審閱）；前端 `TopologyNodeCard.vue`、`useTopologyText.ts`、中英文文字；`docs/ui/components/TopologyCanvas.md`（卡片排列依 14:26 的指定）、`docs/connectors/fortiadc.md`、`status.md`、README。
 
 測試：`tests/test_fortiadc_connector.py`（名稱長度與識別碼、每張憑證自己的鏈、名稱被使用時、清理新舊名稱）、前端 `useTopologyText.spec.ts`。
+
+結果：已合併 PR #100（2026-12-26 14:55，main `4a98a3b`）；crx-dev 實測 8 項與 3 項手動檢查都通過（專案負責人 2026-12-26 15:08 回報）。
+
+## M5 WP-4e：SSL Check 位址填錯時，推送前就擋下（2026-12-26）
+
+範圍：專案負責人 2026-12-26 14:26 認為 SSL Check 填錯就讓整個推送失敗並不合理；14:36 選擇「推送前就擋下」，並提出先對照 Virtual Server 的 IP 與埠；14:58 選擇「IP 或埠不同時再比對憑證，也不符才擋」。分支 `feat/m5-wp4e-ssl-check-guard`，從 main `4a98a3b` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| K-1 | 推送前比對：SSL Check 位址出示的憑證，必須是這個服務在設備上目前使用的憑證，否則停下，不改設備 |
+| K-2 | 結果是「失敗，設備未變更」，原因請使用者檢查位址；不自動重試 |
+| K-3 | SNI 不誤擋：群組有多張憑證時，出示任何一張都算；FortiWeb 的 `sni` 服務不比對 |
+| K-4 | 無法判斷時照原本的流程：推送前連不到、設備沒有回報目前的憑證 |
+| K-5 | 比對通過、推送後不是新憑證時，維持自動回滾 |
+| K-6 | 適用所有設備；FortiADC 先對照位址（K-10～K-12），憑證以公鑰比對 |
+| K-7 | 推送紀錄步驟的 `mismatch` 等代碼改成中文 |
+| K-8 | 新增綁定選了 Virtual Server 後，自動帶入它的 IP 與埠；已經自己填過的不覆蓋 |
+| K-9 | 新增與編輯綁定時，填的 IP 或埠不屬於這個群組的 Virtual Server 就提醒，並列出設備上的位址；仍可儲存 |
+| K-10 | 推送前 IP 與埠符合：照常推送 |
+| K-11 | 不符，但出示的是這個群組的憑證（NAT、負載平衡）：照常推送並加註警告 |
+| K-12 | 不符，出示別的憑證或連不到：停下，不改設備，並寫出設備上的位址 |
+
+### 判讀
+
+- 資料表、Connector 介面的方法與工作協定的格式都沒有變。位址與公鑰放在 `ScopeOption.details`，怎麼比對放在 `DeviceBinding.details` 的 `serves`；兩者都是公開資料。
+- 管理介面的 SSL Check 就是目標自己的位址時不比對：agent 連的就是那裡，位址不會錯；設備可能只是還沒重新載入上一次的憑證。
+- 設備目前用的已經是這張新憑證時不比對，讓上次沒有生效的推送可以重做。
+- 設備的清單讀不到時不擋，加註 `confirm_not_compared`：推送後的確認與回滾還在。
+- FortiWeb 7.6.11 不回報憑證內容，`server_policy` 無法事先比對，維持原本的流程。
+- 多個 IP 的網域，要全部都是這個群組的位址才算符合，因為推送後的確認也要求全部換成新憑證。
+
+內容：後端 `app/agent/address_guard.py`（新）、`app/agent/runner.py` 的 `_check_place`（**推送流程**，請人工審閱；回滾的條件不變）、`app/agent/confirm.py`、`app/connectors/base.py`、`fortiadc.py`、`fortiweb.py`、`app/certs/parse.py`；前端 `composables/sslCheckAddress.ts`（新）、`BindingDialog.vue`、`VirtualServerPicker.vue`、中英文文字；`docs/connectors/fortiadc.md`、`fortiweb.md`、`fortigate.md`、`status.md`、README。
+
+測試：`tests/test_address_guard.py`（三種結果、多個埠與範圍、多個 IP、無法判斷、仍會回滾）、`tests/test_fortiadc_connector.py`（填到別的 Virtual Server、NAT、讀不到清單、回報的位址）、前端 `sslCheckAddress.spec.ts`。
+
+同時記錄：專案負責人 2026-12-26 備妥開了 VDOM 的 FortiGate 與 FortiADC。FortiGate 起初只讀到 `root`，原因是 REST API 管理員沒有指派 `vd1`，指派後讀得到（15:01）。兩種設備在 VDOM 的推送都還沒有實機測試。

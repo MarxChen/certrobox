@@ -31,7 +31,7 @@
 | 埠 | HTTPS 管理埠（預設 443） |
 | 參數 | 無。WP-4b 的 `create_group` 已取消，先前存的值不再使用（T-3） |
 | 帳密 | `api_token`：REST API 管理員的 Token（只能寫入，不會顯示） |
-| 綁定 | `cert_group` 的 SSL Check 位址填使用這個群組的 Virtual Server（例如 `www.example.com@172.16.0.163:443`）；群組有多張憑證時，網域要對應這個成員的憑證 |
+| 綁定 | `cert_group` 的 SSL Check 位址填使用這個群組的 Virtual Server（例如 `www.example.com@172.16.0.163:443`）；選了 Virtual Server 會自動帶入 IP 與埠，網域要自己補。群組有多張憑證時，網域要對應這個成員的憑證。推送前會比對，見「推送前比對 SSL Check 位址」 |
 
 建好目標後先釘選管理介面的指紋（「讀取目前指紋」）。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
 
@@ -138,6 +138,22 @@
 - `management` 的指紋取自已釘選連線上設備出示的憑證。
 - 從設備移除後，清理要連到已換回 `Factory` 的管理介面。推送前就是 `Factory` 時用當時看到的指紋；否則只有在設備（經釘選的連線）回報 `Factory` 的公鑰與實驗室看到的出廠憑證相同時，才多信任那一張已知的出廠憑證。都不符合時清理會停下並警告 `cleanup_failed`，物件留在設備上，下次清理再刪。
 
+## 推送前比對 SSL Check 位址（M5 WP-4e）
+
+SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送後的確認卻看不到，結果整個回滾。所以推送前先用設備當下的設定比對，不對就停下，不改設備。只適用 `cert_group`：
+
+| SSL Check 的 IP 與埠 | 位址出示的憑證 | 結果 |
+| --- | --- | --- |
+| 是使用這個群組的 Virtual Server | 不影響 | 照常推送 |
+| 不是 | 這個群組目前的憑證 | 照常推送，加註警告 `confirm_other_address`（經過 NAT 或負載平衡，或同一張憑證的另一個 Virtual Server） |
+| 不是 | 別的憑證，或連不到 | `failed_unchanged`，代碼 `confirm_wrong_address`，步驟寫出設備上的位址 |
+
+- 位址來自 `GET load_balance_virtual_server` 的 `address`（`addr-type` 是 `ipv6` 時用 `address6`）與 `port`。7.6.8 回報的 `port` 尾端有一個空白，例如 `443 `；最多 8 個，可以是範圍，例如 `80-90 100`（[文件](https://docs.fortinet.com/document/fortiadc/7.6.4/administration-guide/970956)）。IPv6 與多個埠沒有在實機看過。
+- 憑證以公鑰比對：設備回報的 `pin-sha256`，與位址出示的憑證自行計算的值。群組有多張憑證（SNI）時，出示其中任何一張都算。
+- 沒有 Virtual Server 使用這個群組，或有 Virtual Server 沒有回報位址時，只比對憑證（不符時 `confirm_wrong_certificate`）。
+- 讀不到清單時照常推送，加註 `confirm_not_compared`；推送後的確認與回滾不變。
+- 開啟 VDOM 時，這一步會讀每個 VDOM 的清單，只讀取。
+
 ## 讀取設備的群組成員（F-6）
 
 `inventory()` 只用 GET，先做 HA 保護：列出每個 Local Certificate Group 的成員、目前的憑證、使用這個群組的 Virtual Server，以及憑證被哪些成員或管理介面（`HTTPS Server Cert`）使用。開啟 VDOM 時逐一讀每個 VDOM，使用者名稱前面加上 `<VDOM>: `。
@@ -145,6 +161,8 @@
 `unsupported`：`built_in`（內建群組）、`global_group`（在 `global` 建立的群組）、`multiple_certificates`（第二張憑證）、`ocsp_stapling`。
 
 另外列出推送可以建立的群組（一律列出，要不要用由新增綁定的開關決定）：`details.replaced_group` 是 Profile 目前使用的內建群組，`details.certificate` 是目前對外的憑證。
+
+`details.addresses` 是使用這個群組的 Virtual Server 位址，順序與 `used_by` 相同，以 `;` 分隔，例如 `172.16.0.63:443;172.16.0.64:80-90 100`；讀不到位址的留空，超過 200 字時截斷並以 `...` 結尾。`details.public_key` 是憑證公鑰的 SHA-256。兩者用在 SSL Check 位址的帶入、提醒與推送前比對（M5 WP-4e）。
 
 設備沒有參照數，所以「沒人使用才刪除」依上面讀到的使用者判斷；清單看不到的使用，由設備拒絕刪除（-23）擋下。
 
@@ -162,7 +180,7 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 
 ## VDOM（F-5）
 
-> **依文件實作，未實機驗證。** 兩台實驗室 FortiADC 都沒開 VDOM。
+> **依文件實作，推送未實機驗證。** 2026-12-26 在 8.0.4（開了 VDOM，另有 `804-vd1`）的目標頁確認讀得到兩個 VDOM 的群組。同一個群組名稱在兩個 VDOM 都有，兩邊是否互相獨立還沒確認。
 
 - 沒開 VDOM（`vdom-admin` 是 `disable`）：請求不帶 `?vdom=`（只有兩個上傳帶 `vdom=root`，與探測相同）；綁定填了 `root` 以外的 VDOM 時回 `device_invalid_params`。
 - 開了 VDOM：`cert_group` 的請求都帶綁定的 `vdom`，憑證匯入到那個 VDOM；`management` 用 `global`。`global` 不能當成綁定的 VDOM。
