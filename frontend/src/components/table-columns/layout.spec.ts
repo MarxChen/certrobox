@@ -82,7 +82,49 @@ describe('resolveLayout', () => {
     ])
   })
 
-  it('keeps the stored order and visibility, drops unknown columns and appends new ones', () => {
+  it('puts columns added later after the one they follow in the definitions (M5 WP-4l)', () => {
+    const def = (key: string, pin?: ColumnDef['pin']): ColumnDef => ({
+      key,
+      defaultVisible: true,
+      defaultWidth: 100,
+      ...(pin ? { pin } : {}),
+    })
+    const stored = {
+      columns: ['name', 'check', 'certificate', 'actions'].map((key) => ({
+        key,
+        visible: key !== 'check',
+        export: null,
+      })),
+      widths: { certificate: 260 },
+    }
+    const defs = [
+      def('name', 'start'),
+      def('address'),
+      def('sni'),
+      def('certificate'),
+      def('check'),
+      def('last'),
+      def('actions', 'end'),
+    ]
+    const resolved = resolveLayout(defs, stored)
+    // The moved, hidden and resized columns stay as they were.
+    expect(resolved.map((c) => [c.key, c.visible, c.width])).toEqual([
+      ['name', true, 100],
+      ['address', true, 100],
+      ['sni', true, 100],
+      ['check', false, 100],
+      ['last', true, 100],
+      ['certificate', true, 260],
+      ['actions', true, 100],
+    ])
+    // A new first column goes to the start.
+    expect(resolveLayout([def('id'), def('certificate')], stored).map((c) => c.key)).toEqual([
+      'id',
+      'certificate',
+    ])
+  })
+
+  it('keeps the stored order and visibility, drops unknown columns and adds new ones', () => {
     const resolved = resolveLayout(DEFS, {
       columns: [
         { key: 'hash', visible: true, export: false },
@@ -106,7 +148,9 @@ describe('resolveLayout', () => {
       ],
       widths: { action: 10, ts: 99999 },
     })
-    expect(resolved[0]).toEqual({ key: 'action', visible: true, export: true, width: 120 })
+    expect(resolved.filter((c) => c.key === 'action')).toEqual([
+      { key: 'action', visible: true, export: true, width: 120 },
+    ])
     expect(resolved.find((c) => c.key === 'ts')?.width).toBe(MAX_COLUMN_WIDTH)
   })
 
