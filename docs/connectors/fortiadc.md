@@ -1,8 +1,8 @@
 # FortiADC Connector
 
-程式：`backend/app/connectors/fortiadc.py`（M5 WP-4、WP-4b、WP-4c、WP-4d）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）與「M5 WP-4d」（N-1～N-10）。
+程式：`backend/app/connectors/fortiadc.py`（M5 WP-4、WP-4b、WP-4c、WP-4d）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）、「M5 WP-4d」（N-1～N-10）與「M5 WP-4g」（G-1～G-7）。
 
-> **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 的完整流程已在 7.6.8 由專案負責人手動確認（2026-12-26）：換群組成員、自動建立群組、SSL Check 不符時回滾、從設備移除並換回推送前的設定。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。**未實機驗證**：換管理介面憑證、VDOM、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
+> **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 的完整流程已在 7.6.8 由專案負責人手動確認（2026-12-26）：換群組成員、自動建立群組、SSL Check 不符時回滾、從設備移除並換回推送前的設定。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。VDOM 的 API 行為在 8.0.4 以兩次寫入探測確認（2026-12-26，見「VDOM」）。**未實機驗證**：換管理介面憑證、在 VDOM 的完整推送、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
 
 ## 範圍
 
@@ -98,13 +98,13 @@
 | --- | --- | --- |
 | `GET system_ha/status` | `local_state`（單機是 `Standalone`），HA 保護用 | 已驗證（單機） |
 | `GET system_global` | `https-server-cert`、`default-intermediate-ca-group`、`vdom-admin` | 已驗證 |
-| `GET system_vdom` | VDOM 清單（只有開啟 VDOM 時才讀） | 已驗證（只有 `root`） |
+| `GET system_vdom` | VDOM 清單（只有開啟 VDOM 時才讀） | 已驗證 |
 | `GET system_certificate_local` | `mkey`、`comments`、`sn`、`fingerprint`（SHA-1）、`pin-sha256`（公鑰的 SHA-256）；沒有 PEM、沒有憑證的 SHA-256，也沒有參照數 | 已驗證 |
 | `GET system_certificate_intermediate_ca`、`..._group`、`..._group_child_group_member?pkey=` | 中繼 CA 與群組（中繼 CA 沒有註解欄位） | 已驗證、寫入探測 |
 | `GET system_certificate_local_cert_group`、`..._child_group_member?pkey=` | 群組與成員：`local_cert`、`intermediate_cag`、`extra_local_cert`、`OCSP_stapling`、`_noneditable` | 已驗證 |
 | `GET load_balance_client_ssl_profile` | `local_certificate_group`、`_noneditable`（內建的 Profile） | 已驗證 |
 | `GET load_balance_virtual_server` | 使用群組的 Virtual Server。取名稱含 `ssl`、值是某個 Client SSL Profile 名稱的欄位 | 已驗證（7.6.8；欄位名稱沒有記錄） |
-| `GET system_certificate_local_cert_group?vdom=global` | `global` 的群組，只有開啟 VDOM 時才讀（V-2） | 文件 |
+| 上列憑證、中繼、群組與 Profile 的清單，不帶 `?vdom=` | 開啟 VDOM 時的全域物件（V-2、G-1） | 寫入探測（Profile 除外） |
 
 ### 寫入
 
@@ -121,7 +121,7 @@
 | `commit` | —（設定即時生效） | |
 | `cleanup` | `DELETE system_certificate_local?mkey=`，再刪這些憑證名稱對應的群組與中繼 CA，以及沒人使用的舊名稱（`crx-<16 碼>_chaincagrp`、`crx-ca-…`）。群組裡有其他中繼 CA 時不刪。使用中的物件設備會拒絕刪除（-23） | 寫入探測 |
 
-- 憑證名稱 `<憑證簡稱>-<到期日 yyyymmdd>`，最長 35 字（設備上限）；太長時截短簡稱，保留日期。同名物件只有「有標記而且是同一張憑證」（序號、SHA-1、公鑰 SHA-256 都相同）才沿用，否則拒絕，不覆蓋。
+- 憑證名稱 `<憑證簡稱>-<到期日 yyyymmdd>`，最長 35 字（設備上限）；太長時截短簡稱，保留日期。開了 VDOM 而名稱已被別處使用時加上 VDOM（見「VDOM」）。同名物件只有「有標記而且是同一張憑證」（序號、SHA-1、公鑰 SHA-256 都相同）才沿用，否則拒絕，不覆蓋。
 - **中繼的名稱**（M5 WP-4d）跟著憑證，方便在設備上對照：群組 `<憑證名稱>_chaincagrp`、中繼 CA `<憑證名稱>_chainca`；有多張中繼時是 `_chainca1`、`_chainca2`，從簽發這張憑證的那一張開始。FortiADC 的名稱最長 35 字，群組建立後不能改名（[文件](https://docs.fortinet.com/document/fortiadc/6.1.1/handbook/552876)），所以：
   1. 憑證名稱在 24 字以內：照用，例如 `www-20270110_chaincagrp`。
   2. 較長：年份改兩位數，例如 `crx-renewal-certs-270110_chaincagrp`。
@@ -180,14 +180,25 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 
 ## VDOM（F-5）
 
-> **依文件實作，未實機驗證。** 實驗室的 8.0.4 在 2026-12-26 16:14 重新上傳授權後才能使用 VDOM，測試待執行。
->
-> 補上授權之前看到兩個現象，不能當成有授權設備的行為，要重新確認：寫入 `?vdom=global` 回「Virtual domain not found」（-289），讀取則是空的清單；同一個群組名稱出現在兩個 VDOM。前者若在有授權的設備也發生，管理介面憑證的推送會被拒絕（不改設備），`global` 群組的保護（V-2）也判斷不到。先跑探測腳本 `fadc-write-probe4.py`（不在 repo），再推送。
+> **API 的行為已用寫入探測確認**（2026-12-26 16:17、16:34，8.0.4，Independent Network，VDOM `root` 與 `804-vd1`）；**CertRoboX 在 VDOM 的完整推送還沒有實機驗證**。
+
+設備的行為：
+
+- 請求不帶 `?vdom=` 就是全域，只列出全域物件，不含各 VDOM（包括 `root`）自己的物件。
+- 讀取帶 `?vdom=global` 會被拒絕（憑證）或回空清單（群組、Virtual Server）；只有匯入憑證與中繼時要帶 `vdom=global`。匯入沒有帶 `vdom` 回 -56。
+- 全域的憑證、中繼與群組每個 VDOM 都看得到，也能放進 VDOM 自己的群組，但 VDOM 不能修改（-37，[文件](https://docs.fortinet.com/document/fortiadc/7.4.1/handbook/688100)）。
+- 憑證、中繼與憑證群組的名稱全設備不能重複。別的 VDOM 用過的名稱回 -15，而且在這裡看不到是誰佔用。中繼 CA 群組沒有單獨測，視為相同。
+
+CertRoboX 的做法：
 
 - 沒開 VDOM（`vdom-admin` 是 `disable`）：請求不帶 `?vdom=`（只有兩個上傳帶 `vdom=root`，與探測相同）；綁定填了 `root` 以外的 VDOM 時回 `device_invalid_params`。
-- 開了 VDOM：`cert_group` 的請求都帶綁定的 `vdom`，憑證匯入到那個 VDOM；`management` 用 `global`。`global` 不能當成綁定的 VDOM。
+- 開了 VDOM：`cert_group` 的請求都帶綁定的 `vdom`，憑證匯入到那個 VDOM；`management` 用全域。`global` 不能當成綁定的 VDOM。
+- 每個 VDOM 與全域各用自己的物件：不沿用全域的憑證，清理與移除也只動綁定所在的地方（G-2）。
+- 憑證或它的中繼會用到的名稱已被別處使用時，憑證改名為 `<憑證簡稱>-<VDOM>-<到期日>`，例如 `www-804-vd1-20270325`，管理介面是 `www-global-20270325`；超過 35 字時截短並加 4 碼識別碼。中繼與中繼群組跟著憑證名稱（G-3）。
+- 名稱在寫入前先讀每個 VDOM 確認；加上 VDOM 後仍被使用就停下，設備不變更（G-4）。
+- 清理全域的憑證前，先確認沒有 VDOM 的群組使用它（G-6）。
 - 新增綁定時，Virtual Server 選單顯示「VDOM: 名稱」，選了就自動帶入 VDOM（V-1）。
-- 在 VDOM 建立的憑證與群組只有該 VDOM 看得到；在 `global` 建立的，每個 VDOM 都看得到，但只能在 `global` 修改（[文件](https://docs.fortinet.com/document/fortiadc/7.4.1/handbook/688100)）。`global` 的群組標示為「全域群組，不能在這裡更換」，推送也會在改設備之前擋下（V-2）：換了會影響所有 VDOM。
+- 全域的群組標示為「全域群組，不能在這裡更換」，推送也會在改設備之前擋下（V-2）：換了會影響所有 VDOM。全域的 Client SSL Profile 同樣不提供自動建立群組（G-5）。
 - 自動建立的群組、成員與憑證都在 Profile 所在的 VDOM，回滾也只動這個 VDOM（V-3）。
 - Independent Network 與 Share Network 兩種模式用同一套做法：[文件](https://docs.fortinet.com/document/fortiadc/7.4.2/cli-reference/210026)只寫網路與管理權限不同。
 - Independent Network 的不同 VDOM 可以有相同的 IP。SSL Check 位址要填 crx-agent 連得到的那一個；連不到就留空，改以讀回設備設定確認（V-6）。
@@ -217,9 +228,10 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 
 ## 已知限制
 
-- 上方「未實機驗證」的三項：換管理介面憑證、VDOM、HA 叢集。
+- 上方「未實機驗證」的三項：換管理介面憑證、在 VDOM 的完整推送、HA 叢集。
 - 出廠管理憑證每台相同（見「注意」）。
 - 內建群組（沒有選擇自動建立時）、`global` 的群組、雙憑證、OCSP Stapling 的成員不支援。
+- 兩個 VDOM 有同名的 Client SSL Profile，而且都要自動建立群組時，第二個會因為群組重名被拒絕，Profile 不變更。設備是否允許 Profile 同名沒有測過。
 - 自動建立的群組只有一張憑證；要用 SNI 時，先在設備上加成員，再為每個成員建立綁定。之後要從設備移除第一張憑證，得先移走其他成員。
 - 沒有填 SSL Check 位址時，自動建立與移除後只確認設備設定，不會確認對外的憑證。
 - 建立綁定後、第一次推送前，如果 Client SSL Profile 被刪除，推送會回 `device_invalid_params`（找不到群組），不改設備。
