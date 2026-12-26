@@ -15,6 +15,7 @@ from app.connectors.base import (
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
     DEVICE_UNSUPPORTED,
+    SERVER_PROFILES_DETAIL,
     ConnectorError,
     DeviceBinding,
 )
@@ -295,6 +296,12 @@ async def test_a_global_group_is_listed_once(adc: FakeFortiADC, versions: Versio
     assert option.used_by == (f"{ROOT}: {VIRTUAL_SERVER}", f"{VDOM}: {VIRTUAL_SERVER}")
     assert option.details["profile"] == f"{ROOT}: {PROFILE}, {VDOM}: {PROFILE}"
     assert option.details[ADDRESSES_DETAIL] == "172.16.0.63:443;172.16.0.64:8443"
+    # WP-4j: which of the profiles each virtual server uses.
+    adc.views[VDOM].profiles["second-ssl"] = SHARED
+    adc.views[VDOM].servers[VIRTUAL_SERVER] = "second-ssl"
+    again = await connector().inventory(target(adc, {}))
+    [option] = [o for o in again.scopes["cert_group"] if o.scope["group"] == SHARED]
+    assert option.details[SERVER_PROFILES_DETAIL] == f"{PROFILE};second-ssl"
     # The other VDOM's own group is listed there, as before.
     assert scope_of(OTHER) in [o.scope for o in found.scopes["cert_group"]]
     [obj] = [o for o in found.objects if o.name == "www-20260301"]

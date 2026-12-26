@@ -278,6 +278,18 @@ async def test_fortiadc_member_and_gui_end_to_end(
     response = await admin.post(push_url(member_binding), json={})
     job = response.json()
     assert (job["outcome"], job["scope"]) == ("success", SCOPE), response.text
+    # WP-4j: the job and the binding say which virtual servers that is, and the read which
+    # certificate of the library is there.
+    assert job["usage"]["used_by"] == [VIRTUAL_SERVER]
+    [bound] = (await admin.get(url)).json()
+    assert bound["usage"]["used_by"] == [VIRTUAL_SERVER]
+    assert (await admin.get(inventory_url)).json()["certificates"] == []
+    [known] = (await admin.post(inventory_url)).json()["certificates"]
+    assert (known["object_name"], known["certificate_id"], known["version_no"]) == (
+        adc.member()["local_cert"],
+        certificate_id,
+        1,
+    )
     async with sessionmaker() as db:
         version_id = await db.scalar(
             select(Certificate.current_version_id).where(Certificate.id == certificate_id)

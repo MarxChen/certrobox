@@ -115,6 +115,7 @@ from app.connectors.base import (
     INVENTORY_MAX,
     PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
+    SERVER_PROFILES_DETAIL,
     SERVES_DETAIL,
     SERVES_LISTED,
     USED_BY_MAX,
@@ -478,8 +479,9 @@ def _server_address(entry: Mapping[str, Any]) -> str:
     return f"[{ip}]:{ports}" if ip.version == 6 else f"{ip}:{ports}"
 
 
-def _addresses(segments: Sequence[str]) -> str:
-    """``ADDRESSES_DETAIL``: as many segments as fit, then ``ADDRESSES_CUT``."""
+def _segments(segments: Sequence[str]) -> str:
+    """One segment per virtual server (``ADDRESSES_DETAIL``, ``SERVER_PROFILES_DETAIL``): as many
+    as fit, then ``ADDRESSES_CUT``."""
     text = ";".join(segments)
     if len(text) <= ADDRESSES_MAX:
         return text
@@ -509,7 +511,7 @@ def _member_details(
             if certificate == FACTORY_CERT:
                 details[FACTORY_KEY_DETAIL] = "1"
     if any(addresses):
-        details[ADDRESSES_DETAIL] = _addresses(addresses)
+        details[ADDRESSES_DETAIL] = _segments(addresses)
     if _enabled(member.get("default")):
         details["default"] = "enable"
     if profiles:
@@ -529,6 +531,8 @@ class _GroupUse:
     profiles: list[str] = field(default_factory=list)
     # Virtual server, as ``used_by`` names it -> where it listens.
     servers: dict[str, str] = field(default_factory=dict)
+    # Virtual server -> its client SSL profile, in the same order.
+    profile_of: dict[str, str] = field(default_factory=dict)
 
 
 def _add_users(
@@ -558,10 +562,13 @@ def _member_options(
         for number, member in _by_key(members_of[group]).items():
             if not _OBJECT_RE.fullmatch(group) or not number.isdigit():
                 continue
+            details = _member_details(member, by.profiles, local, list(by.servers.values()))
+            if len(by.profiles) > 1:
+                details[SERVER_PROFILES_DETAIL] = _segments(list(by.profile_of.values()))
             options.append(
                 ScopeOption(
                     scope={"group": group, "member": int(number), "vdom": vdom},
-                    details=_member_details(member, by.profiles, local, list(by.servers.values())),
+                    details=details,
                     used_by=_names(list(by.servers)),
                     unsupported=_member_unsupported(entry, member),
                 )
@@ -1462,6 +1469,7 @@ class FortiADCConnector:
                 entry.profiles.append(f"{label}{profile}")
                 # A server has one client SSL profile, so no name comes twice.
                 entry.servers.update({f"{prefix}{s}": a for s, a in servers[profile].items()})
+                entry.profile_of.update({f"{prefix}{s}": profile for s in servers[profile]})
                 name = profile_group_name(profile)
                 if (
                     not _built_in(profiles[profile])

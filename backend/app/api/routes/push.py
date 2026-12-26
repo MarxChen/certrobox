@@ -35,7 +35,7 @@ from app.api.push_schemas import (
     PushStepOut,
     UnlockIn,
 )
-from app.api.routes.targets import Devices, target_out
+from app.api.routes.targets import Devices, target_out, usage_out
 from app.api.target_schemas import TargetOut
 from app.audit.auditor import Auditor
 from app.auth.principal import Principal
@@ -44,6 +44,7 @@ from app.egress.errors import EgressError
 from app.models import Binding, Certificate, CertVersion, PushJob, PushJobStep, Target
 from app.models.push import PushJobType, PushStatus, PushTrigger
 from app.push import service as svc
+from app.push.last_read import Place, usages
 from app.push.run import finish_job
 
 router = APIRouter(tags=["push"])
@@ -75,11 +76,16 @@ async def _outs(db: AsyncSession, jobs: Sequence[PushJob]) -> list[PushJobOut]:
             select(CertVersion.id, CertVersion.version_no).where(CertVersion.id.in_(version_ids))
         )
         numbers = {version_id: number for version_id, number in version_rows}
+    # The target belongs to the job's Site, so it is in the caller's read scope as well.
+    used = await usages(
+        db, {j.id: Place(j.target_id, j.tenant_id, j.service, j.scope) for j in jobs}
+    )
     return [
         PushJobOut.model_validate(job, from_attributes=True).model_copy(
             update={
                 "certificate_name": names.get(job.certificate_id),
                 "version_no": numbers.get(job.version_id),
+                "usage": usage_out(used.get(job.id)),
             }
         )
         for job in jobs

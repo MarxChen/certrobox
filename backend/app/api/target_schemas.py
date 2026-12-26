@@ -152,6 +152,16 @@ class BindingUpdate(BaseModel):
     confirm: Confirm | None = None
 
 
+class ScopeUsage(BaseModel):
+    """Where a scope is in use on the device, as the target's last device read
+    (``target_inventory``, M5 WP-2b) reported it; for example the server policies using an SNI
+    configuration. Stored data, not a live answer: ``read_at`` says when it was read. An empty
+    ``used_by`` means unused, or that the device does not tell for this service."""
+
+    used_by: list[str]
+    read_at: datetime
+
+
 class BindingOut(BaseModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
@@ -176,6 +186,8 @@ class BindingOut(BaseModel):
     agent_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    # None: no device read yet, or the read has no option for this scope (M5 WP-2e, WP-4j).
+    usage: ScopeUsage | None = None
 
 
 class DeviceKindOut(BaseModel):
@@ -201,6 +213,19 @@ class DeviceKindOut(BaseModel):
     inventory: bool = False
 
 
+class KnownCertificateOut(BaseModel):
+    """A certificate on the device that is in the certificate library (M5 WP-4j):
+    ``object_name`` is its name on the device. ``version_no`` is None when the read does not tell
+    which version it is."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    object_name: str
+    certificate_id: uuid.UUID
+    certificate_name: str
+    version_no: int | None
+
+
 class InventoryOut(BaseModel):
     """The target's last read of what it offers (M5 WP-2b): ``inventory`` is
     ``app.agent.protocol.InventoryRecord`` as JSON, None when never read."""
@@ -208,6 +233,8 @@ class InventoryOut(BaseModel):
     supported: bool
     read_at: datetime | None = None
     inventory: dict[str, Any] | None = None
+    # Only those a binding of this target could have and the caller can read.
+    certificates: list[KnownCertificateOut] = []
 
 
 class RemovalObjectOut(BaseModel):
