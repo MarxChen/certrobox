@@ -342,7 +342,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 自動建立憑證群組（M5 WP-4b、WP-4c）：自己建立的 Client SSL Profile 使用內建群組時，新增綁定會出現「推送時自動建立憑證群組」開關，預設關閉。打開後，推送會建立群組 `crx-<Profile 名稱>_certgrp` 並讓 Profile 改用它；失敗時改回內建群組。內建的 Profile 要先在設備上複製一份。
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。中繼跟著憑證命名（`<憑證名稱>_chainca`、`<憑證名稱>_chaincagrp`，最長 35 字，M5 WP-4d）。使用同一個群組的 Virtual Server 會一起換。
 - 從設備移除時，管理介面換回出廠 `Factory`；`cert_group` 還在使用 CertRoboX 推送的憑證時，先換回推送前的憑證（自動建立的群組則讓 Profile 改回內建群組並刪除該群組），再刪除（M5 WP-4c）。推送前的憑證已不在設備上，或自動建立的群組裡還有其他憑證時，不改設備。讀取設備的 API 與 FortiWeb 相同，列出群組成員與使用它的 Virtual Server。
-- 新增綁定（M5 WP-4b）：按「從設備讀取」後選 Virtual Server，自動帶出 Client SSL Profile、憑證群組與成員，以階梯圖顯示；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備，或群組還沒有 Virtual Server 使用時，可以改成手動填寫，不必選 Virtual Server。
+- 新增綁定（M5 WP-4b）：上次讀取超過 10 分鐘時會自動讀一次設備（M5 WP-4f，FortiWeb 與 FortiGate 也適用），也可以按「從設備讀取」；選 Virtual Server 後，自動帶出 Client SSL Profile、憑證群組與成員，以階梯圖顯示；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備，或群組還沒有 Virtual Server 使用時，可以改成手動填寫，不必選 Virtual Server。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。

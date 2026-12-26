@@ -4444,3 +4444,33 @@ VDOM 的部分依文件實作，未實機驗證。
 測試：`tests/test_address_guard.py`（三種結果、多個埠與範圍、多個 IP、無法判斷、仍會回滾）、`tests/test_fortiadc_connector.py`（填到別的 Virtual Server、NAT、讀不到清單、回報的位址）、前端 `sslCheckAddress.spec.ts`。
 
 同時記錄：專案負責人 2026-12-26 備妥開了 VDOM 的 FortiGate 與 FortiADC。FortiGate 起初只讀到 `root`，原因是 REST API 管理員沒有指派 `vd1`，指派後讀得到（15:01）。兩種設備在 VDOM 的推送都還沒有實機測試。
+
+結果：已合併 PR #101（2026-12-26 15:24，main `a27ef74`）；crx-dev 實測 8 項通過（15:37）。手動檢查（15:56）：第 5 項（FortiWeb 7.6.11 管理介面、FG-VM 的 SSL VPN）通過。第 1 項沒有帶入位址：表單用的是 WP-4e 之前讀的清單，處理見「M5 WP-4f」。第 3、4 項在讀取設備時就停止（`certificate group not found`），原因是專案負責人已在 FADC-768 刪除那個憑證群組（16:04 確認），不是程式問題。第 1、3、4 項待重建群組後重測。
+
+更正：專案負責人 15:57 說明 FortiADC-VM 沒有 VDOM 授權，16:14 回報 8.0.4 重新上傳授權後可以使用 VDOM。補上授權之前在 8.0.4 得到的結果不能代表有授權的設備，要重新探測；在那之前 FortiADC 的 VDOM 程式不修改，維持「未實機驗證」；看到的現象與之後的確認方式見 `docs/connectors/fortiadc.md`「VDOM」。FortiGate 的多 VDOM 用 FortiGate 40F（FortiOS 7.4.14）測試，讀取已確認。
+
+## M5 WP-4f：新增綁定時自動重讀設備（2026-12-26）
+
+範圍：PR #101 手動檢查第 1 項，新增綁定用了 3 小時前讀的清單，沒有帶入 SSL Check 位址，顯示的使用中憑證也是舊的。專案負責人 2026-12-26 16:06 核准 L-1～L-4；L-5（「找不到」的原因改成中文）不做，現在的英文說明清楚易讀。分支 `feat/m5-wp4f-binding-form-read`，從 main `a27ef74` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| L-1 | 開啟「新增綁定」時，上次讀取超過 10 分鐘（或沒有讀過）就自動讀一次設備；先顯示上次的清單，讀完再更新 |
+| L-2 | 自動讀取失敗時保留上次的清單並寫出原因，仍可手動填寫 |
+| L-3 | 已選的位置在新清單裡還在就保留，不在就清空；自己填的 SSL Check 位址不變 |
+| L-4 | 適用 FortiADC、FortiWeb、FortiGate；編輯綁定不自動讀取 |
+
+### 判讀
+
+- 選到有範圍的服務才讀：管理介面沒有清單可選，不為它登入設備。每次開啟表單最多自動讀一次，失敗不重試。
+- 沒有設定設備帳密時不自動讀。
+- 選好的位置在新清單裡不見時顯示提醒。欄位仍是選擇時帶入的內容才清空，自己改過的保留。
+- 讀完後，目標頁的設備清單卡片一起更新。
+- 自動讀取用原本的「從設備讀取」API，所以同樣需要 `target.manage`，也寫 `target.discover` 稽核；沒有新增 API、資料表或權限。
+- 一併修正 WP-4e 留下的問題：手動填寫切回選單後，Virtual Server 還顯示著，但沒有帶出群組與成員。
+
+內容：前端 `composables/useDeviceInventory.ts`（新）、`BindingDialog.vue`、`TargetDetailView.vue`、中英文文字；`docs/connectors/fortiadc.md`、`fortigate.md`、`status.md`、README。
+
+測試：`useDeviceInventory.spec.ts`（多久算舊、選好的位置還在不在、讀取失敗保留清單、同時只讀一次、較舊的結果不覆蓋較新的）。
