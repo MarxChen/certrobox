@@ -52,6 +52,7 @@ from app.connectors import fortiadc
 from app.connectors.base import (
     ADDRESSES_CUT,
     ADDRESSES_DETAIL,
+    CLIENT_SNI_DETAIL,
     DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_AUTH_FAILED,
@@ -1022,8 +1023,13 @@ async def test_inventory_lists_members_and_certificates(
     options = {(o.scope["group"], o.scope["member"]): o for o in found.scopes["cert_group"]}
     assert all(o.scope["vdom"] == ROOT for o in options.values())
     # The profile that leads there from the virtual server, and the default member (WP-4b).
-    # Where its virtual server listens and the certificate's public key (WP-4e).
-    served = {"profile": PROFILE, ADDRESSES_DETAIL: f"127.0.0.1:{adc.service_port}"}
+    # Where its virtual server listens and the certificate's public key (WP-4e), and whether it
+    # requires SNI (WP-4l).
+    served = {
+        "profile": PROFILE,
+        ADDRESSES_DETAIL: f"127.0.0.1:{adc.service_port}",
+        CLIENT_SNI_DETAIL: "disable",
+    }
     assert options[(GROUP, 1)].details == {
         "certificate": name,
         "default": "enable",

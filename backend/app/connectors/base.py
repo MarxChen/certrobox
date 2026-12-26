@@ -132,6 +132,9 @@ ADDRESSES_CUT = "..."
 # FortiADC (M5 WP-4j): the client SSL profile of each virtual server, written like
 # ``ADDRESSES_DETAIL``; only when a group is used through several profiles.
 SERVER_PROFILES_DETAIL = "server_profiles"
+# FortiADC (M5 WP-4l): whether each virtual server's client SSL profile requires clients to send
+# SNI, written like ``ADDRESSES_DETAIL``: ``enable`` or ``disable``, empty when not told.
+CLIENT_SNI_DETAIL = "client_sni"
 # SHA-256 of the public key of the certificate in use, base64 (devices without its SHA-256).
 PUBLIC_KEY_DETAIL = "public_key"
 # Set ("1") when that certificate is one every device of the kind has (FortiADC's ``Factory``):

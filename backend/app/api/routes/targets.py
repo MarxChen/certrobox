@@ -330,7 +330,14 @@ async def _binding_outs(
 
 def usage_out(usage: Usage | None) -> ScopeUsage | None:
     """Also used by the push jobs (app.api.routes.push)."""
-    return None if usage is None else ScopeUsage(used_by=usage.used_by, read_at=usage.read_at)
+    if usage is None:
+        return None
+    return ScopeUsage(
+        used_by=usage.used_by,
+        read_at=usage.read_at,
+        addresses=usage.addresses,
+        client_sni=usage.client_sni,
+    )
 
 
 def _binding_out(

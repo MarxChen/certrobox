@@ -283,6 +283,10 @@ async def test_fortiadc_member_and_gui_end_to_end(
     assert job["usage"]["used_by"] == [VIRTUAL_SERVER]
     [bound] = (await admin.get(url)).json()
     assert bound["usage"]["used_by"] == [VIRTUAL_SERVER]
+    # WP-4l: where it listens and whether its client SSL profile requires SNI.
+    for usage in (job["usage"], bound["usage"]):
+        assert usage["addresses"] == [f"127.0.0.1:{adc.service_port}"]
+        assert usage["client_sni"] == [False]
     assert (await admin.get(inventory_url)).json()["certificates"] == []
     [known] = (await admin.post(inventory_url)).json()["certificates"]
     assert (known["object_name"], known["certificate_id"], known["version_no"]) == (

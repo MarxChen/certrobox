@@ -18,8 +18,8 @@ token 401, an unknown path 404, and no answer carries a PEM or a reference count
   ..._child_group_member?pkey=``
 - ``GET/POST/DELETE system_certificate_local_cert_group``, ``GET/POST/PUT/DELETE
   ..._child_group_member?pkey=[&mkey=]``
-- ``GET/PUT load_balance_client_ssl_profile`` (``local_certificate_group``), ``GET
-  load_balance_virtual_server``
+- ``GET/PUT load_balance_client_ssl_profile`` (``local_certificate_group``,
+  ``client_sni_required``), ``GET load_balance_virtual_server``
 
 With virtual domains (``enable_vdoms``; write probes 4 and 5 on 8.0.4, 2026-12-26):
 
@@ -142,6 +142,8 @@ class View:
     # Virtual server -> fields that replace those answered for it (WP-4e); every other one
     # listens where the simulated service does, with the port written as 7.6.8 does.
     listens: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Client SSL profile -> ``client_sni_required`` when it is not ``disable`` (WP-4l).
+    client_sni: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -538,6 +540,7 @@ class FakeFortiADC:
                     {
                         "mkey": n,
                         "local_certificate_group": g,
+                        "client_sni_required": v.client_sni.get(n, "disable"),
                         "_noneditable": int(n == BUILT_IN_PROFILE),
                     }
                     for v in seen

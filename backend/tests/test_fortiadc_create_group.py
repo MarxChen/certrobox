@@ -13,6 +13,7 @@ import pytest
 from app.agent.protocol import Fault, Outcome
 from app.connectors.base import (
     ADDRESSES_DETAIL,
+    CLIENT_SNI_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
@@ -290,6 +291,7 @@ async def test_inventory_offers_the_group_to_create(bare: FakeFortiADC) -> None:
         "profile": PROFILE,
         REPLACED_DETAIL: BUILT_IN_GROUP,
         ADDRESSES_DETAIL: f"127.0.0.1:{bare.service_port}",
+        CLIENT_SNI_DETAIL: "disable",
         PUBLIC_KEY_DETAIL: spki(bare.factory.leaf),
         FACTORY_KEY_DETAIL: "1",
     }

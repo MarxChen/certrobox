@@ -102,6 +102,7 @@ from app.certs.parse import public_key_pin
 from app.connectors.base import (
     ADDRESSES_CUT,
     ADDRESSES_DETAIL,
+    CLIENT_SNI_DETAIL,
     DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_AUTH_FAILED,
@@ -193,6 +194,7 @@ _LOCAL_UPLOAD = "upload/certificate_local"
 _CA_UPLOAD = "upload/certificate_intmed_ca"
 _PROFILE = "load_balance_client_ssl_profile"
 _PROFILE_GROUP = "local_certificate_group"
+_PROFILE_SNI = "client_sni_required"
 _VIRTUAL_SERVER = "load_balance_virtual_server"
 
 # FortiADC's answers in ``payload`` (``GET platform/errMsg``, 7.6.8 and 8.0.4).
@@ -480,8 +482,8 @@ def _server_address(entry: Mapping[str, Any]) -> str:
 
 
 def _segments(segments: Sequence[str]) -> str:
-    """One segment per virtual server (``ADDRESSES_DETAIL``, ``SERVER_PROFILES_DETAIL``): as many
-    as fit, then ``ADDRESSES_CUT``."""
+    """One segment per virtual server (``ADDRESSES_DETAIL``, ``SERVER_PROFILES_DETAIL``,
+    ``CLIENT_SNI_DETAIL``): as many as fit, then ``ADDRESSES_CUT``."""
     text = ";".join(segments)
     if len(text) <= ADDRESSES_MAX:
         return text
@@ -493,16 +495,24 @@ def _segments(segments: Sequence[str]) -> str:
     return ";".join([*kept, ADDRESSES_CUT])
 
 
+def _client_sni(profile: Mapping[str, Any]) -> str:
+    """The profile's "Client SNI Required" (WP-4l), empty for anything but its two values."""
+    value = _text(profile.get(_PROFILE_SNI)).lower()
+    return value if value in ("enable", "disable") else ""
+
+
 def _member_details(
     member: Mapping[str, Any],
     profiles: Sequence[str],
     local: Mapping[str, Mapping[str, Any]],
     addresses: Sequence[str],
+    client_sni: Sequence[str],
 ) -> dict[str, str]:
     """What the binding form shows beside a member (WP-4b): the certificate it uses, whether it
     is the group's default one, and the client SSL profiles that use the group. For the SSL
     Check address (WP-4e): where its virtual servers listen and the certificate's public key,
-    marked when it is ``Factory``, the same on every FortiADC (WP-4h)."""
+    marked when it is ``Factory``, the same on every FortiADC (WP-4h). For the lists (WP-4l):
+    whether each virtual server requires SNI."""
     details: dict[str, str] = {}
     if certificate := _text(member.get("local_cert")):
         details["certificate"] = certificate[:DETAIL_VALUE_MAX]
@@ -512,6 +522,8 @@ def _member_details(
                 details[FACTORY_KEY_DETAIL] = "1"
     if any(addresses):
         details[ADDRESSES_DETAIL] = _segments(addresses)
+    if any(client_sni):
+        details[CLIENT_SNI_DETAIL] = _segments(client_sni)
     if _enabled(member.get("default")):
         details["default"] = "enable"
     if profiles:
@@ -533,6 +545,8 @@ class _GroupUse:
     servers: dict[str, str] = field(default_factory=dict)
     # Virtual server -> its client SSL profile, in the same order.
     profile_of: dict[str, str] = field(default_factory=dict)
+    # Virtual server -> ``_client_sni`` of that profile, in the same order.
+    client_sni: dict[str, str] = field(default_factory=dict)
 
 
 def _add_users(
@@ -562,7 +576,13 @@ def _member_options(
         for number, member in _by_key(members_of[group]).items():
             if not _OBJECT_RE.fullmatch(group) or not number.isdigit():
                 continue
-            details = _member_details(member, by.profiles, local, list(by.servers.values()))
+            details = _member_details(
+                member,
+                by.profiles,
+                local,
+                list(by.servers.values()),
+                list(by.client_sni.values()),
+            )
             if len(by.profiles) > 1:
                 details[SERVER_PROFILES_DETAIL] = _segments(list(by.profile_of.values()))
             options.append(
@@ -1470,6 +1490,8 @@ class FortiADCConnector:
                 # A server has one client SSL profile, so no name comes twice.
                 entry.servers.update({f"{prefix}{s}": a for s, a in servers[profile].items()})
                 entry.profile_of.update({f"{prefix}{s}": profile for s in servers[profile]})
+                sni = _client_sni(profiles[profile])
+                entry.client_sni.update({f"{prefix}{s}": sni for s in servers[profile]})
                 name = profile_group_name(profile)
                 if (
                     not _built_in(profiles[profile])
@@ -1484,6 +1506,7 @@ class FortiADCConnector:
                     [profile],
                     local,
                     list(servers[profile].values()),
+                    [_client_sni(profiles[profile])] * len(servers[profile]),
                 )
                 details[REPLACED_DETAIL] = used[:DETAIL_VALUE_MAX]
                 options.append(
