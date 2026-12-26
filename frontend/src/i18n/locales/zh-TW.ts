@@ -2139,6 +2139,8 @@ export default {
       unused: '沒有被任何 Server Policy 使用',
       usedByVirtualServer: 'Virtual Server：{names}',
       unusedGroup: '沒有被任何 Virtual Server 使用',
+      boundCertificate: '憑證：{name}',
+      vdom: 'VDOM：{name}',
       readAt: '{text} · {time} 讀取',
       confirmedByCheck: '已由 SSL Check 確認',
       viewHere: '在拓撲圖查看',

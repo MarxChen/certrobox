@@ -2209,6 +2209,8 @@ const en: typeof zhTW = {
       unused: 'No server policy uses it',
       usedByVirtualServer: 'Virtual Server: {names}',
       unusedGroup: 'No virtual server uses it',
+      boundCertificate: 'Certificate: {name}',
+      vdom: 'VDOM: {name}',
       readAt: '{text} · read {time}',
       confirmedByCheck: 'Confirmed by SSL Check',
       viewHere: 'View in the topology',

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { TopologyBinding } from '@/api/topology'
 import type { TopologyNode } from '@/composables/topology'
 
-import { serviceUsage, shortTime } from './useTopologyText'
+import { groupLines, serviceUsage, shortTime, titleScope } from './useTopologyText'
 
 /** Echoes the key and its values, so the tests see what would be translated. */
 const t = (key: string, values: Record<string, unknown> = {}) =>
@@ -36,6 +36,29 @@ describe('M5 WP-2e shortTime', () => {
 
   it('returns an unreadable value as it is', () => {
     expect(shortTime('not a time')).toBe('not a time')
+  })
+})
+
+describe('M5 WP-4d FortiADC certificate group cards', () => {
+  const scope = { vdom: 'root', group: 'crx-lab-group', member: 2 }
+
+  it('leaves the member and the VDOM out of the title, for this service only', () => {
+    expect(titleScope('cert_group', scope)).toEqual({ group: 'crx-lab-group' })
+    expect(titleScope('sslvpn', { vdom: 'root' })).toEqual({ vdom: 'root' })
+    expect(titleScope('management', null)).toEqual({})
+  })
+
+  it('tells the bindings of one group apart by their certificate', () => {
+    const node = serviceNode({ service: 'cert_group', scope, certificate_name: 'api-example' })
+    expect(groupLines(node, t)).toEqual({
+      certificate: 'topology.node.boundCertificate{"name":"api-example"}',
+      vdom: 'topology.node.vdom{"name":"root"}',
+    })
+  })
+
+  it('adds nothing to other cards', () => {
+    expect(groupLines(serviceNode({}), t)).toBeNull()
+    expect(groupLines({ ...serviceNode({ service: 'cert_group' }), kind: 'target' }, t)).toBeNull()
   })
 })
 
