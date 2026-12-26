@@ -99,6 +99,10 @@ export interface KnownCertificate {
 export interface ScopeUsage {
   used_by: string[]
   read_at: string
+  /** FortiADC (M5 WP-4l): where each virtual server of `used_by` listens and whether its client
+   * SSL profile requires SNI; null where the read does not tell, empty when it tells for none. */
+  addresses?: (string | null)[]
+  client_sni?: (boolean | null)[]
 }
 
 /** Whether deleting a binding can also remove its certificate from the device (M5 WP-2b). */

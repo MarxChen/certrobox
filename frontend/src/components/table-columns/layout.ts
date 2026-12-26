@@ -3,8 +3,9 @@
  *
  * Pure functions, shared by every list that offers column settings. The stored layout (from
  * the account preferences) is always reconciled with the list's current column definitions:
- * unknown columns are dropped and columns added later are appended with their defaults, so a
- * stored layout never breaks a list after an upgrade.
+ * unknown columns are dropped and columns added later come, with their defaults, after the
+ * column they follow in the definitions (M5 WP-4l; at the end they were out of sight in a wide
+ * list), so a stored layout never breaks a list after an upgrade.
  */
 
 import type { TableLayout } from '@/api/auth'
@@ -92,10 +93,15 @@ export function resolveLayout(
   const byKey = new Map(defs.map((def) => [def.key, def]))
   const out: ResolvedColumn[] = []
   const seen = new Set<string>()
-  const add = (def: ColumnDef, visible: boolean, exported: boolean | null | undefined) => {
+  const add = (
+    def: ColumnDef,
+    visible: boolean,
+    exported: boolean | null | undefined,
+    at = out.length,
+  ) => {
     seen.add(def.key)
     const fallback = exportDefault(def)
-    out.push({
+    out.splice(at, 0, {
       key: def.key,
       visible,
       export: fallback === null ? null : (exported ?? fallback),
@@ -107,9 +113,12 @@ export function resolveLayout(
     const def = byKey.get(column.key)
     if (def && !seen.has(def.key)) add(def, column.visible, column.export)
   }
-  for (const def of defs) {
-    if (!seen.has(def.key)) add(def, def.defaultVisible, undefined)
-  }
+  defs.forEach((def, i) => {
+    if (seen.has(def.key)) return
+    // The one before it is always there: stored, or added in the step before.
+    const before = out.findIndex((column) => column.key === defs[i - 1]?.key)
+    add(def, def.defaultVisible, undefined, before + 1)
+  })
   return normalize(out)
 }
 

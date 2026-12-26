@@ -203,6 +203,36 @@ async def test_usage_from_the_last_device_read(
     assert len(await factory.audit()) == audits
 
 
+async def test_usage_tells_where_each_user_listens(
+    make_client: ClientFactory, factory: Factory, sites: tuple[Site, Site]
+) -> None:
+    """M5 WP-4l: the address and the SNI setting beside each name; null for those the read does
+    not tell or had no room for, nothing at all for a read without these details."""
+    site, _ = sites
+    admin = await as_user(make_client, "acme-admin")
+    cert = await created_id(admin, "www.example.com")
+    fwb = await new_target(admin, site, "fwb")
+    await new_binding(admin, fwb, "sni", cert, SNI_A)
+    await new_binding(admin, fwb, "sni", cert, {"sni": "SNI_b", "domain": "b.example.com"})
+    read = read_of(sni_used_by=["vs-1", "vs-2", "vs-3", "vs-4"])
+    read["scopes"]["sni"][0]["details"] = {
+        "addresses": "172.16.0.63:443;;[2001:db8::1]:80-90 100;...",
+        "client_sni": "enable;disable;",
+    }
+    await store_read(factory, fwb, read)
+    response = await admin.get(f"/api/targets/{fwb}/bindings")
+    assert response.status_code == 200, response.text
+    usage = {b["scope"]["sni"]: b["usage"] for b in response.json()}
+    assert usage["SNI_a"]["addresses"] == [
+        "172.16.0.63:443",
+        None,
+        "[2001:db8::1]:80-90 100",
+        None,
+    ]
+    assert usage["SNI_a"]["client_sni"] == [True, False, None, None]
+    assert (usage["SNI_b"]["addresses"], usage["SNI_b"]["client_sni"]) == ([], [])
+
+
 async def test_unreadable_stored_read_is_skipped(
     make_client: ClientFactory, factory: Factory, sites: tuple[Site, Site]
 ) -> None:

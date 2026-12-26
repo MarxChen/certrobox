@@ -21,11 +21,16 @@ from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.protocol import InventoryRecord
+from app.agent.protocol import InventoryRecord, ScopeOptionRecord
 from app.auth.principal import Principal
 from app.certs.parse import public_key_pin
 from app.certs.scope import read_filter
-from app.connectors.base import PUBLIC_KEY_DETAIL
+from app.connectors.base import (
+    ADDRESSES_CUT,
+    ADDRESSES_DETAIL,
+    CLIENT_SNI_DETAIL,
+    PUBLIC_KEY_DETAIL,
+)
 from app.models import Certificate, CertificateSite, CertVersion, Target, TargetInventory
 
 # The names CertRoboX gives on a device end in the certificate's expiry date.
@@ -44,8 +49,24 @@ class Place:
 
 @dataclass(frozen=True)
 class Usage:
+    """``addresses`` and ``client_sni`` (FortiADC, M5 WP-4l) have one entry per name in
+    ``used_by``, None where the read does not tell; empty when it tells for none."""
+
     used_by: list[str]
     read_at: datetime
+    addresses: list[str | None]
+    client_sni: list[bool | None]
+
+
+def _per_user(option: ScopeOptionRecord, detail: str) -> list[str | None]:
+    """A detail with one segment per name in ``used_by`` (``ADDRESSES_DETAIL``)."""
+    text = option.details.get(detail)
+    if not text:
+        return []
+    # What did not fit is unknown, like an empty segment.
+    known = [s if s and s != ADDRESSES_CUT else None for s in text.split(";")]
+    size = len(option.used_by)
+    return (known + [None] * size)[:size]
 
 
 @dataclass(frozen=True)
@@ -86,7 +107,15 @@ async def usages(db: AsyncSession, places: Mapping[uuid.UUID, Place]) -> dict[uu
             continue
         for option in read[1].scopes.get(place.service, []):
             if option.scope == place.scope:
-                found[key] = Usage(used_by=list(option.used_by), read_at=read[0])
+                found[key] = Usage(
+                    used_by=list(option.used_by),
+                    read_at=read[0],
+                    addresses=_per_user(option, ADDRESSES_DETAIL),
+                    client_sni=[
+                        None if value is None else value == "enable"
+                        for value in _per_user(option, CLIENT_SNI_DETAIL)
+                    ],
+                )
                 break
     return found
 

@@ -21,12 +21,18 @@ describe('M5 WP-4j where a FortiADC binding is', () => {
 
   it('is its virtual servers', () => {
     expect(labels.placed({ service: 'cert_group', scope, usage })).toBe(
-      'Virtual Server：www-vs (root)、www-vs (vd1)',
+      'Virtual Server（www-vs (root)、www-vs (vd1)）',
     )
     const second = { ...scope, member: 2 }
     expect(labels.placed({ service: 'cert_group', scope: second, usage })).toBe(
-      'Virtual Server：www-vs (root)、www-vs (vd1) · 成員 2',
+      'Virtual Server（www-vs (root)、www-vs (vd1) · 成員 2）',
     )
+    // M5 WP-4l: a line for each where the list shows the VDOM beside it.
+    expect(labels.placedServers({ service: 'cert_group', scope, usage })).toEqual([
+      'Virtual Server（www-vs）',
+      'Virtual Server（www-vs）',
+    ])
+    expect([true, false, null].map(labels.clientSni)).toEqual(['啟用', '停用', '—'])
   })
 
   it('is the certificate group when the read does not tell, never `global`', () => {

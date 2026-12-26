@@ -333,7 +333,7 @@
 | 議題 | 決定 | 理由 |
 | --- | --- | --- |
 | ★ 偏好存放 | `app_user.preferences.tables.<清單>` = `{columns: [{key, visible, export}], widths: {key: px}}`；最多 20 個清單、每清單 64 欄、寬度 40–2000。PATCH 依清單合併，值為 null 表示還原預設；讀取時逐清單驗證，不合格的那個清單丟棄。不寫稽核（沿用 M1e 偏好的例外） | 之後其他清單可直接沿用 |
-| 對應欄位定義 | 前端以欄位定義為準：已存的設定中未知的欄位丟棄、新增的欄位接在最後並用預設值；至少要有一個表格欄與一個匯出欄 | 升級後已存的設定不會壞 |
+| 對應欄位定義 | 前端以欄位定義為準：已存的設定中未知的欄位丟棄、新增的欄位接在最後並用預設值（M5 WP-4l 起改放在欄位定義中前一欄的後面）；至少要有一個表格欄與一個匯出欄 | 升級後已存的設定不會壞 |
 | 稽核 Log 欄位 | 可選欄位就是 CSV 的 18 欄，預設順序與 CSV 相同；表格預設顯示的欄位與 M1b 相同，原本合併的「客戶 / Site」、「對象」拆成各自的欄；CSV 預設 18 欄全選（含雜湊）。順序共用，「表格」與「CSV」分開勾選（使用者確認）。查詢 API 的每筆紀錄新增 `prev_hash`、`hash` | 使用者確認 |
 | ★ CSV 欄位可選 | `GET /api/audit-logs/export.csv` 新增 `columns`（逗號分隔、依輸出順序，須為 18 欄的子集、不可重複；省略為全部）；不合法回 422 `invalid_columns` 並寫失敗紀錄；`audit.export` 的 `details` 記錄 `columns`。少了驗證雜湊所需的欄位（雜湊範圍內的欄位與 `prev_hash`、`hash`）時，欄位面板提示「無法離線驗證」 | 歸檔用途仍可用預設匯出 |
 | 互動 | 面板：拖拉把手排序，另有上移 / 下移按鈕供鍵盤操作，「還原預設」清除顯示、順序與寬度。表頭可直接拖拉到另一欄排序；表頭右緣拖拉調整寬度（最小 60px），雙擊還原該欄預設寬度，聚焦時可用左右方向鍵調整。變更立即套用，停止操作 500ms 後一次存回帳號 | 需求 |
@@ -4595,3 +4595,27 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 - 群組與成員編號仍可手動填寫，全域群組的 VDOM 仍要填 `global`：讀不到設備時需要。
 
 內容：後端 `app/push/last_read.py`（新，使用狀況的查詢從 `routes/topology.py` 移來）、`routes/targets.py`、`routes/push.py`、`routes/topology.py` 與回應格式、`app/connectors/fortiadc.py`（只加讀取結果的說明欄位）；前端 `virtualServers.ts`（新）、`TargetInventoryCard.vue`、`TargetDetailView.vue`、`BindingDialog.vue`、`VirtualServerPicker.vue`、`usePushLabels.ts`、`useTopologyText.ts`、文字；`docs/ui/components/TopologyCanvas.md`（FortiADC 卡片）、`docs/connectors/fortiadc.md`、`status.md`、README。API 只在回應增加欄位（綁定與推送工作的 `usage`、讀取結果的 `certificates`）。沒有改資料表、Connector 介面、工作協定、推送與回滾流程。
+
+結果：PR #106（2026-12-26 19:33 合併，main `2b22478`）。crx-dev 實測 11 項通過（2026-12-26 19:45）。手動檢查由專案負責人暫停，等 WP-4l 完成後重新列清單。P-4 的 Virtual Server 欄由 WP-4l 併入服務欄。
+
+## M5 WP-4l：FortiADC 清單的 Virtual Server IP 與 SNI（2026-12-26）
+
+範圍：專案負責人 2026-12-26 19:45 的要求。服務欄要和 FortiWeb 一樣，把 Virtual Server 的名稱寫在括號裡；另外新增 Virtual Server IP 與 SNI 是否啟用兩欄。SNI 欄的內容於 19:48 選定。WP-4k 保留給「同一個憑證群組加多張憑證（SNI）」。分支 `feat/m5-wp4l-fortiadc-server-columns`，從 main `2b22478` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| Q-1 | 綁定清單的服務寫成「Virtual Server（www-vs）」，每個 Virtual Server 一行，取代獨立的 Virtual Server 欄（修改 P-4）。推送紀錄、通知鈴與對話框同樣改用括號，並加上 VDOM：「Virtual Server（www-vs (root)、www-vs (vd1)）」 |
+| Q-2 | 綁定清單新增「Virtual Server IP」欄，內容是 IP 與埠，和服務欄逐行對齊 |
+| Q-3 | 綁定清單新增「SNI」欄：Client SSL Profile 的「Client SNI Required」是啟用或停用 |
+| Q-4 | 「設備上的 Virtual Server」新增同樣兩欄，順序是 Virtual Server、Virtual Server IP、Client SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態（修改 P-3） |
+| Q-5 | 已存過欄位設定的帳號，新增的欄位放在欄位定義中前一欄的後面，不再接在最後。所有表格都適用；已存的順序、寬度與顯示設定不變 |
+
+### 判讀
+
+- Q-3 沒有採用「群組裡有沒有多張憑證」：那不是設備上的開關，而且「設備上的 Virtual Server」本來就會每張憑證一列。停用只代表不強制用戶端送出網域名稱，不代表設備不會依網域選憑證。
+- Q-5 的原因：WP-4j 的欄位接在最後，被推到畫面右邊看不到，要捲動才會發現。
+- 設備沒有回報、清單太長被截斷，或讀取結果是升級前的，都顯示「—」，不猜測。SNI 要重新讀取設備一次才會出現；IP 在原本的讀取結果就有。
+
+內容：後端 `app/connectors/fortiadc.py`（讀取結果多一個說明欄位 `client_sni`）、`app/push/last_read.py`、`target_schemas.py`、`routes/targets.py`；前端 `TargetDetailView.vue`、`TargetInventoryCard.vue`、`virtualServers.ts`、`targets.ts`、`usePushLabels.ts`、`table-columns/layout.ts`、文字；測試含實際掛載推送目標頁的 `TargetDetailView.spec.ts`（新）；`docs/connectors/fortiadc.md`、`status.md`、README。API 只在 `usage` 增加 `addresses` 與 `client_sni`。沒有改資料表、Connector 介面、工作協定、推送與回滾流程。

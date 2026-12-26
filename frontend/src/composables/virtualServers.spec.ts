@@ -45,6 +45,25 @@ describe('M5 WP-4j FortiADC by virtual server', () => {
     ])
   })
 
+  it('says where each listens and whether it requires SNI (M5 WP-4l)', () => {
+    const details = { addresses: '10.16.0.64:443;172.16.0.164:80-90 443', client_sni: 'enable;' }
+    const rows = virtualServerRows([{ ...shared, details: { ...shared.details, ...details } }])
+    expect(rows.map((r) => [r.address, r.clientSni])).toEqual([
+      ['10.16.0.64:443', true],
+      ['172.16.0.164:80-90 443', null],
+    ])
+    // A read from before, or a list that was cut.
+    const cut = { ...shared, details: { addresses: '10.16.0.64:443;...', client_sni: 'disable;...' } }
+    expect(virtualServerRows([cut]).map((r) => [r.address, r.clientSni])).toEqual([
+      ['10.16.0.64:443', false],
+      [null, null],
+    ])
+    expect(virtualServerRows([shared]).map((r) => [r.address, r.clientSni])).toEqual([
+      [null, null],
+      [null, null],
+    ])
+  })
+
   it('has a row for each certificate of a group with several (SNI)', () => {
     const second = { ...shared, scope: { ...shared.scope, member: 2 } }
     const rows = virtualServerRows([shared, second])
@@ -83,8 +102,14 @@ describe('M5 WP-4j FortiADC by virtual server', () => {
     const usage = { used_by: shared.used_by, read_at: '2026-12-26T10:00:00Z' }
     const placed = { service: 'cert_group', scope: shared.scope, usage }
     expect(serversOf(placed)).toEqual([
-      { name: 'www-vs', vdom: 'root' },
-      { name: 'www-vs', vdom: 'vd1' },
+      { name: 'www-vs', vdom: 'root', address: null, clientSni: null },
+      { name: 'www-vs', vdom: 'vd1', address: null, clientSni: null },
+    ])
+    // M5 WP-4l: where each listens, and whether it requires SNI.
+    const full = { ...usage, addresses: ['10.16.0.64:443', null], client_sni: [false, true] }
+    expect(serversOf({ ...placed, usage: full })).toEqual([
+      { name: 'www-vs', vdom: 'root', address: '10.16.0.64:443', clientSni: false },
+      { name: 'www-vs', vdom: 'vd1', address: null, clientSni: true },
     ])
     expect(vdomsOf(placed)).toEqual(['root', 'vd1'])
     // Not read: a global group says nothing about the servers, a VDOM's own does.

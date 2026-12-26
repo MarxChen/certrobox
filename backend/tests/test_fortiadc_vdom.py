@@ -4,17 +4,19 @@ against the in-process fake, which follows write probes 4 and 5 (8.0.4, 2026-12-
 Names are unique on the whole device, and the objects of ``global`` are seen by every VDOM.
 """
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 
 import pytest
 
-from app.agent.protocol import Fault, Outcome
+from app.agent.protocol import Fault, Outcome, ScopeOptionRecord
 from app.connectors.base import (
     ADDRESSES_DETAIL,
+    CLIENT_SNI_DETAIL,
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
     DEVICE_UNSUPPORTED,
+    FACTORY_KEY_DETAIL,
     SERVER_PROFILES_DETAIL,
     ConnectorError,
     DeviceBinding,
@@ -302,6 +304,22 @@ async def test_a_global_group_is_listed_once(adc: FakeFortiADC, versions: Versio
     again = await connector().inventory(target(adc, {}))
     [option] = [o for o in again.scopes["cert_group"] if o.scope["group"] == SHARED]
     assert option.details[SERVER_PROFILES_DETAIL] == f"{PROFILE};second-ssl"
+    # WP-4l: and whether that profile requires clients to send SNI.
+    assert option.details[CLIENT_SNI_DETAIL] == "disable;disable"
+    adc.views[VDOM].client_sni["second-ssl"] = "enable"
+    # A place with every detail still fits the work protocol.
+    adc.member(GLOBAL, SHARED).update(member(FACTORY))
+    again = await connector().inventory(target(adc, {}))
+    [option] = [o for o in again.scopes["cert_group"] if o.scope["group"] == SHARED]
+    record = ScopeOptionRecord.model_validate(asdict(option))
+    assert record.details[CLIENT_SNI_DETAIL] == "disable;enable"
+    assert {ADDRESSES_DETAIL, SERVER_PROFILES_DETAIL, FACTORY_KEY_DETAIL} < record.details.keys()
+    # Anything but the two values is not told.
+    for view in (ROOT, VDOM):
+        adc.views[view].client_sni = {PROFILE: "", "second-ssl": "other"}
+    again = await connector().inventory(target(adc, {}))
+    [option] = [o for o in again.scopes["cert_group"] if o.scope["group"] == SHARED]
+    assert CLIENT_SNI_DETAIL not in option.details
     # The other VDOM's own group is listed there, as before.
     assert scope_of(OTHER) in [o.scope for o in found.scopes["cert_group"]]
     [obj] = [o for o in found.objects if o.name == "www-20260301"]

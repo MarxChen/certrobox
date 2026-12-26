@@ -156,10 +156,16 @@ class ScopeUsage(BaseModel):
     """Where a scope is in use on the device, as the target's last device read
     (``target_inventory``, M5 WP-2b) reported it; for example the server policies using an SNI
     configuration. Stored data, not a live answer: ``read_at`` says when it was read. An empty
-    ``used_by`` means unused, or that the device does not tell for this service."""
+    ``used_by`` means unused, or that the device does not tell for this service.
+
+    FortiADC (M5 WP-4l), one entry per virtual server in ``used_by``, null where the read does
+    not tell, empty when it tells for none: ``addresses`` where it listens (``<ip>:<ports>``),
+    ``client_sni`` whether its client SSL profile requires clients to send SNI."""
 
     used_by: list[str]
     read_at: datetime
+    addresses: list[str | None] = []
+    client_sni: list[bool | None] = []
 
 
 class BindingOut(BaseModel):

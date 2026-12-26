@@ -1750,7 +1750,6 @@ const en: typeof zhTW = {
     service: 'Service',
     scope: 'Location',
     scoped: '{service} ({scope})',
-    placed: '{service}: {place}',
     scopeHint: 'Cannot be changed later; to use another place, delete this binding and add a new one',
     certificate: 'Certificate',
     certificateHint:
@@ -1862,7 +1861,7 @@ const en: typeof zhTW = {
       vdoms: 'VDOMs',
       titleServer: 'Virtual servers on the device',
       introServer:
-        'Read from the device: every virtual server with a client SSL profile, and the certificate it uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them. Read-only; nothing on the device changes.',
+        'Read from the device: every virtual server with a client SSL profile, and the certificate it uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them. SNI is "Client SNI Required" of the client SSL profile: when enabled, clients must send the host name. Read-only; nothing on the device changes.',
       empty: 'None',
       supported: 'Can be bound',
       bound: 'Bound',
@@ -1899,6 +1898,12 @@ const en: typeof zhTW = {
     },
     virtualServer: {
       server: 'Virtual server',
+      address: 'Virtual server IP',
+      sni: 'SNI',
+      clientSni: {
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+      },
       placeholder: 'Virtual server whose certificate to replace',
       none: 'At the last read no virtual server used a client SSL profile.',
       required: 'Pick a virtual server and the certificate to replace, or enter the place by hand.',
