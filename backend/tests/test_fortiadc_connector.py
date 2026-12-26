@@ -61,6 +61,7 @@ from app.connectors.base import (
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
+    FACTORY_KEY_DETAIL,
     PUBLIC_KEY_DETAIL,
     SERVES_DETAIL,
     SERVES_LISTED,
@@ -1030,6 +1031,7 @@ async def test_inventory_lists_members_and_certificates(
     assert options[(GROUP, 2)].details == {
         "certificate": FACTORY,
         PUBLIC_KEY_DETAIL: spki(adc.factory.leaf),
+        FACTORY_KEY_DETAIL: "1",
         **served,
     }
     assert ADDRESSES_DETAIL not in options[("spare", 1)].details
@@ -1300,6 +1302,19 @@ async def test_an_address_behind_nat_is_pushed_with_a_warning(
     result = await agent().run(job(versions, adc))
     assert result.outcome is Outcome.SUCCESS, result
     assert CONFIRM_OTHER_ADDRESS in result.warnings
+
+
+async def test_another_address_with_the_factory_certificate_stops_the_push(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """WP-4h: the case of 2026-12-26 16:41. The group still uses ``Factory``, and so does what
+    the wrong address leads to: that proves nothing, and the push was rolled back."""
+    listening(adc)
+    assert adc.member()["local_cert"] == FACTORY
+    result = await agent().run(job(versions, adc))
+    assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, CONFIRM_WRONG_ADDRESS)
+    assert result.steps[-1].detail == "172.16.0.63:443"
+    assert writes(adc) == []
 
 
 async def test_a_device_that_cannot_be_listed_is_pushed_as_before(

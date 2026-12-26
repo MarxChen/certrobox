@@ -107,6 +107,7 @@ from app.connectors.base import (
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
+    FACTORY_KEY_DETAIL,
     INVENTORY_MAX,
     PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
@@ -491,12 +492,15 @@ def _member_details(
 ) -> dict[str, str]:
     """What the binding form shows beside a member (WP-4b): the certificate it uses, whether it
     is the group's default one, and the client SSL profiles that use the group. For the SSL
-    Check address (WP-4e): where its virtual servers listen and the certificate's public key."""
+    Check address (WP-4e): where its virtual servers listen and the certificate's public key,
+    marked when it is ``Factory``, the same on every FortiADC (WP-4h)."""
     details: dict[str, str] = {}
     if certificate := _text(member.get("local_cert")):
         details["certificate"] = certificate[:DETAIL_VALUE_MAX]
         if pin := _text(local.get(certificate, {}).get("pin-sha256")):
             details[PUBLIC_KEY_DETAIL] = pin[:DETAIL_VALUE_MAX]
+            if certificate == FACTORY_CERT:
+                details[FACTORY_KEY_DETAIL] = "1"
     if any(addresses):
         details[ADDRESSES_DETAIL] = _addresses(addresses)
     if _enabled(member.get("default")):

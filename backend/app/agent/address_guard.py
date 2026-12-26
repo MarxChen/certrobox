@@ -6,7 +6,8 @@ anything is written:
 
 - ``Place.addresses`` known (a device that tells where the certificate is served, FortiADC):
   the address must be one of them. Behind NAT or a load balancer a right address is not, so a
-  differing address is accepted, with a warning, when it presents what the place serves now;
+  differing address is accepted, with a warning, when it presents what the place serves now,
+  unless that is a factory certificate every such device has (M5 WP-4h);
 - otherwise the address must present what the place uses now.
 
 What cannot be judged (no answer, or the device does not tell) is left to the check after the
@@ -22,6 +23,7 @@ from app.agent.protocol import CheckAttempt, Verdict
 from app.connectors.base import (
     ADDRESSES_CUT,
     ADDRESSES_DETAIL,
+    FACTORY_KEY_DETAIL,
     PUBLIC_KEY_DETAIL,
     DeviceInventory,
     ParamValue,
@@ -51,6 +53,8 @@ class Place:
     addresses: tuple[str, ...] = ()
     # Some address is not in the list (it was cut, or a server has none we can read).
     incomplete: bool = False
+    # Those of ``public_keys`` that every device of the kind has (``FACTORY_KEY_DETAIL``).
+    factory_keys: frozenset[str] = frozenset()
 
     def listed(self) -> str:
         return ", ".join(self.addresses)
@@ -67,10 +71,11 @@ def place_of(found: DeviceInventory, service: str, scope: Mapping[str, ParamValu
         # The same virtual servers: the other certificates of the same group.
         return option is mine or (bool(mine.used_by) and option.used_by == mine.used_by)
 
-    keys = [o.details.get(PUBLIC_KEY_DETAIL) for o in options if together(o)]
+    details = [o.details for o in options if together(o) and o.details.get(PUBLIC_KEY_DETAIL)]
     segments = mine.details.get(ADDRESSES_DETAIL, "").split(";")
     return Place(
-        public_keys=frozenset(k for k in keys if k),
+        public_keys=frozenset(d[PUBLIC_KEY_DETAIL] for d in details),
+        factory_keys=frozenset(d[PUBLIC_KEY_DETAIL] for d in details if FACTORY_KEY_DETAIL in d),
         addresses=tuple(s for s in segments if s and s != ADDRESSES_CUT),
         incomplete=any(s in ("", ADDRESSES_CUT) for s in segments),
     )
@@ -116,7 +121,8 @@ def judge_place(
         if all(any(_includes(s, ip, confirm.port) for s in place.addresses) for ip in ips):
             return AddressVerdict.OK
         if not place.incomplete:
-            return AddressVerdict.ELSEWHERE if ours else AddressVerdict.WRONG_ADDRESS
+            proven = ours and presented.isdisjoint(place.factory_keys - {new_key})
+            return AddressVerdict.ELSEWHERE if proven else AddressVerdict.WRONG_ADDRESS
     if not presented or not place.public_keys or ours or new_key in place.public_keys:
         return AddressVerdict.OK
     return AddressVerdict.WRONG_CERTIFICATE
