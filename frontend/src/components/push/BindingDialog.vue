@@ -10,7 +10,8 @@
  * FortiADC's certificate group is picked by virtual server (M5 WP-4b): the group and member are
  * filled in; manual entry shows their fields instead of the virtual server. The server's address
  * is filled in as the SSL Check address, and another address gets a warning, also when editing
- * (M5 WP-4e; it may be right behind NAT, so it can be saved).
+ * (M5 WP-4e; it may be right behind NAT, so it can be saved). For the management service the
+ * target's own address is filled in, and stored as "empty" while unchanged (M5 WP-4h).
  *
  * A new binding whose place is picked from a read older than ten minutes reads the device by
  * itself, once per opening (M5 WP-4f): the last list stays usable meanwhile, and after a failure.
@@ -42,7 +43,7 @@ import {
 import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
-import { targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
+import { storedAddress, targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
 import { otherAddress, refilled, serverAddress } from '@/composables/sslCheckAddress'
 import {
   initialValues,
@@ -228,9 +229,23 @@ watch(manual, (on) => {
   if (!on) scopeValues.value = initialValues(scopeFields.value)
 })
 
-// --- the SSL Check address of a FortiADC virtual server (M5 WP-4e) ----------------------------
+// --- the SSL Check address filled in ----------------------------------------------------------
 
+/** What the form filled in by itself; anything else in the field is the person's own. */
 const filled = ref<string | null>(null)
+
+/** The target's own address, for the management service only (WP-4c: empty means the same). */
+const ownAddress = computed(() =>
+  usesTargetAddress(props.kind ?? undefined, service.value)
+    ? targetCheckAddress(props.target)
+    : null,
+)
+watch(ownAddress, (next) => {
+  confirmAddress.value = refilled(confirmAddress.value, filled.value, next)
+  filled.value = next
+})
+
+// A FortiADC virtual server's (M5 WP-4e).
 /** The place in the last read: the bound one when editing, else the picked or typed one. */
 const place = computed(() => {
   if (pickedOption.value) return pickedOption.value
@@ -297,11 +312,9 @@ watch([loaded, offersInventory], () => {
   void readNow()
 })
 
-/** WP-4c: empty on the management service = the target's own address; elsewhere not checked. */
-const targetAddress = computed(() => targetCheckAddress(props.target))
 const confirmHint = computed(() => {
-  if (usesTargetAddress(props.kind ?? undefined, service.value)) {
-    return t('bindings.confirmHintManagement', { address: targetAddress.value })
+  if (ownAddress.value !== null) {
+    return t('bindings.confirmHintManagement', { address: ownAddress.value })
   }
   // M5 WP-3 (W3-d): where the service listens, when that is not the management address.
   const where = `bindings.confirmHintService.${service.value ?? ''}`
@@ -309,11 +322,7 @@ const confirmHint = computed(() => {
     ? `${t('bindings.confirmHintOther')} ${t(where)}`
     : t('bindings.confirmHintOther')
 })
-const confirmPlaceholder = computed(() =>
-  usesTargetAddress(props.kind ?? undefined, service.value)
-    ? targetAddress.value
-    : t('bindings.confirmPlaceholder'),
-)
+const confirmPlaceholder = computed(() => ownAddress.value ?? t('bindings.confirmPlaceholder'))
 
 const certificateOptions = computed(() =>
   certificates.value
@@ -348,10 +357,10 @@ watch(show, (open) => {
     serviceOptions.value.find((o) => !o.disabled)?.value ??
     null
   certificateId.value = props.binding?.certificate_id ?? null
-  confirmAddress.value = props.binding?.confirm ?? ''
+  confirmAddress.value = props.binding?.confirm ?? ownAddress.value ?? ''
   picked.value = null
   server.value = null
-  filled.value = null
+  filled.value = ownAddress.value
   manual.value = false
   gone.value = false
   void loadCertificates()
@@ -367,7 +376,7 @@ async function save(): Promise<void> {
   if (props.binding === null && Object.keys(scopeProblems.value).length > 0) return
   saving.value = true
   error.value = null
-  const confirm = confirmAddress.value.trim() || null
+  const confirm = storedAddress(confirmAddress.value, ownAddress.value)
   try {
     const saved = props.binding
       ? await targetsApi.updateBinding(props.binding.id, {

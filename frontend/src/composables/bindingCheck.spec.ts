@@ -6,6 +6,7 @@ import {
   CHECK_LEVEL,
   canCheck,
   replaceBinding,
+  storedAddress,
   targetCheckAddress,
   usesTargetAddress,
 } from './bindingCheck'
@@ -59,6 +60,17 @@ describe('WP-4c SSL Check', () => {
     expect(targetCheckAddress({ host: 'pve.example', ip: '2001:db8::1', port: 443 })).toBe(
       'pve.example@[2001:db8::1]:443',
     )
+  })
+
+  it('stores nothing while the address is still the target\'s own', () => {
+    const own = 'pve.example@10.16.0.249:8006'
+    expect(storedAddress(own, own)).toBeNull()
+    expect(storedAddress(` ${own} `, own)).toBeNull()
+    expect(storedAddress('', own)).toBeNull()
+    expect(storedAddress(' 10.16.0.250:8006 ', own)).toBe('10.16.0.250:8006')
+    // Another service: nothing is the target's own.
+    expect(storedAddress(own, null)).toBe(own)
+    expect(storedAddress('  ', null)).toBeNull()
   })
 
   it('replaces one binding by id, keeping the order', () => {
