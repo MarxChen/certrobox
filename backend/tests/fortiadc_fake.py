@@ -27,7 +27,9 @@ With virtual domains (``enable_vdoms``; write probes 4 and 5 on 8.0.4, 2026-12-2
 - a read with ``?vdom=global`` is refused for the certificates and empty for everything else;
   only an upload names ``global``, and one that names no VDOM is refused (-56);
 - the names of certificates, intermediates and groups are unique on the whole device (-15);
-- a VDOM uses the objects of ``global`` but does not change them, nor another VDOM's (-37).
+- a VDOM uses the objects of ``global`` but does not change them, nor another VDOM's (-37);
+- a read that names a VDOM the unit does not have lists the global groups (a push on 8.0.4,
+  2026-12-26 17:40; the other lists and the refusal of a write there are assumed).
 
 **Not seen on a device** (written from the documentation): changing ``https-server-cert`` and
 the HTTPS restart after it; the HA states of a cluster; the virtual server's field that names
@@ -425,7 +427,9 @@ class FakeFortiADC:
             return 200, self.refuse[(method, path)]
         vdom = query.get("vdom", GLOBAL) if self.vdom_admin else ROOT
         if vdom not in self.views:
-            return 200, REFUSED
+            if method != "GET" or not self.vdom_admin:
+                return 200, REFUSED
+            vdom, query = GLOBAL, {k: v for k, v in query.items() if k != "vdom"}
         if self.vdom_admin:
             if path.startswith("upload/"):
                 if "vdom" not in query or not body.form.get("vdom"):

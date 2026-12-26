@@ -4506,7 +4506,7 @@ VDOM 的部分依文件實作，未實機驗證。
 
 內容：`app/connectors/fortiadc.py`；測試 `fortiadc_fake.py`、`test_fortiadc_vdom.py`（新）、`test_fortiadc_connector.py`、`test_fortiadc_create_group.py`；`docs/connectors/fortiadc.md`、`status.md`、README。沒有改資料表、Connector 介面、工作協定與畫面。
 
-結果：PR #103（2026-12-26 16:55 合併，main `f95a76f`）。crx-dev 實測與實機的手動檢查待執行。
+結果：PR #103（2026-12-26 16:55 合併，main `f95a76f`）。crx-dev 實測 6 項通過（2026-12-26 17:41）。實機的手動檢查發現全域群組不能推送，由 WP-4i 處理，合併後用新的清單檢查。
 
 ## M5 WP-4h：SSL Check 位址自動填入管理位址、出廠憑證不能證明位址正確（2026-12-26）
 
@@ -4530,3 +4530,37 @@ VDOM 的部分依文件實作，未實機驗證。
 - 代價：經過 NAT、群組又還在用 `Factory` 時，第一次推送會被擋下；先清空位址推送一次，換上自己的憑證後再填回。
 
 內容：後端 `app/connectors/base.py`（`FACTORY_KEY_DETAIL`）、`fortiadc.py`、`app/agent/address_guard.py`；前端 `BindingDialog.vue`、`bindingCheck.ts`、文字；測試 `test_address_guard.py`、`test_fortiadc_connector.py`、`test_fortiadc_create_group.py`、`bindingCheck.spec.ts`；`docs/connectors/fortiadc.md`、`status.md`、README。沒有改資料表、API、Connector 介面與工作協定。
+
+結果：PR #104（2026-12-26 17:15 合併，main `aa7be54`）。crx-dev 實測 8 項通過（2026-12-26 17:41）。手動檢查併入 WP-4i 的清單。
+
+## M5 WP-4i：支援 FortiADC 的全域憑證群組（2026-12-26）
+
+範圍：專案負責人 2026-12-26 17:11 指出，憑證、中繼 CA、中繼群組與憑證群組可以由所有 VDOM 共用，只有 Client SSL Profile 是每個 VDOM 各自獨立。設備上這兩種擁有方式都有（Fortinet 8.0.3 文件「Certificates and their domains」、16:34 的寫入探測），但 V-2 把全域群組擋下，集中在全域管理憑證的設備就完全不能推送。17:13 核准 J-1～J-7（「支援全域群組」），取代 V-2。分支 `feat/m5-wp4i-fortiadc-global-group`，從 main `aa7be54` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| J-1 | 全域群組可以綁定，範圍的 VDOM 記為 `global`；清單只列一次 |
+| J-2 | 憑證與中繼匯入全域一次，在全域換群組成員；使用這個群組的所有 VDOM 同時換上 |
+| J-3 | 新增綁定仍從 Virtual Server 選；使用全域群組時標示清楚，並列出會一起換憑證的 Virtual Server（名稱前面是 VDOM） |
+| J-4 | SSL Check 位址可以是其中任何一個 Virtual Server；推送前的比對涵蓋所有 VDOM 的 Virtual Server |
+| J-5 | 回滾、清理與從設備移除都在全域；還有 VDOM 或管理介面使用的憑證不刪除 |
+| J-6 | VDOM 自己的群組維持 WP-4g 的做法 |
+| J-7 | 自動建立群組不變：只在 Profile 使用內建群組時提供，建在 Profile 所在的 VDOM |
+| J-8 | 推送目標頁的「設備上的憑證群組」一個群組一列：「範圍」欄標示全域或所屬的 VDOM，Client SSL Profile 與 Virtual Server 前面加上 VDOM，一行一個；全域群組排最上面，內建群組合併成一列排最後（17:49 在卡片選「一個群組一列」） |
+| J-9 | 新增綁定選了 Virtual Server 就帶入它的 SSL Check 位址，不管憑證能不能更換、有沒有選好成員 |
+| J-10 | 綁定的 VDOM 在設備上不存在時，推送前就停下並說明填的名稱 |
+
+J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 另外要求對照 8.0.4 的手冊：憑證與群組的歸屬規則和 8.0.3 相同。
+
+### 判讀
+
+- 綁定填了一般 VDOM、群組卻是全域的（手動填寫，或 WP-4g 之前建立的綁定）時不自動改，仍在改設備之前擋下，說明改用 `global`：範圍建立後不能修改，而且影響的 VDOM 變多，要由人重新建立綁定確認。
+- 沒開 VDOM 的設備填 `global` 時擋下，不當成 `root`。
+- 全域群組與管理介面使用同一張憑證時共用一份，因為兩者都在全域；各自的清理會保留對方使用中的憑證。
+- 清單裡全域群組的 Client SSL Profile 名稱加上 VDOM；新增綁定的階梯圖只顯示所選 Virtual Server 那個 VDOM 的 Profile。
+- 升級前讀取的清單仍記著「全域群組」不能更換：畫面改成請人重新讀取。
+- 沒開 VDOM 的設備，「設備上的憑證群組」維持設備回報的順序，不顯示「範圍」欄。
+
+內容：後端 `app/connectors/fortiadc.py`；前端 `VirtualServerPicker.vue`、`BindingDialog.vue`、`TargetInventoryCard.vue`、`targets.ts`、`sslCheckAddress.ts`、`useTopologyText.ts`、文字；測試 `fortiadc_fake.py`、`test_fortiadc_vdom.py`、`test_fortiadc_connector.py`、`test_fortiadc_create_group.py`、`targets.spec.ts`、`sslCheckAddress.spec.ts`、`useTopologyText.spec.ts`；`docs/connectors/fortiadc.md`、`status.md`、README。沒有改資料表、API、Connector 介面與工作協定。

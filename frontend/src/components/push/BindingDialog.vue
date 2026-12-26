@@ -44,7 +44,7 @@ import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
 import { storedAddress, targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
-import { otherAddress, refilled, serverAddress } from '@/composables/sslCheckAddress'
+import { addressOfServer, otherAddress, refilled } from '@/composables/sslCheckAddress'
 import {
   initialValues,
   inventoryOptions,
@@ -252,9 +252,9 @@ const place = computed(() => {
   const scope = props.binding?.scope ?? toBody(scopeFields.value, scopeValues.value)
   return options.value.find((o) => sameScope(o.scope, scope as ScopeOption['scope'])) ?? null
 })
-watch([pickedOption, server], ([option, name]) => {
+watch([options, server], ([list, name]) => {
   if (!byServer.value || manual.value) return
-  const next = serverAddress(option, name)
+  const next = addressOfServer(list, name)
   // A new read with the same address: one the person emptied stays empty.
   if (next === filled.value) return
   confirmAddress.value = refilled(confirmAddress.value, filled.value, next)

@@ -1,7 +1,7 @@
 import { useI18n } from 'vue-i18n'
 
 import type { StatusLevel } from '@/components/status'
-import { servedThrough } from '@/composables/targets'
+import { isGlobalGroup, servedThrough } from '@/composables/targets'
 import { confirmedByCheck, type TopologyNode } from '@/composables/topology'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels, type ScopeValues } from '@/composables/usePushLabels'
@@ -75,9 +75,12 @@ export function groupLines(
   const b = node.binding
   if (node.kind !== 'service' || b?.service !== 'cert_group') return null
   const vdom = b.scope?.vdom
+  const place = isGlobalGroup(b.scope)
+    ? t('topology.node.globalGroup')
+    : t('topology.node.vdom', { name: String(vdom) })
   return {
     certificate: t('topology.node.boundCertificate', { name: b.certificate_name }),
-    vdom: vdom ? t('topology.node.vdom', { name: String(vdom) }) : null,
+    vdom: vdom ? place : null,
   }
 }
 

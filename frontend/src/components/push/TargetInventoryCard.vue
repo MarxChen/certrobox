@@ -4,7 +4,8 @@
  * certificate each uses, and the SNI entries with the server policies using each SNI
  * configuration (N3). For FortiGate (M5 WP-3) one table of VDOMs with the certificate their
  * SSL VPN and authentication settings use. For FortiADC (M5 WP-4) one table of certificate
- * group members with the virtual servers using each group. Read-only; "Read from the device"
+ * group members with the virtual servers using each group, a group every VDOM shares listed
+ * once (M5 WP-4i). Read-only; "Read from the device"
  * needs `target.manage` (the agent logs in with the target's credential; the API audits it).
  */
 import { NAlert, NCard, NDataTable, NText, useMessage } from 'naive-ui'
@@ -22,11 +23,13 @@ import {
 } from '@/components/table-columns/useTableColumns'
 import {
   adomOf,
+  certGroupRows,
   inventoryOptions,
   listsOtherAdoms,
   replacedGroup,
   scopeKey,
   vdomRows,
+  type CertGroupRow,
   type VdomRow,
 } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
@@ -65,7 +68,7 @@ const intro = computed(() => {
   if (byVdom.value) return t('bindings.inventory.introVdom')
   return byGroup.value ? t('bindings.inventory.introGroup') : t('bindings.inventory.intro')
 })
-const members = computed(() => inventoryOptions(data.value?.inventory, 'cert_group'))
+const members = computed(() => certGroupRows(inventoryOptions(data.value?.inventory, 'cert_group')))
 const policies = computed(() => inventoryOptions(data.value?.inventory, 'server_policy'))
 const snis = computed(() => inventoryOptions(data.value?.inventory, 'sni'))
 const vdoms = computed(() => vdomRows(data.value?.inventory))
@@ -219,8 +222,22 @@ const vdomColumns = (): TableColumnDef<VdomRow>[] => [
   },
 ]
 
-/** FortiADC (M5 WP-4). The VDOM is shown by default when the device lists one besides root. */
-const memberColumns = (): TableColumnDef<ScopeOption>[] => [
+/** Who shares a certificate group: every VDOM, or the one that owns it (M5 WP-4i). */
+function placeText(row: CertGroupRow): string {
+  if (row.place === 'global') return t('topology.node.globalGroup')
+  return row.place === 'every'
+    ? t('bindings.inventory.everyVdom')
+    : String(row.option.scope.vdom ?? '')
+}
+
+/** One name per line, each cut to the column's width with the whole name as its tooltip. */
+const lines = (names: readonly string[]) =>
+  names.map((name) =>
+    h('div', { title: name, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap' }, name),
+  )
+
+/** FortiADC (M5 WP-4). The place is shown by default when the device lists one besides root. */
+const memberColumns = (): TableColumnDef<CertGroupRow>[] => [
   {
     key: 'group',
     title: t('bindings.inventory.columns.group'),
@@ -228,7 +245,7 @@ const memberColumns = (): TableColumnDef<ScopeOption>[] => [
     defaultWidth: 220,
     pin: 'start',
     ellipsis: true,
-    render: (row) => String(row.scope.group ?? ''),
+    render: (row) => String(row.option.scope.group ?? ''),
   },
   {
     key: 'member',
@@ -236,26 +253,19 @@ const memberColumns = (): TableColumnDef<ScopeOption>[] => [
     defaultVisible: true,
     defaultWidth: 130,
     // The default member answers clients no other certificate of the group matches.
-    render: (row) =>
-      row.details.default
-        ? `${row.scope.member ?? ''} · ${t('bindings.virtualServer.default')}`
-        : String(row.scope.member ?? ''),
+    render: ({ option }) =>
+      option.details.default
+        ? `${option.scope.member ?? ''} · ${t('bindings.virtualServer.default')}`
+        : String(option.scope.member ?? ''),
   },
   {
-    key: 'profile',
-    title: t('bindings.inventory.columns.profile'),
-    defaultVisible: true,
-    defaultWidth: 200,
-    ellipsis: true,
-    render: (row) => row.details.profile ?? none(),
-  },
-  {
+    // The key of the column as it was, so stored column settings still apply.
     key: 'vdom',
-    title: t('bindings.inventory.columns.vdom'),
-    defaultVisible: members.value.some((row) => row.scope.vdom !== 'root'),
-    defaultWidth: 140,
+    title: t('bindings.inventory.columns.place'),
+    defaultVisible: members.value.some((row) => row.option.scope.vdom !== 'root'),
+    defaultWidth: 190,
     ellipsis: true,
-    render: (row) => String(row.scope.vdom ?? ''),
+    render: placeText,
   },
   {
     key: 'certificate',
@@ -263,17 +273,23 @@ const memberColumns = (): TableColumnDef<ScopeOption>[] => [
     defaultVisible: true,
     defaultWidth: 220,
     ellipsis: true,
-    render: (row) => row.details.certificate ?? none(),
+    render: (row) => row.option.details.certificate ?? none(),
+  },
+  {
+    key: 'profile',
+    title: t('bindings.inventory.columns.profile'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    render: (row) => (row.profiles.length > 0 ? lines(row.profiles) : none()),
   },
   {
     key: 'used_by',
     title: t('bindings.inventory.columns.usedByVirtualServer'),
     defaultVisible: true,
     defaultWidth: 220,
-    ellipsis: true,
     render: (row) =>
-      row.used_by.length > 0
-        ? list(row.used_by)
+      row.servers.length > 0
+        ? lines(row.servers)
         : h(NText, { type: 'warning' }, () => t('bindings.inventory.unusedGroup')),
   },
   {
@@ -281,7 +297,7 @@ const memberColumns = (): TableColumnDef<ScopeOption>[] => [
     title: t('bindings.inventory.columns.status'),
     defaultVisible: true,
     defaultWidth: 200,
-    render: status,
+    render: (row) => status(row.option),
   },
 ]
 
@@ -294,7 +310,7 @@ const policiesCtl = useTableColumns<ScopeOption>(
 )
 const snisCtl = useTableColumns<ScopeOption>('target_inventory_snis', sniColumns, onSaveError)
 const vdomsCtl = useTableColumns<VdomRow>('target_inventory_vdoms', vdomColumns, onSaveError)
-const membersCtl = useTableColumns<ScopeOption>(
+const membersCtl = useTableColumns<CertGroupRow>(
   'target_inventory_groups',
   memberColumns,
   onSaveError,
@@ -403,7 +419,7 @@ onMounted(load)
           :columns="membersCtl.tableColumns.value"
           :data="members"
           :loading="loading || reading"
-          :row-key="(row: ScopeOption) => scopeKey(row.scope)"
+          :row-key="(row: CertGroupRow) => scopeKey(row.option.scope)"
           :scroll-x="membersCtl.scrollX.value"
           table-layout="fixed"
           :data-table-key="membersCtl.tableKey"

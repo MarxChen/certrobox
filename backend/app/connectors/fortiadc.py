@@ -12,7 +12,7 @@ has no member this Connector may change. The scope then names a group that does 
 points the profile at it. Such a scope is the person's consent (WP-4c T-4: the binding form
 offers it behind a switch, off by default); no group is created for any other. A built-in
 profile is never changed or copied (S-7), and neither is one using a group shared by every
-VDOM (V-4).
+VDOM (V-4): that group is bound itself (WP-4i).
 
 The REST API (``/api/<resource>``) takes a REST API administrator's token in the header
 ``APITOKEN`` (F-1; ``Authorization: Bearer`` is refused). It is sent only to a pinned
@@ -48,13 +48,17 @@ Virtual domains (F-5), confirmed on 8.0.4 by write probes 4 and 5 (2026-12-26, W
 - the names of certificates, intermediates and certificate groups are unique on the whole
   device: one taken by another VDOM is refused (-15) and not visible from here.
 
-So each VDOM, and ``global`` for the GUI, has its own objects: a push uses and a cleanup deletes
-only those of its place. A certificate whose name is taken elsewhere is named
-``<short name>-<vdom>-<yyyymmdd>``, and its intermediates and their group after that.
+So each VDOM, and ``global``, has its own objects: a push uses and a cleanup deletes only those
+of its place. ``global`` is the place of the GUI's certificate and of the certificate groups
+created there: the scope's ``vdom`` is then ``global``, the certificate is imported once and
+every VDOM whose client SSL profiles use the group gets it at once (WP-4i). A certificate whose
+name is taken elsewhere is named ``<short name>-<vdom>-<yyyymmdd>``, and its intermediates and
+their group after that.
 
 **Not verified on a device**: changing ``https-server-cert`` (from the documentation), a push in
-a VDOM and an HA cluster (F-8). The virtual server's field that names its client SSL profile is
-found by its value (confirmed in the console on 7.6.8, 2026-12-26; its name was not recorded).
+a VDOM or to a global group, and an HA cluster (F-8). The virtual server's field that names its
+client SSL profile is found by its value (confirmed in the console on 7.6.8, 2026-12-26; its
+name was not recorded).
 
 Objects on the device: the certificate ``<short name>-<yyyymmdd>`` with the marker in
 ``comments`` (F-9); its intermediates ``<certificate>_chainca`` (``_chainca1``, ... when there
@@ -85,7 +89,7 @@ import json
 import re
 import secrets
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 import httpx
@@ -155,8 +159,9 @@ GROUP_DETAIL = "intermediate_group"
 PROFILE_GROUP_SUFFIX = "_certgrp"
 CREATED_MEMBER = 1
 ROOT_VDOM = "root"
-# The place of the objects every VDOM sees, where the GUI's certificate must be. Named only by
-# the uploads: any other call reaches it without ``?vdom=``.
+# The place of the objects every VDOM sees, where the GUI's certificate must be; also the scope's
+# VDOM of a certificate group created there (WP-4i). Named only by the uploads: any other call
+# reaches it without ``?vdom=``.
 GLOBAL = "global"
 DETAIL_VALUE_MAX = 64
 USED_BY_NAME_MAX = 130
@@ -166,12 +171,13 @@ ADDRESSES_MAX = 200
 GUI_SETTING = "HTTPS Server Cert"
 # Why a scope option would be refused (``ScopeOption.unsupported``).
 UNSUPPORTED_BUILT_IN = "built_in"
-UNSUPPORTED_GLOBAL = "global_group"
 UNSUPPORTED_MULTIPLE = "multiple_certificates"
 UNSUPPORTED_OCSP = "ocsp_stapling"
+_GLOBAL_GROUP_DETAIL = (
+    "the certificate group belongs to every VDOM: bind it with the VDOM name global instead"
+)
 _UNSUPPORTED_DETAIL = {
     UNSUPPORTED_BUILT_IN: "the certificate group is built in and cannot be changed",
-    UNSUPPORTED_GLOBAL: "the certificate group belongs to every VDOM and is changed in global only",
     UNSUPPORTED_MULTIPLE: "the group member uses a second certificate (RSA and ECDSA)",
     UNSUPPORTED_OCSP: "the group member uses OCSP stapling",
 }
@@ -226,8 +232,9 @@ class FortiADCCredential(BaseModel):
 
 
 class CertGroupScope(BaseModel):
-    """Which member (its number) of which local certificate group (F-2), in which VDOM (F-5).
-    An empty VDOM means ``root``, so one place never has two bindings."""
+    """Which member (its number) of which local certificate group (F-2), in which VDOM (F-5), or
+    ``global`` for a group every VDOM shares (WP-4i). An empty VDOM means ``root``, so one place
+    never has two bindings."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -246,7 +253,7 @@ class CertGroupScope(BaseModel):
     @classmethod
     def _vdom(cls, value: str) -> str:
         value = value.strip() or ROOT_VDOM
-        if not _VDOM_RE.fullmatch(value) or value == GLOBAL:
+        if not _VDOM_RE.fullmatch(value):
             raise ValueError("invalid VDOM name")
         return value
 
@@ -515,6 +522,53 @@ def _names(values: Sequence[str]) -> tuple[str, ...]:
     return tuple(unique[:USED_BY_MAX])
 
 
+@dataclass
+class _GroupUse:
+    """Who uses a certificate group."""
+
+    profiles: list[str] = field(default_factory=list)
+    # Virtual server, as ``used_by`` names it -> where it listens.
+    servers: dict[str, str] = field(default_factory=dict)
+
+
+def _add_users(
+    users: dict[str, list[str]],
+    prefix: str,
+    members_of: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> None:
+    """Certificate -> the group members using it, for ``InventoryObject.used_by``."""
+    for group, members in members_of.items():
+        for number, member in _by_key(members).items():
+            for name in (_text(member.get("local_cert")), _text(member.get("extra_local_cert"))):
+                if name:
+                    users.setdefault(name, []).append(f"{prefix}{group} #{number}")
+
+
+def _member_options(
+    vdom: str,
+    groups: Mapping[str, Mapping[str, Any]],
+    members_of: Mapping[str, Sequence[Mapping[str, Any]]],
+    use: Mapping[str, _GroupUse],
+    local: Mapping[str, Mapping[str, Any]],
+) -> list[ScopeOption]:
+    """What the binding form offers for the members of ``groups``, all of one place."""
+    options: list[ScopeOption] = []
+    for group, entry in groups.items():
+        by = use.get(group, _GroupUse())
+        for number, member in _by_key(members_of[group]).items():
+            if not _OBJECT_RE.fullmatch(group) or not number.isdigit():
+                continue
+            options.append(
+                ScopeOption(
+                    scope={"group": group, "member": int(number), "vdom": vdom},
+                    details=_member_details(member, by.profiles, local, list(by.servers.values())),
+                    used_by=_names(list(by.servers)),
+                    unsupported=_member_unsupported(entry, member),
+                )
+            )
+    return options
+
+
 def _leaf(response: httpx.Response) -> str | None:
     """SHA-256 of the certificate the server presented on this response's connection."""
     stream = response.extensions.get("network_stream")
@@ -708,12 +762,13 @@ class FortiADCConnector:
 
     def _view(self, target: TargetInfo, service: str, settings: Mapping[str, Any]) -> str | None:
         """The ``vdom=`` of the service's calls (F-5): the scope's VDOM. ``None`` (left out)
-        while virtual domains are off, and for the GUI's certificate: that is the global view."""
+        while virtual domains are off, and for the GUI's certificate and a global certificate
+        group (WP-4i): that is the global view."""
         if service == MANAGEMENT:
             return None
         vdom = self._scope(target).vdom
         if _enabled(settings.get("vdom-admin")):
-            return vdom
+            return None if vdom == GLOBAL else vdom
         if vdom != ROOT_VDOM:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "virtual domains are not enabled")
         return None
@@ -749,11 +804,15 @@ class FortiADCConnector:
         """The member the scope names, if this Connector may change it, or the group it will
         create there."""
         scope = self._scope(target)
+        # 8.0.4 answers for a VDOM it does not have with the global objects, not with an error.
+        if vdom is not None and vdom not in await self._vdoms(target):
+            raise ConnectorError(DEVICE_INVALID_PARAMS, f"VDOM {vdom!r} not found on the device")
         groups = _by_key(await self._list(target, _LOCAL_GROUP, vdom))
         shared = await self._global(target, _LOCAL_GROUP) if vdom is not None else set()
         if scope.group in shared:
-            raise ConnectorError(DEVICE_UNSUPPORTED, _UNSUPPORTED_DETAIL[UNSUPPORTED_GLOBAL])
-        if scope.group.endswith(PROFILE_GROUP_SUFFIX):
+            raise ConnectorError(DEVICE_UNSUPPORTED, _GLOBAL_GROUP_DETAIL)
+        # A group is created only in the VDOM of its profile (V-3).
+        if scope.group.endswith(PROFILE_GROUP_SUFFIX) and scope.vdom != GLOBAL:
             place = await self._to_create(target, vdom, scope, groups, shared)
             if place is not None:
                 return place
@@ -1364,50 +1423,54 @@ class FortiADCConnector:
     async def inventory(self, target: TargetInfo) -> DeviceInventory:
         """The members of every local certificate group (with the virtual servers using the
         group) and the certificates with what uses them; in every VDOM when virtual domains are
-        enabled, the names in ``used_by`` then prefixed with it. Also the group a push could
-        create for each client SSL profile that virtual servers use with a built-in group (S-6;
+        enabled, the names in ``used_by`` then prefixed with it. A global group is listed once,
+        with the virtual servers of every VDOM (WP-4i). Also the group a push could create for
+        each client SSL profile that virtual servers use with a built-in group (S-6;
         ``REPLACED_DETAIL``). Read-only; refused on a unit that is not standalone or the HA
         primary, like every job. The device tells no reference count: what this list cannot see
         still stops a deletion there (-23)."""
         await self._ha_guard(target)
         settings = await self._settings(target)
         views: list[str | None] = [None]
-        # Global ones cannot be changed from a VDOM (V-2, WP-4g).
         shared: set[str] = set()
         shared_profiles: set[str] = set()
         if _enabled(settings.get("vdom-admin")):
             views = list(await self._vdoms(target))
             shared = await self._global(target, _LOCAL_GROUP)
             shared_profiles = await self._global(target, _PROFILE)
-        truncated = False
         options: list[ScopeOption] = []
         users: dict[str, list[str]] = {_text(settings.get("https-server-cert")): [GUI_SETTING]}
         store: dict[str, Mapping[str, Any]] = {}
+        # Global group -> who uses it, in any VDOM.
+        global_use: dict[str, _GroupUse] = {}
         for view in views:
             prefix = "" if view is None else f"{view}: "
             groups = _by_key(await self._list(target, _LOCAL_GROUP, view))
-            members_of = {g: await self._members(target, _LOCAL_GROUP, view, g) for g in groups}
+            own = {name: entry for name, entry in groups.items() if name not in shared}
+            members_of = {g: await self._members(target, _LOCAL_GROUP, view, g) for g in own}
             profiles = _by_key(await self._list(target, _PROFILE, view))
             local = _by_key(await self._list(target, _LOCAL, view))
             servers = await self._profile_users(target, view, profiles)
-            through: dict[str, list[str]] = {}
+            use: dict[str, _GroupUse] = {}
             # The group to create -> the client SSL profile it is for and the group it replaces.
             to_create: dict[str, tuple[str, str]] = {}
             for profile in servers:
                 used = _text(profiles[profile].get(_PROFILE_GROUP))
-                through.setdefault(used, []).append(profile)
+                # The profiles of a global group are in several VDOMs: which one is told.
+                place, label = (global_use, prefix) if used in shared else (use, "")
+                entry = place.setdefault(used, _GroupUse())
+                entry.profiles.append(f"{label}{profile}")
+                # A server has one client SSL profile, so no name comes twice.
+                entry.servers.update({f"{prefix}{s}": a for s, a in servers[profile].items()})
                 name = profile_group_name(profile)
                 if (
                     not _built_in(profiles[profile])
                     and profile not in shared_profiles
                     and _built_in(groups.get(used, {}))
-                    and not {used, name} & shared
+                    and name not in shared
                 ):
                     to_create[name] = (profile, used)
             for name, (profile, used) in to_create.items():
-                if len(options) >= INVENTORY_MAX:
-                    truncated = True
-                    break
                 details = _member_details(
                     _default_member(members_of[used]),
                     [profile],
@@ -1422,40 +1485,19 @@ class FortiADCConnector:
                         used_by=_names([f"{prefix}{s}" for s in servers[profile]]),
                     )
                 )
-            for group, entry in groups.items():
-                group_profiles = through.get(group, [])
-                # A server has one client SSL profile, so no name comes twice.
-                group_servers = {s: a for p in group_profiles for s, a in servers[p].items()}
-                addresses = list(group_servers.values())
-                for number, member in _by_key(members_of[group]).items():
-                    certificate = _text(member.get("local_cert"))
-                    for used in (certificate, _text(member.get("extra_local_cert"))):
-                        if used:
-                            users.setdefault(used, []).append(f"{prefix}{group} #{number}")
-                    if not _OBJECT_RE.fullmatch(group) or not number.isdigit():
-                        continue
-                    if group in to_create:
-                        # Left by an interrupted push: listed above as the group to create.
-                        continue
-                    if len(options) >= INVENTORY_MAX:
-                        truncated = True
-                        continue
-                    options.append(
-                        ScopeOption(
-                            scope={
-                                "group": group,
-                                "member": int(number),
-                                "vdom": view or ROOT_VDOM,
-                            },
-                            details=_member_details(member, group_profiles, local, addresses),
-                            used_by=_names([f"{prefix}{s}" for s in group_servers]),
-                            unsupported=UNSUPPORTED_GLOBAL
-                            if group in shared
-                            else _member_unsupported(entry, member),
-                        )
-                    )
-            for name, entry in local.items():
-                store.setdefault(name, entry)
+            _add_users(users, prefix, members_of)
+            # Left by an interrupted push: listed above as the group to create.
+            own = {name: entry for name, entry in own.items() if name not in to_create}
+            options += _member_options(view or ROOT_VDOM, own, members_of, use, local)
+            for name, certificate in local.items():
+                store.setdefault(name, certificate)
+        if shared:
+            groups = _by_key(await self._list(target, _LOCAL_GROUP, None))
+            own = {name: entry for name, entry in groups.items() if name in shared}
+            members_of = {g: await self._members(target, _LOCAL_GROUP, None, g) for g in own}
+            local = _by_key(await self._list(target, _LOCAL, None))
+            _add_users(users, f"{GLOBAL}: ", members_of)
+            options += _member_options(GLOBAL, own, members_of, global_use, local)
         objects = [
             InventoryObject(
                 name=name,
@@ -1465,7 +1507,7 @@ class FortiADCConnector:
             for name, entry in list(store.items())[:INVENTORY_MAX]
         ]
         return DeviceInventory(
-            scopes={CERT_GROUP: options},
+            scopes={CERT_GROUP: options[:INVENTORY_MAX]},
             objects=objects,
-            truncated=truncated or len(store) > INVENTORY_MAX,
+            truncated=max(len(options), len(store)) > INVENTORY_MAX,
         )

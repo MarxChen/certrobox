@@ -10,23 +10,35 @@ from datetime import UTC, datetime
 import pytest
 
 from app.agent.protocol import Fault, Outcome
-from app.connectors.base import DEVICE_REJECTED, ConnectorError, DeviceBinding
+from app.connectors.base import (
+    ADDRESSES_DETAIL,
+    DEVICE_INVALID_PARAMS,
+    DEVICE_REJECTED,
+    DEVICE_UNSUPPORTED,
+    ConnectorError,
+    DeviceBinding,
+)
 from app.connectors.fortiadc import (
     GROUP_DETAIL,
     NAME_MAX,
     ca_names,
     group_name,
     object_name,
+    profile_group_name,
     vdom_object_name,
 )
 from tests import test_fortiadc_connector as base
 from tests.agent_fixtures import Versions
 from tests.fortiadc_fake import (
+    BUILT_IN_GROUP,
     FACTORY,
     GLOBAL,
     MARKER,
+    PROFILE,
     ROOT,
+    VIRTUAL_SERVER,
     FakeFortiADC,
+    Group,
     group_of,
     member,
 )
@@ -222,6 +234,125 @@ async def test_replaced_chains_in_two_vdoms(adc: FakeFortiADC, versions: Version
         groups.add(obj.details[GROUP_DETAIL])
     assert len(groups) == 2
     assert groups.isdisjoint({group_name(n) for n in names.values()})
+
+
+# --- a certificate group every VDOM shares (WP-4i) ------------------------------------------------
+
+SHARED = "shared-group"
+SHARED_SCOPE: dict[str, str | int] = {"group": SHARED, "member": 1, "vdom": GLOBAL}
+
+
+def share_group(adc: FakeFortiADC, *vdoms: str) -> None:
+    """The virtual servers of these VDOMs use one group created in ``global``."""
+    adc.views[GLOBAL].groups[SHARED] = Group({"1": member(FACTORY)})
+    for vdom in vdoms:
+        adc.views[vdom].profiles[PROFILE] = SHARED
+
+
+async def test_a_global_group_changes_every_vdom_at_once(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """J-2, J-5: one import for all of them; rolled back, pushed, then taken off."""
+    adc.enable_vdoms(VDOM, OTHER)
+    share_group(adc, ROOT, VDOM)
+    entry = adc.member(GLOBAL, SHARED)
+    faults = [Fault.POSTCHECK_MISMATCH]
+    result = await agent().run(job(versions, adc, scope=SHARED_SCOPE, faults=faults))
+    assert result.outcome is Outcome.ROLLED_BACK, result
+    assert entry == member(FACTORY)
+
+    adc.imported.clear()
+    name = await pushed(adc, versions, SHARED_SCOPE)
+    assert name == object_name(cert_material(versions.material()))
+    assert (entry["local_cert"], entry["intermediate_cag"]) == (name, group_name(name))
+    assert owned(adc, GLOBAL) == chain_of(name)
+    # Whichever VDOM's virtual server is asked.
+    for vdom in (ROOT, VDOM):
+        adc.serve_vdom = vdom
+        assert adc.serving(None).fingerprint == versions.material().fingerprint
+    # The VDOMs are only read, and the one with its own group stays as it was.
+    assert views_written(adc) == {None, GLOBAL}
+    assert [owned(adc, v) for v in (ROOT, VDOM, OTHER)] == [NOTHING] * 3
+    assert adc.member(OTHER) == member(FACTORY)
+
+    entry.update(member(FACTORY))
+    result = await agent().run_remove(remove_unused_job(adc, versions, [name], scope=SHARED_SCOPE))
+    assert (result.outcome, result.deleted) == (Outcome.SUCCESS, [name]), result
+    assert owned(adc, GLOBAL) == NOTHING
+
+
+async def test_a_global_group_is_listed_once(adc: FakeFortiADC, versions: Versions) -> None:
+    """J-1, J-3, J-4: with the virtual servers of every VDOM, and where they listen."""
+    adc.enable_vdoms(VDOM, OTHER)
+    share_group(adc, ROOT, VDOM)
+    adc.add_local("www-20260301", versions.old, versions.old_key, MARKER, vdom=GLOBAL)
+    adc.member(GLOBAL, SHARED)["local_cert"] = "www-20260301"
+    adc.root.listens[VIRTUAL_SERVER] = {"address": "172.16.0.63", "port": "443"}
+    adc.views[VDOM].listens[VIRTUAL_SERVER] = {"address": "172.16.0.64", "port": "8443"}
+    found = await connector().inventory(target(adc, {}))
+    [option] = [o for o in found.scopes["cert_group"] if o.scope["group"] == SHARED]
+    assert (option.scope, option.unsupported) == (SHARED_SCOPE, None)
+    assert option.used_by == (f"{ROOT}: {VIRTUAL_SERVER}", f"{VDOM}: {VIRTUAL_SERVER}")
+    assert option.details["profile"] == f"{ROOT}: {PROFILE}, {VDOM}: {PROFILE}"
+    assert option.details[ADDRESSES_DETAIL] == "172.16.0.63:443;172.16.0.64:8443"
+    # The other VDOM's own group is listed there, as before.
+    assert scope_of(OTHER) in [o.scope for o in found.scopes["cert_group"]]
+    [obj] = [o for o in found.objects if o.name == "www-20260301"]
+    assert obj.used_by == (f"{GLOBAL}: {SHARED} #1",)
+    assert writes(adc) == []
+
+
+async def test_a_global_group_and_the_gui_share_one_certificate(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """Both are in ``global``: neither cleanup takes what the other uses."""
+    adc.enable_vdoms(VDOM)
+    share_group(adc, VDOM)
+    adc.serve_vdom = VDOM
+    name = await pushed(adc, versions, SHARED_SCOPE)
+    result = await agent().run(job(versions, adc, "management"))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert adc.settings["https-server-cert"] == name
+    assert len(adc.imported) == 1
+    for service, scope in (("management", {}), ("cert_group", SHARED_SCOPE)):
+        assert await connector().cleanup(target(adc, scope), service, []) == []
+    adc.member(GLOBAL, SHARED).update(member(FACTORY))
+    assert await connector().cleanup(target(adc, SHARED_SCOPE), "cert_group", []) == []
+    assert owned(adc, GLOBAL) == chain_of(name)
+
+
+async def test_global_only_names_a_global_group(adc: FakeFortiADC, versions: Versions) -> None:
+    async def refused(scope: dict[str, str | int]) -> str:
+        with pytest.raises(ConnectorError) as exc:
+            await connector().read_binding(target(adc, scope), "cert_group")
+        return exc.value.code
+
+    # Virtual domains are off.
+    assert await refused(SHARED_SCOPE) == DEVICE_INVALID_PARAMS
+    adc.enable_vdoms(VDOM)
+    share_group(adc, VDOM)
+    # A VDOM's own group; a global one asked for in a VDOM; the built-in one.
+    assert await refused({**scope_of(VDOM), "vdom": GLOBAL}) == DEVICE_INVALID_PARAMS
+    assert await refused({**SHARED_SCOPE, "vdom": VDOM}) == DEVICE_UNSUPPORTED
+    assert await refused({**SHARED_SCOPE, "group": BUILT_IN_GROUP}) == DEVICE_UNSUPPORTED
+    # V-3: no group is created in ``global``, also for a client SSL profile there.
+    adc.views[GLOBAL].profiles["shared-ssl"] = BUILT_IN_GROUP
+    created = {"group": profile_group_name("shared-ssl"), "member": 1, "vdom": GLOBAL}
+    assert await refused(created) == DEVICE_INVALID_PARAMS
+    assert writes(adc) == []
+
+
+async def test_a_vdom_the_unit_does_not_have(adc: FakeFortiADC, versions: Versions) -> None:
+    """The device lists the global objects for it, so the group would look like a global one."""
+    adc.enable_vdoms(VDOM)
+    share_group(adc, VDOM)
+    typo = VDOM[1:]
+    for scope in ({**SHARED_SCOPE, "vdom": typo}, {**scope_of(VDOM), "vdom": typo}):
+        with pytest.raises(ConnectorError) as exc:
+            await connector().read_binding(target(adc, scope), "cert_group")
+        assert exc.value.code == DEVICE_INVALID_PARAMS
+        assert f"VDOM {typo!r} not found" in str(exc.value.detail)
+    assert writes(adc) == []
 
 
 # --- the GUI's certificate with virtual domains ---------------------------------------------------

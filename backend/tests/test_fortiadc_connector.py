@@ -358,13 +358,15 @@ def test_params_credential_and_scope() -> None:
         assert validate_scope(DEFINITION, "cert_group", {"group": GROUP, "member": 1, **vdom}) == (
             SCOPE
         )
+    # WP-4i: a group every VDOM shares.
+    shared = {**SCOPE, "vdom": GLOBAL}
+    assert validate_scope(DEFINITION, "cert_group", shared) == shared
     for bad_scope in (
         {},
         {"group": GROUP},
         {"group": 'a"b', "member": 1},
         {"group": GROUP, "member": 0},
         {"group": GROUP, "member": 1, "vdom": "a b"},
-        {"group": GROUP, "member": 1, "vdom": GLOBAL},
         {"group": GROUP, "member": 1, "profile": "x"},
     ):
         with pytest.raises(DefinitionError):

@@ -1646,7 +1646,7 @@ const en: typeof zhTW = {
       policy: 'The name under "Policy → Server Policy" in FortiWeb, same case.',
       sni: 'The name under "System → Certificates → SNI" in FortiWeb, same case.',
       domain: 'The domain of the SNI entry whose certificate is replaced, as written on the device.',
-      vdom: 'The VDOM on the device, with the same case. The default is root; keep it without multiple VDOMs. Cannot be changed later.',
+      vdom: 'The VDOM on the device, with the same case. The default is root; keep it without multiple VDOMs. For a global certificate group of a FortiADC, type global. Cannot be changed later.',
       adom: 'The FortiWeb ADOM, with the same case. Leave empty without ADOMs (same as root). Cannot be changed later.',
       adoms: 'With ADOMs enabled, the ADOMs to read, comma-separated, at most 16 besides root. The default is root, which is always read first. The FortiWeb API does not list ADOMs, so type them. Keep root without ADOMs.',
       group: 'The name under "System → Manage Certificates → Local Certificate Group" in FortiADC, same case. Built-in groups cannot be changed: create your own and select it in the client SSL profile.',
@@ -1866,6 +1866,7 @@ const en: typeof zhTW = {
       empty: 'None',
       supported: 'Can be bound',
       canCreate: 'A push can create it',
+      everyVdom: 'In every VDOM',
       columns: {
         policy: 'Server policy',
         certificate: 'Certificate in use',
@@ -1880,6 +1881,7 @@ const en: typeof zhTW = {
         auth: 'Authentication certificate',
         group: 'Certificate group',
         member: 'Member number',
+        place: 'Scope',
         usedByVirtualServer: 'Used by virtual servers',
         profile: 'Client SSL profile',
       },
@@ -1890,7 +1892,7 @@ const en: typeof zhTW = {
         duplicate_domain: 'Duplicate domain (not supported)',
         sslvpn_unavailable: 'No SSL VPN',
         built_in: 'Built-in group, cannot be changed',
-        global_group: 'Global group, cannot be changed here',
+        global_group: 'Global group, read the device again',
         ocsp_stapling: 'OCSP stapling (not supported)',
       },
     },
@@ -1915,6 +1917,7 @@ const en: typeof zhTW = {
       },
       notes: {
         create: 'Created by the push',
+        global: 'Global, shared by every VDOM',
         default: 'Default',
       },
       willCreate:
@@ -1925,11 +1928,13 @@ const en: typeof zhTW = {
       createGroup: 'Create the certificate group with the push',
       createGroupHint: '(Only needed when the client SSL profile uses a built-in certificate group)',
       builtIn:
-        'This virtual server uses a built-in certificate group, which cannot be changed. Turn on "Create the certificate group with the push"; or create your own local certificate group on the FortiADC, select it in the client SSL profile, then read again.',
+        'This virtual server uses a built-in certificate group, which cannot be changed. Turn on "Create the certificate group with the push"; or create your own local certificate group on the FortiADC (with VDOMs it can be in Global, shared by every VDOM), select it in the client SSL profile, then read again.',
       builtInProfile:
-        'This virtual server uses a built-in client SSL profile, so neither can its certificate be replaced nor a certificate group be created for it. On the FortiADC, clone the client SSL profile, let the virtual server use the clone, then read again. If the client SSL profile is your own, read again first.',
+        'This virtual server uses a built-in client SSL profile, so neither can its certificate be replaced nor a certificate group be created for it. On the FortiADC (with VDOMs: in the same VDOM), clone the client SSL profile, let the virtual server use the clone, then read again. If the client SSL profile is your own, read again first.',
       globalGroup:
-        'This virtual server uses a certificate group created in global, which every VDOM shares, so it cannot be changed here. Create your own local certificate group in this VDOM, select it in the client SSL profile, then read again.',
+        'This virtual server uses a global certificate group. This list was read before global certificate groups were supported: read the device again, then pick it.',
+      globalShared:
+        'This is a global certificate group, shared by every VDOM. A push gives {names} the new certificate too; if the check after it fails, they all go back to the previous one.',
       manual: 'Enter the group and member number by hand',
       manualHint:
         '(Only needed when the device cannot be read, or no virtual server uses the group yet)',
@@ -2222,6 +2227,7 @@ const en: typeof zhTW = {
       unusedGroup: 'No virtual server uses it',
       boundCertificate: 'Certificate: {name}',
       vdom: 'VDOM: {name}',
+      globalGroup: 'Global, shared by every VDOM',
       readAt: '{text} · read {time}',
       confirmedByCheck: 'Confirmed by SSL Check',
       viewHere: 'View in the topology',

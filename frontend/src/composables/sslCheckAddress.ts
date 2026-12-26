@@ -45,6 +45,19 @@ export function serverAddress(
   return `${ip}:${ports.split(/[ -]/)[0]}`
 }
 
+/** The same for the server alone: it listens there whichever certificate is picked, or when none
+ * of its group can be replaced (M5 WP-4i). */
+export function addressOfServer(
+  options: readonly ScopeOption[],
+  server: string | null,
+): string | null {
+  for (const option of options) {
+    const address = serverAddress(option, server)
+    if (address !== null) return address
+  }
+  return null
+}
+
 /** The IP and port of an SSL Check address (`host@ip:port`, `ip:port`, ...; port 443 when left
  * out), or null when it names no IP: only the agent can resolve a name. */
 function typedAddress(text: string): { ip: string; port: number } | null {

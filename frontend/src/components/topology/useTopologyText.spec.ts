@@ -56,6 +56,11 @@ describe('M5 WP-4d FortiADC certificate group cards', () => {
     })
   })
 
+  it('says that every VDOM shares a global group (M5 WP-4i)', () => {
+    const node = serviceNode({ service: 'cert_group', scope: { ...scope, vdom: 'global' } })
+    expect(groupLines(node, t)?.vdom).toBe('topology.node.globalGroup')
+  })
+
   it('adds nothing to other cards', () => {
     expect(groupLines(serviceNode({}), t)).toBeNull()
     expect(groupLines({ ...serviceNode({ service: 'cert_group' }), kind: 'target' }, t)).toBeNull()

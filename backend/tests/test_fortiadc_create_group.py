@@ -302,8 +302,9 @@ async def test_inventory_offers_the_group_to_create(bare: FakeFortiADC) -> None:
 
 
 async def test_a_global_group_is_not_changed_from_a_vdom(adc: FakeFortiADC) -> None:
-    """V-2, V-4: every VDOM sees a group of ``global``, but changing it would change every VDOM;
-    a profile that uses one gets no group of its own either (it may serve more names)."""
+    """V-2, V-4: every VDOM sees a group of ``global``, but it is bound as ``global`` (WP-4i,
+    ``test_fortiadc_vdom``); a profile that uses one gets no group of its own either (it may
+    serve more names)."""
     adc.enable_vdoms(VDOM)
     adc.views[GLOBAL].groups["shared"] = Group({"1": member(FACTORY)})
     adc.views[VDOM].profiles[PROFILE] = "shared"
@@ -314,9 +315,9 @@ async def test_a_global_group_is_not_changed_from_a_vdom(adc: FakeFortiADC) -> N
         assert exc.value.code == code
     found = await connector().inventory(target(adc, {}))
     options = {(o.scope["vdom"], o.scope["group"]): o for o in found.scopes["cert_group"]}
-    assert options[(VDOM, "shared")].unsupported == "global_group"
-    assert options[(ROOT, "shared")].unsupported == "global_group"
-    assert options[(VDOM, "shared")].used_by == (f"{VDOM}: {VIRTUAL_SERVER}",)
+    assert {vdom for vdom, group in options if group == "shared"} == {GLOBAL}
+    assert options[(GLOBAL, "shared")].unsupported is None
+    assert options[(GLOBAL, "shared")].used_by == (f"{VDOM}: {VIRTUAL_SERVER}",)
     assert options[(VDOM, BUILT_IN_GROUP)].unsupported == "built_in"
     assert (VDOM, CREATED) not in options
     assert writes(adc) == []
