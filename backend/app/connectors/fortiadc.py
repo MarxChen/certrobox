@@ -47,10 +47,12 @@ The virtual server's field that names its client SSL profile is found by its val
 in the console on 7.6.8, 2026-12-26; its name was not recorded).
 
 Objects on the device: the certificate ``<short name>-<yyyymmdd>`` with the marker in
-``comments`` (F-9); the intermediates ``crx-ca-<SHA-256>``; and the chain's group
-``crx-<SHA-256 of the chain>_chaincagrp``, shared by the certificates of that chain (names
-stay within 35 characters, the only limit documented). An existing object is used again only
-when it is ours and holds the same certificate, and is never overwritten.
+``comments`` (F-9); its intermediates ``<certificate>_chainca`` (``_chainca1``, ... when there
+are several) and their group ``<certificate>_chaincagrp`` (M5 WP-4d; names stay within 35
+characters, the only limit documented, see ``chain_base``). Before WP-4d, and still when such a
+name is taken by something else, they are named after their content: ``crx-ca-<SHA-256>`` and
+``crx-<SHA-256 of the chain>_chaincagrp``. An existing object is used again only when it is
+ours and holds the same certificate, and is never overwritten.
 
 - ``bind``: the member, or the GUI setting, gets the certificate and the group together, then is
   read again. The GUI may restart its HTTPS service: as for FortiWeb, the setting is read until
@@ -126,6 +128,9 @@ NAME_MAX = 35
 CA_PREFIX = "crx-ca-"
 GROUP_PREFIX = "crx-"
 GROUP_SUFFIX = "_chaincagrp"
+CA_SUFFIX = "_chainca"
+# Room for a certificate's name in those of its intermediates and their group (WP-4d).
+BASE_MAX = NAME_MAX - len(GROUP_SUFFIX)
 # ``DeviceBinding.details`` key: the intermediate CA group bound with the certificate (F-10).
 GROUP_DETAIL = "intermediate_group"
 # The local certificate group created for a client SSL profile (WP-4b S-6): its name's end, and
@@ -258,15 +263,48 @@ def object_name(material: CertMaterial) -> str:
     return short + suffix
 
 
-def ca_name(cert: x509.Certificate) -> str:
+def chain_base(name: str) -> str:
+    """What the intermediates of certificate object ``name`` and their group are named after
+    (WP-4d N-2): the name itself when it fits; else with a two-digit year; else the short name
+    is cut too and gets an identifier, so two certificates never share one."""
+    if len(name) <= BASE_MAX:
+        return name
+    short, date = name[:-9], name[-6:]  # "<short name>-<yyyymmdd>"
+    if len(short) + 1 + len(date) <= BASE_MAX:
+        return f"{short}-{date}"
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:4]
+    cut = short[: BASE_MAX - len(digest) - len(date) - 2].rstrip("-._")
+    return f"{cut}-{digest}-{date}"
+
+
+def ca_names(name: str, count: int) -> list[str]:
+    """The intermediates of certificate object ``name``, the leaf's issuer first."""
+    ca = chain_base(name) + CA_SUFFIX
+    return [ca] if count == 1 else [f"{ca}{number}" for number in range(1, count + 1)]
+
+
+def group_name(name: str) -> str:
+    """The intermediate CA group of certificate object ``name``."""
+    return chain_base(name) + GROUP_SUFFIX
+
+
+def content_ca_name(cert: x509.Certificate) -> str:
     return CA_PREFIX + _sha256(cert)[: NAME_MAX - len(CA_PREFIX)]
 
 
-def group_name(chain: Sequence[x509.Certificate]) -> str:
-    """The intermediate CA group of a chain. Named after the chain's content, so certificates
-    of one chain share it and one name never stands for two chains."""
+def content_group_name(chain: Sequence[x509.Certificate]) -> str:
+    """The group's name after the chain's content (before WP-4d, or when ``group_name`` is
+    taken): one name never stands for two chains."""
     digest = hashlib.sha256("".join(_sha256(c) for c in chain).encode("ascii")).hexdigest()
     return f"{GROUP_PREFIX}{digest[:16]}{GROUP_SUFFIX}"
+
+
+def _our_ca(name: str, base: str | None) -> bool:
+    """An intermediate this Connector imported, by its name: after its content, or after the
+    certificate whose names start with ``base``."""
+    if name.startswith(CA_PREFIX):
+        return True
+    return base is not None and re.fullmatch(rf"{re.escape(base + CA_SUFFIX)}\d*", name) is not None
 
 
 def profile_group_name(profile: str) -> str:
@@ -847,15 +885,36 @@ class FortiADCConnector:
 
     # --- certificates -------------------------------------------------------------------------
 
-    async def _intermediates(
-        self, target: TargetInfo, vdom: str | None, chain: Sequence[x509.Certificate]
-    ) -> list[str]:
-        """``chain`` on the device as ``crx-ca-<SHA-256>``, each added when missing."""
+    async def _chain(
+        self,
+        target: TargetInfo,
+        vdom: str | None,
+        certificate: str,
+        chain: Sequence[x509.Certificate],
+    ) -> str:
+        """The intermediates of the certificate object and their group on the device; returns
+        the group. A name taken by something else (the chain was replaced since, or an object
+        made by hand) is left alone: the content's name is used instead."""
         present = _by_key(await self._list(target, _CA, vdom))
-        names: list[str] = []
-        for cert in chain:
-            name = ca_name(cert)
-            names.append(name)
+        names = [
+            name if name not in present or _holds(present[name], cert) else content_ca_name(cert)
+            for name, cert in zip(ca_names(certificate, len(chain)), chain, strict=True)
+        ]
+        group = group_name(certificate)
+        if group in _by_key(await self._list(target, _CA_GROUP, vdom)):
+            members = await self._members(target, _CA_GROUP, vdom, group)
+            if not {_text(m.get("intmed_ca")) for m in members} <= set(names):
+                group = content_group_name(chain)
+        await self._intermediates(target, vdom, dict(zip(names, chain, strict=True)))
+        await self._ensure_group(target, vdom, group, names)
+        return group
+
+    async def _intermediates(
+        self, target: TargetInfo, vdom: str | None, wanted: Mapping[str, x509.Certificate]
+    ) -> None:
+        """Each certificate of ``wanted`` on the device under its name, added when missing."""
+        present = _by_key(await self._list(target, _CA, vdom))
+        for name, cert in wanted.items():
             entry = present.get(name)
             if entry is None:
                 await self._request(
@@ -869,10 +928,9 @@ class FortiADCConnector:
             elif not _holds(entry, cert):
                 raise ConnectorError(DEVICE_REJECTED, "an object with this name already exists")
         after = _by_key(await self._list(target, _CA, vdom))
-        for name, cert in zip(names, chain, strict=True):
+        for name, cert in wanted.items():
             if name not in after or not _holds(after[name], cert):
                 raise ConnectorError(DEVICE_API_ERROR, "imported intermediate not found")
-        return names
 
     async def _ensure_group(
         self, target: TargetInfo, vdom: str | None, group: str, wanted: Sequence[str]
@@ -1035,12 +1093,7 @@ class FortiADCConnector:
             for pem in material.chain_pem
             if (c := _load(pem)) is not None and not _is_self_signed(c)
         ]
-        group = ""
-        if chain:
-            group = group_name(chain)
-            await self._ensure_group(
-                target, vdom, group, await self._intermediates(target, vdom, chain)
-            )
+        group = await self._chain(target, vdom, name, chain) if chain else ""
         if existing is None:
             try:
                 await self._import(target, vdom, name, leaf, material)
@@ -1100,22 +1153,33 @@ class FortiADCConnector:
         # rollback is unknown, so leave the groups alone.
         unknown = any(k.object_name in ours and GROUP_DETAIL not in k.details for k in keep)
         if deleted and not unknown:
-            await self._drop_groups(target, vdom, groups)
+            await self._drop_groups(target, vdom, groups, deleted)
         return deleted
 
-    async def _drop_groups(self, target: TargetInfo, vdom: str | None, kept: set[str]) -> None:
+    async def _drop_groups(
+        self, target: TargetInfo, vdom: str | None, kept: set[str], deleted: Sequence[str]
+    ) -> None:
         """Delete our intermediate CA groups that are neither kept nor in use (the device
-        refuses those), then their intermediates of ours that no other group holds."""
+        refuses those), then their intermediates of ours that no other group holds. Neither has
+        a comment to mark it: ours are the groups named after a certificate just ``deleted``,
+        when they hold nothing but intermediates of ours (WP-4d N-4), and those named after
+        their content."""
+        bases = {group_name(name): chain_base(name) for name in deleted}
         for group in _by_key(await self._list(target, _CA_GROUP, vdom)):
-            if group in kept or not _OUR_GROUP_RE.fullmatch(group):
+            base = bases.get(group)
+            if group in kept or (base is None and not _OUR_GROUP_RE.fullmatch(group)):
                 continue
-            members = await self._members(target, _CA_GROUP, vdom, group)
+            members = [
+                _text(m.get("intmed_ca"))
+                for m in await self._members(target, _CA_GROUP, vdom, group)
+            ]
+            ours = [n for n in members if _our_ca(n, base)]
+            if base is not None and ours != members:
+                continue
             if not await self._delete(target, _CA_GROUP, vdom, group):
                 continue
-            for member in members:
-                name = _text(member.get("intmed_ca"))
-                if name.startswith(CA_PREFIX):
-                    await self._delete(target, _CA, vdom, name)
+            for name in ours:
+                await self._delete(target, _CA, vdom, name)
 
     # --- what the device offers (F-6) -----------------------------------------------------------
 

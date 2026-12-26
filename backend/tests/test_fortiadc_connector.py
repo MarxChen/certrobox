@@ -71,7 +71,6 @@ from app.connectors.devices import (
     validate_scope,
 )
 from app.connectors.fortiadc import (
-    CA_PREFIX,
     DEFINITION,
     FACTORY_CERT,
     GROUP_DETAIL,
@@ -79,7 +78,9 @@ from app.connectors.fortiadc import (
     MARKER,
     NAME_MAX,
     FortiADCConnector,
-    ca_name,
+    ca_names,
+    content_ca_name,
+    content_group_name,
     group_name,
     object_name,
 )
@@ -372,12 +373,34 @@ def test_names_fit_the_device(versions: Versions) -> None:
     )
     assert len(object_name(long)) <= NAME_MAX
     assert object_name(long).endswith(f"-{m.not_after:%Y%m%d}")
-    # The intermediates and their group are named after their content.
+    # The content's names, used when the certificate's are taken.
     inter, root = versions.pki.inter, versions.pki.root
-    assert len(ca_name(inter)) == NAME_MAX
-    assert len(group_name([inter])) <= NAME_MAX
-    assert group_name([inter]).endswith("_chaincagrp")
-    assert len({group_name([inter]), group_name([root]), group_name([inter, root])}) == 3
+    assert len(content_ca_name(inter)) == NAME_MAX
+    groups = {content_group_name(c) for c in ([inter], [root], [inter, root])}
+    assert len(groups) == 3
+    assert all(len(g) <= NAME_MAX and g.endswith("_chaincagrp") for g in groups)
+
+
+def test_the_chain_is_named_after_the_certificate() -> None:
+    """WP-4d N-1, N-2: as it is, with a two-digit year, or cut with an identifier."""
+    for name, group, cas in (
+        ("www-20270110", "www-20270110_chaincagrp", ["www-20270110_chainca"]),
+        (
+            "crx-renewal-certs-20270110",
+            "crx-renewal-certs-270110_chaincagrp",
+            ["crx-renewal-certs-270110_chainca1", "crx-renewal-certs-270110_chainca2"],
+        ),
+    ):
+        assert group_name(name) == group
+        assert ca_names(name, len(cas)) == cas
+    # Alike up to where they are cut, and expiring on the same day.
+    long = ["wp5-aia-crx-dev-test-6e199-20270203", "wp5-aia-crx-dev-test-e9dda-20270203"]
+    assert len({group_name(n) for n in long}) == 2
+    for name in long:
+        assert group_name(name).startswith("wp5-aia-crx")
+        assert group_name(name).endswith("-270203_chaincagrp")
+        assert len(group_name(name)) <= NAME_MAX
+        assert all(len(ca) <= NAME_MAX for ca in ca_names(name, 12))
 
 
 # --- read_binding ---------------------------------------------------------------------------
@@ -453,17 +476,17 @@ async def test_upload_imports_marks_groups_and_binds(adc: FakeFortiADC, versions
     obj = await c.upload(t, "cert_group", new)
     name = new.object_name()
     inter = versions.pki.inter
-    group = group_name([inter])
+    group = group_name(name)
+    [ca] = ca_names(name, 1)
     assert (obj.object_name, obj.details) == (name, {GROUP_DETAIL: group})
     assert adc.root.local[name].fingerprint == new.fingerprint
     # F-9: the marker says it is ours.
     assert adc.root.local[name].comments == MARKER
     # The key travels encrypted with a one-time password; the upload names the VDOM.
     assert adc.imported == [{"name": name, "vdom": ROOT, "encrypted": True}]
-    # F-10: the intermediate (not the self-signed root) in the chain's group.
-    assert adc.root.cas == {"by-hand": inter, ca_name(inter): inter}
-    assert ca_name(inter).startswith(CA_PREFIX)
-    assert adc.root.ca_groups[group] == {"1": ca_name(inter)}
+    # F-10: the intermediate (not the self-signed root) in the certificate's group.
+    assert adc.root.cas == {"by-hand": inter, ca: inter}
+    assert adc.root.ca_groups[group] == {"1": ca}
     # Nothing is bound yet.
     assert adc.member()["local_cert"] == "www-old"
 
@@ -496,19 +519,52 @@ async def test_a_certificate_without_a_chain_gets_no_group(
     assert adc.member() == member(obj.object_name)
 
 
-async def test_the_chain_is_shared_and_completed(adc: FakeFortiADC, versions: Versions) -> None:
+async def test_each_certificate_has_its_own_chain(adc: FakeFortiADC, versions: Versions) -> None:
+    """WP-4d N-3: the same intermediate twice, each named after its certificate."""
     c = connector()
-    group = group_name([versions.pki.inter])
+    new = cert_material(versions.material())
     # Created by an upload that was cut off: the group is empty.
-    adc.root.ca_groups[group] = {}
-    first = await c.upload(target(adc), "cert_group", cert_material(versions.material()))
+    adc.root.ca_groups[group_name(new.object_name())] = {}
+    first = await c.upload(target(adc), "cert_group", new)
+    # Again: nothing is added.
+    assert await c.upload(target(adc), "cert_group", new) == first
     second = await c.upload(
         target(adc), "cert_group", cert_material(versions.material(cert=versions.old))
     )
-    assert first.object_name != second.object_name
-    assert first.details == second.details == {GROUP_DETAIL: group}
-    assert adc.root.ca_groups == {group: {"1": ca_name(versions.pki.inter)}}
-    assert [p for m, p in writes(adc) if m == "POST"].count("upload/certificate_intmed_ca") == 1
+    names = [str(o.object_name) for o in (first, second)]
+    assert [o.details[GROUP_DETAIL] for o in (first, second)] == [group_name(n) for n in names]
+    cas = [ca_names(n, 1)[0] for n in names]
+    assert adc.root.ca_groups == {
+        group_name(n): {"1": ca} for n, ca in zip(names, cas, strict=True)
+    }
+    assert adc.root.cas == dict.fromkeys(cas, versions.pki.inter)
+
+
+async def test_taken_chain_names_are_left_alone(adc: FakeFortiADC, versions: Versions) -> None:
+    """WP-4d N-4: the chain was replaced since, or someone made an object of that name."""
+    c, inter, root = connector(), versions.pki.inter, versions.pki.root
+    new = cert_material(versions.material())
+    name = new.object_name()
+    [ca] = ca_names(name, 1)
+    group = group_name(name)
+    fallback = {content_group_name([inter]): {"1": content_ca_name(inter)}}
+    # The intermediate's name stands for another certificate.
+    adc.root.cas[ca] = root
+    adc.root.ca_groups[group] = {"1": ca}
+    obj = await c.upload(target(adc), "cert_group", new)
+    assert obj.details == {GROUP_DETAIL: content_group_name([inter])}
+    assert adc.root.cas == {ca: root, content_ca_name(inter): inter}
+    assert adc.root.ca_groups == {group: {"1": ca}, **fallback}
+    # The group holds something else.
+    adc.root.cas = {"by-hand": root}
+    adc.root.ca_groups = {group: {"1": "by-hand"}}
+    obj = await c.upload(target(adc), "cert_group", new)
+    assert obj.details == {GROUP_DETAIL: content_group_name([inter])}
+    assert adc.root.ca_groups[group] == {"1": "by-hand"}
+    # Cleaning up the certificate leaves that group alone too.
+    assert await c.cleanup(target(adc), "cert_group", []) == [name]
+    assert adc.root.ca_groups == {group: {"1": "by-hand"}}
+    assert "by-hand" in adc.root.cas
 
 
 async def test_same_name_is_reused_only_when_ours_and_identical(
@@ -530,9 +586,10 @@ async def test_same_name_is_reused_only_when_ours_and_identical(
             await c.upload(target(adc), "cert_group", new)
         assert exc.value.code == DEVICE_REJECTED
         assert adc.root.local[name].leaf == leaf
-    # An intermediate's name standing for another certificate is refused too.
+    # Both names of the intermediate standing for another certificate are refused too.
     del adc.root.local[name]
-    adc.root.cas[ca_name(versions.pki.inter)] = versions.pki.root
+    adc.root.cas[ca_names(name, 1)[0]] = versions.pki.root
+    adc.root.cas[content_ca_name(versions.pki.inter)] = versions.pki.root
     with pytest.raises(ConnectorError) as exc:
         await c.upload(target(adc), "cert_group", new)
     assert exc.value.code == DEVICE_REJECTED
@@ -578,8 +635,12 @@ async def test_cleanup_deletes_only_its_own_unused_objects(
     adc.add_local("www-a-20260101", versions.old, versions.old_key, MARKER)
     adc.add_local("www-used-20260301", versions.old, versions.old_key, MARKER)
     adc.root.groups["other"] = Group({"1": member("www-used-20260301")})
-    # An earlier chain of ours, and one more a group made by hand still holds.
-    old_chain = group_name([versions.pki.root])
+    # The deleted certificate's own chain, and the one of a certificate that stays.
+    adc.root.cas.update({"www-a-20260101_chainca": versions.pki.inter})
+    adc.root.ca_groups["www-a-20260101_chaincagrp"] = {"1": "www-a-20260101_chainca"}
+    adc.root.ca_groups["www-used-20260301_chaincagrp"] = {"1": "by-hand"}
+    # An earlier chain of ours (before WP-4d), and one more a group made by hand still holds.
+    old_chain = content_group_name([versions.pki.root])
     adc.root.cas.update({"crx-ca-gone": versions.pki.root, "crx-ca-shared": versions.pki.root})
     adc.root.ca_groups[old_chain] = {"1": "crx-ca-gone", "2": "crx-ca-shared"}
     adc.root.ca_groups["by-hand"] = {"1": "crx-ca-shared"}
@@ -590,8 +651,10 @@ async def test_cleanup_deletes_only_its_own_unused_objects(
     assert await c.cleanup(t, "cert_group", keep) == ["www-a-20260101"]
     assert set(adc.root.local) == {"www-old", "manual", "www-used-20260301", obj.object_name}
     chain = obj.details[GROUP_DETAIL]
-    assert set(adc.root.ca_groups) == {"old-group", "by-hand", chain}
-    assert set(adc.root.cas) == {"by-hand", "crx-ca-shared", ca_name(versions.pki.inter)}
+    kept = {"old-group", "by-hand", "www-used-20260301_chaincagrp", chain}
+    assert set(adc.root.ca_groups) == kept
+    [ca] = ca_names(str(obj.object_name), 1)
+    assert set(adc.root.cas) == {"by-hand", "crx-ca-shared", ca}
 
 
 async def test_cleanup_keeps_the_group_a_rollback_needs(
@@ -778,7 +841,8 @@ async def test_management_success(adc: FakeFortiADC, versions: Versions) -> None
     result = await agent().run(job(versions, adc, "management"))
     assert result.outcome is Outcome.SUCCESS, result
     assert adc.gui.fingerprint == versions.material().fingerprint
-    assert adc.settings["default-intermediate-ca-group"] == group_name([versions.pki.inter])
+    group = group_name(cert_material(versions.material()).object_name())
+    assert adc.settings["default-intermediate-ca-group"] == group
     # Only these two settings are sent.
     assert adc.settings["https-port"] == "443"
     assert result.previous is not None
