@@ -223,14 +223,22 @@ class RemovalCheckOut(BaseModel):
     as the last read tells (M5 WP-2b, W2b-b). The removal job checks again on the device.
 
     ``mode``: ``factory`` (bind the factory object again, WP-7), ``unused`` (delete the
-    certificate when nothing uses it) or ``unsupported``. For ``unused``: ``removable`` is
-    None until the device has been read."""
+    certificate when nothing uses it), ``restore`` (the place still uses it: bind what was
+    there before the push again, then delete it; M5 WP-4c) or ``unsupported``. For
+    ``unused``: ``removable`` is None until the device has been read."""
 
     mode: str
     read_at: datetime | None = None
     removable: bool | None = None
-    # Why not removable: ``still_bound`` (the policy / SNI entry still uses it) or
-    # ``still_used`` (something else on the device uses one of its objects).
+    # Why not removable: ``still_bound`` (the policy / SNI entry still uses it),
+    # ``still_used`` (something else on the device uses one of its objects),
+    # ``previous_gone`` (what was there before the push is not on the device any more) or
+    # ``group_shared`` (the certificate group the push created has other members by now).
     reason: str | None = None
+    # What the removal binds again if the place still uses the certificate: the certificate
+    # and, when the push created the group (FortiADC), the built-in group it replaced. Told
+    # whatever the last read says, because the removal decides on the device.
+    restore_object: str | None = None
+    restore_group: str | None = None
     scope_found: bool | None = None
     objects: list[RemovalObjectOut] = []

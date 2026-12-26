@@ -1635,7 +1635,6 @@ const en: typeof zhTW = {
       adoms: 'ADOMs to read',
       group: 'Certificate group name',
       member: 'Member number',
-      create_group: 'Create certificate groups',
     },
     fieldHints: {
       node: 'The node name under "Datacenter" in the PVE web UI, same case, e.g. PVE249.',
@@ -1652,7 +1651,6 @@ const en: typeof zhTW = {
       adoms: 'With ADOMs enabled, the ADOMs to read, comma-separated, at most 16 besides root. The default is root, which is always read first. The FortiWeb API does not list ADOMs, so type them. Keep root without ADOMs.',
       group: 'The name under "System → Manage Certificates → Local Certificate Group" in FortiADC, same case. Built-in groups cannot be changed: create your own and select it in the client SSL profile.',
       member: 'The number of the group member whose certificate is replaced, from 1. The other members are not touched.',
-      create_group: 'When on, a push to a client SSL profile that uses a built-in certificate group creates a group and makes the profile use it. The profile must be your own; built-in ones are not changed. When off (default), set up the client SSL profile and the local certificate group on the FortiADC first.',
     },
     problems: {
       required: 'Required',
@@ -1807,7 +1805,21 @@ const en: typeof zhTW = {
       'Also delete this certificate from the device (only when nothing on the device uses it)',
     removeFromDeviceUnusedHint:
       'A remove job checks that the bound location no longer uses the certificate and that nothing else on the device does, then deletes the certificate and its intermediate group. Nothing else on the device is changed. The binding is deleted only when it succeeds; otherwise it stays and the push records show why.',
+    removeFromDeviceRestore:
+      'Also remove this certificate from the device (put back what was there before the push, then delete it)',
+    removeFromDeviceRestoreHint:
+      'A remove job puts back what the bound location used before the push while it still uses the certificate CertRoboX pushed, checks it, then deletes the certificate and its intermediate group. A certificate someone chose since is left alone. A certificate that something else on the device or another binding still uses is kept. The binding is deleted only when it succeeds; otherwise it stays and the push records show why. There is no rollback.',
     removal: {
+      restore:
+        'As read at {time}, the bound location still uses this certificate. The removal first puts back "{certificate}", used before the push. The site will use it, and it may have expired: check its expiry on the device first.',
+      restoreGroup:
+        'As read at {time}, the bound location still uses this certificate. The removal first makes the client SSL profile use the built-in certificate group "{group}" again and deletes the group the push created. The site will use the certificate "{certificate}": make sure that is acceptable.',
+      unknownRestore:
+        'The device has not been read yet, so this cannot be checked beforehand. You can still tick it; the remove job checks on the device. If the certificate is still in use there, "{certificate}", used before the push, is put back first; it may have expired.',
+      group_shared:
+        'As read at {time}, the certificate group the push created holds other certificates too. Making the client SSL profile use "{group}" again would take them from their sites, so this cannot be removed. Move the other members out of the group on the device first, then read again; or delete only the binding.',
+      previous_gone:
+        'As read at {time}, the bound location still uses this certificate, and "{certificate}", used before the push, is no longer on the device, so it cannot be put back. Switch the location to another certificate on the device first, then read again.',
       checking: 'Checking whether it can be deleted from the device…',
       unknown:
         'The device has not been read yet, so this cannot be checked beforehand. You can still tick it; the remove job checks on the device.',
@@ -1849,6 +1861,7 @@ const en: typeof zhTW = {
       groups: 'Certificate group members',
       empty: 'None',
       supported: 'Can be bound',
+      canCreate: 'A push can create it',
       columns: {
         policy: 'Server policy',
         certificate: 'Certificate in use',
@@ -1905,10 +1918,12 @@ const en: typeof zhTW = {
       shared: 'This certificate group is also used by {names}: they get the new certificate too.',
       sharedProfile:
         'This client SSL profile is also used by {names}: they get the new certificate too.',
+      createGroup: 'Create the certificate group with the push',
+      createGroupHint: '(Only needed when the client SSL profile uses a built-in certificate group)',
       builtIn:
-        'This virtual server uses a built-in certificate group, which cannot be changed. Either create your own local certificate group on the FortiADC and select it in the client SSL profile, or turn on "Create certificate groups" in this push target\'s settings. Then read again. If the client SSL profile is built in too, clone it first either way and let the virtual server use the clone.',
+        'This virtual server uses a built-in certificate group, which cannot be changed. Turn on "Create the certificate group with the push"; or create your own local certificate group on the FortiADC, select it in the client SSL profile, then read again.',
       builtInProfile:
-        'This virtual server uses a built-in client SSL profile, so no certificate group can be created for it. On the FortiADC, clone the client SSL profile, let the virtual server use the clone, then read again. If "Create certificate groups" was only just turned on, read again first.',
+        'This virtual server uses a built-in client SSL profile, so neither can its certificate be replaced nor a certificate group be created for it. On the FortiADC, clone the client SSL profile, let the virtual server use the clone, then read again. If the client SSL profile is your own, read again first.',
       globalGroup:
         'This virtual server uses a certificate group created in global, which every VDOM shares, so it cannot be changed here. Create your own local certificate group in this VDOM, select it in the client SSL profile, then read again.',
       manual: 'Enter the group and member number by hand',
@@ -2009,6 +2024,8 @@ const en: typeof zhTW = {
       remove_kept_for_others:
         'Another binding of the same device keeps this certificate, so it was not deleted from the device',
       remove_scope_gone: 'The bound location is no longer on the device',
+      remove_previous_gone:
+        'The certificate used before the push is no longer on the device, so it cannot be put back; the device was not changed',
       inventory_unsupported: 'This kind of device cannot be read for lists',
       agent_channel_error: 'Lost the connection to the push agent',
       worker_lost: 'The running job was interrupted',

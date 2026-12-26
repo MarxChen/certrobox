@@ -117,6 +117,11 @@ ROLLBACK_REUPLOAD = "reupload"
 # ``cleanup`` that follows (R-d, M4 closing plan approved 2026-12-10). Never any other.
 DEFAULT_FINGERPRINT_DETAIL = "default_fingerprint"
 
+# FortiADC (M5 WP-4b S-8): the built-in certificate group a client SSL profile used when the
+# binding was read, so that ``rollback`` points the profile at it again. In
+# ``ScopeOption.details`` when a push there would create the group.
+REPLACED_DETAIL = "replaced_group"
+
 
 @dataclass(frozen=True)
 class DeviceBinding:

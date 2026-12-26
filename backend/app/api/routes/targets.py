@@ -49,6 +49,7 @@ from app.auth.client_ip import IPAddress
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.scope import read_filter
+from app.connectors.base import REPLACED_DETAIL
 from app.connectors.devices import (
     DefinitionError,
     DeviceDefinition,
@@ -75,7 +76,7 @@ from app.push.binding_check import CHECK_NOT_SET, BindingCheckResult
 from app.push.check_address import CheckState, check_address, check_state
 from app.push.inventory import InventoryReadResult
 from app.push.pins import PinsFetchResult
-from app.push.run import binding_objects, store_inventory
+from app.push.run import binding_objects, setting_before, store_inventory
 from app.push.service import CREDENTIAL_MISSING, IN_PROGRESS, active_job, removable
 from app.vault import VaultError
 from app.vault.target_credentials import TargetCredentialRef, seal_target_credential
@@ -796,6 +797,26 @@ def _removal_check(
     return reason is None, reason, option is not None, out
 
 
+def _on_device(data: dict[str, Any], name: str) -> bool:
+    """The certificate object was there at the stored read (assumed so when that read is cut)."""
+    record = InventoryRecord.model_validate(data)
+    return record.truncated or any(o.name == name for o in record.objects)
+
+
+def _group_has_others(binding: Binding, data: dict[str, Any]) -> bool:
+    """The certificate group the push created holds other members by now (FortiADC): it cannot
+    be taken away without what they serve."""
+
+    def group(scope: dict[str, Any]) -> dict[str, Any]:
+        return {name: value for name, value in scope.items() if name != "member"}
+
+    options = InventoryRecord.model_validate(data).scopes.get(binding.service, [])
+    return any(
+        o.scope != binding.scope and group(dict(o.scope)) == group(dict(binding.scope))
+        for o in options
+    )
+
+
 @router.get("/api/bindings/{binding_id}/removal", response_model=RemovalCheckOut)
 async def get_removal_check(
     binding_id: uuid.UUID, principal: CurrentPrincipal, db: DB, devices: Devices
@@ -809,17 +830,35 @@ async def get_removal_check(
     if binding.service in definition.factory_objects:
         return RemovalCheckOut(mode="factory")
     objects = await binding_objects(db, binding.id)
+    before = await setting_before(db, definition, binding, objects)
+    restore_object = None if before is None else before.object_name
+    restore_group = None if before is None else before.details.get(REPLACED_DETAIL)
     row = await _inventory_row(db, target)
     if row is None:
         return RemovalCheckOut(
-            mode="unused", objects=[RemovalObjectOut(name=n, present=False) for n in objects]
+            mode="unused",
+            restore_object=restore_object,
+            restore_group=restore_group,
+            objects=[RemovalObjectOut(name=n, present=False) for n in objects],
         )
     ok, reason, scope_found, out = _removal_check(binding, row.data, objects)
+    mode = "unused"
+    if reason == "still_bound" and restore_object is not None:
+        # WP-4c: the place gets back what it used before; other uses keep the certificate.
+        mode = "restore"
+        reason = None
+        if not _on_device(row.data, restore_object):
+            reason = "previous_gone"
+        elif restore_group is not None and _group_has_others(binding, row.data):
+            reason = "group_shared"
+        ok = reason is None
     return RemovalCheckOut(
-        mode="unused",
+        mode=mode,
         read_at=row.read_at,
         removable=ok,
         reason=reason,
+        restore_object=restore_object,
+        restore_group=restore_group,
         scope_found=scope_found,
         objects=out,
     )

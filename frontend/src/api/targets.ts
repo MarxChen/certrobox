@@ -83,11 +83,17 @@ export interface TargetInventory {
 
 /** Whether deleting a binding can also remove its certificate from the device (M5 WP-2b). */
 export interface RemovalCheck {
-  mode: 'factory' | 'unused' | 'unsupported'
+  /** `restore` (M5 WP-4c): the place still uses the certificate; the removal puts back what it
+   * used before the push, then deletes the certificate. */
+  mode: 'factory' | 'unused' | 'restore' | 'unsupported'
   read_at: string | null
   /** For `unused`: null until the device has been read. */
   removable: boolean | null
-  reason: 'still_bound' | 'still_used' | null
+  reason: 'still_bound' | 'still_used' | 'previous_gone' | 'group_shared' | null
+  /** What the removal puts back if the place still uses the certificate: the certificate and,
+   * when the push created the group (FortiADC), the built-in group it replaced. */
+  restore_object: string | null
+  restore_group: string | null
   scope_found: boolean | null
   objects: { name: string; present: boolean; references: number | null; used_by: string[] }[]
 }

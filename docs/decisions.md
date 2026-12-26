@@ -4342,3 +4342,36 @@ VDOM 的部分依文件實作，未實機驗證。
 
 測試：`tests/test_fortiadc_create_group.py`（新：預設關閉、名稱、建立、回滾、設備上已被改過、中途失敗、中斷留下的群組、`global` 群組、VDOM）、`tests/test_push_fortiadc.py`（從設定開關到推送與稽核，其他組織回 404）、前端 `composables/targets.spec.ts`（要建立的群組、階梯圖的內容）。
 
+結果：已合併 PR #98（2026-12-26 08:44，main `65d14f9`）。crx-dev 實測 8 項通過（2026-12-26 10:42）。手動檢查：階梯圖與手動填寫已在畫面上看到；自動建立群組的實機推送、回滾待執行。檢查時對開關位置與刪除綁定提出的意見由 WP-4c 處理。
+
+## M5 WP-4c：FortiADC 自動建立的開關移到綁定、刪除綁定時換回推送前的憑證（2026-12-26）
+
+範圍：專案負責人 2026-12-26 11:04 對 PR #98 手動檢查提出兩項意見，11:12 核准計畫（「照計畫，兩項都做」）。分支 `feat/m5-wp4c-fortiadc-binding-switch`，從 main `65d14f9` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| T-1 | 開關「推送時自動建立憑證群組」放在新增綁定；選到的 Virtual Server 使用自己建立的 Client SSL Profile 與內建群組時才出現，預設關閉（修訂 S-11） |
+| T-2 | 關閉時不能新增，畫面說明先在設備上設定好群組；打開後階梯圖顯示要建立的群組，不必重新讀取設備 |
+| T-3 | 推送目標的 `create_group` 取消；存過的值不使用，也不顯示 |
+| T-4 | 綁定的範圍名稱 `crx-<Profile 名稱>_certgrp` 就是同意，不多存欄位。內建的 Profile 與 `global` 的群組仍不能自動建立 |
+| T-5 | 刪除綁定可勾選「也從設備移除」：先換回推送前的設定，再刪除新憑證。自動建立的群組則讓 Profile 改回內建群組，並刪除該群組（修訂 S-9，以及 FortiADC 的 W2b-b）。預設不勾，其他成員不動 |
+| T-6 | 設備目前使用的必須是 CertRoboX 推送的憑證；被人換過時維持「沒人使用才刪除」 |
+| T-7 | 推送前的憑證已不在設備上時，不改設備，回報失敗，綁定保留 |
+| T-8 | 有 SSL Check 位址時，確認對外不再出示新憑證 |
+| T-9 | 畫面提醒換回的憑證可能已經過期（平台不知道它的到期日） |
+| T-10 | 只做 FortiADC 的憑證群組；FortiWeb 的 Server Policy 與 SNI 另外決定 |
+
+### 判讀
+
+- 資料表、Connector 介面與工作協定的格式都沒有變。`RemovePayload` 的 `default` 與 `objects` 同時有值，是新的組合：`default` 是推送前的設定，只有位置還在使用 `objects` 其中之一時才換回。以前中控台不會送出這種組合。
+- 「推送前」取這個綁定最近一次「推送前不是 CertRoboX 憑證」的推送所記錄的設定。通常就是第一次推送；中間有人在設備上換過憑證時，會換回那一張，而不是更早的。
+- 哪些服務會換回由設備定義的 `remove_restores` 登記，目前只有 `fortiadc` 的 `cert_group`。
+- 自動建立的群組後來加了其他成員時（SNI），T-5 的「改回內建群組並刪除群組」會讓其他網域失去憑證，和「其他成員不動」衝突。做法：整個移除不執行、不改設備；刪除綁定的對話框也會先說明。
+- 沒有 SSL Check 位址時，換回後讀回設備設定確認（同 WP-3b B-2），確認後刪除綁定。
+
+內容：後端 `app/agent/runner.py` 的 `run_remove`、`app/push/run.py` 的 `setting_before`、`app/connectors/fortiadc.py`、`devices.py`、`base.py`、`app/api/routes/targets.py`（**移除與回滾**，請人工審閱）；前端 `VirtualServerPicker.vue`、`BindingDialog.vue`、`TargetInventoryCard.vue`、`TargetDetailView.vue`、`composables/targets.ts`、中英文文字；`docs/connectors/fortiadc.md`、`status.md`、README。
+
+測試：`tests/test_fortiadc_connector.py`（換回成員、已被換過、舊憑證不存在、其他綁定仍使用、沒有 SSL Check 位址）、`tests/test_fortiadc_create_group.py`（改回內建群組並刪除、群組有其他成員、先前存的開關）、`tests/test_push_fortiadc.py`（從新增綁定到移除，續期後仍換回最初的設定，其他組織回 404）、前端 `composables/targets.spec.ts`。
+

@@ -33,8 +33,10 @@ from app.agent.protocol import (
     TargetSpec,
 )
 from app.agent.runner import (
+    BINDING_VERIFIED,
     REMOVE_KEPT_FOR_OTHERS,
     REMOVE_NOT_OURS,
+    REMOVE_PREVIOUS_GONE,
     REMOVE_SCOPE_GONE,
     REMOVE_STILL_BOUND,
     REMOVE_STILL_USED,
@@ -130,14 +132,13 @@ def target(
     pins: Sequence[str] | None = None,
     credential: str | None = None,
     port: int | None = None,
-    create: bool = False,
 ) -> TargetInfo:
     return TargetInfo(
         kind="fortiadc",
         host=HOST,
         port=port or adc.port,
         address="127.0.0.1",
-        params={"create_group": True} if create else {},
+        params={},
         credential=Secret(credential or credential_json()),
         tls_pins=tuple(pins if pins is not None else (adc.management.fingerprint,)),
         scope=dict(SCOPE if scope is None else scope),
@@ -174,14 +175,13 @@ def spec(
     *,
     port: int | None = None,
     pins: Sequence[str] | None = None,
-    create: bool = False,
 ) -> TargetSpec:
     return TargetSpec(
         kind="fortiadc",
         host=HOST,
         port=port or adc.port,
         ip="127.0.0.1",
-        params={"create_group": True} if create else {},
+        params={},
         credential=Secret(credential_json()),
         tls_pins=list(pins if pins is not None else [adc.management.fingerprint]),
         scope=dict(scope),
@@ -196,7 +196,6 @@ def job(
     faults: Sequence[Fault] = (),
     port: int | None = None,
     scope: Scope | None = None,
-    create: bool = False,
 ) -> JobMessage:
     now = datetime.now(UTC)
     material = versions.material()
@@ -214,7 +213,6 @@ def job(
                 {} if management else SCOPE if scope is None else scope,
                 port=port,
                 pins=pins,
-                create=create,
             ),
             service=service,
             confirm=f"{HOST}@127.0.0.1:{port or adc.port}" if management else adc.confirm(),
@@ -250,6 +248,8 @@ def remove_unused_job(
     *,
     scope: Scope = SCOPE,
     also_keep: Sequence[str] = (),
+    before: BindingRecord | None = None,
+    confirm: str | None = None,
 ) -> RemoveJobMessage:
     now = datetime.now(UTC)
     return RemoveJobMessage(
@@ -259,7 +259,10 @@ def remove_unused_job(
         remove=RemovePayload(
             target=spec(adc, scope),
             service="cert_group",
+            confirm=confirm,
             fingerprints=[versions.material().fingerprint],
+            default=before,
+            postcheck=PostcheckPlan(first_wait=0, intervals=[0, 0]),
             objects=list(objects),
             also_keep=[BindingRecord(service="cert_group", object_name=n) for n in also_keep],
         ),
@@ -321,7 +324,7 @@ def test_registered_with_its_definition() -> None:
 
 
 def test_params_credential_and_scope() -> None:
-    assert validate_params(DEFINITION, {}) == {"create_group": False}
+    assert validate_params(DEFINITION, {}) == {}
     plain = credential_bytes(DEFINITION, {"api_token": TOKEN})
     assert bytes(plain) == credential_json().replace(" ", "").encode()
     # Nothing of the credential is public.
@@ -1022,6 +1025,104 @@ async def test_remove_unused_leaves_what_another_binding_keeps(
     adc.member().update(member(FACTORY))
     result = await agent().run_remove(remove_unused_job(adc, versions, [name], also_keep=[name]))
     assert (result.outcome, result.code) == (Outcome.SUCCESS, REMOVE_KEPT_FOR_OTHERS), result
+    assert name in adc.root.local
+
+
+async def test_remove_puts_the_previous_certificate_back(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """WP-4c T-5, T-8: the member gets the certificate and the CA group it had, then the new
+    ones are deleted; without an SSL Check address the setting is read back."""
+    for confirm in (adc.confirm(), None):
+        install_old(adc, versions)
+        other = {"2": member(FACTORY, default=False)}
+        adc.root.groups[GROUP].members.update(other)
+        old = dict(adc.member())
+        pushed_result = await agent().run(job(versions, adc))
+        assert pushed_result.outcome is Outcome.SUCCESS, pushed_result
+        assert pushed_result.uploaded is not None
+        name = str(pushed_result.uploaded.object_name)
+        removal = remove_unused_job(
+            adc, versions, [name], before=pushed_result.previous, confirm=confirm
+        )
+        result = await agent().run_remove(removal)
+        if confirm is None:
+            assert result.outcome is Outcome.WRITTEN_UNCONFIRMED, result
+            assert result.code == BINDING_VERIFIED
+        else:
+            assert (result.outcome, result.code) == (Outcome.SUCCESS, None), result
+        assert result.deleted == [name]
+        assert adc.member() == old
+        assert adc.root.groups[GROUP].members["2"] == other["2"]
+        assert set(adc.root.local) == {"www-old"}
+        assert set(adc.root.ca_groups) == {"old-group"}
+        # The read before the change is out of date after it.
+        assert result.inventory is None
+        no_secrets(result)
+
+
+async def test_remove_does_not_undo_what_was_changed_since(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """T-6: the member was given another certificate by hand: it stays, only ours is deleted."""
+    install_old(adc, versions)
+    result = await agent().run(job(versions, adc))
+    assert result.uploaded is not None
+    name = str(result.uploaded.object_name)
+    adc.member().update(member(FACTORY))
+    removal = remove_unused_job(adc, versions, [name], before=result.previous)
+    result = await agent().run_remove(removal)
+    assert (result.outcome, result.code) == (Outcome.SUCCESS, None), result
+    assert adc.member() == member(FACTORY)
+    assert set(adc.root.local) == {"www-old"}
+
+
+async def test_remove_refused_when_the_previous_certificate_is_gone(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """T-7: nothing is written."""
+    install_old(adc, versions)
+    result = await agent().run(job(versions, adc))
+    assert result.uploaded is not None
+    name = str(result.uploaded.object_name)
+    del adc.root.local["www-old"]
+    adc.requests.clear()
+    removal = remove_unused_job(adc, versions, [name], before=result.previous)
+    result = await agent().run_remove(removal)
+    assert (result.outcome, result.code) == (Outcome.REJECTED, REMOVE_PREVIOUS_GONE), result
+    assert result.inventory is not None
+    assert writes(adc) == []
+    assert adc.member()["local_cert"] == name
+
+
+async def test_remove_that_the_device_refuses_changes_nothing(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    install_old(adc, versions)
+    result = await agent().run(job(versions, adc))
+    assert result.uploaded is not None
+    name = str(result.uploaded.object_name)
+    adc.refuse = {("PUT", MEMBERS): -37}
+    removal = remove_unused_job(adc, versions, [name], before=result.previous)
+    result = await agent().run_remove(removal)
+    assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, DEVICE_REJECTED), result
+    assert adc.member()["local_cert"] == name
+    assert name in adc.root.local
+
+
+async def test_remove_keeps_what_another_binding_uses(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """The member goes back, but the certificate stays: another binding's member uses it."""
+    install_old(adc, versions)
+    result = await agent().run(job(versions, adc))
+    assert result.uploaded is not None
+    name = str(result.uploaded.object_name)
+    adc.root.groups["other"] = Group({"1": member(name)})
+    removal = remove_unused_job(adc, versions, [name], before=result.previous, also_keep=[name])
+    result = await agent().run_remove(removal)
+    assert result.outcome is Outcome.WRITTEN_UNCONFIRMED, result
+    assert adc.member()["local_cert"] == "www-old"
     assert name in adc.root.local
 
 

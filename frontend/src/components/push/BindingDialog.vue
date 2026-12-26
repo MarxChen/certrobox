@@ -361,7 +361,6 @@ async function save(): Promise<void> {
           v-if="!manual"
           v-model="picked"
           :options="options"
-          :create-group="target.params.create_group === true"
           :read="inventory?.inventory != null"
           :read-text="readText"
           :reading="reading"

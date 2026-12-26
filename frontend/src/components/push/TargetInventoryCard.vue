@@ -79,11 +79,11 @@ function status(row: ScopeOption) {
   if (row.unsupported) {
     return h(StatusBadge, { status: 'unknown', label: unsupportedLabel(row.unsupported) })
   }
-  // FortiADC (M5 WP-4b): the group is not on the device yet.
+  // FortiADC (M5 WP-4b, WP-4c): not on the device; a push creates it if the binding says so.
   const label =
     replacedGroup(row) === null
       ? t('bindings.inventory.supported')
-      : t('bindings.virtualServer.notes.create')
+      : t('bindings.inventory.canCreate')
   return h(StatusBadge, { status: 'valid', label })
 }
 

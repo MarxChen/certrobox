@@ -57,9 +57,11 @@ import { canCheck } from '@/composables/bindingCheck'
 import { colonHex, shortHex } from '@/composables/certificateList'
 import {
   canRemoveFromDevice,
+  removalNote,
   removalState,
   removalUsers,
   serviceAvailable,
+  shownParams,
   targetGaps,
   type RemovalState,
 } from '@/composables/targets'
@@ -108,6 +110,7 @@ const manageableSites = computed(() =>
       auth.can('target.manage', { tenantId: s.tenant_id, siteId: s.id }),
   ),
 )
+const params = computed(() => shownParams(kind.value?.params, target.value?.params ?? {}))
 const gaps = computed(() => (target.value ? targetGaps(target.value, kind.value) : []))
 
 const siteLabel = computed(() => {
@@ -311,28 +314,36 @@ function removeBinding(binding: Binding): void {
   }
   const removalText = (): string | null => {
     if (checking.value) return t('bindings.removal.checking')
-    const time = labels.dateTime(check.value?.read_at)
-    switch (state.value) {
-      case 'unknown':
-        return t('bindings.removal.unknown')
-      case 'removable':
-        return t('bindings.removal.removable', { time })
-      case 'blocked':
-        return check.value?.reason === 'still_used'
-          ? t('bindings.removal.still_used', {
-              time,
-              users: removalUsers(check.value).join(t('common.listSeparator')) || t('common.none'),
-            })
-          : t('bindings.removal.still_bound', { time })
-      default:
-        return null
-    }
+    const note = removalNote(check.value)
+    if (note === null) return null
+    return t(`bindings.removal.${note}`, {
+      time: labels.dateTime(check.value?.read_at),
+      users: removalUsers(check.value).join(t('common.listSeparator')) || t('common.none'),
+      certificate: check.value?.restore_object ?? '',
+      group: check.value?.restore_group ?? '',
+    })
   }
+  /** M5 WP-4c: the removal may put back what was there before the push. */
+  const restores = () => check.value?.restore_object != null && state.value !== 'removable'
+  const checkboxText = () => {
+    if (!unused) return t('bindings.removeFromDevice')
+    return t(restores() ? 'bindings.removeFromDeviceRestore' : 'bindings.removeFromDeviceUnused')
+  }
+  const hintText = () => {
+    if (!unused) return t('bindings.removeFromDeviceHint')
+    // Told whatever the last read says: the job decides on the device.
+    return t(
+      check.value?.restore_object != null
+        ? 'bindings.removeFromDeviceRestoreHint'
+        : 'bindings.removeFromDeviceUnusedHint',
+    )
+  }
+  const warns = () => state.value === 'blocked' || state.value === 'restore'
   const unusedPart = () => {
     const note = removalText()
     return [
       note
-        ? h(NText, { type: state.value === 'blocked' ? 'warning' : undefined, depth: state.value === 'blocked' ? undefined : 3 }, () => note)
+        ? h(NText, { type: warns() ? 'warning' : undefined, depth: warns() ? undefined : 3 }, () => note)
         : null,
       checkError.value ? h(NText, { type: 'error' }, () => checkError.value) : null,
       !checking.value && target.value?.credential_set
@@ -359,14 +370,10 @@ function removeBinding(binding: Binding): void {
                 disabled: unused && (checking.value || state.value === 'blocked'),
                 'onUpdate:checked': setFromDevice,
               },
-              () => t(unused ? 'bindings.removeFromDeviceUnused' : 'bindings.removeFromDevice'),
+              checkboxText,
             ),
             ...(unused ? unusedPart() : []),
-            fromDevice.value
-              ? h(NText, { depth: 3 }, () =>
-                  t(unused ? 'bindings.removeFromDeviceUnusedHint' : 'bindings.removeFromDeviceHint'),
-                )
-              : null,
+            fromDevice.value ? h(NText, { depth: 3 }, hintText) : null,
           ])
       : text(),
     positiveText: t('common.delete'),
@@ -611,7 +618,7 @@ onMounted(async () => {
           {{ target.ip ?? t('targets.ipNone') }}
         </n-descriptions-item>
         <n-descriptions-item
-          v-for="(value, name) in target.params"
+          v-for="(value, name) in params"
           :key="name"
           :label="paramLabel(String(name))"
         >

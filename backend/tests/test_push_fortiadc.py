@@ -30,7 +30,7 @@ from app.connectors.fortiadc import (
 )
 from app.core.config import Settings
 from app.egress.client import InlineEgressClient
-from app.models import Binding, Certificate, CertVersion, Target
+from app.models import Binding, Certificate, CertVersion, PushJob, Target
 from app.push.run import PushDeps
 from app.vault import Vault
 from tests import test_push_jobs as jobs
@@ -131,38 +131,31 @@ async def pinned_target(admin: AsyncClient, world: World, adc: FakeFortiADC) -> 
     return target_id
 
 
-async def test_fortiadc_creates_the_group_when_switched_on(
+async def test_fortiadc_creates_the_group_and_removes_it(
     make_client: ClientFactory,
     world: World,
     adc: FakeFortiADC,
     deps: PushDeps,
     factory: Factory,
+    sessionmaker: async_sessionmaker[AsyncSession],
 ) -> None:
-    """M5 WP-4b (S-6, S-11): the client SSL profile uses the built-in group; the target's switch
-    is off at first, then on."""
+    """M5 WP-4b (S-6), WP-4c (T-1..T-5): the client SSL profile uses the built-in group. The
+    group is offered, created by the push, and gone again when the binding is removed."""
     adc.root.profiles[PROFILE] = BUILT_IN_GROUP
     admin = await as_user(make_client, "acme-admin")
     response = await create(admin, "www.example.com", [world.site1.id], upload=bundle()[1])
     certificate_id = response.json()["certificate"]["id"]
     target_id = await pinned_target(admin, world, adc)
     target_url = f"/api/targets/{target_id}"
-    assert (await admin.get(target_url)).json()["params"] == {"create_group": False}
+    # T-3: the target has no switch.
+    assert (await admin.get(target_url)).json()["params"] == {}
+    response = await admin.patch(target_url, json={"params": {"create_group": True}})
+    assert response.status_code == 422, response.text
 
-    async def offered() -> list[dict[str, object]]:
-        response = await admin.post(f"{target_url}/inventory")
-        assert response.status_code == 200, response.text
-        found = response.json()["inventory"]["scopes"]["cert_group"]
-        return [o for o in found if o["used_by"] == [VIRTUAL_SERVER] and not o["unsupported"]]
-
-    assert await offered() == []
-    # Another tenant cannot switch it on.
-    other = await as_user(make_client, "beta-admin")
-    switch = {"params": {"create_group": True}}
-    assert (await other.patch(target_url, json=switch)).status_code == 404
-    response = await admin.patch(target_url, json=switch)
+    response = await admin.post(f"{target_url}/inventory")
     assert response.status_code == 200, response.text
-    assert response.json()["params"] == {"create_group": True}
-    [option] = await offered()
+    found = response.json()["inventory"]["scopes"]["cert_group"]
+    [option] = [o for o in found if o["used_by"] == [VIRTUAL_SERVER] and not o["unsupported"]]
     group = profile_group_name(PROFILE)
     assert option["scope"] == {"group": group, "member": 1, "vdom": ROOT}
     assert group not in adc.root.groups
@@ -177,12 +170,55 @@ async def test_fortiadc_creates_the_group_when_switched_on(
         },
     )
     assert response.status_code == 201, response.text
-    response = await admin.post(push_url(response.json()["id"]), json={})
+    binding_id = response.json()["id"]
+    response = await admin.post(push_url(binding_id), json={})
     assert response.json()["outcome"] == "success", response.text
+    # A renewal since: what was there before is still the built-in group, not our certificate.
+    async with sessionmaker() as db:
+        first = await db.get(PushJob, response.json()["id"])
+        assert first is not None
+        assert first.result is not None
+        values = {
+            c.key: getattr(first, c.key)
+            for c in PushJob.__table__.columns
+            if c.key not in ("id", "created_at", "result")
+        }
+        previous = first.result["uploaded"] | {"service": "cert_group", "fingerprint": None}
+        db.add(PushJob(**values, result=first.result | {"previous": previous}))
+        await db.commit()
     assert adc.root.profiles[PROFILE] == group
     assert adc.root.local[adc.member(group=group)["local_cert"]].comments == MARKER
+
+    removal_url = f"/api/bindings/{binding_id}/removal"
+    other = await as_user(make_client, "beta-admin")
+    assert (await other.get(removal_url)).status_code == 404
+    assert (await other.post(f"/api/bindings/{binding_id}/remove")).status_code == 404
+    await admin.post(f"{target_url}/inventory")
+    check = (await admin.get(removal_url)).json()
+    assert (check["mode"], check["removable"], check["reason"]) == ("restore", True, None)
+    assert (check["restore_object"], check["restore_group"]) == (FACTORY, BUILT_IN_GROUP)
+
+    # A certificate for another name was added to the group by hand: nothing is taken away.
+    adc.root.groups[group].members["2"] = member(FACTORY)
+    await admin.post(f"{target_url}/inventory")
+    check = (await admin.get(removal_url)).json()
+    assert (check["mode"], check["removable"]) == ("restore", False)
+    assert check["reason"] == "group_shared"
+    response = await admin.post(f"/api/bindings/{binding_id}/remove")
+    assert response.json()["outcome"] == "failed_unchanged", response.text
+    assert adc.root.profiles[PROFILE] == group
+    assert set(adc.root.groups[group].members) == {"1", "2"}
+    del adc.root.groups[group].members["2"]
+
+    response = await admin.post(f"/api/bindings/{binding_id}/remove")
+    assert response.json()["outcome"] == "success", response.text
+    assert adc.root.profiles[PROFILE] == BUILT_IN_GROUP
+    assert group not in adc.root.groups
+    assert adc.root.local == {}
+    async with sessionmaker() as db:
+        assert await db.get(Binding, binding_id) is None
     actions = [entry.action for entry in await factory.audit()]
-    assert "target.update" in actions
+    assert "binding.delete" in actions
 
 
 async def test_fortiadc_member_and_gui_end_to_end(
@@ -238,6 +274,7 @@ async def test_fortiadc_member_and_gui_end_to_end(
     )
     assert response.status_code == 409, response.text
 
+    before = adc.member()["local_cert"]
     response = await admin.post(push_url(member_binding), json={})
     job = response.json()
     assert (job["outcome"], job["scope"]) == ("success", SCOPE), response.text
@@ -281,20 +318,17 @@ async def test_fortiadc_member_and_gui_end_to_end(
     )
     assert response.status_code == 200, response.text
 
-    # The member: refused while it uses the certificate, done once it does not.
+    # The member: WP-4c offers what it used before the push. Taken off by hand since, the
+    # certificate is only deleted (T-6).
     removal_url = f"/api/bindings/{member_binding}/removal"
     await admin.post(inventory_url)
     check = (await admin.get(removal_url)).json()
-    assert (check["mode"], check["removable"], check["reason"]) == ("unused", False, "still_bound")
-    response = await admin.post(f"/api/bindings/{member_binding}/remove")
-    assert (response.json()["outcome"], response.json()["code"]) == (
-        "rejected",
-        "remove_still_bound",
-    )
+    assert (check["mode"], check["removable"], check["reason"]) == ("restore", True, None)
+    assert (check["restore_object"], check["restore_group"]) == (before, None)
     adc.member().update(member(FACTORY))
     await admin.post(inventory_url)
     check = (await admin.get(removal_url)).json()
-    assert (check["removable"], check["reason"]) == (True, None)
+    assert (check["mode"], check["removable"], check["reason"]) == ("unused", True, None)
     response = await admin.post(f"/api/bindings/{member_binding}/remove")
     assert response.json()["outcome"] == "success", response.text
     assert (adc.root.local, adc.root.ca_groups) == ({}, {})

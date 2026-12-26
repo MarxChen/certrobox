@@ -5,10 +5,11 @@
  * member; picking the server fills in the rest from the last read of the device and shows it as
  * a stair of steps. A group with several certificates (SNI) asks which one. The binding still
  * stores the group and the member (S-5), so two virtual servers sharing a group never get two
- * bindings on one member. With the target's `create_group` on, a server whose own profile uses
- * a built-in group leads to the group a push will create (S-6).
+ * bindings on one member. For a server whose own profile uses a built-in group, a switch (off
+ * at first) leads to the group a push will create (S-6, M5 WP-4c T-1): the binding then names
+ * that group, which is the person's consent.
  */
-import { NAlert, NFormItem, NSelect } from 'naive-ui'
+import { NAlert, NFormItem, NSelect, NSwitch, NText } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -16,6 +17,7 @@ import type { ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import {
   blockedReason,
+  offeredMembers,
   placeSteps,
   replacedGroup,
   scopeKey,
@@ -25,8 +27,6 @@ import {
 
 const props = defineProps<{
   options: readonly ScopeOption[]
-  /** The target creates missing certificate groups (its `create_group` parameter). */
-  createGroup: boolean
   /** When the device was last read, under the list. */
   readText: string
   read: boolean
@@ -44,23 +44,28 @@ const { t } = i18n
 const te = (key: string) => i18n.te(key)
 
 const server = ref<string | null>(null)
+/** The push creates the certificate group; asked again for each server. */
+const create = ref(false)
 const choices = computed(() => virtualServers(props.options))
-const members = computed(() => choices.value.find((c) => c.name === server.value)?.members ?? [])
+const choice = computed(() => choices.value.find((c) => c.name === server.value) ?? null)
+const members = computed(() => offeredMembers(choice.value, create.value))
 const member = computed(() => members.value.find((m) => scopeKey(m.scope) === picked.value) ?? null)
 
 /** The only certificate of a server is picked with it; of several the person picks one. */
-watch(server, () => {
+function pickSole(): void {
   const only = soleMember(members.value)
   picked.value = only ? scopeKey(only.scope) : null
+}
+watch(server, () => {
+  create.value = false
+  pickSole()
 })
+watch(create, pickSole)
 /** After another read: what is no longer there is no longer picked; a server that got its only
- * certificate since (its group can now be created, say) has it picked. */
+ * certificate since has it picked. */
 watch(choices, (list) => {
   if (!list.some((c) => c.name === server.value)) server.value = null
-  else if (!member.value) {
-    const only = soleMember(members.value)
-    picked.value = only ? scopeKey(only.scope) : null
-  }
+  else if (!member.value) pickSole()
 })
 
 const serverOptions = computed(() => choices.value.map((c) => ({ label: c.name, value: c.name })))
@@ -87,9 +92,9 @@ const blocked = computed(() => {
   if (code === null) return null
   if (code === 'global_group') return t('bindings.virtualServer.globalGroup')
   if (code !== 'built_in') return reason(code)
-  return props.createGroup
-    ? t('bindings.virtualServer.builtInProfile')
-    : t('bindings.virtualServer.builtIn')
+  return choice.value?.create
+    ? t('bindings.virtualServer.builtIn')
+    : t('bindings.virtualServer.builtInProfile')
 })
 
 const steps = computed(() =>
@@ -136,6 +141,17 @@ const feedback = computed(() => {
       >
         {{ t('bindings.inventory.read') }}
       </action-button>
+    </div>
+  </n-form-item>
+  <n-form-item
+    v-if="choice?.create"
+    :label="t('bindings.virtualServer.createGroup')"
+  >
+    <div class="switch-row">
+      <n-switch v-model:value="create" />
+      <n-text depth="3">
+        {{ t('bindings.virtualServer.createGroupHint') }}
+      </n-text>
     </div>
   </n-form-item>
   <n-alert
@@ -214,6 +230,12 @@ const feedback = computed(() => {
 .pick-select {
   flex: 1;
   min-width: 0;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .place {
