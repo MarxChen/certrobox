@@ -65,6 +65,8 @@ export function usePushLabels() {
   /** A binding's scope (M5 WP-1), e.g. "VDOM: root"; empty when it has none. */
   const scope = (values: ScopeValues | null | undefined) =>
     scopeText(values, (key) => lookup(`targets.fields.${key}`, key))
+  const scoped = (name: string, text: string) =>
+    i18n.t('bindings.scoped', { service: service(name), scope: text })
   /** A FortiADC place: its virtual servers, and which member when it is not the first (SNI); the
    * certificate group when the last read does not tell. */
   function place(item: Placed): string {
@@ -82,16 +84,20 @@ export function usePushLabels() {
     scope,
     place,
     /** Where a binding or a job is: the service with its scope, e.g. "SSL VPN (VDOM: root)", or
-     * just the service. FortiADC (M5 WP-4j): the virtual servers when the last read tells them,
-     * "Virtual server: www-vs (root)"; else the certificate group. */
+     * just the service. FortiADC (M5 WP-4j, WP-4l): the virtual servers when the last read tells
+     * them, "Virtual Server (www-vs (root))"; else the certificate group. */
     placed: (item: Placed) => {
-      const name = service(item.service)
-      if (serversOf(item).length > 0) {
-        return i18n.t('bindings.placed', { service: name, place: place(item) })
-      }
       const text = item.service === BY_VIRTUAL_SERVER ? place(item) : scope(item.scope)
-      return text ? i18n.t('bindings.scoped', { service: name, scope: text }) : name
+      return text ? scoped(item.service, text) : service(item.service)
     },
+    /** FortiADC (M5 WP-4l): one text per virtual server, for a list that has the VDOM and the
+     * address beside it: "Virtual Server (www-vs)". Empty when the last read tells none. */
+    placedServers: (item: Placed) => serversOf(item).map((s) => scoped(item.service, s.name)),
+    /** FortiADC's "Client SNI Required" (M5 WP-4l). */
+    clientSni: (required: boolean | null) =>
+      required === null
+        ? i18n.t('common.none')
+        : i18n.t(`bindings.virtualServer.clientSni.${required ? 'enabled' : 'disabled'}`),
     /** A certificate on the device as the library knows it: "www.example.com (version 3)". */
     knownCertificate: (known: KnownCertificate) =>
       known.version_no === null

@@ -9,6 +9,7 @@ import {
   profileOf,
   replacedGroup,
   sameScope,
+  serverDetail,
   serverName,
   virtualServers,
   type ServerName,
@@ -31,11 +32,24 @@ export interface Placed {
   usage?: ScopeUsage | null
 }
 
+/** A virtual server as the lists show it (M5 WP-4l); null where the last read does not tell. */
+export interface ListedServer extends ServerName {
+  /** Where it listens: `<ip>:<ports>`. */
+  address: string | null
+  /** "Client SNI Required" of its client SSL profile. */
+  clientSni: boolean | null
+}
+
 /** The virtual servers of a FortiADC binding or job, from the target's last read; empty for
  * other services and when the read does not tell. */
-export function serversOf(placed: Placed): ServerName[] {
+export function serversOf(placed: Placed): ListedServer[] {
   if (placed.service !== BY_VIRTUAL_SERVER) return []
-  return (placed.usage?.used_by ?? []).map(serverName)
+  const { usage } = placed
+  return (usage?.used_by ?? []).map((name, index) => ({
+    ...serverName(name),
+    address: usage?.addresses?.[index] ?? null,
+    clientSni: usage?.client_sni?.[index] ?? null,
+  }))
 }
 
 /** What is left to say about a certificate group's scope: not `global`, which is no VDOM, and
@@ -58,7 +72,7 @@ export function vdomsOf(placed: Placed): string[] {
 }
 
 /** One row of the virtual servers on the device: a server with one certificate of its group. */
-export interface VirtualServerRow extends ServerName {
+export interface VirtualServerRow extends ListedServer {
   profile: string | null
   group: string
   option: ScopeOption
@@ -76,6 +90,8 @@ export function virtualServerRows(options: readonly ScopeOption[]): VirtualServe
       // Only the group to create when the list was cut before the built-in one.
       (members.length > 0 ? members : create ? [create] : []).map((option) => ({
         ...serverName(name),
+        address: serverDetail(name, option, 'addresses'),
+        clientSni: sniOf(name, option),
         profile: profileOf(name, option),
         // Of a group still to be created: the one in use now.
         group: replacedGroup(option) ?? String(option.scope.group ?? ''),
@@ -84,6 +100,11 @@ export function virtualServerRows(options: readonly ScopeOption[]): VirtualServe
       })),
     )
     .sort((a, b) => order(a.vdom).localeCompare(order(b.vdom)) || a.name.localeCompare(b.name))
+}
+
+function sniOf(server: string, option: ScopeOption): boolean | null {
+  const value = serverDetail(server, option, 'client_sni')
+  return value === null ? null : value === 'enable'
 }
 
 const isOutdated = (option: ScopeOption) => option.unsupported === 'global_group'

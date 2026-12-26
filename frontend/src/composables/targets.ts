@@ -421,12 +421,23 @@ export function serverText(text: string): string {
   return vdom === null ? name : `${name} (${vdom})`
 }
 
+/** A virtual server's part of a detail with one segment per name in `used_by`; null when the read
+ * does not tell or had no room for it. */
+export function serverDetail(
+  server: string,
+  option: ScopeOption,
+  detail: 'addresses' | 'client_sni' | 'server_profiles',
+): string | null {
+  const own = option.details[detail]?.split(';')[option.used_by.indexOf(server)]
+  return own && own !== '...' ? own : null
+}
+
 /** The client SSL profile between a virtual server and its group. When the group has several
  * and the read does not tell which is this server's (M5 WP-4j; a list that was cut, an older
  * read), all that can be it; those of a global group are written `<vdom>: <profile>`. */
 export function profileOf(server: string, option: ScopeOption): string | null {
-  const own = option.details.server_profiles?.split(';')[option.used_by.indexOf(server)]
-  if (own && own !== '...') return own
+  const own = serverDetail(server, option, 'server_profiles')
+  if (own !== null) return own
   const profiles = option.details.profile
   if (!profiles || !isGlobalGroup(option.scope)) return profiles ?? null
   const vdom = `${serverName(server).vdom}: `

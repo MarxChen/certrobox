@@ -259,7 +259,7 @@ function serverStatus(row: VirtualServerRow) {
 const serverKey = (row: VirtualServerRow) =>
   `${row.vdom ?? ''}/${row.name}/${scopeKey(row.option.scope)}`
 
-/** FortiADC (M5 WP-4j, the owner's order of 2026-12-26). */
+/** FortiADC (M5 WP-4j, the owner's order of 2026-12-26; address and SNI: M5 WP-4l). */
 const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
   {
     key: 'server',
@@ -271,12 +271,28 @@ const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
     render: (row) => row.name,
   },
   {
+    key: 'address',
+    title: t('bindings.virtualServer.address'),
+    defaultVisible: true,
+    defaultWidth: 190,
+    ellipsis: true,
+    render: (row) => row.address ?? none(),
+  },
+  {
     key: 'profile',
     title: t('bindings.inventory.columns.profile'),
     defaultVisible: true,
     defaultWidth: 220,
     ellipsis: true,
     render: (row) => row.profile ?? none(),
+  },
+  {
+    key: 'client_sni',
+    title: t('bindings.virtualServer.sni'),
+    defaultVisible: true,
+    defaultWidth: 90,
+    ellipsis: true,
+    render: (row) => pushLabels.clientSni(row.clientSni),
   },
   {
     key: 'vdom',

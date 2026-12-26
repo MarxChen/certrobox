@@ -421,18 +421,27 @@ function removeBinding(binding: Binding): void {
   if (unused) void loadCheck()
 }
 
-/** FortiADC (M5 WP-4j): a binding is shown by its virtual servers, one line each, with the VDOM
- * of each beside it. */
+/** FortiADC (M5 WP-4j, WP-4l): a binding is shown by its virtual servers, one line each, with the
+ * address, the SNI setting and the VDOM of each beside it. */
 const byVirtualServer = computed(() =>
   (kind.value?.services ?? []).includes(BY_VIRTUAL_SERVER),
 )
 const serverColumns = (): TableColumnDef<Binding>[] => [
   {
-    key: 'virtual_server',
-    title: t('bindings.virtualServer.server'),
+    key: 'server_address',
+    title: t('bindings.virtualServer.address'),
     defaultVisible: true,
-    defaultWidth: 220,
-    render: (row) => cellLines(serversOf(row).map((s) => s.name)) ?? noServer(row),
+    defaultWidth: 190,
+    render: (row) =>
+      cellLines(serversOf(row).map((s) => s.address ?? t('common.none'))) ?? t('common.none'),
+  },
+  {
+    key: 'client_sni',
+    title: t('bindings.virtualServer.sni'),
+    defaultVisible: true,
+    defaultWidth: 90,
+    render: (row) =>
+      cellLines(serversOf(row).map((s) => pushLabels.clientSni(s.clientSni))) ?? t('common.none'),
   },
   {
     key: 'vdom',
@@ -454,12 +463,18 @@ const serverColumns = (): TableColumnDef<Binding>[] => [
   },
 ]
 
-/** Why no virtual server is shown: none uses the group, or the last read does not tell. */
-function noServer(row: Binding) {
-  if (row.service !== BY_VIRTUAL_SERVER) return t('common.none')
-  return row.usage
-    ? h(NText, { type: 'warning' }, () => t('bindings.inventory.unusedGroup'))
-    : h(NText, { depth: 3 }, () => t('bindings.virtualServer.unread'))
+/** The service with its virtual servers; when none is shown, with the certificate group and why:
+ * no virtual server uses it, or the last read does not tell. */
+function serverCell(row: Binding) {
+  const lines = cellLines(pushLabels.placedServers(row))
+  if (lines || row.service !== BY_VIRTUAL_SERVER) return lines ?? pushLabels.service(row.service)
+  const [type, why] = row.usage
+    ? (['warning', t('bindings.inventory.unusedGroup')] as const)
+    : (['default', t('bindings.virtualServer.unread')] as const)
+  return [
+    cellLines([serviceLabel(row)]),
+    h(NText, { type, depth: row.usage ? undefined : 3 }, () => cellLines([why])),
+  ]
 }
 
 function groupText(row: Binding): string {
@@ -475,11 +490,11 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     key: 'service',
     title: t('bindings.service'),
     defaultVisible: true,
-    defaultWidth: 130,
+    // Room for a virtual server's name; each line of the cell is cut by itself.
+    defaultWidth: byVirtualServer.value ? 300 : 130,
     pin: 'start',
-    ellipsis: true,
-    // FortiADC has columns of its own for the place.
-    render: (row) => (byVirtualServer.value ? pushLabels.service(row.service) : serviceLabel(row)),
+    ellipsis: !byVirtualServer.value,
+    render: (row) => (byVirtualServer.value ? serverCell(row) : serviceLabel(row)),
   },
   ...(byVirtualServer.value ? serverColumns() : []),
   {
