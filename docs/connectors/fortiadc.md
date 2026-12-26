@@ -30,7 +30,7 @@
 | 埠 | HTTPS 管理埠（預設 443） |
 | 參數 | 無。WP-4b 的 `create_group` 已取消，先前存的值不再使用（T-3） |
 | 帳密 | `api_token`：REST API 管理員的 Token（只能寫入，不會顯示） |
-| 綁定 | `cert_group` 的 SSL Check 位址填使用這個群組的 Virtual Server（例如 `www.example.com@172.16.0.163:443`）；選了 Virtual Server 會自動帶入 IP 與埠，網域要自己補。群組有多張憑證時，網域要對應這個成員的憑證。推送前會比對，見「推送前比對 SSL Check 位址」 |
+| 綁定 | `cert_group` 的 SSL Check 位址，每個使用這個群組的 Virtual Server 各填一個（例如 `www.example.com@172.16.0.163:443`，M5 WP-4m）；選了 Virtual Server 會自動帶入 IP 與埠，網域要自己補。群組有多張憑證時，網域要對應這個成員的憑證。推送前會比對，見「推送前比對 SSL Check 位址」 |
 
 建好目標後先釘選管理介面的指紋（「讀取目前指紋」）。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
 
@@ -154,6 +154,28 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 - 讀不到清單時照常推送，加註 `confirm_not_compared`；推送後的確認與回滾不變。
 - 開啟 VDOM 時，這一步會讀每個 VDOM 的清單，只讀取。
 
+## 每個 Virtual Server 各自 SSL Check（M5 WP-4m）
+
+使用同一個憑證群組的 Virtual Server 出示同一張憑證，但各在自己的 IP 與埠。綁定對每個 Virtual Server 各存一個 SSL Check 位址、上次的狀態與偵測到的憑證（資料表 `binding_check`，migration `0023`）。清空的不檢查；全部清空時和以前一樣，推送後讀回設備的設定。
+
+推送前比對（上一節）對每個位址各做一次，而且要對到自己的 Virtual Server：
+
+- 填到同一個群組的另一個 Virtual Server 也算填錯（`confirm_wrong_address`），即使兩個出示同一張憑證。任何一個填錯就停下，不改設備，步驟寫出是哪一個。
+- 設備上已經不使用這個群組的 Virtual Server 不再檢查，加註 `confirm_server_gone`。
+
+推送後同時檢查每個位址。回滾會把所有 Virtual Server 的新憑證一起換回，所以只有全部都沒有換成功時才回滾（專案負責人 2026-12-26 選定）：
+
+| 推送後 | 結果 |
+| --- | --- |
+| 全部是新憑證 | `success` 成功 |
+| 有的是新憑證，其他的推送前後都連不到 | `success`，加註 `confirm_server_unreachable`，標示是哪一個 |
+| 有的是新憑證，另一個推送前或推送後連得到，但沒有確認到新憑證 | `partly_confirmed` 部分成功：保留新憑證、不回滾，標示是哪一個，通知鈴也會列出 |
+| 都不是新憑證，推送前至少一個連得到 | 回滾。推送前連得到的都要換回原本的憑證才是 `rolled_back`，否則 `rollback_failed` |
+| 都不是新憑證，推送前全部連不到 | 與單一位址相同（`unconfirmed` 或 `failed_not_rolled_back`），不回滾 |
+
+- 從設備移除時，也逐一確認新憑證不再出現。移除前後都連不到的加註警告；全部都連不到，或有一個還在出示時，結果是未確認，綁定保留。
+- 升級時，綁定原有的位址移到 IP 與埠相符的 Virtual Server（依上次讀取設備的結果；群組只有一個 Virtual Server 時就是它）。對不出來的留在綁定上，照以前的方式只檢查那一個位址，直到編輯綁定、改填各自的位址。
+
 ## 讀取設備的群組成員（F-6）
 
 `inventory()` 只用 GET，先做 HA 保護：列出每個 Local Certificate Group 的成員、目前的憑證、使用這個群組的 Virtual Server，以及憑證被哪些成員或管理介面（`HTTPS Server Cert`）使用。開啟 VDOM 時逐一讀每個 VDOM，使用者名稱前面加上 `<VDOM>: `。全域的群組只列一次，範圍的 `vdom` 是 `global`；`used_by`、`details.addresses` 與 `details.profile` 包含所有 VDOM 的（`profile` 也加上 `<VDOM>: `，J-1、J-3、J-4）。
@@ -175,9 +197,11 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 ### 畫面以 Virtual Server 為主（M5 WP-4j）
 
 - 服務 `cert_group` 在畫面上的名稱是「Virtual Server」。綁定存的仍是群組與成員，因為設備換憑證的地方就是那裡。
-- 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Virtual Server IP、Client SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3、Q-4）。
+- 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3、Q-4）。
 - VDOM 一律是 Virtual Server 所在的 VDOM。內部的 `global` 只在手動填寫群組時才需要輸入，其他地方都不顯示（P-5、P-6）。
-- 綁定清單的服務寫成「Virtual Server（名稱）」，每個 Virtual Server 一行，後面的 Virtual Server IP、SNI、VDOM 逐行對齊，再來是憑證群組（P-4、M5 WP-4l Q-1～Q-3）。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
+- 綁定清單一個 Virtual Server 一列，服務寫成「Virtual Server（名稱）」，後面是 Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、憑證與自己的 SSL Check 狀態；群組有多張憑證（SNI）時每張一列（P-4、M5 WP-4l Q-1～Q-3、M5 WP-4m R-1）。推送目標頁與憑證明細頁相同。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
+- SSL Profile 寫成「名稱（Client）」。之後支援 Real Server SSL Profile 時用「（Server）」區分（R-2）。
+- 每列都有推送、SSL Check、編輯、刪除。SSL Check 只檢查那一個 Virtual Server；推送、換憑證與刪除會影響共用憑證的每一個，對話框會列出來（R-4）。
 - SNI 欄是「Client SNI Required」的設定。停用只代表不強制用戶端送出網域名稱，不代表設備不會依網域選憑證（Q-3）。
 - 使用同一個群組的 Virtual Server 共用設備上的同一張憑證，所以共用一個綁定。新增綁定選到已經綁定的 Virtual Server 時，表單帶出那個綁定的憑證與 SSL Check 位址，儲存時修改它（P-7）。
 - 使用中的憑證是 CertRoboX 管理的，就自動選好，並顯示 CertRoboX 的名稱與版本，設備上的名稱放在後面（P-8）。比對用 `details.public_key`；續簽沿用同一把私鑰時，再用設備上名稱的到期日分辨版本。只比對這個組織、使用者有權限讀取，而且這個 Site 能用的憑證；同一把公鑰對到多張憑證時不猜，維持設備上的名稱。
@@ -247,7 +271,8 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 ## 已知限制
 
 - 上方「未實機驗證」的三項：換管理介面憑證、在 VDOM（含全域群組）的完整推送、HA 叢集。
-- 全域群組只確認 SSL Check 位址的那一個 Virtual Server；使用它的 Virtual Server 超過 20 個時，畫面只列出前 20 個。
+- 每個 Virtual Server 各自的確認（M5 WP-4m）只用模擬設備測過。使用同一個群組的 Virtual Server 超過 20 個時，畫面只列出前 20 個，也只有它們能各自檢查。
+- 「部分成功」會保留新憑證：沒有換成功的網站可能持續中斷，直到有人處理。
 - 出廠管理憑證每台相同（見「注意」）。
 - 內建群組（沒有選擇自動建立時）、雙憑證、OCSP Stapling 的成員不支援。
 - 兩個 VDOM 有同名的 Client SSL Profile，而且都要自動建立群組時，第二個會因為群組重名被拒絕，Profile 不變更。設備是否允許 Profile 同名沒有測過。
