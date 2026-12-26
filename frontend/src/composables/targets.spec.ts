@@ -18,11 +18,13 @@ import {
   inventoryOptions,
   listsOtherAdoms,
   normalizeFingerprint,
+  offeredMembers,
   pickedValues,
   pinExpiryWarning,
   pinRows,
   placeSteps,
   problems,
+  removalNote,
   removalState,
   removalUsers,
   replacedGroup,
@@ -31,6 +33,7 @@ import {
   scopeKey,
   servedThrough,
   serviceAvailable,
+  shownParams,
   soleMember,
   targetGaps,
   toBody,
@@ -170,6 +173,13 @@ describe('values and checks', () => {
     // Picking an option whose scope names the field replaces the default.
     const scope = schemaFields({ properties: { vdom: { type: 'string', default: 'root' } } })
     expect(pickedValues(scope, { vdom: 'vd1' })).toEqual({ vdom: 'vd1' })
+  })
+
+  it('shows only the parameters the kind still has (M5 WP-4c)', () => {
+    expect(shownParams(PARAMS, { node: 'pve249' })).toEqual({ node: 'pve249' })
+    expect(shownParams({ properties: {} }, { create_group: false })).toEqual({})
+    // Before the kinds are loaded: what is stored.
+    expect(shownParams(null, { node: 'pve249' })).toEqual({ node: 'pve249' })
   })
 
   it('checks required, pattern and length like the API', () => {
@@ -428,7 +438,7 @@ describe('M5 WP-2b what the device offers', () => {
       expect(blockedReason([])).toBeNull()
     })
 
-    it('offers the group a push will create instead of the built-in one it replaces', () => {
+    it('offers the group a push can create only once switched on (M5 WP-4c)', () => {
       const shared = member('LOCAL_CERT_GROUP', 1, ['vs-default', 'vs-own'], 'built_in')
       const base = member('crx-own_certgrp', 1, ['vs-own'])
       const created: ScopeOption = {
@@ -436,8 +446,15 @@ describe('M5 WP-2b what the device offers', () => {
         details: { certificate: 'Factory', profile: 'own', replaced_group: 'LOCAL_CERT_GROUP' },
       }
       const servers = virtualServers([created, shared, www])
-      expect(servers.map((s) => s.members)).toEqual([[www], [www], [shared], [created]])
-      expect(soleMember(servers[3]?.members ?? [])).toBe(created)
+      expect(servers.map((s) => s.members)).toEqual([[www], [www], [shared], [shared]])
+      expect(servers.map((s) => s.create)).toEqual([null, null, null, created])
+      const [, own, onBuiltIn, onOwn] = servers
+      expect(blockedReason(offeredMembers(onOwn, false))).toBe('built_in')
+      expect(soleMember(offeredMembers(onOwn, true))).toBe(created)
+      // Nothing to create: the switch changes nothing.
+      expect(offeredMembers(onBuiltIn, true)).toEqual([shared])
+      expect(offeredMembers(own, true)).toEqual([www])
+      expect(offeredMembers(undefined, true)).toEqual([])
       expect(replacedGroup(created)).toBe('LOCAL_CERT_GROUP')
       expect(replacedGroup(shared)).toBeNull()
       expect(replacedGroup(null)).toBeNull()
@@ -467,6 +484,8 @@ describe('M5 WP-2b what the device offers', () => {
     read_at: '2026-12-18T02:00:00Z',
     removable: true,
     reason: null,
+    restore_object: null,
+    restore_group: null,
     scope_found: true,
     objects: [],
     ...over,
@@ -479,6 +498,26 @@ describe('M5 WP-2b what the device offers', () => {
     expect(removalState(check({ removable: null, read_at: null }))).toBe('unknown')
     expect(removalState(check({}))).toBe('removable')
     expect(removalState(check({ removable: false, reason: 'still_used' }))).toBe('blocked')
+  })
+
+  it('tells what a removal puts back first (M5 WP-4c)', () => {
+    const before = { restore_object: 'Fortiadc_ssl' }
+    const restore = check({ mode: 'restore', ...before })
+    expect(removalState(restore)).toBe('restore')
+    expect(removalNote(restore)).toBe('restore')
+    expect(removalNote({ ...restore, restore_group: 'LOCAL_CERT_GROUP' })).toBe('restoreGroup')
+    const gone = check({ mode: 'restore', removable: false, reason: 'previous_gone', ...before })
+    expect(removalState(gone)).toBe('blocked')
+    expect(removalNote(gone)).toBe('previous_gone')
+    const shared = check({ mode: 'restore', removable: false, reason: 'group_shared', ...before })
+    expect(removalNote(shared)).toBe('group_shared')
+    // Not read yet; already taken off by hand; services without it.
+    expect(removalNote(check({ removable: null, ...before }))).toBe('unknownRestore')
+    expect(removalNote(check(before))).toBe('removable')
+    expect(removalNote(check({ removable: null }))).toBe('unknown')
+    expect(removalNote(check({ removable: false, reason: 'still_bound' }))).toBe('still_bound')
+    expect(removalNote(check({ mode: 'factory' }))).toBeNull()
+    expect(removalNote(null)).toBeNull()
   })
 
   it('names each user of the objects once', () => {

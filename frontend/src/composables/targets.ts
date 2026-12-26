@@ -110,6 +110,18 @@ export function initialValues(
   return values
 }
 
+/** The target's parameters for its page: those its kind still has (M5 WP-4c T-3: `create_group`
+ * moved to the binding form, but older targets may have it stored). All when the kind is not
+ * known. */
+export function shownParams(
+  schema: ObjectSchema | null | undefined,
+  stored: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!schema) return stored
+  const known = new Set(schemaFields(schema).map((f) => f.name))
+  return Object.fromEntries(Object.entries(stored).filter(([name]) => known.has(name)))
+}
+
 function isEmpty(value: FieldValue | undefined): boolean {
   return value === null || value === undefined || (typeof value === 'string' && value.trim() === '')
 }
@@ -342,6 +354,9 @@ export function unusedOption(
 export interface VirtualServerChoice {
   name: string
   members: ScopeOption[]
+  /** The group a push can create for it, when its own client SSL profile uses a built-in one
+   * (M5 WP-4c T-1); null when there is nothing to create. */
+  create: ScopeOption | null
 }
 
 /** The virtual servers of a FortiADC read, by name, each with its group's members in the
@@ -355,7 +370,11 @@ export function virtualServers(options: readonly ScopeOption[]): VirtualServerCh
     }
   }
   return [...found]
-    .map(([name, members]) => ({ name, members: withoutReplaced(members) }))
+    .map(([name, all]) => ({
+      name,
+      members: all.filter((m) => replacedGroup(m) === null),
+      create: all.find((m) => replacedGroup(m) !== null) ?? null,
+    }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
@@ -365,10 +384,14 @@ export function replacedGroup(option: ScopeOption | null | undefined): string | 
   return option?.details.replaced_group ?? null
 }
 
-/** A server's members without those of the built-in group a created one will replace. */
-function withoutReplaced(members: readonly ScopeOption[]): ScopeOption[] {
-  const replaced = new Set(members.map(replacedGroup).filter((name) => name !== null))
-  return members.filter((m) => replacedGroup(m) !== null || !replaced.has(String(m.scope.group)))
+/** The members to choose from: those on the device, or the group a push will create when the
+ * person switched that on (M5 WP-4c T-1). */
+export function offeredMembers(
+  choice: VirtualServerChoice | null | undefined,
+  create: boolean,
+): ScopeOption[] {
+  if (!choice) return []
+  return create && choice.create ? [choice.create] : choice.members
 }
 
 /** One step of the way from a virtual server to the certificate it serves, outermost first. */
@@ -413,15 +436,33 @@ export function blockedReason(members: readonly ScopeOption[]): string | null {
 }
 
 /** What the delete dialog offers for removing the certificate from the device (W2b-b):
- * `factory` (bind the device's own again), `removable`, `blocked` (still used), `unknown`
+ * `factory` (bind the device's own again), `removable`, `restore` (still used there, but what
+ * was there before the push is put back first; M5 WP-4c), `blocked` (still used), `unknown`
  * (the device has not been read), `none` (not offered). */
-export type RemovalState = 'factory' | 'removable' | 'blocked' | 'unknown' | 'none'
+export type RemovalState = 'factory' | 'removable' | 'restore' | 'blocked' | 'unknown' | 'none'
 
 export function removalState(check: RemovalCheck | null | undefined): RemovalState {
   if (!check || check.mode === 'unsupported') return 'none'
   if (check.mode === 'factory') return 'factory'
   if (check.removable === null) return 'unknown'
-  return check.removable ? 'removable' : 'blocked'
+  if (!check.removable) return 'blocked'
+  return check.mode === 'restore' ? 'restore' : 'removable'
+}
+
+/** The text (under `bindings.removal`) that tells what a removal does or why it is refused. */
+export function removalNote(check: RemovalCheck | null | undefined): string | null {
+  switch (removalState(check)) {
+    case 'removable':
+      return 'removable'
+    case 'restore':
+      return check?.restore_group ? 'restoreGroup' : 'restore'
+    case 'unknown':
+      return check?.restore_object ? 'unknownRestore' : 'unknown'
+    case 'blocked':
+      return check?.reason ?? 'still_bound'
+    default:
+      return null
+  }
 }
 
 /** Who uses the binding's objects on the device, as last read (for the "still used" text). */
