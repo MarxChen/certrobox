@@ -334,14 +334,15 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### FortiADC（M5 WP-4）
 
-說明、權限與 Token 建立步驟見 [docs/connectors/fortiadc.md](docs/connectors/fortiadc.md)（讀取、匯入與換群組成員經 7.6.8、8.0.4 的實驗室探測確認；完整推送、換管理介面憑證、VDOM、HA **尚未實機驗證**）。
+說明、權限與 Token 建立步驟見 [docs/connectors/fortiadc.md](docs/connectors/fortiadc.md)（讀取、匯入、換群組成員與建立群組經 7.6.8、8.0.4 的實驗室探測確認；完整推送、換管理介面憑證、VDOM、HA **尚未實機驗證**）。
 
-- 種類 `fortiadc`，一台 FortiADC 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，Global Admin = Yes，信任主機只填中控台），埠 443。
+- 種類 `fortiadc`，一台 FortiADC 一個目標：參數 `create_group`（自動建立憑證群組，預設關閉），帳密 `api_token`（REST API 管理員的 Token，Global Admin = Yes，信任主機只填中控台），埠 443。
 - **出廠的管理介面憑證每台都一樣**，只釘選它分不出是哪一台；正式環境先換掉它再釘選、交出 Token。
-- 服務：`management`（管理介面）、`cert_group`（範圍 `group` 群組名稱＋`member` 成員編號，選填 `vdom`）。內建群組、雙憑證與 OCSP Stapling 的成員不支援；請先建立自己的 Local Certificate Group，並在 Client SSL Profile 選用。
+- 服務：`management`（管理介面）、`cert_group`（範圍 `group` 群組名稱＋`member` 成員編號，選填 `vdom`）。內建群組、`global` 的群組、雙憑證與 OCSP Stapling 的成員不支援；請先建立自己的 Local Certificate Group，並在 Client SSL Profile 選用。
+- 自動建立憑證群組（M5 WP-4b）：開啟 `create_group` 後，自己建立的 Client SSL Profile 使用內建群組時，推送會建立群組 `crx-<Profile 名稱>_certgrp` 並讓 Profile 改用它；失敗時改回內建群組。內建的 Profile 要先在設備上複製一份。
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。使用同一個群組的 Virtual Server 會一起換。
 - 從設備移除時，管理介面換回出廠 `Factory`；`cert_group` 只在設備上沒有任何地方使用這張憑證時刪除。讀取設備的 API 與 FortiWeb 相同，列出群組成員與使用它的 Virtual Server。
-- 新增綁定（M5 WP-4b）：按「從設備讀取」後選 Virtual Server，自動帶出 Client SSL Profile、憑證群組與成員；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備時可以手動填寫。
+- 新增綁定（M5 WP-4b）：按「從設備讀取」後選 Virtual Server，自動帶出 Client SSL Profile、憑證群組與成員，以階梯圖顯示；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備，或群組還沒有 Virtual Server 使用時，可以改成手動填寫，不必選 Virtual Server。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
