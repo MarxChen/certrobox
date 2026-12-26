@@ -43,7 +43,8 @@ const i18n = useI18n()
 const { t } = i18n
 const te = (key: string) => i18n.te(key)
 
-const server = ref<string | null>(null)
+/** The picked virtual server: the form fills in its address (M5 WP-4e). */
+const server = defineModel<string | null>('server', { default: null })
 /** The push creates the certificate group; asked again for each server. */
 const create = ref(false)
 const choices = computed(() => virtualServers(props.options))

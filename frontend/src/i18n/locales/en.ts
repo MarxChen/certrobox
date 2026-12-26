@@ -1764,8 +1764,9 @@ const en: typeof zhTW = {
     confirmHintService: {
       sslvpn: 'SSL VPN listens on the port set in "VPN → SSL-VPN Settings", for example vpn.example.com:10443.',
       auth: 'The firewall authentication page (port 1003) only answers while an authentication prompt is up; leave this empty: the push reads the device settings back instead.',
-      cert_group: 'A virtual server that uses this group, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate.',
+      cert_group: 'Picking a virtual server fills in its IP and port; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate.',
     },
+    confirmOtherAddress: 'This address is not a virtual server that uses this group; on the device it is {addresses}. That is fine behind NAT or a load balancer. If it is wrong, a push stops before the device is changed.',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
     checkStates: {
@@ -2062,9 +2063,16 @@ const en: typeof zhTW = {
       binding_check_not_set: 'No SSL Check address',
       binding_verified: 'No SSL Check address; confirmed by reading the device settings back',
       binding_not_new: 'The device settings, read back, use another certificate',
+      match: 'Already this version',
+      mismatch: 'The SSL Check address does not present the expected certificate',
+      unreachable: 'The SSL Check address does not answer',
+      confirm_wrong_address: 'The SSL Check address is not where the device serves this service, and does not present its current certificate. Check the address, or clear it when no check is needed',
+      confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service uses now. Check the address, or clear it when no check is needed',
     },
     warnings: {
       binding_not_new: 'Read back after the push, the device settings use another certificate (someone may have changed them meanwhile)',
+      confirm_other_address: 'The SSL Check address is not where the device serves this service, but it presented its certificate before the push (normal behind NAT or a load balancer)',
+      confirm_not_compared: 'The addresses on the device could not be read; the SSL Check address was not compared before the push',
       chain_incomplete: 'The device sends an incomplete chain',
       rollback_unavailable: 'The device\'s previous certificate is not in the vault; it cannot be restored on failure',
       remove_unverified_before:
