@@ -5,7 +5,8 @@
  * member; picking the server fills in the rest from the last read of the device and shows it as
  * a stair of steps. A group with several certificates (SNI) asks which one. The binding still
  * stores the group and the member (S-5), so two virtual servers sharing a group never get two
- * bindings on one member. For a server whose own profile uses a built-in group, a switch (off
+ * bindings on one member; a group of `global` is shared by the servers of every VDOM, which are
+ * named before saving (M5 WP-4i). For a server whose own profile uses a built-in group, a switch (off
  * at first) leads to the group a push will create (S-6, M5 WP-4c T-1): the binding then names
  * that group, which is the person's consent.
  */
@@ -17,6 +18,7 @@ import type { ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import {
   blockedReason,
+  isGlobalGroup,
   offeredMembers,
   placeSteps,
   replacedGroup,
@@ -107,6 +109,7 @@ const others = computed(() => (member.value?.used_by ?? []).filter((n) => n !== 
 const shared = computed(() => {
   if (others.value.length === 0) return null
   const names = others.value.join(t('common.listSeparator'))
+  if (isGlobalGroup(member.value?.scope)) return t('bindings.virtualServer.globalShared', { names })
   return replaced.value === null
     ? t('bindings.virtualServer.shared', { names })
     : t('bindings.virtualServer.sharedProfile', { names })

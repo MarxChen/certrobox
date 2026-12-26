@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ScopeOption } from '@/api/targets'
 
-import { otherAddress, refilled, serverAddress } from './sslCheckAddress'
+import { addressOfServer, otherAddress, refilled, serverAddress } from './sslCheckAddress'
 
 function option(addresses?: string, usedBy: string[] = ['vs-a', 'vs-b']): ScopeOption {
   return {
@@ -27,6 +27,17 @@ describe('serverAddress', () => {
     expect(serverAddress(option(), 'vs-a')).toBeNull()
     expect(serverAddress(option('172.16.0.63:443'), 'gone')).toBeNull()
     expect(serverAddress(null, null)).toBeNull()
+  })
+})
+
+describe('addressOfServer', () => {
+  it('needs no picked certificate, and none that can be replaced (M5 WP-4i)', () => {
+    const blocked = { ...option('172.16.0.65:443', ['vs-c']), unsupported: 'built_in' }
+    const list = [option('172.16.0.63:443;172.16.0.64:80'), blocked]
+    expect(addressOfServer(list, 'vs-b')).toBe('172.16.0.64:80')
+    expect(addressOfServer(list, 'vs-c')).toBe('172.16.0.65:443')
+    expect(addressOfServer(list, 'vs-d')).toBeNull()
+    expect(addressOfServer(list, null)).toBeNull()
   })
 })
 
