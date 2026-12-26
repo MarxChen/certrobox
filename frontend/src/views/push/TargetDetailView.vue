@@ -799,6 +799,7 @@ onMounted(async () => {
     :binding="editingBinding"
     :taken="takenServices"
     @saved="onBindingSaved"
+    @read="inventoryVersion += 1"
   />
 
   <n-modal

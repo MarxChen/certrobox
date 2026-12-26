@@ -11,6 +11,9 @@
  * filled in; manual entry shows their fields instead of the virtual server. The server's address
  * is filled in as the SSL Check address, and another address gets a warning, also when editing
  * (M5 WP-4e; it may be right behind NAT, so it can be saved).
+ *
+ * A new binding whose place is picked from a read older than ten minutes reads the device by
+ * itself, once per opening (M5 WP-4f): the last list stays usable meanwhile, and after a failure.
  */
 import {
   NAlert,
@@ -24,7 +27,7 @@ import {
   NSwitch,
   NText,
 } from 'naive-ui'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { ApiError } from '@/api/client'
@@ -35,7 +38,6 @@ import {
   type DeviceKind,
   type ScopeOption,
   type Target,
-  type TargetInventory,
 } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
@@ -57,6 +59,7 @@ import {
   type FieldValue,
 } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
+import { placeIsGone, readIsStale, useDeviceInventory } from '@/composables/useDeviceInventory'
 import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
@@ -71,7 +74,11 @@ const props = defineProps<{
 }>()
 
 const show = defineModel<boolean>('show', { required: true })
-const emit = defineEmits<{ saved: [binding: Binding] }>()
+const emit = defineEmits<{
+  saved: [binding: Binding]
+  /** The device was read: the target page shows the new list too. */
+  read: []
+}>()
 
 const i18n = useI18n()
 const { t } = i18n
@@ -120,8 +127,10 @@ watch(scopeFields, (fields) => {
 // --- picking the scope from the device (M5 WP-2b) ---------------------------------------------
 
 const labels = useLabels()
-const inventory = ref<TargetInventory | null>(null)
-const reading = ref(false)
+/** A failed read of the device: its code in words (a 502 carries the Connector's code). */
+const { inventory, reading, readError, load: loadInventory, read: readDevice } = useDeviceInventory(
+  useInventoryReadError(),
+)
 const picked = ref<string | null>(null)
 const offersInventory = computed(
   () => props.binding === null && props.kind?.inventory === true && scopeFields.value.length > 0,
@@ -129,11 +138,21 @@ const offersInventory = computed(
 /** FortiADC (M5 WP-4b): the place is picked by virtual server; `manual` shows the fields. */
 const byServer = computed(() => offersInventory.value && service.value === 'cert_group')
 const manual = ref(false)
-const readText = computed(() =>
-  inventory.value?.read_at
-    ? t('bindings.inventory.readAt', { time: labels.dateTime(inventory.value.read_at) })
-    : t('bindings.inventory.never'),
-)
+/** FortiADC: the picked virtual server. */
+const server = ref<string | null>(null)
+/** A new read no longer has what was picked; shown until the person picks again. */
+const gone = ref(false)
+/** While the picks follow a new read: not the person's choice. */
+let following = false
+/** The scope fields as the last pick filled them in. */
+let pickedFields = ''
+const readText = computed(() => {
+  const last = inventory.value?.read_at
+  if (!last) return t(`bindings.inventory.${reading.value ? 'readingFirst' : 'never'}`)
+  return t(`bindings.inventory.${reading.value ? 'readingAgain' : 'readAt'}`, {
+    time: labels.dateTime(last),
+  })
+})
 const options = computed(() => inventoryOptions(inventory.value?.inventory, service.value))
 const pickedOption = computed(
   () => options.value.find((o) => scopeKey(o.scope) === picked.value) ?? null,
@@ -168,9 +187,8 @@ const pickOptions = computed(() =>
   })),
 )
 const pickFeedback = computed(() => {
-  const read = inventory.value?.read_at
-  if (!read) return t('bindings.inventory.never')
-  const parts = [t('bindings.inventory.readAt', { time: labels.dateTime(read) })]
+  if (!inventory.value?.read_at) return readText.value
+  const parts = [readText.value]
   if (inventory.value?.inventory?.truncated) parts.push(t('bindings.inventory.truncated'))
   parts.push(t('bindings.inventory.pickHint'))
   return parts.join(' ')
@@ -184,11 +202,19 @@ const unusedWarning = computed(() =>
 
 watch(service, () => {
   picked.value = null
+  gone.value = false
 })
-watch(pickedOption, (option) => {
+const pickedKey = computed(() => (pickedOption.value ? picked.value : null))
+// By key: the same place in a new read must not undo what was typed since it was picked.
+watch(pickedKey, () => {
+  const option = pickedOption.value
+  if (option && !following) gone.value = false
   // From empty fields: a root option has no `adom` / `vdom`, and one picked before must not
   // leave its own (M5 WP-2i).
-  if (option) scopeValues.value = pickedValues(scopeFields.value, option.scope)
+  if (option) {
+    scopeValues.value = pickedValues(scopeFields.value, option.scope)
+    pickedFields = JSON.stringify(scopeValues.value)
+  }
   // Hidden fields must not keep the place of a server picked before (WP-4b).
   else if (byServer.value && !manual.value) scopeValues.value = initialValues(scopeFields.value)
 })
@@ -197,12 +223,13 @@ watch(pickedOption, (option) => {
 watch(manual, (on) => {
   if (!byServer.value) return
   picked.value = null
+  server.value = null
+  gone.value = false
   if (!on) scopeValues.value = initialValues(scopeFields.value)
 })
 
 // --- the SSL Check address of a FortiADC virtual server (M5 WP-4e) ----------------------------
 
-const server = ref<string | null>(null)
 const filled = ref<string | null>(null)
 /** The place in the last read: the bound one when editing, else the picked or typed one. */
 const place = computed(() => {
@@ -213,6 +240,8 @@ const place = computed(() => {
 watch([pickedOption, server], ([option, name]) => {
   if (!byServer.value || manual.value) return
   const next = serverAddress(option, name)
+  // A new read with the same address: one the person emptied stays empty.
+  if (next === filled.value) return
   confirmAddress.value = refilled(confirmAddress.value, filled.value, next)
   filled.value = next
 })
@@ -223,31 +252,50 @@ const addressWarning = computed(() => {
     : t('bindings.confirmOtherAddress', { addresses: right.join(t('common.listSeparator')) })
 })
 
-/** A failed read of the device: its code in words (a 502 carries the Connector's code). */
-const describeRead = useInventoryReadError()
-
-async function loadInventory(): Promise<void> {
-  inventory.value = null
-  if (props.kind?.inventory !== true) return
-  try {
-    inventory.value = await targetsApi.inventory(props.target.id)
-  } catch {
-    // Manual entry still works.
-    inventory.value = null
-  }
-}
+// --- reading the device (by the button, or by itself: M5 WP-4f) --------------------------------
 
 async function readNow(): Promise<void> {
-  reading.value = true
-  error.value = null
-  try {
-    inventory.value = await targetsApi.readInventory(props.target.id)
-  } catch (e) {
-    error.value = describeRead(e)
-  } finally {
-    reading.value = false
-  }
+  if (await readDevice(props.target.id)) emit('read')
 }
+// At once: the virtual server picker drops what the new list does not have.
+watch(
+  inventory,
+  (found) => {
+    if (found === null) return
+    if (!placeIsGone(options.value, picked.value, byServer.value ? server.value : null)) return
+    gone.value = true
+    following = true
+    void nextTick(() => {
+      following = false
+    })
+    if (byServer.value) return
+    picked.value = null
+    // Fields still as the pick filled them in go with it; changed ones are the person's own.
+    if (JSON.stringify(scopeValues.value) === pickedFields) {
+      scopeValues.value = initialValues(scopeFields.value)
+    }
+  },
+  { flush: 'sync' },
+)
+
+/** Set once the last read is there: how old it is decides whether to read the device. */
+const loaded = ref(false)
+let opening = 0
+let readByItself = false
+async function loadLast(): Promise<void> {
+  loaded.value = false
+  readByItself = false
+  const mine = ++opening
+  if (props.kind?.inventory !== true) return
+  await loadInventory(props.target.id)
+  if (mine === opening) loaded.value = true
+}
+watch([loaded, offersInventory], () => {
+  if (!show.value || !loaded.value || !offersInventory.value || readByItself) return
+  if (!props.target.credential_set || !readIsStale(inventory.value?.read_at)) return
+  readByItself = true
+  void readNow()
+})
 
 /** WP-4c: empty on the management service = the target's own address; elsewhere not checked. */
 const targetAddress = computed(() => targetCheckAddress(props.target))
@@ -305,8 +353,9 @@ watch(show, (open) => {
   server.value = null
   filled.value = null
   manual.value = false
+  gone.value = false
   void loadCertificates()
-  void loadInventory()
+  void loadLast()
 })
 
 const ready = computed(() => service.value !== null && certificateId.value !== null)
@@ -367,6 +416,22 @@ async function save(): Promise<void> {
         class="gap"
       >
         {{ error }}
+      </n-alert>
+      <n-alert
+        v-if="offersInventory && readError"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ readError }}
+      </n-alert>
+      <n-alert
+        v-if="offersInventory && gone"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('bindings.inventory.gone') }}
       </n-alert>
       <n-form-item
         :label="t('bindings.service')"
