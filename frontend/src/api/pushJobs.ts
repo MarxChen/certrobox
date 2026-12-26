@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { ScopeUsage } from './targets'
 
 /** Push jobs (M4 WP-2b; the history and "push now" screens are WP-4b). */
 
@@ -53,6 +54,9 @@ export interface PushJob {
   created_at: string
   started_at: string | null
   finished_at: string | null
+  /** Where the scope is used, from the target's last device read (M5 WP-4j); it may be newer
+   * than the job. */
+  usage?: ScopeUsage | null
 }
 
 export interface PushStep {

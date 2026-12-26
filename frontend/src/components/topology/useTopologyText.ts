@@ -1,10 +1,11 @@
 import { useI18n } from 'vue-i18n'
 
 import type { StatusLevel } from '@/components/status'
-import { isGlobalGroup, servedThrough } from '@/composables/targets'
+import { servedThrough, serverText } from '@/composables/targets'
 import { confirmedByCheck, type TopologyNode } from '@/composables/topology'
 import { useLabels } from '@/composables/useLabels'
-import { usePushLabels, type ScopeValues } from '@/composables/usePushLabels'
+import { usePushLabels } from '@/composables/usePushLabels'
+import { BY_VIRTUAL_SERVER, serversOf, vdomsOf } from '@/composables/virtualServers'
 
 /** What a device shows for the worst level of its services (W4-Q4 A). */
 const TARGET_LABEL: Record<StatusLevel, string> = {
@@ -29,10 +30,11 @@ export function shortTime(iso: string): string {
 type Translate = (key: string, values?: Record<string, unknown>) => string
 
 /**
- * SNI and certificate group cards only: which server policies use the SNI configuration, or
- * which virtual servers the group (M5 WP-4), from the target's last device read with its time
- * (M5 WP-2e). `warn` when none does: the certificate then serves nobody. Null when there is
- * nothing to show (another card or service, never read, scope not in the read).
+ * SNI and FortiADC cards only: which server policies use the SNI configuration, or whether any
+ * virtual server uses the certificate group (M5 WP-4; the title names them), from the target's
+ * last device read with its time (M5 WP-2e). `warn` when none does: the certificate then serves
+ * nobody. Null when there is nothing to show (another card or service, never read, scope not in
+ * the read).
  */
 export function serviceUsage(
   node: TopologyNode,
@@ -42,46 +44,42 @@ export function serviceUsage(
   const through = servedThrough(b?.service)
   if (node.kind !== 'service' || !through || !b?.usage) return null
   const names = b.usage.used_by
+  const time = shortTime(b.usage.read_at)
+  if (names.length > 0 && through.usedBy === null) {
+    return { text: t('topology.node.lastRead', { time }), warn: false }
+  }
   const text = names.length
     ? t(`topology.node.${through.usedBy}`, { names: names.join(', ') })
     : t(`topology.node.${through.unused}`)
-  return {
-    text: t('topology.node.readAt', { text, time: shortTime(b.usage.read_at) }),
-    warn: names.length === 0,
-  }
-}
-
-/** Scope fields a service card does not write in its title (M5 WP-4d N-7..N-9): a FortiADC group
- * member's number tells nothing, its certificate does; the VDOM gets a line of its own. */
-const UNTITLED: Record<string, readonly string[]> = { cert_group: ['member', 'vdom'] }
-
-/** The scope as the card's title shows it; elsewhere it is written in full. */
-export function titleScope(
-  service: string,
-  scope: ScopeValues | null | undefined,
-): ScopeValues {
-  const hidden = UNTITLED[service] ?? []
-  return Object.fromEntries(Object.entries(scope ?? {}).filter(([key]) => !hidden.includes(key)))
+  return { text: t('topology.node.readAt', { text, time }), warn: names.length === 0 }
 }
 
 /**
- * FortiADC certificate group cards only (M5 WP-4d): the certificate, which tells the bindings
- * of one group (SNI) apart, and the VDOM. Null for the other cards.
+ * FortiADC cards only, whose title is the virtual servers (M5 WP-4j): the certificate group, the
+ * bound certificate, which tells the bindings of one group (SNI) apart (M5 WP-4d), and the VDOM
+ * when the title does not tell it. Null for the other cards.
  */
-export function groupLines(
-  node: TopologyNode,
-  t: Translate,
-): { certificate: string; vdom: string | null } | null {
+export function groupLines(node: TopologyNode, t: Translate): string[] | null {
   const b = node.binding
-  if (node.kind !== 'service' || b?.service !== 'cert_group') return null
-  const vdom = b.scope?.vdom
-  const place = isGlobalGroup(b.scope)
-    ? t('topology.node.globalGroup')
-    : t('topology.node.vdom', { name: String(vdom) })
-  return {
-    certificate: t('topology.node.boundCertificate', { name: b.certificate_name }),
-    vdom: vdom ? place : null,
-  }
+  if (node.kind !== 'service' || b?.service !== BY_VIRTUAL_SERVER) return null
+  const [vdom] = serversOf(b).length > 0 ? [] : vdomsOf(b)
+  return [
+    t('topology.node.group', { name: String(b.scope.group ?? '') }),
+    t('topology.node.boundCertificate', { name: b.certificate_name }),
+    ...(vdom === undefined ? [] : [t('topology.node.vdom', { name: vdom })]),
+  ]
+}
+
+/** A card's title names this many virtual servers; the target's page lists all of them. */
+const TITLE_SERVERS = 3
+
+/** A FortiADC card's title: "Virtual server: www-vs (root), www-vs (vd1)", or the service alone
+ * when the device has not been read. */
+export function serverTitle(service: string, usedBy: readonly string[]): string {
+  if (usedBy.length === 0) return service
+  const more = usedBy.length - TITLE_SERVERS
+  const names = usedBy.slice(0, TITLE_SERVERS).map(serverText).join(', ')
+  return `${service}: ${names}${more > 0 ? ` +${more}` : ''}`
 }
 
 /** The texts of a topology node, shared by the canvas cards and the list beside it. */
@@ -122,11 +120,12 @@ export function useTopologyText() {
       // Service cards: the device name sits in the head row (deviceName), the title is the
       // service with its scope in the short form (M5 WP-2e).
       const b = node.binding
-      return b ? push.scopedShort(b.service, titleScope(b.service, b.scope)) : ''
+      if (!b) return ''
+      return b.service === BY_VIRTUAL_SERVER
+        ? serverTitle(push.service(b.service), b.usage?.used_by ?? [])
+        : push.scopedShort(b.service, b.scope)
     },
-    group(node: TopologyNode): { certificate: string; vdom: string | null } | null {
-      return groupLines(node, t)
-    },
+    group: (node: TopologyNode) => groupLines(node, t) ?? [],
     /** The device a service card belongs to, shown after the plug icon; '' for other cards. */
     deviceName(node: TopologyNode): string {
       return node.kind === 'service' ? (node.binding?.target_name ?? '') : ''

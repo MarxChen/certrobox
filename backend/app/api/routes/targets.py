@@ -36,10 +36,12 @@ from app.api.target_schemas import (
     CredentialIn,
     DeviceKindOut,
     InventoryOut,
+    KnownCertificateOut,
     PinInfoOut,
     PinsIn,
     RemovalCheckOut,
     RemovalObjectOut,
+    ScopeUsage,
     TargetCreate,
     TargetOut,
     TargetUpdate,
@@ -75,6 +77,7 @@ from app.push import pin_info
 from app.push.binding_check import CHECK_NOT_SET, BindingCheckResult
 from app.push.check_address import CheckState, check_address, check_state
 from app.push.inventory import InventoryReadResult
+from app.push.last_read import Place, Usage, known_certificates, usages
 from app.push.pins import PinsFetchResult
 from app.push.run import binding_objects, setting_before, store_inventory
 from app.push.service import CREDENTIAL_MISSING, IN_PROGRESS, active_job, removable
@@ -288,8 +291,9 @@ async def _binding_outs(
     devices: DeviceRegistry,
     rows: Sequence[tuple[Binding, Target, str]],
 ) -> list[BindingOut]:
-    """Bindings with their SSL Check address and state (WP-4c): two queries for any number of
-    bindings, not one per binding."""
+    """Bindings with their SSL Check address and state (WP-4c) and where their scope is used on
+    the device (M5 WP-2e, WP-4j): three queries for any number of bindings, not one per
+    binding. ``rows`` hold only targets the caller can read."""
     cert_ids = {binding.certificate_id for binding, _, _ in rows}
     current: dict[uuid.UUID, str] = {}
     versions: dict[uuid.UUID, set[str]] = {}
@@ -307,6 +311,9 @@ async def _binding_outs(
             .where(Certificate.id.in_(cert_ids))
         )
         current = {cert_id: fingerprint for cert_id, fingerprint in result}
+    used = await usages(
+        db, {b.id: Place(t.id, t.tenant_id, b.service, b.scope) for b, t, _ in rows}
+    )
     outs = []
     for binding, target, name in rows:
         address = check_address(binding, target, devices.get(target.kind))
@@ -316,8 +323,14 @@ async def _binding_outs(
             current_fingerprint=current.get(binding.certificate_id),
             version_fingerprints=frozenset(versions.get(binding.certificate_id, ())),
         )
-        outs.append(_binding_out(binding, target, name, address, state))
+        usage = usage_out(used.get(binding.id))
+        outs.append(_binding_out(binding, target, name, address, state, usage))
     return outs
+
+
+def usage_out(usage: Usage | None) -> ScopeUsage | None:
+    """Also used by the push jobs (app.api.routes.push)."""
+    return None if usage is None else ScopeUsage(used_by=usage.used_by, read_at=usage.read_at)
 
 
 def _binding_out(
@@ -326,6 +339,7 @@ def _binding_out(
     certificate_name: str,
     address: str | None,
     state: CheckState,
+    usage: ScopeUsage | None,
 ) -> BindingOut:
     return BindingOut(
         id=binding.id,
@@ -349,6 +363,7 @@ def _binding_out(
         agent_id=binding.agent_id,
         created_at=binding.created_at,
         updated_at=binding.updated_at,
+        usage=usage,
     )
 
 
@@ -717,11 +732,20 @@ async def get_inventory(
     target = await _load_target(db, principal, target_id)
     definition = devices.get(target.kind)
     row = await _inventory_row(db, target)
+    data = None if row is None else row.data
     return InventoryOut(
         supported=definition is not None and definition.inventory,
         read_at=None if row is None else row.read_at,
-        inventory=None if row is None else row.data,
+        inventory=data,
+        certificates=await _known_certificates(db, principal, target, data),
     )
+
+
+async def _known_certificates(
+    db: AsyncSession, principal: Principal, target: Target, data: dict[str, Any] | None
+) -> list[KnownCertificateOut]:
+    known = await known_certificates(db, principal, target, data)
+    return [KnownCertificateOut.model_validate(item) for item in known]
 
 
 @router.post("/api/targets/{target_id}/inventory", response_model=InventoryOut)
@@ -766,9 +790,9 @@ async def read_inventory(
             rec.details["truncated"] = True
         now = datetime.now(UTC)
         await store_inventory(db, target, answer.inventory, now, principal.user.id)
-    return InventoryOut(
-        supported=True, read_at=now, inventory=answer.inventory.model_dump(mode="json")
-    )
+        data = answer.inventory.model_dump(mode="json")
+        certificates = await _known_certificates(db, principal, target, data)
+    return InventoryOut(supported=True, read_at=now, inventory=data, certificates=certificates)
 
 
 def _removal_check(

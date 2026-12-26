@@ -1,6 +1,47 @@
 import { describe, expect, it } from 'vitest'
+import { createApp } from 'vue'
 
-import { scopeText, shortScopedText } from './usePushLabels'
+import { i18n } from '@/i18n'
+
+import { scopeText, shortScopedText, usePushLabels } from './usePushLabels'
+
+describe('M5 WP-4j where a FortiADC binding is', () => {
+  let labels!: ReturnType<typeof usePushLabels>
+  createApp({
+    setup() {
+      labels = usePushLabels()
+      return () => null
+    },
+  })
+    .use(i18n)
+    .mount(document.createElement('div'))
+
+  const scope = { vdom: 'global', group: 'sites', member: 1 }
+  const usage = { used_by: ['root: www-vs', 'vd1: www-vs'], read_at: '2026-12-26T10:00:00Z' }
+
+  it('is its virtual servers', () => {
+    expect(labels.placed({ service: 'cert_group', scope, usage })).toBe(
+      'Virtual Server：www-vs (root)、www-vs (vd1)',
+    )
+    const second = { ...scope, member: 2 }
+    expect(labels.placed({ service: 'cert_group', scope: second, usage })).toBe(
+      'Virtual Server：www-vs (root)、www-vs (vd1) · 成員 2',
+    )
+  })
+
+  it('is the certificate group when the read does not tell, never `global`', () => {
+    expect(labels.placed({ service: 'cert_group', scope })).toBe(
+      'Virtual Server（憑證群組名稱: sites）',
+    )
+  })
+
+  it('stays as it was for the other services', () => {
+    expect(labels.placed({ service: 'sslvpn', scope: { vdom: 'root' } })).toBe(
+      'SSL VPN（VDOM: root）',
+    )
+    expect(labels.placed({ service: 'management', scope: {} })).toBe('管理介面')
+  })
+})
 
 describe('M5 WP-2e shortScopedText', () => {
   const label = (key: string) => ({ domain: '網域', policy: 'Server Policy 名稱' })[key] ?? key

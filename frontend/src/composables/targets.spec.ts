@@ -12,12 +12,10 @@ import {
   adomOf,
   blockedReason,
   canRemoveFromDevice,
-  certGroupRows,
   clearValues,
   fieldProblem,
   initialValues,
   inventoryOptions,
-  isGlobalGroup,
   listsOtherAdoms,
   normalizeFingerprint,
   offeredMembers,
@@ -26,6 +24,7 @@ import {
   pinRows,
   placeSteps,
   problems,
+  profileOf,
   removalNote,
   removalState,
   removalUsers,
@@ -34,6 +33,8 @@ import {
   schemaFields,
   scopeKey,
   servedThrough,
+  serverName,
+  serverText,
   serviceAvailable,
   shownParams,
   soleMember,
@@ -480,41 +481,11 @@ describe('M5 WP-2b what the device offers', () => {
       expect(bare.map((s) => s.note)).toEqual([null, null, 'create', null, null])
     })
 
-    it('lists each group once, whichever VDOMs use it (M5 WP-4i)', () => {
-      const place = (
-        vdom: string,
-        group: string,
-        used_by: string[],
-        profile?: string,
-        unsupported: string | null = null,
-      ): ScopeOption => ({
-        scope: { group, member: 1, vdom },
-        details: profile === undefined ? {} : { profile },
-        used_by,
-        unsupported,
-      })
-      const rows = certGroupRows([
-        place('root', 'LOCAL_CERT_GROUP', [], undefined, 'built_in'),
-        place('vd1', 'LOCAL_CERT_GROUP', ['vd1: vs-2'], 'default', 'built_in'),
-        place('vd1', 'own', ['vd1: vs-3'], 'p, q'),
-        place('global', 'sites', ['root: vs', 'vd1: vs'], 'root: own, vd1: own'),
-      ])
-      expect(
-        rows.map((r) => [r.option.scope.group, r.place, r.option.scope.vdom, r.profiles, r.servers]),
-      ).toEqual([
-        ['sites', 'global', 'global', ['root: own', 'vd1: own'], ['root: vs', 'vd1: vs']],
-        ['own', 'vdom', 'vd1', ['vd1: p', 'vd1: q'], ['vd1: vs-3']],
-        ['LOCAL_CERT_GROUP', 'every', 'root', ['vd1: default'], ['vd1: vs-2']],
-      ])
-      // Without VDOMs: the device's order and names.
-      const plain = [
-        place('root', 'LOCAL_CERT_GROUP', [], undefined, 'built_in'),
-        place('root', 'sites', ['vs'], 'own'),
-      ]
-      expect(certGroupRows(plain).map((r) => [r.option, r.profiles])).toEqual([
-        [plain[0], []],
-        [plain[1], ['own']],
-      ])
+    it('writes a virtual server with its VDOM behind it (M5 WP-4j)', () => {
+      expect(serverName('vd1: vs')).toEqual({ name: 'vs', vdom: 'vd1' })
+      expect(serverText('vd1: vs')).toBe('vs (vd1)')
+      expect(serverName('vs')).toEqual({ name: 'vs', vdom: null })
+      expect(serverText('vs')).toBe('vs')
     })
 
     it('leads the virtual servers of every VDOM to one global group (M5 WP-4i)', () => {
@@ -530,14 +501,26 @@ describe('M5 WP-2b what the device offers', () => {
         ['vd1: vs', shared],
       ])
       const steps = placeSteps('vd1: vs', shared)
+      expect(steps[0]).toEqual({ kind: 'server', name: 'vs (vd1)', note: null })
       expect(steps[1]).toEqual({ kind: 'profile', name: 'own, own-2', note: null })
-      expect(steps[2]).toEqual({ kind: 'group', name: 'sites', note: 'global' })
+      expect(steps[2]).toEqual({ kind: 'group', name: 'sites', note: null })
       expect(placeSteps('root: vs', shared)[1]?.name).toBe('own')
       // The list was cut before this VDOM's.
       expect(placeSteps('vd2: vs', shared)[1]?.name).toBe(shared.details.profile)
-      expect(isGlobalGroup(shared.scope)).toBe(true)
-      expect(isGlobalGroup(www.scope)).toBe(false)
-      expect(isGlobalGroup(null)).toBe(false)
+    })
+
+    it('knows the profile of each virtual server when the read tells it (M5 WP-4j)', () => {
+      const several = {
+        ...www,
+        details: { profile: 'p, q', server_profiles: 'q;p' },
+      }
+      expect(profileOf('vs-b', several)).toBe('q')
+      expect(profileOf('vs-a', several)).toBe('p')
+      // Not told for this one: all that can be it.
+      expect(profileOf('vs-a', { ...several, details: { profile: 'p, q' } })).toBe('p, q')
+      expect(
+        profileOf('vs-a', { ...several, details: { profile: 'p, q', server_profiles: 'q;...' } }),
+      ).toBe('p, q')
     })
   })
 

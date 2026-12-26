@@ -4564,3 +4564,34 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 - 沒開 VDOM 的設備，「設備上的憑證群組」維持設備回報的順序，不顯示「範圍」欄。
 
 內容：後端 `app/connectors/fortiadc.py`；前端 `VirtualServerPicker.vue`、`BindingDialog.vue`、`TargetInventoryCard.vue`、`targets.ts`、`sslCheckAddress.ts`、`useTopologyText.ts`、文字；測試 `fortiadc_fake.py`、`test_fortiadc_vdom.py`、`test_fortiadc_connector.py`、`test_fortiadc_create_group.py`、`targets.spec.ts`、`sslCheckAddress.spec.ts`、`useTopologyText.spec.ts`；`docs/connectors/fortiadc.md`、`status.md`、README。沒有改資料表、API、Connector 介面與工作協定。
+
+結果：PR #105（2026-12-26 18:01 合併，main `826ef53`）。crx-dev 實測 10 項通過（2026-12-26 18:49）。手動檢查提出九點畫面意見後停止，由 WP-4j 處理。J-3 的「標示清楚」與 J-8 的編排由 WP-4j 取代。
+
+## M5 WP-4j：FortiADC 畫面改以 Virtual Server 為主（2026-12-26）
+
+範圍：專案負責人 2026-12-26 18:49 對 PR #105 的實測意見。設備換憑證的地方是憑證群組的成員，畫面也照這個角度寫；但管理的人要找的是「這個 Virtual Server 用哪張憑證」，內部用的 `global` 也直接出現在畫面上。P-7 的做法與 `docs/ui` 的 FortiADC 卡片寫法於 19:21 核准。分支 `feat/m5-wp4j-fortiadc-virtual-server`，從 main `826ef53` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| P-1 | 服務在畫面上的名稱從「憑證群組」改為「Virtual Server」；內部代碼 `cert_group` 不變，舊資料不受影響 |
+| P-2 | 「設備上的憑證群組」改為「設備上的 Virtual Server」：一個 Virtual Server 一列，沒有被使用的群組不列出（取代 J-8） |
+| P-3 | 欄位順序：Virtual Server、Client SSL Profile、VDOM、憑證群組、成員編號、憑證，最後是狀態 |
+| P-4 | 綁定清單加上 Virtual Server、VDOM、憑證群組三欄 |
+| P-5 | `VDOM: global` 不再出現在任何清單、推送紀錄與拓撲圖，改列出 Virtual Server；還沒讀過設備時只寫憑證群組名稱 |
+| P-6 | 新增綁定拿掉「全域，所有 VDOM 共用」；會一起換憑證的 Virtual Server 仍在儲存前列出 |
+| P-7 | 使用同一個憑證群組的 Virtual Server 共用一個綁定：新增綁定選到已經綁定的，就帶出那個綁定的憑證與 SSL Check 位址，儲存時修改它 |
+| P-8 | 使用中的憑證是 CertRoboX 管理的，就自動選好，並顯示 CertRoboX 的名稱與版本 |
+| P-9 | 舊格式的讀取結果提示重新讀取，不列出過時的內容 |
+
+### 判讀
+
+- P-7 沒有採用「每個 Virtual Server 各一個綁定」：設備上只有一張憑證，兩個綁定指定不同憑證時無法同時成立，還要改資料表、推送、回滾與移除。
+- P-8 用設備回報的公鑰雜湊比對。續簽沿用同一把私鑰時，用設備上名稱的到期日分辨版本；仍分不出來就不寫版本。同一把公鑰對到多張憑證時不猜。
+- 比對只查目標所屬組織、呼叫者有權限讀取，而且全組織共用或開放給這個 Site 的憑證；其他憑證不比對，也不透露它存在。
+- 使用者自己選的憑證與自己填的 SSL Check 位址不會被自動帶入的內容蓋掉；例外是選到已經綁定的 Virtual Server，這時畫面顯示那個綁定的內容。
+- 一個群組被多個 Client SSL Profile 使用時，舊的讀取結果分不出哪個 Virtual Server 用哪個 Profile。讀取結果多一個說明欄位 `server_profiles`，舊的結果照樣能顯示。
+- 群組與成員編號仍可手動填寫，全域群組的 VDOM 仍要填 `global`：讀不到設備時需要。
+
+內容：後端 `app/push/last_read.py`（新，使用狀況的查詢從 `routes/topology.py` 移來）、`routes/targets.py`、`routes/push.py`、`routes/topology.py` 與回應格式、`app/connectors/fortiadc.py`（只加讀取結果的說明欄位）；前端 `virtualServers.ts`（新）、`TargetInventoryCard.vue`、`TargetDetailView.vue`、`BindingDialog.vue`、`VirtualServerPicker.vue`、`usePushLabels.ts`、`useTopologyText.ts`、文字；`docs/ui/components/TopologyCanvas.md`（FortiADC 卡片）、`docs/connectors/fortiadc.md`、`status.md`、README。API 只在回應增加欄位（綁定與推送工作的 `usage`、讀取結果的 `certificates`）。沒有改資料表、Connector 介面、工作協定、推送與回滾流程。

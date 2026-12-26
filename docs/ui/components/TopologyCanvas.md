@@ -18,8 +18,8 @@
 - 「綁定服務」卡片（M5 WP-2e，2026-12-21）：
   - 第一列：插頭圖示 → 設備名稱（粗體，一行，太長以 … 截斷）→ 狀態徽章。
   - 名稱列只寫服務與範圍的短寫法：`服務: 第一個範圍值, 其他欄位: 值`，例如 `Server Policy: policy_162`、`SNI: SNI_172.16.0.161, 網域: .*`；沒有範圍的服務只寫服務名稱（`管理介面`）。短寫法只用在拓撲卡片；推送紀錄、綁定表格等其他地方維持完整寫法。
-  - SNI 卡片在說明下方多一行：目標上次「從設備讀取」的結果與讀取時間，例如 `Server Policy：policy_161, policy_162 · 12/21 09:19 讀取`；沒有被任何 Server Policy 使用時為 `沒有被任何 Server Policy 使用 · … 讀取`，用 `status-soon`（警告色）。沒讀過或讀取結果裡沒有這個範圍時不顯示。FortiADC 憑證群組的卡片同樣有這一行，寫 Virtual Server；其他服務不加。
-  - FortiADC 憑證群組卡片（M5 WP-4d，2026-12-26）：名稱列只寫群組（`憑證群組: v768-crx-lab-certgroup`），不寫成員編號與 VDOM；名稱下方一行 `憑證：<名稱>`，同一個群組有多個綁定（SNI）時靠它分辨；Virtual Server 那一行下方再一行 `VDOM：<名稱>`。
+  - SNI 卡片在說明下方多一行：目標上次「從設備讀取」的結果與讀取時間，例如 `Server Policy：policy_161, policy_162 · 12/21 09:19 讀取`；沒有被任何 Server Policy 使用時為 `沒有被任何 Server Policy 使用 · … 讀取`，用 `status-soon`（警告色）。沒讀過或讀取結果裡沒有這個範圍時不顯示。其他服務不加。
+  - FortiADC 卡片（M5 WP-4j，2026-12-26，取代 WP-4d）：名稱列寫 Virtual Server，開了 VDOM 時後面加 VDOM（`Virtual Server: www-vs (root), www-vs (vd1)`），最多三個，其餘寫 `+N`。名稱下方一行 `憑證群組：<名稱>`、一行 `憑證：<名稱>`，同一個群組有多個綁定（SNI）時靠憑證分辨。最後一行是讀取時間（`12/26 18:49 讀取設備`）；沒有被任何 Virtual Server 使用時改寫 `沒有被任何 Virtual Server 使用 · … 讀取`，用 `status-soon`。還沒讀過設備時，名稱列只寫 `Virtual Server`，並多一行 `VDOM：<名稱>`（全域群組不寫）。
 - 狀態邊條：卡片左邊 4px，顏色與徽章同等級的 `status-*`；「未推送」用中性的 `input-border`。淺色、深色都有（2026-12-13 修訂）。
 - 深色：畫板放在 `bg-100` 的卡片裡，節點改用 `bg-200` 底色加 1px `input-border` 外框，圖示方塊用 `bg-300`，避免卡片融進背景（2026-12-13 修訂）。淺色維持 `bg-100` + `shadow-card`。
 - 連線：平滑曲線，1.5px `input-border`；失敗或已回滾的路徑用對應狀態色。

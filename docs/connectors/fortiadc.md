@@ -166,7 +166,18 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 
 設備沒有參照數，所以「沒人使用才刪除」依上面讀到的使用者判斷；清單看不到的使用，由設備拒絕刪除（-23）擋下。
 
+一個群組被多個 Client SSL Profile 使用時，另有 `details.server_profiles`：每個 Virtual Server 的 Profile，順序與 `used_by` 相同，以 `;` 分隔（M5 WP-4j）。
+
 新增綁定的畫面以 Virtual Server 為起點（M5 WP-4b）：從 `used_by` 找出 Virtual Server，選了以後帶出 `details` 的 `profile`（Client SSL Profile）、群組、成員與使用中憑證。畫面用階梯圖列出這五層。沒有 Virtual Server 使用的群組不在這個清單；打開「手動填寫群組與成員編號」後，改填群組與成員，不必選 Virtual Server。
+
+### 畫面以 Virtual Server 為主（M5 WP-4j）
+
+- 服務 `cert_group` 在畫面上的名稱是「Virtual Server」。綁定存的仍是群組與成員，因為設備換憑證的地方就是那裡。
+- 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Client SSL Profile、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3）。
+- VDOM 一律是 Virtual Server 所在的 VDOM。內部的 `global` 只在手動填寫群組時才需要輸入，其他地方都不顯示（P-5、P-6）。
+- 綁定清單有 Virtual Server、VDOM、憑證群組三欄，內容來自上次讀取設備；還沒讀過時顯示「讀取設備後顯示」（P-4）。
+- 使用同一個群組的 Virtual Server 共用設備上的同一張憑證，所以共用一個綁定。新增綁定選到已經綁定的 Virtual Server 時，表單帶出那個綁定的憑證與 SSL Check 位址，儲存時修改它（P-7）。
+- 使用中的憑證是 CertRoboX 管理的，就自動選好，並顯示 CertRoboX 的名稱與版本，設備上的名稱放在後面（P-8）。比對用 `details.public_key`；續簽沿用同一把私鑰時，再用設備上名稱的到期日分辨版本。只比對這個組織、使用者有權限讀取，而且這個 Site 能用的憑證；同一把公鑰對到多張憑證時不猜，維持設備上的名稱。
 
 ## SNI
 
@@ -197,12 +208,11 @@ CertRoboX 的做法：
 - **全域的群組**（M5 WP-4i）：綁定的 `vdom` 是 `global`。憑證與中繼只匯入全域一次，在全域換群組成員，使用這個群組的所有 VDOM 同時換上；回滾、清理與從設備移除也都在全域（J-2、J-5）。SSL Check 位址可以是其中任何一個 Virtual Server（J-4），只確認那一個，但回滾是全部一起。
 - 綁定填了一般 VDOM、群組卻是全域的（手動填寫，或舊的綁定）時回 `device_unsupported`，說明改用 `global`；`global` 配上某個 VDOM 自己的群組時回 `device_invalid_params`。兩種都不改設備。
 - 綁定的 VDOM 不在設備的 VDOM 清單裡時回 `device_invalid_params`，說明裡有填的名稱，不改設備（J-10）。
-- 推送目標頁的「設備上的憑證群組」一個群組成員一列：「範圍」欄標示全域或所屬的 VDOM；Client SSL Profile 與 Virtual Server 前面加上 VDOM，一行一個。每個 VDOM 都有的內建群組合併成一列，排在最後（J-8）。
 - VDOM 自己的群組使用 VDOM 自己的物件：不沿用全域的憑證，清理與移除也只動綁定所在的地方（G-2）。
 - 憑證或它的中繼會用到的名稱已被別處使用時，憑證改名為 `<憑證簡稱>-<VDOM>-<到期日>`，例如 `www-804-vd1-20270325`，管理介面是 `www-global-20270325`；超過 35 字時截短並加 4 碼識別碼。中繼與中繼群組跟著憑證名稱（G-3）。
 - 名稱在寫入前先讀每個 VDOM 確認；加上 VDOM 後仍被使用就停下，設備不變更（G-4）。
 - 清理全域的憑證前，先確認沒有 VDOM 的群組使用它（G-6）。
-- 新增綁定時，Virtual Server 選單顯示「VDOM: 名稱」，選了就自動帶入 VDOM（V-1）。使用全域群組的，階梯圖標示「全域，所有 VDOM 共用」，並列出會一起換憑證的其他 Virtual Server（J-3）。
+- 新增綁定時，Virtual Server 選單顯示「名稱 (VDOM)」，選了就自動帶入 VDOM（V-1）。會一起換憑證的其他 Virtual Server 在儲存前列出（J-3）。
 - 全域的 Client SSL Profile 不提供自動建立群組（G-5）；`global` 也不能用來自動建立群組（J-7）。
 - 自動建立的群組、成員與憑證都在 Profile 所在的 VDOM，回滾也只動這個 VDOM（V-3）。
 - Independent Network 與 Share Network 兩種模式用同一套做法：[8.0.4 手冊](https://docs.fortinet.com/document/fortiadc/8.0.4/administration-guide/442832/virtual-domain-vdom-and-administrative-domain-adom-overview)只寫網路與管理權限不同，沒有提到憑證。Share Network 還沒有實機驗證。

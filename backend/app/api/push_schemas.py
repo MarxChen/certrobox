@@ -12,6 +12,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.agent.protocol import Outcome
+from app.api.target_schemas import ScopeUsage
 from app.models.push import PushJobType, PushStatus, PushTrigger
 
 REASON_MAX = 500
@@ -65,6 +66,9 @@ class PushJobOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    # Where the scope is used according to the target's last device read, which may be newer
+    # than the job; None when that does not tell (M5 WP-4j).
+    usage: ScopeUsage | None = None
 
 
 class PushStepOut(BaseModel):

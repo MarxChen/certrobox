@@ -1618,7 +1618,7 @@ const en: typeof zhTW = {
       sni: 'SNI',
       sslvpn: 'SSL VPN',
       auth: 'Firewall authentication',
-      cert_group: 'Certificate group',
+      cert_group: 'Virtual server',
     },
     fields: {
       node: 'Node name',
@@ -1750,6 +1750,7 @@ const en: typeof zhTW = {
     service: 'Service',
     scope: 'Location',
     scoped: '{service} ({scope})',
+    placed: '{service}: {place}',
     scopeHint: 'Cannot be changed later; to use another place, delete this binding and add a new one',
     certificate: 'Certificate',
     certificateHint:
@@ -1859,14 +1860,16 @@ const en: typeof zhTW = {
       titleVdom: 'VDOMs and certificates on the device',
       introVdom: 'Read from the device: pick a VDOM when adding a binding, and see which certificate the SSL VPN and firewall authentication of each VDOM use. Read only; the device is not changed.',
       vdoms: 'VDOMs',
-      titleGroup: 'Certificate groups on the device',
-      introGroup:
-        'Read from the device: pick from it when adding a binding, and see which virtual servers use each group. A new certificate on a member takes effect on every virtual server using the group. Read-only; nothing on the device changes.',
-      groups: 'Certificate group members',
+      titleServer: 'Virtual servers on the device',
+      introServer:
+        'Read from the device: every virtual server with a client SSL profile, and the certificate it uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them. Read-only; nothing on the device changes.',
       empty: 'None',
       supported: 'Can be bound',
+      bound: 'Bound',
       canCreate: 'A push can create it',
-      everyVdom: 'In every VDOM',
+      outdated:
+        'An earlier version read this list, so virtual servers may be missing. Read from the device again.',
+      knownVersion: '{name} (version {no})',
       columns: {
         policy: 'Server policy',
         certificate: 'Certificate in use',
@@ -1881,8 +1884,6 @@ const en: typeof zhTW = {
         auth: 'Authentication certificate',
         group: 'Certificate group',
         member: 'Member number',
-        place: 'Scope',
-        usedByVirtualServer: 'Used by virtual servers',
         profile: 'Client SSL profile',
       },
       unsupported: {
@@ -1917,12 +1918,18 @@ const en: typeof zhTW = {
       },
       notes: {
         create: 'Created by the push',
-        global: 'Global, shared by every VDOM',
         default: 'Default',
       },
+      onDevice: 'On the device: {name}',
+      unread: 'Shown after reading the device',
       willCreate:
         'This client SSL profile uses the built-in certificate group "{group}" now. The push creates the certificate group above with the new certificate and makes the client SSL profile use it. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push.',
-      shared: 'This certificate group is also used by {names}: they get the new certificate too.',
+      shared:
+        '{names} also use this certificate. A push gives them the new one too; if the check after it fails, they all go back to the previous one.',
+      bound:
+        'This virtual server is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
+      boundShared:
+        '{names} share one certificate on the device, already bound to "{certificate}", so they need no binding each. Saving changes that binding; a push takes effect on all of them.',
       sharedProfile:
         'This client SSL profile is also used by {names}: they get the new certificate too.',
       createGroup: 'Create the certificate group with the push',
@@ -1933,8 +1940,6 @@ const en: typeof zhTW = {
         'This virtual server uses a built-in client SSL profile, so neither can its certificate be replaced nor a certificate group be created for it. On the FortiADC (with VDOMs: in the same VDOM), clone the client SSL profile, let the virtual server use the clone, then read again. If the client SSL profile is your own, read again first.',
       globalGroup:
         'This virtual server uses a global certificate group. This list was read before global certificate groups were supported: read the device again, then pick it.',
-      globalShared:
-        'This is a global certificate group, shared by every VDOM. A push gives {names} the new certificate too; if the check after it fails, they all go back to the previous one.',
       manual: 'Enter the group and member number by hand',
       manualHint:
         '(Only needed when the device cannot be read, or no virtual server uses the group yet)',
@@ -2223,12 +2228,12 @@ const en: typeof zhTW = {
       serviceMeta: '{version} · SSL Check {check}',
       usedBy: 'Server Policy: {names}',
       unused: 'No server policy uses it',
-      usedByVirtualServer: 'Virtual Server: {names}',
       unusedGroup: 'No virtual server uses it',
+      group: 'Certificate group: {name}',
       boundCertificate: 'Certificate: {name}',
       vdom: 'VDOM: {name}',
-      globalGroup: 'Global, shared by every VDOM',
       readAt: '{text} · read {time}',
+      lastRead: 'Device read {time}',
       confirmedByCheck: 'Confirmed by SSL Check',
       viewHere: 'View in the topology',
       details: 'Details page',

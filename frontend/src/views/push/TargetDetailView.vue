@@ -51,6 +51,7 @@ import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
+import { cellLines } from '@/components/cellLines'
 import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { canCheck } from '@/composables/bindingCheck'
@@ -70,6 +71,12 @@ import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
+import {
+  BY_VIRTUAL_SERVER,
+  serversOf,
+  shownScope,
+  vdomsOf,
+} from '@/composables/virtualServers'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbLabel } from '@/stores/breadcrumbs'
 
@@ -122,8 +129,7 @@ const siteLabel = computed(() => {
 
 const pushLabels = usePushLabels()
 /** The binding's service with its scope (M5 WP-1), e.g. "SSL VPN (VDOM: root)". */
-const serviceLabel = (binding: Pick<Binding, 'service' | 'scope'>) =>
-  pushLabels.scoped(binding.service, binding.scope)
+const serviceLabel = (binding: Binding) => pushLabels.placed(binding)
 const paramLabel = (name: string) =>
   te(`targets.fields.${name}`) ? t(`targets.fields.${name}`) : name
 const paramText = (value: unknown) =>
@@ -259,6 +265,17 @@ async function onBindingSaved(): Promise<void> {
 const inventoryVersion = ref(0)
 const describeRead = useInventoryReadError()
 
+/** After a new read of the device: the bindings show which virtual servers use them now (M5
+ * WP-4j). The list on the page stays when this fails; the next load brings it. */
+async function onDeviceRead(): Promise<void> {
+  bindings.value = await targetsApi.bindings(props.id).catch(() => bindings.value)
+}
+
+function onDialogRead(): void {
+  inventoryVersion.value += 1
+  void onDeviceRead()
+}
+
 function removeBinding(binding: Binding): void {
   const offerRemove = canRemoveFromDevice(kind.value, binding.service, {
     manage: canManage.value,
@@ -303,7 +320,7 @@ function removeBinding(binding: Binding): void {
     checkError.value = null
     try {
       await targetsApi.readInventory(binding.target_id)
-      inventoryVersion.value += 1
+      onDialogRead()
     } catch (e) {
       checkError.value = describeRead(e)
       return
@@ -404,6 +421,55 @@ function removeBinding(binding: Binding): void {
   if (unused) void loadCheck()
 }
 
+/** FortiADC (M5 WP-4j): a binding is shown by its virtual servers, one line each, with the VDOM
+ * of each beside it. */
+const byVirtualServer = computed(() =>
+  (kind.value?.services ?? []).includes(BY_VIRTUAL_SERVER),
+)
+const serverColumns = (): TableColumnDef<Binding>[] => [
+  {
+    key: 'virtual_server',
+    title: t('bindings.virtualServer.server'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    render: (row) => cellLines(serversOf(row).map((s) => s.name)) ?? noServer(row),
+  },
+  {
+    key: 'vdom',
+    title: t('bindings.inventory.columns.vdom'),
+    // Not on a unit without virtual domains, where every place is `root`.
+    defaultVisible: bindings.value.some(
+      (b) => serversOf(b).some((s) => s.vdom !== null) || vdomsOf(b).some((v) => v !== 'root'),
+    ),
+    defaultWidth: 130,
+    render: (row) => cellLines(vdomsOf(row)) ?? t('common.none'),
+  },
+  {
+    key: 'group',
+    title: t('bindings.inventory.columns.group'),
+    defaultVisible: true,
+    defaultWidth: 210,
+    ellipsis: true,
+    render: (row) => groupText(row),
+  },
+]
+
+/** Why no virtual server is shown: none uses the group, or the last read does not tell. */
+function noServer(row: Binding) {
+  if (row.service !== BY_VIRTUAL_SERVER) return t('common.none')
+  return row.usage
+    ? h(NText, { type: 'warning' }, () => t('bindings.inventory.unusedGroup'))
+    : h(NText, { depth: 3 }, () => t('bindings.virtualServer.unread'))
+}
+
+function groupText(row: Binding): string {
+  if (row.service !== BY_VIRTUAL_SERVER) return t('common.none')
+  const { group, member } = shownScope(row.scope)
+  return member === undefined
+    ? String(group)
+    : `${group} · ${t('bindings.virtualServer.member', { member })}`
+}
+
 const bindingColumns = (): TableColumnDef<Binding>[] => [
   {
     key: 'service',
@@ -412,8 +478,10 @@ const bindingColumns = (): TableColumnDef<Binding>[] => [
     defaultWidth: 130,
     pin: 'start',
     ellipsis: true,
-    render: (row) => serviceLabel(row),
+    // FortiADC has columns of its own for the place.
+    render: (row) => (byVirtualServer.value ? pushLabels.service(row.service) : serviceLabel(row)),
   },
+  ...(byVirtualServer.value ? serverColumns() : []),
   {
     key: 'certificate',
     title: t('bindings.certificate'),
@@ -748,6 +816,8 @@ onMounted(async () => {
       :target="target"
       :can-manage="canManage"
       :version="inventoryVersion"
+      :bindings="bindings"
+      @read="onDeviceRead"
     />
 
     <n-card
@@ -798,8 +868,9 @@ onMounted(async () => {
     :kind="kind"
     :binding="editingBinding"
     :taken="takenServices"
+    :bindings="bindings"
     @saved="onBindingSaved"
-    @read="inventoryVersion += 1"
+    @read="onDialogRead"
   />
 
   <n-modal

@@ -129,10 +129,11 @@ function choose(key: string | number): void {
       <span v-else>{{ text.title(node) }}</span>
     </div>
     <div
-      v-if="group"
+      v-for="line in group"
+      :key="line"
       class="crx-node__meta extra"
     >
-      {{ group.certificate }}
+      {{ line }}
     </div>
     <div class="crx-node__meta">
       {{ text.caption(node) }}
@@ -143,12 +144,6 @@ function choose(key: string | number): void {
       :class="{ 'usage--warn': usage.warn }"
     >
       {{ usage.text }}
-    </div>
-    <div
-      v-if="group?.vdom"
-      class="crx-node__meta extra"
-    >
-      {{ group.vdom }}
     </div>
     <div
       v-if="text.countdown(node)"
