@@ -4474,3 +4474,34 @@ VDOM 的部分依文件實作，未實機驗證。
 內容：前端 `composables/useDeviceInventory.ts`（新）、`BindingDialog.vue`、`TargetDetailView.vue`、中英文文字；`docs/connectors/fortiadc.md`、`fortigate.md`、`status.md`、README。
 
 測試：`useDeviceInventory.spec.ts`（多久算舊、選好的位置還在不在、讀取失敗保留清單、同時只讀一次、較舊的結果不覆蓋較新的）。
+
+結果：已合併 PR #102（2026-12-26 16:25，main `e0887d5`）；crx-dev 實測 5 項通過（16:34）。手動檢查 4 項，以及 PR #101 重測的第 1、3、4 項，專案負責人 16:48 回報完成。
+
+重測時看到的情況（16:41，FADC-768）：SSL Check 位址不是這個 Virtual Server，但出示的也是出廠憑證 `Factory`，與群組當時使用的相同，所以依 K-11 加註警告後照常推送，推送後確認不符而回滾。出廠憑證每台都一樣，不能證明位址正確；是否改成擋下另案決定。
+
+## M5 WP-4g：FortiADC VDOM 修正（2026-12-26）
+
+範圍：8.0.4（10.16.0.164）補上 VDOM 授權後，兩次寫入探測（16:17、16:34）顯示 WP-4 依文件寫的 VDOM 做法有三個問題：管理介面憑證推不上去、全域群組的保護沒有作用、同一張憑證不能推到第二個 VDOM。專案負責人 2026-12-26 16:37 核准 G-1～G-7，G-3 採「重複才加 VDOM」。分支 `feat/m5-wp4g-fortiadc-vdom`，從 main `e0887d5` 開。
+
+設備的行為見 `docs/connectors/fortiadc.md`「VDOM」。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| G-1 | 全域的讀取、修改與刪除不帶 `?vdom=`，只有匯入帶 `vdom=global` |
+| G-2 | 每個 VDOM 與全域各用自己的物件，不沿用全域的憑證；清理與移除只動綁定所在的地方 |
+| G-3 | 名稱已被別的 VDOM 或全域使用時，憑證名稱加上 VDOM（`www-804-vd1-20270325`、`www-global-20270325`）；中繼與中繼群組跟著憑證名稱，超過 35 字時截短並加識別碼 |
+| G-4 | 匯入前先讀每個 VDOM 的名稱；加上 VDOM 後仍重複就停下，設備不變更 |
+| G-5 | Client SSL Profile 是全域物件時不提供自動建立群組，推送也在改設備之前擋下 |
+| G-6 | 清理全域的舊憑證前，先確認沒有 VDOM 的群組使用它 |
+| G-7 | 模擬 FortiADC 改成探測到的規則 |
+
+### 判讀
+
+- 設備上已經有同一張憑證（加了 VDOM 的名稱也算）時沿用，不因為短名稱空出來而再匯入一份。
+- 自己的 VDOM 裡有同名但不是我們匯入的憑證時，照原本的做法拒絕，不改用加上 VDOM 的名稱。
+- 依內容命名的中繼（WP-4d 的備用名稱）在開了 VDOM 時把 VDOM 算進識別碼，兩個 VDOM 才不會重名。沒開 VDOM 時名稱不變。
+- 不放全域共用一份憑證：每個 VDOM 都會看得到，移除時也會互相牽動。
+
+內容：`app/connectors/fortiadc.py`；測試 `fortiadc_fake.py`、`test_fortiadc_vdom.py`（新）、`test_fortiadc_connector.py`、`test_fortiadc_create_group.py`；`docs/connectors/fortiadc.md`、`status.md`、README。沒有改資料表、Connector 介面、工作協定與畫面。
