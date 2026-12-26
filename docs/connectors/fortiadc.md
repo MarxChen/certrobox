@@ -1,8 +1,8 @@
 # FortiADC Connector
 
-程式：`backend/app/connectors/fortiadc.py`（M5 WP-4）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）。
+程式：`backend/app/connectors/fortiadc.py`（M5 WP-4、WP-4b）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）與「M5 WP-4b」（S-1～S-11、V-1～V-6）。
 
-> **實機驗證狀態：讀取、匯入、換群組成員、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 本身的完整推送還沒在實機跑過。** 2026-12-25 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與兩次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。**未實機驗證**：換管理介面憑證、VDOM、HA 叢集、Virtual Server 指向 Client SSL Profile 的欄位（實驗室當時沒有 Virtual Server）。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
+> **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 本身的完整推送還沒在實機跑過。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。**未實機驗證**：換管理介面憑證、VDOM、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
 
 ## 範圍
 
@@ -13,11 +13,12 @@
 | `management` | 管理介面（GUI 與 REST API）的憑證，`system_global` 的 `https-server-cert` | 無（`management_service`，推送會改變釘選的指紋） | 換回出廠 `Factory`（F-7） |
 | `cert_group` | Local Certificate Group 一個成員的憑證與中繼 CA 群組（F-2） | `group`：群組名稱；`member`：成員編號；`vdom`：選填，預設 `root`（F-5） | 只在設備上沒有任何地方使用這張憑證時刪除，不改動群組 |
 
-業務憑證的路徑是 Virtual Server → Client SSL Profile → Local Certificate Group → 成員 → 憑證。推送只換成員，Profile 與 Virtual Server 不動；**使用同一個群組的 Virtual Server 會全部換成新憑證**。
+業務憑證的路徑是 Virtual Server → Client SSL Profile → Local Certificate Group → 成員 → 憑證。推送只換成員，Profile 與 Virtual Server 不動；**使用同一個群組的 Virtual Server 會全部換成新憑證**。例外是「自動建立憑證群組」（見下方），會改 Profile 的群組欄位。
 
 不支援（回 `device_unsupported`，不改設備）：
 
-- 內建群組（`LOCAL_CERT_GROUP`、`HTTP2_CERT_GROUP`，設備不給改，F-3）：請先建立自己的群組，並在自己的 Client SSL Profile 選用它。
+- 內建群組（`LOCAL_CERT_GROUP`、`HTTP2_CERT_GROUP`，設備不給改，F-3）：請先建立自己的群組，並在自己的 Client SSL Profile 選用它；或開啟「自動建立憑證群組」。
+- 在 `global` 建立的群組（V-2，見「VDOM」）。
 - 有第二張憑證的成員（RSA／ECDSA 雙憑證）或設了 OCSP Stapling 的成員（F-4）：OCSP 設定跟著憑證，只換憑證會對不上。
 
 ## 目標設定
@@ -28,11 +29,28 @@
 | 主機 | FortiADC 的 DNS 名稱或 IP（SNI 與 Host 用這個） |
 | IP | 管理位址（建議填，agent 只連這個位址） |
 | 埠 | HTTPS 管理埠（預設 443） |
-| 參數 | 無 |
+| 參數 | `create_group`：自動建立憑證群組，預設關閉（S-11） |
 | 帳密 | `api_token`：REST API 管理員的 Token（只能寫入，不會顯示） |
 | 綁定 | `cert_group` 的 SSL Check 位址填使用這個群組的 Virtual Server（例如 `www.example.com@172.16.0.163:443`）；群組有多張憑證時，網域要對應這個成員的憑證 |
 
 建好目標後先釘選管理介面的指紋（「讀取目前指紋」）。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
+
+### 自動建立憑證群組（`create_group`，M5 WP-4b）
+
+關閉時（預設），設備上要先設定好 Client SSL Profile 與 Local Certificate Group。
+
+開啟時，自己建立的 Client SSL Profile 如果使用內建群組，推送會依序：
+
+1. 建立群組 `crx-<Profile 名稱>_certgrp`，放入新憑證（成員 1，設為預設）。名稱超過 35 字或含其他字元時，截短並加 8 碼識別碼。
+2. 把 Profile 的 `local_certificate_group` 改成這個群組。只改這一個欄位；到這一步之前，對外的憑證都不變。
+
+- 開啟後要重新「從設備讀取」，新增綁定才會列出要建立的群組。只列出有 Virtual Server 使用的 Profile。
+- **回滾**：Profile 改回原本的內建群組，再刪掉建立的群組。設備上有人把 Profile 改到第三個群組時不動它。群組仍被某個 Profile 使用時不刪。
+- 第一次推送成功後，之後的推送就是一般的換成員。
+- 內建的 Client SSL Profile 不修改也不複製（S-7）：請在設備上複製一份，讓 Virtual Server 改用複製的那一份。
+- Profile 使用 `global` 的群組時不建立（V-4）：它可能有多張憑證，換成只有一張的新群組會讓其他網域失效。
+- 已有同名群組、沒有 Profile 使用，而且裡面全是 CertRoboX 匯入的憑證時，視為上次中斷留下的，刪除重建；裡面有其他憑證就拒絕（`device_rejected`），不改設備。
+- **從設備移除不會把 Profile 改回內建群組**（S-9），否則網站會變成出廠憑證。所以建立的群組與憑證會留在設備上。要刪除時，先在設備上把 Profile 改用別的群組，再手動刪除這個群組；群組還在時，憑證算使用中，不會被刪除。
 
 ### 注意：出廠管理憑證每台都一樣
 
@@ -66,8 +84,9 @@
 | `GET system_certificate_local` | `mkey`、`comments`、`sn`、`fingerprint`（SHA-1）、`pin-sha256`（公鑰的 SHA-256）；沒有 PEM、沒有憑證的 SHA-256，也沒有參照數 | 已驗證 |
 | `GET system_certificate_intermediate_ca`、`..._group`、`..._group_child_group_member?pkey=` | 中繼 CA 與群組（中繼 CA 沒有註解欄位） | 已驗證、寫入探測 |
 | `GET system_certificate_local_cert_group`、`..._child_group_member?pkey=` | 群組與成員：`local_cert`、`intermediate_cag`、`extra_local_cert`、`OCSP_stapling`、`_noneditable` | 已驗證 |
-| `GET load_balance_client_ssl_profile` | `local_certificate_group` | 已驗證 |
-| `GET load_balance_virtual_server` | 使用群組的 Virtual Server。欄位名稱未知：取名稱含 `ssl`、值是某個 Client SSL Profile 名稱的欄位 | 文件 |
+| `GET load_balance_client_ssl_profile` | `local_certificate_group`、`_noneditable`（內建的 Profile） | 已驗證 |
+| `GET load_balance_virtual_server` | 使用群組的 Virtual Server。取名稱含 `ssl`、值是某個 Client SSL Profile 名稱的欄位 | 已驗證（7.6.8；欄位名稱沒有記錄） |
+| `GET system_certificate_local_cert_group?vdom=global` | `global` 的群組，只有開啟 VDOM 時才讀（V-2） | 文件 |
 
 ### 寫入
 
@@ -78,6 +97,8 @@
 | `upload` 憑證 | `POST upload/certificate_local?vdom=`，multipart：`type=CertKey`、`mkey`、`passwd`、`vdom`，檔案 `cert`、`key`。私鑰以 PKCS#8、隨機一次性密碼加密 | 寫入探測 |
 | `upload` 標記 | `PUT system_certificate_local?mkey=` `{"comments": "Managed by CertRoboX"}`（F-9）。標記失敗就刪掉剛匯入的憑證，否則之後同名會一直被擋 | 寫入探測 |
 | `bind`／`rollback`（成員） | `PUT system_certificate_local_cert_group_child_group_member?pkey=&mkey=` `{"local_cert", "intermediate_cag"}`，憑證與中繼群組在同一個請求換；之後重新讀取確認 | 寫入探測 |
+| `bind`（自動建立群組） | `POST system_certificate_local_cert_group` `{"mkey"}`；成員 `POST ..._child_group_member?pkey=` `{"local_cert", "intermediate_cag", "default"}`，第一個成員的編號是 1；`PUT load_balance_client_ssl_profile?mkey=` `{"local_certificate_group"}`，其他欄位不變。之後重新讀取確認；中途失敗就刪掉建立的群組 | 寫入探測 |
+| `rollback`（自動建立群組） | `PUT load_balance_client_ssl_profile?mkey=` 改回內建群組，再 `DELETE` 成員與群組 | 寫入探測 |
 | `bind`／`rollback`（管理介面） | `PUT system_global` `{"https-server-cert", "default-intermediate-ca-group"}` | **文件** |
 | `commit` | —（設定即時生效） | |
 | `cleanup` | `DELETE system_certificate_local?mkey=`，再刪沒人使用的 `crx-…_chaincagrp` 群組與它的 `crx-ca-…` 中繼 CA。使用中的物件設備會拒絕刪除（-23） | 寫入探測 |
@@ -97,11 +118,13 @@
 
 `inventory()` 只用 GET，先做 HA 保護：列出每個 Local Certificate Group 的成員、目前的憑證、使用這個群組的 Virtual Server，以及憑證被哪些成員或管理介面（`HTTPS Server Cert`）使用。開啟 VDOM 時逐一讀每個 VDOM，使用者名稱前面加上 `<VDOM>: `。
 
-`unsupported`：`built_in`（內建群組）、`multiple_certificates`（第二張憑證）、`ocsp_stapling`。
+`unsupported`：`built_in`（內建群組）、`global_group`（在 `global` 建立的群組）、`multiple_certificates`（第二張憑證）、`ocsp_stapling`。
+
+開啟 `create_group` 時，另外列出推送會建立的群組：`details.replaced_group` 是 Profile 目前使用的內建群組，`details.certificate` 是目前對外的憑證。
 
 設備沒有參照數，所以「沒人使用才刪除」依上面讀到的使用者判斷；清單看不到的使用，由設備拒絕刪除（-23）擋下。
 
-新增綁定的畫面以 Virtual Server 為起點（M5 WP-4b）：從 `used_by` 找出 Virtual Server，選了以後帶出 `details` 的 `profile`（Client SSL Profile）、群組、成員與使用中憑證。沒有 Virtual Server 使用的群組不在這個清單，要手動填寫。
+新增綁定的畫面以 Virtual Server 為起點（M5 WP-4b）：從 `used_by` 找出 Virtual Server，選了以後帶出 `details` 的 `profile`（Client SSL Profile）、群組、成員與使用中憑證。畫面用階梯圖列出這五層。沒有 Virtual Server 使用的群組不在這個清單；打開「手動填寫群組與成員編號」後，改填群組與成員，不必選 Virtual Server。
 
 ## SNI
 
@@ -119,6 +142,11 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 
 - 沒開 VDOM（`vdom-admin` 是 `disable`）：請求不帶 `?vdom=`（只有兩個上傳帶 `vdom=root`，與探測相同）；綁定填了 `root` 以外的 VDOM 時回 `device_invalid_params`。
 - 開了 VDOM：`cert_group` 的請求都帶綁定的 `vdom`，憑證匯入到那個 VDOM；`management` 用 `global`。`global` 不能當成綁定的 VDOM。
+- 新增綁定時，Virtual Server 選單顯示「VDOM: 名稱」，選了就自動帶入 VDOM（V-1）。
+- 在 VDOM 建立的憑證與群組只有該 VDOM 看得到；在 `global` 建立的，每個 VDOM 都看得到，但只能在 `global` 修改（[文件](https://docs.fortinet.com/document/fortiadc/7.4.1/handbook/688100)）。`global` 的群組標示為「全域群組，不能在這裡更換」，推送也會在改設備之前擋下（V-2）：換了會影響所有 VDOM。
+- 自動建立的群組、成員與憑證都在 Profile 所在的 VDOM，回滾也只動這個 VDOM（V-3）。
+- Independent Network 與 Share Network 兩種模式用同一套做法：[文件](https://docs.fortinet.com/document/fortiadc/7.4.2/cli-reference/210026)只寫網路與管理權限不同。
+- Independent Network 的不同 VDOM 可以有相同的 IP。SSL Check 位址要填 crx-agent 連得到的那一個；連不到就留空，改以讀回設備設定確認（V-6）。
 
 ## HA（F-8）
 
@@ -145,9 +173,12 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 
 ## 已知限制
 
-- 上方「未實機驗證」的四項：換管理介面憑證、VDOM、HA 叢集、Virtual Server 的欄位。
+- 上方「未實機驗證」的三項：換管理介面憑證、VDOM、HA 叢集。
 - 出廠管理憑證每台相同（見「注意」）。
-- 內建群組、雙憑證、OCSP Stapling 的成員不支援。
+- 內建群組（沒有開啟自動建立時）、`global` 的群組、雙憑證、OCSP Stapling 的成員不支援。
+- 自動建立的群組只有一張憑證；要用 SNI 時，先在設備上加成員，再為每個成員建立綁定。
+- 沒有填 SSL Check 位址時，自動建立後只確認設備設定，不會確認對外的憑證。
+- 建立綁定後、第一次推送前，如果 Client SSL Profile 被刪除或關閉了 `create_group`，推送會回 `device_invalid_params`（找不到群組），不改設備。
 - Forward Proxy（SSL 檢查用的簽章 CA）、Virtual Server 以外的用途不支援。
 - 中繼 CA 沒有註解欄位，只能靠名稱（`crx-ca-`＋內容的 SHA-256）辨認；清理只刪隨我們的群組一起沒人使用的。
 - 上傳中途失敗時，已匯入的中繼 CA 與群組會留著，下次推送同一條鏈時沿用。

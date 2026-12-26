@@ -1,0 +1,297 @@
+"""FortiADC: creating the certificate group of a client SSL profile (M5 WP-4b S-6..S-11), and the
+certificate groups of ``global`` (V-2..V-4), against the in-process fake.
+
+The four scenarios of ``.claude/rules/connectors.md`` run for the first push, which creates the
+group; "unreachable before the push" does not depend on the scope and is in
+``test_fortiadc_connector``.
+"""
+
+import pytest
+
+from app.agent.protocol import Fault, Outcome
+from app.connectors.base import (
+    DEVICE_API_ERROR,
+    DEVICE_INVALID_PARAMS,
+    DEVICE_REJECTED,
+    DEVICE_UNSUPPORTED,
+    ConnectorError,
+)
+from app.connectors.devices import DefinitionError, validate_params, validate_scope
+from app.connectors.fortiadc import (
+    DEFINITION,
+    GROUP_DETAIL,
+    NAME_MAX,
+    PROFILE_GROUP_SUFFIX,
+    REPLACED_DETAIL,
+    profile_group_name,
+)
+from tests import test_fortiadc_connector as base
+from tests.agent_fixtures import Versions
+from tests.fortiadc_fake import (
+    BUILT_IN_GROUP,
+    FACTORY,
+    GLOBAL,
+    GROUP,
+    PROFILE,
+    ROOT,
+    VIRTUAL_SERVER,
+    FakeFortiADC,
+    Group,
+    member,
+)
+from tests.test_fortiadc_connector import (
+    MEMBERS,
+    agent,
+    cert_material,
+    connector,
+    job,
+    no_secrets,
+    target,
+    views_written,
+    writes,
+)
+
+adc = base.adc
+versions = base.versions
+
+CREATED = profile_group_name(PROFILE)
+SCOPE: dict[str, str | int] = {"group": CREATED, "member": 1, "vdom": ROOT}
+PROFILES = "load_balance_client_ssl_profile"
+GROUPS = "system_certificate_local_cert_group"
+VDOM = "vd-a"
+
+
+@pytest.fixture
+def bare(adc: FakeFortiADC) -> FakeFortiADC:
+    """The owner's client SSL profile uses the built-in group; no group of the owner's."""
+    adc.root.profiles[PROFILE] = BUILT_IN_GROUP
+    del adc.root.groups[GROUP]
+    return adc
+
+
+def as_before(adc: FakeFortiADC) -> bool:
+    return adc.root.profiles == {PROFILE: BUILT_IN_GROUP} and adc.root.groups == {}
+
+
+# --- the switch and the name ----------------------------------------------------------------------
+
+
+def test_creating_groups_is_off_by_default() -> None:
+    assert validate_params(DEFINITION, {}) == {"create_group": False}
+    assert validate_params(DEFINITION, {"create_group": True}) == {"create_group": True}
+    with pytest.raises(DefinitionError):
+        validate_params(DEFINITION, {"create": True})
+
+
+def test_the_group_is_named_after_the_profile() -> None:
+    assert f"crx-{PROFILE}_certgrp" == CREATED
+    # Too long or with other characters: cut, with an identifier, so none is shared.
+    long = "a-client-ssl-profile-with-a-long-name"
+    names = [profile_group_name(p) for p in (long, long + "-2", "www site", "www.site")]
+    assert len(set(names)) == 4
+    for name in names:
+        assert len(name) <= NAME_MAX
+        assert name.endswith(PROFILE_GROUP_SUFFIX)
+        assert validate_scope(DEFINITION, "cert_group", {"group": name, "member": 1})
+
+
+# --- the push and its rollback --------------------------------------------------------------------
+
+
+async def test_push_creates_the_group(bare: FakeFortiADC, versions: Versions) -> None:
+    result = await agent().run(job(versions, bare, scope=SCOPE, create=True))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert result.previous is not None
+    assert result.previous.object_name == FACTORY
+    assert result.previous.details == {GROUP_DETAIL: "", REPLACED_DETAIL: BUILT_IN_GROUP}
+    assert result.uploaded is not None
+    name = result.uploaded.object_name
+    assert bare.root.groups[CREATED].members == {
+        "1": member(str(name), result.uploaded.details[GROUP_DETAIL])
+    }
+    assert bare.root.profiles == {PROFILE: CREATED}
+    # The profile, and so what the clients get, changes last; nothing built in is written.
+    assert writes(bare)[-3:] == [("POST", GROUPS), ("POST", MEMBERS), ("PUT", PROFILES)]
+    no_secrets(result)
+
+    # From now on an ordinary member, with the switch on or off.
+    for create in (True, False):
+        now = await connector().read_binding(target(bare, SCOPE, create=create), "cert_group")
+        assert now.object_name == name
+        assert REPLACED_DETAIL not in now.details
+
+
+async def test_rollback_points_the_profile_back(bare: FakeFortiADC, versions: Versions) -> None:
+    faults = [Fault.POSTCHECK_MISMATCH]
+    result = await agent().run(job(versions, bare, scope=SCOPE, create=True, faults=faults))
+    assert result.outcome is Outcome.ROLLED_BACK, result
+    assert as_before(bare)
+
+    # Without the rollback the created group stays in use: a person has to look.
+    faults.append(Fault.SKIP_ROLLBACK)
+    result = await agent().run(job(versions, bare, scope=SCOPE, create=True, faults=faults))
+    assert result.outcome is Outcome.ROLLBACK_FAILED, result
+    assert bare.root.profiles == {PROFILE: CREATED}
+
+
+async def test_rollback_leaves_what_was_changed_since(
+    bare: FakeFortiADC, versions: Versions
+) -> None:
+    c, t = connector(), target(bare, SCOPE, create=True)
+    new = cert_material(versions.material())
+    previous = await c.read_binding(t, "cert_group")
+    await c.bind(t, "cert_group", await c.upload(t, "cert_group", new))
+    # The profile was given another group by hand.
+    bare.root.groups["mine"] = Group({"1": member(FACTORY)})
+    bare.root.profiles[PROFILE] = "mine"
+    await c.rollback(t, "cert_group", previous)
+    assert bare.root.profiles == {PROFILE: "mine"}
+    assert set(bare.root.groups) == {"mine"}
+    # Another profile uses the created group too: neither it nor its member is deleted.
+    bare.root.profiles[PROFILE] = BUILT_IN_GROUP
+    await c.bind(t, "cert_group", await c.upload(t, "cert_group", new))
+    bare.root.profiles["other"] = CREATED
+    await c.rollback(t, "cert_group", previous)
+    assert bare.root.profiles == {PROFILE: BUILT_IN_GROUP, "other": CREATED}
+    assert set(bare.root.groups[CREATED].members) == {"1"}
+
+
+@pytest.mark.parametrize("step", [("POST", GROUPS), ("POST", MEMBERS), ("PUT", PROFILES)])
+async def test_a_failed_creation_leaves_nothing(
+    bare: FakeFortiADC, versions: Versions, step: tuple[str, str]
+) -> None:
+    bare.refuse = {step: -37}
+    result = await agent().run(job(versions, bare, scope=SCOPE, create=True))
+    assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, DEVICE_REJECTED), result
+    assert as_before(bare)
+
+
+async def test_the_profile_change_is_checked_on_the_device(
+    bare: FakeFortiADC, versions: Versions
+) -> None:
+    c, t = connector(), target(bare, SCOPE, create=True)
+    obj = await c.upload(t, "cert_group", cert_material(versions.material()))
+    bare.bind_noop = True
+    with pytest.raises(ConnectorError) as exc:
+        await c.bind(t, "cert_group", obj)
+    assert exc.value.code == DEVICE_API_ERROR
+    assert as_before(bare)
+    # The answer is lost, but the profile reads as changed.
+    bare.bind_noop, bare.drop_on_bind = False, True
+    await c.bind(t, "cert_group", obj)
+    assert bare.root.profiles == {PROFILE: CREATED}
+
+
+async def test_a_group_left_by_an_interrupted_push(bare: FakeFortiADC, versions: Versions) -> None:
+    c, t = connector(), target(bare, SCOPE, create=True)
+    obj = await c.upload(t, "cert_group", cert_material(versions.material()))
+    empty: dict[str, dict[str, str]] = {}
+    for held in (empty, {"1": member(obj.object_name)}):
+        bare.root.groups[CREATED] = Group(held)
+        assert (await c.read_binding(t, "cert_group")).object_name == FACTORY
+        [option] = [o for o in (await c.inventory(t)).scopes["cert_group"] if o.scope == SCOPE]
+        assert option.details[REPLACED_DETAIL] == BUILT_IN_GROUP
+        await c.bind(t, "cert_group", obj)
+        assert bare.root.groups[CREATED].members["1"]["local_cert"] == obj.object_name
+        assert bare.root.profiles == {PROFILE: CREATED}
+        bare.root.profiles[PROFILE] = BUILT_IN_GROUP
+    # The same name with someone else's certificate in it: not ours, nothing is written.
+    bare.root.groups[CREATED] = Group({"1": member(FACTORY)})
+    bare.requests.clear()
+    result = await agent().run(job(versions, bare, scope=SCOPE, create=True))
+    assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, DEVICE_REJECTED), result
+    assert writes(bare) == []
+
+
+# --- when nothing is created ----------------------------------------------------------------------
+
+
+async def test_no_group_is_created_unless_asked_for(bare: FakeFortiADC, versions: Versions) -> None:
+    """S-11, S-7: with the switch off, or for a built-in, unknown or already served profile."""
+    result = await agent().run(job(versions, bare, scope=SCOPE))
+    assert result.outcome is Outcome.FAILED_UNCHANGED, result
+    assert result.code == DEVICE_INVALID_PARAMS
+    for scope in (
+        {**SCOPE, "group": profile_group_name("LB_CLIENT_SSL_PROF_DEFAULT")},
+        {**SCOPE, "group": profile_group_name("missing")},
+        {**SCOPE, "member": 2},
+    ):
+        with pytest.raises(ConnectorError) as exc:
+            await connector().read_binding(target(bare, scope, create=True), "cert_group")
+        assert exc.value.code == DEVICE_INVALID_PARAMS, scope
+    bare.root.groups["mine"] = Group({"1": member(FACTORY)})
+    bare.root.profiles[PROFILE] = "mine"
+    with pytest.raises(ConnectorError) as exc:
+        await connector().read_binding(target(bare, SCOPE, create=True), "cert_group")
+    assert exc.value.code == DEVICE_INVALID_PARAMS
+    assert writes(bare) == []
+
+
+async def test_inventory_offers_the_group_to_create(bare: FakeFortiADC) -> None:
+    # A virtual server on a built-in profile: nothing can be created for it (S-7).
+    bare.root.servers["vs-built-in"] = "LB_CLIENT_SSL_PROF_DEFAULT"
+    # A profile no virtual server uses is not offered.
+    bare.root.profiles["idle"] = BUILT_IN_GROUP
+    found = await connector().inventory(target(bare, {}, create=True))
+    [created, built_in] = found.scopes["cert_group"]
+    assert created.scope == SCOPE
+    assert created.used_by == (VIRTUAL_SERVER,)
+    assert created.unsupported is None
+    assert created.details == {
+        "certificate": FACTORY,
+        "default": "enable",
+        "profile": PROFILE,
+        REPLACED_DETAIL: BUILT_IN_GROUP,
+    }
+    assert built_in.unsupported == "built_in"
+    assert set(built_in.used_by) == {VIRTUAL_SERVER, "vs-built-in"}
+    # Switched off: only what is on the device.
+    found = await connector().inventory(target(bare, {}))
+    assert [o.unsupported for o in found.scopes["cert_group"]] == ["built_in"]
+    assert writes(bare) == []
+
+
+# --- virtual domains (V-2..V-4): from the documentation, not verified on a device -----------------
+
+
+async def test_a_global_group_is_not_changed_from_a_vdom(adc: FakeFortiADC) -> None:
+    """V-2, V-4: every VDOM sees a group of ``global``, but changing it would change every VDOM;
+    a profile that uses one gets no group of its own either (it may serve more names)."""
+    adc.enable_vdoms(VDOM)
+    adc.views[GLOBAL].groups["shared"] = Group({"1": member(FACTORY)})
+    adc.views[VDOM].profiles[PROFILE] = "shared"
+    for group, code in (("shared", DEVICE_UNSUPPORTED), (CREATED, DEVICE_INVALID_PARAMS)):
+        scope = {"group": group, "member": 1, "vdom": VDOM}
+        with pytest.raises(ConnectorError) as exc:
+            await connector().read_binding(target(adc, scope, create=True), "cert_group")
+        assert exc.value.code == code
+    found = await connector().inventory(target(adc, {}, create=True))
+    options = {(o.scope["vdom"], o.scope["group"]): o for o in found.scopes["cert_group"]}
+    assert options[(VDOM, "shared")].unsupported == "global_group"
+    assert options[(ROOT, "shared")].unsupported == "global_group"
+    assert options[(VDOM, "shared")].used_by == (f"{VDOM}: {VIRTUAL_SERVER}",)
+    assert options[(VDOM, BUILT_IN_GROUP)].unsupported == "built_in"
+    assert (VDOM, CREATED) not in options
+    assert writes(adc) == []
+
+
+async def test_the_group_is_created_in_the_profiles_vdom(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """V-3; the same profile name in another VDOM is not touched, by the rollback neither."""
+    adc.enable_vdoms(VDOM)
+    adc.serve_vdom = VDOM
+    adc.views[VDOM].profiles[PROFILE] = BUILT_IN_GROUP
+    adc.root.profiles[PROFILE] = BUILT_IN_GROUP
+    scope = {**SCOPE, "vdom": VDOM}
+    faults = [Fault.POSTCHECK_MISMATCH]
+    result = await agent().run(job(versions, adc, scope=scope, create=True, faults=faults))
+    assert result.outcome is Outcome.ROLLED_BACK, result
+    assert adc.views[VDOM].profiles[PROFILE] == BUILT_IN_GROUP
+    assert CREATED not in adc.views[VDOM].groups
+    result = await agent().run(job(versions, adc, scope=scope, create=True))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert adc.views[VDOM].profiles[PROFILE] == CREATED
+    assert adc.root.profiles[PROFILE] == BUILT_IN_GROUP
+    assert CREATED not in adc.root.groups
+    assert views_written(adc) == {VDOM}

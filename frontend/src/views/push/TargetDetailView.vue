@@ -123,6 +123,8 @@ const serviceLabel = (binding: Pick<Binding, 'service' | 'scope'>) =>
   pushLabels.scoped(binding.service, binding.scope)
 const paramLabel = (name: string) =>
   te(`targets.fields.${name}`) ? t(`targets.fields.${name}`) : name
+const paramText = (value: unknown) =>
+  typeof value === 'boolean' ? t(value ? 'common.yes' : 'common.no') : String(value)
 const lockLabel = (code: string | null) =>
   code && te(`targets.lockCodes.${code}`) ? t(`targets.lockCodes.${code}`) : (code ?? '')
 
@@ -613,7 +615,7 @@ onMounted(async () => {
           :key="name"
           :label="paramLabel(String(name))"
         >
-          {{ String(value) }}
+          {{ paramText(value) }}
         </n-descriptions-item>
         <n-descriptions-item :label="t('common.createdAt')">
           {{ labels.dateTime(target.created_at) }}

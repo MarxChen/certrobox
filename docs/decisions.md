@@ -4273,7 +4273,7 @@ FortiWeb 當時合併後才發現匯入方式不對，補了三個修正 PR，�
 | S-4 | 同一個群組也被其他 Virtual Server 使用時，列出名稱，提醒會一起換 |
 | S-5 | 綁定存的仍是群組＋成員，避免共用群組的兩個 Virtual Server 各有一個綁定、搶同一個成員 |
 
-第二階段（S-6～S-10 與可以選的開關）**Planned**：要先用寫入探測確認能不能只改 Client SSL Profile 的群組欄位。內建的 Client SSL Profile 不自動複製，畫面說明要先在設備上複製一份。
+第二階段（S-6～S-11）見下一章「M5 WP-4b 第二階段」。內建的 Client SSL Profile 不自動複製，畫面說明要先在設備上複製一份。
 
 【判讀】
 - `inventory()` 的選項 `details` 多兩個公開欄位：`profile`（使用這個群組的 Client SSL Profile）、`default`（群組的預設成員）。工作協定的格式不變（`details` 本來就是名稱與文字）。之前存下的讀取結果沒有這兩項，重新讀取後才有。
@@ -4284,4 +4284,61 @@ FortiWeb 當時合併後才發現匯入方式不對，補了三個修正 PR，�
 內容：後端 `app/connectors/fortiadc.py`（`inventory()`）；前端 `VirtualServerPicker.vue`（新）、`BindingDialog.vue`、`TargetInventoryCard.vue`（「Client SSL Profile」欄與預設成員）、`composables/targets.ts`、中英文文字；`docs/connectors/fortiadc.md`、`status.md`、README。不改：Connector 介面、工作協定、資料表、推送與回滾。
 
 測試：`tests/test_fortiadc_connector.py`（`profile`、`default`）；前端 `composables/targets.spec.ts`（依 Virtual Server 分組、共用群組、只有一張才自動選、不支援的原因）。
+
+結果：已合併 PR #97（2026-12-25 23:32，main `b9ad649`）；crx-dev 實測 7 項通過（2026-12-26 01:50）。在 7.6.8 的新增綁定畫面選 Virtual Server，帶出的 Client SSL Profile、群組與成員正確。手動檢查提出三項畫面意見，由第二階段處理；第 7 項（SNI，選做）稍後再做。
+
+## M5 WP-4b 第二階段：FortiADC 自動建立憑證群組與 Virtual Domain（2026-12-26）
+
+範圍：同一份授權 AUTH-WP-4b。2026-12-25 21:40 專案負責人要求自動建立可以選，關閉時設備上要先設定好；21:51 要求把 Virtual Domain 納入設計；2026-12-26 01:50 對新增綁定提出三項畫面意見。分支 `feat/m5-wp4b2-fortiadc-auto-group`，從 main `b9ad649` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| S-6 | 自己建立的 Client SSL Profile 使用內建群組時，推送建立一個群組、放入新憑證，再讓 Profile 改用它。已有同名但不是我們建的就拒絕 |
+| S-7 | 內建的 Client SSL Profile 不修改、不複製；畫面說明要先在設備上複製一份 |
+| S-8 | 回滾：Profile 改回原本的內建群組，再刪掉建立的群組 |
+| S-9 | 從設備移除時不把 Profile 改回內建群組，否則網站會變成出廠憑證；憑證仍在使用就不刪 |
+| S-10 | 寫程式前先用探測腳本確認 |
+| S-11 | 開關放在推送目標的設定（參數 `create_group`），預設關閉 |
+| V-1 | 逐一讀每個 VDOM；選 Virtual Server 就帶入 VDOM |
+| V-2 | `global` 的群組每個 VDOM 都看得到，但只能在 `global` 修改：標示並在推送前擋下 |
+| V-3 | 自動建立只動 Profile 所在的 VDOM |
+| V-4 | Profile 使用 `global` 的群組時不自動建立 |
+| V-5 | Token 要用 Global Admin = Yes 的管理員（沿用 F-1） |
+| V-6 | 不同 VDOM 可以有相同 IP：SSL Check 位址填連得到的那一個，連不到就留空 |
+
+這些決定取代 AUTH-WP-4 的 F-2（只換成員）與 F-3（內建群組不支援）的一部分，只在開關打開時適用。
+
+畫面意見（2026-12-26 01:50）：
+
+| 意見 | 做法 |
+| --- | --- |
+| 「設備上的位置」不明顯，希望用階梯式的關聯圖 | 改成有外框的階梯圖，由 Virtual Server 往下到使用中憑證，一層一行 |
+| 手動填寫的說明放在開關後面，用（）呈現 | 放在開關後面同一行 |
+| Virtual Server 是必填，和「群組還沒有 Virtual Server 使用時手動填寫」矛盾 | 打開手動填寫時不顯示 Virtual Server，改填群組與成員 |
+
+### 實機探測（2026-12-26）
+
+`fadc-write-probe3.py`（外部檔案）由專案負責人在 7.6.8 與 8.0.4 執行，兩台都沒有開 VDOM，結果相同：
+
+- `PUT load_balance_client_ssl_profile` 只送 `local_certificate_group` 就能改，也能改回；其他欄位不變。
+- 新群組的第一個成員編號是 1；使用中的群組刪除時回 -23。
+- 群組、成員與 Client SSL Profile 的建立與刪除都可以。
+
+VDOM 的部分依文件實作，未實機驗證。
+
+### 判讀
+
+- 群組名稱是 `crx-<Profile 名稱>_certgrp`。計畫只寫 `crx-<Profile 名稱>`；加上結尾是為了和中繼群組 `crx-…_chaincagrp` 分開，並且能從名稱認出要建立的群組。
+- 綁定的範圍仍是 `group`、`member`、`vdom`，存的是要建立的群組名稱。Connector 從名稱找回 Profile，所以不改資料表、Connector 介面與工作協定。
+- 推送前讀到的內建群組記在 `DeviceBinding.details.replaced_group`，回滾用它改回。
+- 群組建好、憑證放好以後才改 Profile，所以中途失敗時對外的憑證沒有變，建立的群組會刪掉。
+- 上次中斷留下的同名群組，只有在沒有 Profile 使用，而且裡面全是有我們標記的憑證時，才刪除重建。
+- 在設備上把 Profile 改用別的群組後，建立的群組仍留著並「使用」憑證，要先手動刪除群組，憑證才能從設備刪除。
+- `create_group` 是 bool 參數，目標頁顯示「是／否」。
+
+內容：後端 `app/connectors/fortiadc.py`（含**回滾**，請人工審閱）、模擬設備 `tests/fortiadc_fake.py`；前端 `VirtualServerPicker.vue`、`BindingDialog.vue`、`TargetInventoryCard.vue`、`TargetDetailView.vue`、`composables/targets.ts`、中英文文字；`docs/connectors/fortiadc.md`、`status.md`、README。
+
+測試：`tests/test_fortiadc_create_group.py`（新：預設關閉、名稱、建立、回滾、設備上已被改過、中途失敗、中斷留下的群組、`global` 群組、VDOM）、`tests/test_push_fortiadc.py`（從設定開關到推送與稽核，其他組織回 404）、前端 `composables/targets.spec.ts`（要建立的群組、階梯圖的內容）。
 

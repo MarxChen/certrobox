@@ -21,7 +21,13 @@ from app.agent.runner import Agent, AgentDeps
 from app.connectors import fortiadc
 from app.connectors.base import ConnectorRegistry
 from app.connectors.devices import DeviceRegistry
-from app.connectors.fortiadc import DEFINITION, FACTORY_CERT, MARKER, FortiADCConnector
+from app.connectors.fortiadc import (
+    DEFINITION,
+    FACTORY_CERT,
+    MARKER,
+    FortiADCConnector,
+    profile_group_name,
+)
 from app.core.config import Settings
 from app.egress.client import InlineEgressClient
 from app.models import Binding, Certificate, CertVersion, Target
@@ -36,6 +42,7 @@ from tests.fortiadc_fake import (
     FACTORY,
     GROUP,
     HOST,
+    PROFILE,
     ROOT,
     TOKEN,
     VIRTUAL_SERVER,
@@ -122,6 +129,60 @@ async def pinned_target(admin: AsyncClient, world: World, adc: FakeFortiADC) -> 
     )
     assert response.status_code == 200, response.text
     return target_id
+
+
+async def test_fortiadc_creates_the_group_when_switched_on(
+    make_client: ClientFactory,
+    world: World,
+    adc: FakeFortiADC,
+    deps: PushDeps,
+    factory: Factory,
+) -> None:
+    """M5 WP-4b (S-6, S-11): the client SSL profile uses the built-in group; the target's switch
+    is off at first, then on."""
+    adc.root.profiles[PROFILE] = BUILT_IN_GROUP
+    admin = await as_user(make_client, "acme-admin")
+    response = await create(admin, "www.example.com", [world.site1.id], upload=bundle()[1])
+    certificate_id = response.json()["certificate"]["id"]
+    target_id = await pinned_target(admin, world, adc)
+    target_url = f"/api/targets/{target_id}"
+    assert (await admin.get(target_url)).json()["params"] == {"create_group": False}
+
+    async def offered() -> list[dict[str, object]]:
+        response = await admin.post(f"{target_url}/inventory")
+        assert response.status_code == 200, response.text
+        found = response.json()["inventory"]["scopes"]["cert_group"]
+        return [o for o in found if o["used_by"] == [VIRTUAL_SERVER] and not o["unsupported"]]
+
+    assert await offered() == []
+    # Another tenant cannot switch it on.
+    other = await as_user(make_client, "beta-admin")
+    switch = {"params": {"create_group": True}}
+    assert (await other.patch(target_url, json=switch)).status_code == 404
+    response = await admin.patch(target_url, json=switch)
+    assert response.status_code == 200, response.text
+    assert response.json()["params"] == {"create_group": True}
+    [option] = await offered()
+    group = profile_group_name(PROFILE)
+    assert option["scope"] == {"group": group, "member": 1, "vdom": ROOT}
+    assert group not in adc.root.groups
+
+    response = await admin.post(
+        f"{target_url}/bindings",
+        json={
+            "service": "cert_group",
+            "scope": option["scope"],
+            "certificate_id": certificate_id,
+            "confirm": adc.confirm(),
+        },
+    )
+    assert response.status_code == 201, response.text
+    response = await admin.post(push_url(response.json()["id"]), json={})
+    assert response.json()["outcome"] == "success", response.text
+    assert adc.root.profiles[PROFILE] == group
+    assert adc.root.local[adc.member(group=group)["local_cert"]].comments == MARKER
+    actions = [entry.action for entry in await factory.audit()]
+    assert "target.update" in actions
 
 
 async def test_fortiadc_member_and_gui_end_to_end(

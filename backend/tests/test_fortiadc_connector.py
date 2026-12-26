@@ -130,13 +130,14 @@ def target(
     pins: Sequence[str] | None = None,
     credential: str | None = None,
     port: int | None = None,
+    create: bool = False,
 ) -> TargetInfo:
     return TargetInfo(
         kind="fortiadc",
         host=HOST,
         port=port or adc.port,
         address="127.0.0.1",
-        params={},
+        params={"create_group": True} if create else {},
         credential=Secret(credential or credential_json()),
         tls_pins=tuple(pins if pins is not None else (adc.management.fingerprint,)),
         scope=dict(SCOPE if scope is None else scope),
@@ -173,13 +174,14 @@ def spec(
     *,
     port: int | None = None,
     pins: Sequence[str] | None = None,
+    create: bool = False,
 ) -> TargetSpec:
     return TargetSpec(
         kind="fortiadc",
         host=HOST,
         port=port or adc.port,
         ip="127.0.0.1",
-        params={},
+        params={"create_group": True} if create else {},
         credential=Secret(credential_json()),
         tls_pins=list(pins if pins is not None else [adc.management.fingerprint]),
         scope=dict(scope),
@@ -194,6 +196,7 @@ def job(
     faults: Sequence[Fault] = (),
     port: int | None = None,
     scope: Scope | None = None,
+    create: bool = False,
 ) -> JobMessage:
     now = datetime.now(UTC)
     material = versions.material()
@@ -211,6 +214,7 @@ def job(
                 {} if management else SCOPE if scope is None else scope,
                 port=port,
                 pins=pins,
+                create=create,
             ),
             service=service,
             confirm=f"{HOST}@127.0.0.1:{port or adc.port}" if management else adc.confirm(),
@@ -289,6 +293,15 @@ def views_asked(adc: FakeFortiADC) -> set[str | None]:
     }
 
 
+def views_written(adc: FakeFortiADC) -> set[str | None]:
+    """The ``vdom=`` of every request that changes something but the GUI's setting."""
+    return {
+        query.split("vdom=")[1].split("&")[0] if "vdom=" in query else None
+        for method, path, query, _ in adc.requests
+        if method != "GET" and not path.endswith("system_global")
+    }
+
+
 # --- registration and formats ---------------------------------------------------------------
 
 
@@ -308,7 +321,7 @@ def test_registered_with_its_definition() -> None:
 
 
 def test_params_credential_and_scope() -> None:
-    assert validate_params(DEFINITION, {}) == {}
+    assert validate_params(DEFINITION, {}) == {"create_group": False}
     plain = credential_bytes(DEFINITION, {"api_token": TOKEN})
     assert bytes(plain) == credential_json().replace(" ", "").encode()
     # Nothing of the credential is public.
@@ -1038,7 +1051,9 @@ async def test_a_member_in_a_vdom(adc: FakeFortiADC, versions: Versions) -> None
     assert (adc.root.local, adc.root.cas, adc.root.ca_groups) == ({}, {}, {})
     assert adc.member(ROOT) == member(FACTORY)
     assert adc.imported[0]["vdom"] == VDOM
-    assert views_asked(adc) == {VDOM}
+    # Besides that VDOM, only which groups are ``global`` (V-2) is read.
+    assert views_asked(adc) == {VDOM, GLOBAL}
+    assert views_written(adc) == {VDOM}
 
     # The inventory reads every VDOM; names in ``used_by`` say which.
     found = await connector().inventory(target(adc, {}))
@@ -1059,7 +1074,7 @@ async def test_the_root_vdom_and_the_gui_with_vdoms_enabled(
     adc.enable_vdoms(VDOM)
     name = await pushed(adc, versions)
     assert name in adc.root.local
-    assert views_asked(adc) == {ROOT}
+    assert views_written(adc) == {ROOT}
     # The GUI's certificate goes to ``global``.
     adc.requests.clear()
     result = await agent().run(job(versions, adc, "management"))

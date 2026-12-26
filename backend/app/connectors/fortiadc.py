@@ -1,10 +1,17 @@
-"""FortiADC Connector (M5 WP-4, approved with AUTH-WP-4 on 2026-12-25).
+"""FortiADC Connector (M5 WP-4, approved with AUTH-WP-4 on 2026-12-25; WP-4b, AUTH-WP-4b).
 
 Services: ``management`` (the certificate of the administrative GUI, which the REST API also
 presents) and ``cert_group`` (one member of a local certificate group, scope ``group`` +
 ``member``, optional ``vdom``; F-2). A business certificate reaches the clients as virtual
 server -> client SSL profile -> local certificate group -> member: only the member changes, so
 one push takes effect on every virtual server whose profile uses the group.
+
+Creating the group (WP-4b S-6, S-11; the target parameter ``create_group``, off by default): a
+client SSL profile of the owner's that uses a built-in group has no member this Connector may
+change. The scope then names a group that does not exist yet, ``profile_group_name(profile)``,
+member 1: ``bind`` creates it with the new certificate and points the profile at it. A built-in
+profile is never changed or copied (S-7), and neither is one using a group shared by every
+VDOM (V-4).
 
 The REST API (``/api/<resource>``) takes a REST API administrator's token in the header
 ``APITOKEN`` (F-1; ``Authorization: Bearer`` is refused). It is sent only to a pinned
@@ -28,12 +35,15 @@ Confirmed on FortiADC 7.6.8 and 8.0.4 by the read-only diagnostics and the write
   (``intmed_ca``);
 - ``PUT system_certificate_local_cert_group_child_group_member?pkey=&mkey=`` with only
   ``local_cert`` and ``intermediate_cag``: the member's other fields stay;
-- a name in use is refused (-15), an object in use is not deleted (-23).
+- a name in use is refused (-15), an object in use is not deleted (-23);
+- ``POST`` / ``DELETE system_certificate_local_cert_group`` and its members (the first member
+  gets number 1), and ``PUT load_balance_client_ssl_profile?mkey=`` with only
+  ``local_certificate_group``: the profile's other fields stay (write probe 3).
 
 **Not verified on a device**: changing ``https-server-cert`` (from the documentation), virtual
-domains (``?vdom=<name>``, ``global`` for the GUI's certificate; F-5), an HA cluster (F-8) and
-the virtual server's field that names its client SSL profile (the lab has no virtual server
-yet; it is found by its value).
+domains (``?vdom=<name>``, ``global`` for the GUI's certificate; F-5) and an HA cluster (F-8).
+The virtual server's field that names its client SSL profile is found by its value (confirmed
+in the console on 7.6.8, 2026-12-26; its name was not recorded).
 
 Objects on the device: the certificate ``<short name>-<yyyymmdd>`` with the marker in
 ``comments`` (F-9); the intermediates ``crx-ca-<SHA-256>``; and the chain's group
@@ -46,7 +56,8 @@ when it is ours and holds the same certificate, and is never overwritten.
   it answers steadily.
 - ``commit``: nothing (FortiADC applies configuration at once).
 - ``rollback``: the previous certificate and group are still on the device: bind them again.
-  Taking the GUI certificate off is a rollback to ``Factory`` (F-7).
+  Taking the GUI certificate off is a rollback to ``Factory`` (F-7). After a push that created
+  the group, the profile gets its built-in group back and the created group is deleted (S-8).
 - ``cleanup``: deletes marked certificates that nothing uses, then our groups and intermediates
   that nothing uses any more.
 - ``inventory`` (F-6): the group members with the virtual servers that use each group, and the
@@ -61,6 +72,7 @@ import json
 import re
 import secrets
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import httpx
@@ -90,7 +102,7 @@ from app.connectors.base import (
     TargetInfo,
     UploadedObject,
 )
-from app.connectors.devices import DeviceDefinition, NoParams
+from app.connectors.devices import DeviceDefinition
 from app.connectors.pinned_http import PinMismatch, PinnedTransport, url_host
 
 KIND = "fortiadc"
@@ -114,6 +126,14 @@ GROUP_PREFIX = "crx-"
 GROUP_SUFFIX = "_chaincagrp"
 # ``DeviceBinding.details`` key: the intermediate CA group bound with the certificate (F-10).
 GROUP_DETAIL = "intermediate_group"
+# The local certificate group created for a client SSL profile (WP-4b S-6): its name's end, and
+# the number the device gives the only member.
+PROFILE_GROUP_SUFFIX = "_certgrp"
+CREATED_MEMBER = 1
+# ``DeviceBinding.details`` key: the built-in group the client SSL profile used when the binding
+# was read, so a rollback can point the profile at it again (S-8). ``ScopeOption.details`` has
+# it when a push there will create the group.
+REPLACED_DETAIL = "replaced_group"
 ROOT_VDOM = "root"
 # The view of the objects every VDOM sees, where the GUI's certificate must be.
 GLOBAL = "global"
@@ -124,10 +144,12 @@ PROFILES_MAX = 200
 GUI_SETTING = "HTTPS Server Cert"
 # Why a scope option would be refused (``ScopeOption.unsupported``).
 UNSUPPORTED_BUILT_IN = "built_in"
+UNSUPPORTED_GLOBAL = "global_group"
 UNSUPPORTED_MULTIPLE = "multiple_certificates"
 UNSUPPORTED_OCSP = "ocsp_stapling"
 _UNSUPPORTED_DETAIL = {
     UNSUPPORTED_BUILT_IN: "the certificate group is built in and cannot be changed",
+    UNSUPPORTED_GLOBAL: "the certificate group belongs to every VDOM and is changed in global only",
     UNSUPPORTED_MULTIPLE: "the group member uses a second certificate (RSA and ECDSA)",
     UNSUPPORTED_OCSP: "the group member uses OCSP stapling",
 }
@@ -141,6 +163,7 @@ _MEMBER = "_child_group_member"
 _LOCAL_UPLOAD = "upload/certificate_local"
 _CA_UPLOAD = "upload/certificate_intmed_ca"
 _PROFILE = "load_balance_client_ssl_profile"
+_PROFILE_GROUP = "local_certificate_group"
 _VIRTUAL_SERVER = "load_balance_virtual_server"
 
 # FortiADC's answers in ``payload`` (``GET platform/errMsg``, 7.6.8 and 8.0.4).
@@ -157,6 +180,8 @@ _TOKEN_RE = re.compile(r"^[!-~]{8,512}$")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,34}$")
 _OBJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9 _.()-]{0,62}$")
 _VDOM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$")
+# What a created group's name takes over from the profile's as it is.
+_PLAIN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _OUR_GROUP_RE = re.compile(rf"^{GROUP_PREFIX}[0-9a-f]{{16}}{GROUP_SUFFIX}$")
 MEMBER_ID_MAX = 1_000_000
 
@@ -174,6 +199,15 @@ class FortiADCCredential(BaseModel):
         if not _TOKEN_RE.fullmatch(value.get_secret_value()):
             raise ValueError("invalid API token")
         return value
+
+
+class FortiADCParams(BaseModel):
+    """Target parameters (WP-4b S-11): create a certificate group for a client SSL profile that
+    uses a built-in one. Off: the group and the profile must be set up on the device first."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    create_group: bool = False
 
 
 class CertGroupScope(BaseModel):
@@ -207,7 +241,7 @@ DEFINITION = DeviceDefinition(
     default_port=DEFAULT_PORT,
     services=SERVICES,
     credential=FortiADCCredential,
-    params=NoParams,
+    params=FortiADCParams,
     postcheck_first_wait=5.0,
     postcheck_intervals=DEFAULT_INTERVALS,
     management_service=MANAGEMENT,
@@ -242,6 +276,18 @@ def group_name(chain: Sequence[x509.Certificate]) -> str:
     of one chain share it and one name never stands for two chains."""
     digest = hashlib.sha256("".join(_sha256(c) for c in chain).encode("ascii")).hexdigest()
     return f"{GROUP_PREFIX}{digest[:16]}{GROUP_SUFFIX}"
+
+
+def profile_group_name(profile: str) -> str:
+    """The local certificate group created for a client SSL profile. Derived from the profile's
+    name, so the binding's scope finds the profile again without storing it. A name too long or
+    with other characters is cut and gets an identifier, so two profiles never share one."""
+    room = NAME_MAX - len(GROUP_PREFIX) - len(PROFILE_GROUP_SUFFIX)
+    if len(profile) > room or not _PLAIN_RE.fullmatch(profile):
+        digest = hashlib.sha256(profile.encode("utf-8")).hexdigest()[:8]
+        plain = re.sub(r"[^A-Za-z0-9_-]", "-", profile)
+        profile = f"{plain[: room - len(digest) - 1]}-{digest}"
+    return f"{GROUP_PREFIX}{profile}{PROFILE_GROUP_SUFFIX}"
 
 
 def _load(pem: str) -> x509.Certificate | None:
@@ -332,6 +378,17 @@ def _member_unsupported(group: Mapping[str, Any], member: Mapping[str, Any]) -> 
     return None
 
 
+def _default_member(members: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """The member a group serves without another match, else its first one."""
+    return next((m for m in members if _enabled(m.get("default"))), members[0] if members else {})
+
+
+def _profile_for(profiles: Mapping[str, Mapping[str, Any]], group: str) -> str | None:
+    """The client SSL profile whose created group is called ``group``; never a built-in one."""
+    names = [n for n, e in profiles.items() if not _built_in(e) and profile_group_name(n) == group]
+    return names[0] if len(names) == 1 else None
+
+
 def _member_details(member: Mapping[str, Any], profiles: Sequence[str]) -> dict[str, str]:
     """What the binding form shows beside a member (WP-4b): the certificate it uses, whether it
     is the group's default one, and the client SSL profiles that use the group."""
@@ -356,6 +413,21 @@ def _leaf(response: httpx.Response) -> str | None:
     sslobj = stream.get_extra_info("ssl_object") if stream is not None else None
     der = sslobj.getpeercert(binary_form=True) if sslobj is not None else None
     return hashlib.sha256(der).hexdigest() if der else None
+
+
+@dataclass(frozen=True)
+class _Place:
+    """Where a ``cert_group`` binding changes the certificate."""
+
+    scope: CertGroupScope
+    # The member that serves now: the scope's, or the built-in group's while the scope's group
+    # is still to be created.
+    member: Mapping[str, Any]
+    # Only while the group is still to be created: the client SSL profile it is for, the
+    # built-in group that profile uses, and whether an earlier attempt left the group behind.
+    profile: str = ""
+    replaces: str = ""
+    leftover: bool = False
 
 
 class _LostResponse(Exception):
@@ -539,12 +611,34 @@ class FortiADCConnector:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "virtual domains are not enabled")
         return None
 
-    async def _member(
-        self, target: TargetInfo, vdom: str | None
-    ) -> tuple[CertGroupScope, Mapping[str, Any]]:
-        """The member the scope names, if this Connector may change it."""
+    @staticmethod
+    def _creates_groups(target: TargetInfo) -> bool:
+        try:
+            return FortiADCParams.model_validate(dict(target.params)).create_group
+        except ValueError:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid target parameters") from None
+
+    async def _global_groups(self, target: TargetInfo, vdom: str | None) -> set[str]:
+        """The owner's certificate groups in ``global`` (V-2): every VDOM sees them, but they
+        are changed in ``global`` only, and for every VDOM at once. None without VDOMs."""
+        if vdom is None:
+            return set()
+        groups = _by_key(await self._list(target, _LOCAL_GROUP, GLOBAL))
+        return {name for name, entry in groups.items() if not _built_in(entry)}
+
+    async def _place(self, target: TargetInfo, vdom: str | None) -> _Place:
+        """The member the scope names, if this Connector may change it, or the group it will
+        create there."""
         scope = self._scope(target)
-        group = _by_key(await self._list(target, _LOCAL_GROUP, vdom)).get(scope.group)
+        groups = _by_key(await self._list(target, _LOCAL_GROUP, vdom))
+        shared = await self._global_groups(target, vdom)
+        if scope.group in shared:
+            raise ConnectorError(DEVICE_UNSUPPORTED, _UNSUPPORTED_DETAIL[UNSUPPORTED_GLOBAL])
+        if scope.group.endswith(PROFILE_GROUP_SUFFIX) and self._creates_groups(target):
+            place = await self._to_create(target, vdom, scope, groups, shared)
+            if place is not None:
+                return place
+        group = groups.get(scope.group)
         if group is None:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "certificate group not found")
         members = _by_key(await self._members(target, _LOCAL_GROUP, vdom, scope.group))
@@ -554,7 +648,40 @@ class FortiADCConnector:
         reason = _member_unsupported(group, member)
         if reason is not None:
             raise ConnectorError(DEVICE_UNSUPPORTED, _UNSUPPORTED_DETAIL[reason])
-        return scope, member
+        return _Place(scope, member)
+
+    async def _to_create(
+        self,
+        target: TargetInfo,
+        vdom: str | None,
+        scope: CertGroupScope,
+        groups: Mapping[str, Mapping[str, Any]],
+        shared: set[str],
+    ) -> _Place | None:
+        """S-6: the scope's group is the one to create for a client SSL profile that still uses
+        a built-in group; ``None`` when it is not, or no longer."""
+        profiles = _by_key(await self._list(target, _PROFILE, vdom))
+        profile = _profile_for(profiles, scope.group)
+        if profile is None:
+            return None
+        used = {name: _text(entry.get(_PROFILE_GROUP)) for name, entry in profiles.items()}
+        now = used[profile]
+        if scope.group in used.values() or now in shared or not _built_in(groups.get(now, {})):
+            return None
+        if scope.member != CREATED_MEMBER:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "group member not found")
+        leftover = scope.group in groups
+        if leftover:
+            # Nobody uses it: left by an interrupted push when it holds only our certificates.
+            held = await self._members(target, _LOCAL_GROUP, vdom, scope.group)
+            local = _by_key(await self._list(target, _LOCAL, vdom))
+            names = {_text(m.get("local_cert")) for m in held}
+            if any(_text(local.get(n, {}).get("comments")) != MARKER for n in names):
+                raise ConnectorError(
+                    DEVICE_REJECTED, "a certificate group with this name already exists"
+                )
+        members = await self._members(target, _LOCAL_GROUP, vdom, now)
+        return _Place(scope, _default_member(members), profile, now, leftover)
 
     async def _bound(self, target: TargetInfo, service: str, vdom: str | None) -> tuple[str, str]:
         """(certificate, intermediate CA group) the service uses now."""
@@ -564,7 +691,7 @@ class FortiADCConnector:
                 _text(settings.get("https-server-cert")),
                 _text(settings.get("default-intermediate-ca-group")),
             )
-        _, member = await self._member(target, vdom)
+        member = (await self._place(target, vdom)).member
         return _text(member.get("local_cert")), _text(member.get("intermediate_cag"))
 
     async def _set(self, target: TargetInfo, service: str, certificate: str, group: str) -> None:
@@ -572,7 +699,11 @@ class FortiADCConnector:
             await self._set_gui(target, certificate, group)
             return
         vdom = self._view(target, service, await self._settings(target))
-        scope, _ = await self._member(target, vdom)
+        place = await self._place(target, vdom)
+        if place.profile:
+            await self._create_group(target, vdom, place, certificate, group)
+            return
+        scope = place.scope
         # The answer may be lost; reading again tells.
         with contextlib.suppress(_LostResponse):
             await self._call(
@@ -585,6 +716,86 @@ class FortiADCConnector:
             )
         if await self._bound(target, service, vdom) != (certificate, group):
             raise ConnectorError(DEVICE_API_ERROR, "the device did not take the certificate")
+
+    async def _create_group(
+        self, target: TargetInfo, vdom: str | None, place: _Place, certificate: str, group: str
+    ) -> None:
+        """S-6: a certificate group with the certificate as its only member, then the client SSL
+        profile pointed at it: until that last step nothing changes for the clients. What was
+        created is deleted again when a step fails."""
+        name = place.scope.group
+        if place.leftover:
+            await self._drop_created(target, vdom, name)
+        # Refused when the name is taken.
+        await self._request(target, "POST", _LOCAL_GROUP, vdom=vdom, body={"mkey": name})
+        try:
+            await self._request(
+                target,
+                "POST",
+                _LOCAL_GROUP + _MEMBER,
+                vdom=vdom,
+                query={"pkey": name},
+                body={"local_cert": certificate, "intermediate_cag": group, "default": "enable"},
+            )
+            members = _by_key(await self._members(target, _LOCAL_GROUP, vdom, name))
+            if set(members) != {str(CREATED_MEMBER)}:
+                raise ConnectorError(DEVICE_API_ERROR, "the created group has unexpected members")
+            await self._point_profile(target, vdom, place.profile, name)
+            if await self._bound(target, CERT_GROUP, vdom) != (certificate, group):
+                raise ConnectorError(DEVICE_API_ERROR, "the device did not take the certificate")
+        except ConnectorError:
+            with contextlib.suppress(ConnectorError):
+                await self._drop_created(target, vdom, name)
+            raise
+
+    async def _point_profile(
+        self, target: TargetInfo, vdom: str | None, profile: str, group: str
+    ) -> None:
+        """Only the certificate group of the client SSL profile changes. The answer may be lost;
+        reading again tells."""
+        with contextlib.suppress(_LostResponse):
+            await self._call(
+                target,
+                "PUT",
+                _PROFILE,
+                vdom=vdom,
+                query={"mkey": profile},
+                body={_PROFILE_GROUP: group},
+            )
+        entry = _by_key(await self._list(target, _PROFILE, vdom)).get(profile, {})
+        if _text(entry.get(_PROFILE_GROUP)) != group:
+            raise ConnectorError(DEVICE_API_ERROR, "the device did not change the profile")
+
+    async def _drop_created(self, target: TargetInfo, vdom: str | None, group: str) -> None:
+        """Delete a group this Connector created, unless a client SSL profile uses it: its
+        members would go first, and with them what that profile serves."""
+        profiles = await self._list(target, _PROFILE, vdom)
+        if any(_text(entry.get(_PROFILE_GROUP)) == group for entry in profiles):
+            return
+        for number in _by_key(await self._members(target, _LOCAL_GROUP, vdom, group)):
+            await self._request(
+                target,
+                "DELETE",
+                _LOCAL_GROUP + _MEMBER,
+                vdom=vdom,
+                query={"pkey": group, "mkey": number},
+            )
+        await self._request(target, "DELETE", _LOCAL_GROUP, vdom=vdom, query={"mkey": group})
+
+    async def _restore_profile(self, target: TargetInfo, replaced: str) -> None:
+        """S-8: the client SSL profile uses the built-in group ``replaced`` again and the group
+        created for it is deleted. A profile that uses neither was changed on the device since:
+        it is left alone. A group that cannot be deleted is only untidy."""
+        vdom = self._view(target, CERT_GROUP, await self._settings(target))
+        group = self._scope(target).group
+        profiles = _by_key(await self._list(target, _PROFILE, vdom))
+        profile = _profile_for(profiles, group)
+        if profile is None:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "client SSL profile not found")
+        if _text(profiles[profile].get(_PROFILE_GROUP)) == group:
+            await self._point_profile(target, vdom, profile, replaced)
+        with contextlib.suppress(ConnectorError):
+            await self._drop_created(target, vdom, group)
 
     async def _set_gui(self, target: TargetInfo, certificate: str, group: str) -> None:
         with contextlib.suppress(_LostResponse):
@@ -787,7 +998,11 @@ class FortiADCConnector:
                 details[DEFAULT_FINGERPRINT_DETAIL] = default
         else:
             # No SHA-256 from the device: the agent's TLS check tells what is served.
-            certificate, group = await self._bound(target, service, vdom)
+            place = await self._place(target, vdom)
+            certificate = _text(place.member.get("local_cert"))
+            group = _text(place.member.get("intermediate_cag"))
+            if place.profile:
+                details[REPLACED_DETAIL] = place.replaces
         details[GROUP_DETAIL] = group
         return DeviceBinding(
             service=service,
@@ -856,6 +1071,9 @@ class FortiADCConnector:
 
     async def rollback(self, target: TargetInfo, service: str, previous: DeviceBinding) -> None:
         self._service(service)
+        if service == CERT_GROUP and (replaced := previous.details.get(REPLACED_DETAIL)):
+            await self._restore_profile(target, replaced)
+            return
         if not previous.object_name:
             raise ConnectorError(DEVICE_UNSUPPORTED, "previous certificate unknown")
         await self._set(
@@ -911,56 +1129,86 @@ class FortiADCConnector:
 
     # --- what the device offers (F-6) -----------------------------------------------------------
 
-    async def _group_users(
-        self, target: TargetInfo, vdom: str | None
-    ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-        """Local certificate group -> the virtual servers whose client SSL profile uses it, and
-        -> those profiles (WP-4b S-1)."""
-        group_of = {
-            name: _text(entry.get("local_certificate_group"))
-            for name, entry in _by_key(await self._list(target, _PROFILE, vdom)).items()
-        }
+    async def _profile_users(
+        self, target: TargetInfo, vdom: str | None, profiles: Mapping[str, Mapping[str, Any]]
+    ) -> dict[str, list[str]]:
+        """Client SSL profile -> the virtual servers that use it (WP-4b S-1); only profiles with
+        a certificate group and at least one server."""
         users: dict[str, list[str]] = {}
-        through: dict[str, list[str]] = {}
         for name, entry in _by_key(await self._list(target, _VIRTUAL_SERVER, vdom)).items():
             # The field naming the profile is not documented: any *ssl* field holding the name
             # of a client SSL profile.
-            profiles = {_text(v) for k, v in entry.items() if "ssl" in k.lower()}
-            for profile in sorted(p for p in profiles if group_of.get(p)):
-                group = group_of[profile]
-                if name not in users.setdefault(group, []):
-                    users[group].append(name)
-                if profile not in through.setdefault(group, []):
-                    through[group].append(profile)
-        return users, through
+            for profile in {_text(v) for k, v in entry.items() if "ssl" in k.lower()}:
+                if _text(profiles.get(profile, {}).get(_PROFILE_GROUP)):
+                    users.setdefault(profile, []).append(name)
+        return dict(sorted(users.items()))
 
     async def inventory(self, target: TargetInfo) -> DeviceInventory:
         """The members of every local certificate group (with the virtual servers using the
         group) and the certificates with what uses them; in every VDOM when virtual domains are
-        enabled, the names in ``used_by`` then prefixed with it. Read-only; refused on a unit
-        that is not standalone or the HA primary, like every job. The device tells no
-        reference count: what this list cannot see still stops a deletion there (-23)."""
+        enabled, the names in ``used_by`` then prefixed with it. With ``create_group``, also the
+        group a push would create for each client SSL profile that virtual servers use with a
+        built-in group (S-6; ``REPLACED_DETAIL``). Read-only; refused on a unit that is not
+        standalone or the HA primary, like every job. The device tells no reference count: what
+        this list cannot see still stops a deletion there (-23)."""
         await self._ha_guard(target)
+        creates = self._creates_groups(target)
         settings = await self._settings(target)
         views: list[str | None] = [None]
+        shared: set[str] = set()
         if _enabled(settings.get("vdom-admin")):
             names = _by_key(await self._list(target, "system_vdom", None))
             views = [n for n in names if _VDOM_RE.fullmatch(n) and n != GLOBAL]
+            shared = await self._global_groups(target, GLOBAL)
         truncated = False
         options: list[ScopeOption] = []
         users: dict[str, list[str]] = {_text(settings.get("https-server-cert")): [GUI_SETTING]}
         store: dict[str, Mapping[str, Any]] = {}
         for view in views:
             prefix = "" if view is None else f"{view}: "
-            servers, profiles = await self._group_users(target, view)
-            for group, entry in _by_key(await self._list(target, _LOCAL_GROUP, view)).items():
-                members = await self._members(target, _LOCAL_GROUP, view, group)
-                for number, member in _by_key(members).items():
+            groups = _by_key(await self._list(target, _LOCAL_GROUP, view))
+            members_of = {g: await self._members(target, _LOCAL_GROUP, view, g) for g in groups}
+            profiles = _by_key(await self._list(target, _PROFILE, view))
+            servers = await self._profile_users(target, view, profiles)
+            through: dict[str, list[str]] = {}
+            # The group to create -> the client SSL profile it is for and the group it replaces.
+            to_create: dict[str, tuple[str, str]] = {}
+            for profile in servers:
+                used = _text(profiles[profile].get(_PROFILE_GROUP))
+                through.setdefault(used, []).append(profile)
+                name = profile_group_name(profile)
+                if (
+                    creates
+                    and not _built_in(profiles[profile])
+                    and _built_in(groups.get(used, {}))
+                    and not {used, name} & shared
+                ):
+                    to_create[name] = (profile, used)
+            for name, (profile, used) in to_create.items():
+                if len(options) >= INVENTORY_MAX:
+                    truncated = True
+                    break
+                details = _member_details(_default_member(members_of[used]), [profile])
+                details[REPLACED_DETAIL] = used[:DETAIL_VALUE_MAX]
+                options.append(
+                    ScopeOption(
+                        scope={"group": name, "member": CREATED_MEMBER, "vdom": view or ROOT_VDOM},
+                        details=details,
+                        used_by=_names([f"{prefix}{s}" for s in servers[profile]]),
+                    )
+                )
+            for group, entry in groups.items():
+                group_profiles = through.get(group, [])
+                group_servers = [s for p in group_profiles for s in servers[p]]
+                for number, member in _by_key(members_of[group]).items():
                     certificate = _text(member.get("local_cert"))
                     for used in (certificate, _text(member.get("extra_local_cert"))):
                         if used:
                             users.setdefault(used, []).append(f"{prefix}{group} #{number}")
                     if not _OBJECT_RE.fullmatch(group) or not number.isdigit():
+                        continue
+                    if group in to_create:
+                        # Left by an interrupted push: listed above as the group to create.
                         continue
                     if len(options) >= INVENTORY_MAX:
                         truncated = True
@@ -972,9 +1220,11 @@ class FortiADCConnector:
                                 "member": int(number),
                                 "vdom": view or ROOT_VDOM,
                             },
-                            details=_member_details(member, profiles.get(group, [])),
-                            used_by=_names([f"{prefix}{s}" for s in servers.get(group, [])]),
-                            unsupported=_member_unsupported(entry, member),
+                            details=_member_details(member, group_profiles),
+                            used_by=_names([f"{prefix}{s}" for s in group_servers]),
+                            unsupported=UNSUPPORTED_GLOBAL
+                            if group in shared
+                            else _member_unsupported(entry, member),
                         )
                     )
             for name, entry in _by_key(await self._list(target, _LOCAL, view)).items():

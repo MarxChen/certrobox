@@ -8,7 +8,7 @@
  * last read of the device (server policies, SNI entries with the policies using them); the
  * picked scope fills the fields below, which stay editable (manual entry still works).
  * FortiADC's certificate group is picked by virtual server (M5 WP-4b): the group and member are
- * filled in and their fields shown only for manual entry.
+ * filled in; manual entry shows their fields instead of the virtual server.
  */
 import {
   NAlert,
@@ -20,6 +20,7 @@ import {
   NSelect,
   NSpace,
   NSwitch,
+  NText,
 } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -187,11 +188,12 @@ watch(pickedOption, (option) => {
   // Hidden fields must not keep the place of a server picked before (WP-4b).
   else if (byServer.value && !manual.value) scopeValues.value = initialValues(scopeFields.value)
 })
+/** The two ways replace each other (the virtual server is not asked for in manual entry): typing
+ * starts from what was picked, picking starts over. */
 watch(manual, (on) => {
-  if (on || !byServer.value) return
-  scopeValues.value = pickedOption.value
-    ? pickedValues(scopeFields.value, pickedOption.value.scope)
-    : initialValues(scopeFields.value)
+  if (!byServer.value) return
+  picked.value = null
+  if (!on) scopeValues.value = initialValues(scopeFields.value)
 })
 
 /** A failed read of the device: its code in words (a 502 carries the Connector's code). */
@@ -356,19 +358,23 @@ async function save(): Promise<void> {
       </n-form-item>
       <template v-if="byServer">
         <virtual-server-picker
+          v-if="!manual"
           v-model="picked"
           :options="options"
+          :create-group="target.params.create_group === true"
           :read="inventory?.inventory != null"
           :read-text="readText"
           :reading="reading"
-          :missing="!manual && Object.keys(scopeProblems).length > 0"
+          :missing="Object.keys(scopeProblems).length > 0"
           @read="readNow"
         />
-        <n-form-item
-          :label="t('bindings.virtualServer.manual')"
-          :feedback="t('bindings.virtualServer.manualHint')"
-        >
-          <n-switch v-model:value="manual" />
+        <n-form-item :label="t('bindings.virtualServer.manual')">
+          <div class="switch-row">
+            <n-switch v-model:value="manual" />
+            <n-text depth="3">
+              {{ t('bindings.virtualServer.manualHint') }}
+            </n-text>
+          </div>
         </n-form-item>
       </template>
       <n-form-item
@@ -462,5 +468,11 @@ async function save(): Promise<void> {
 .pick-select {
   flex: 1;
   min-width: 0;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 </style>

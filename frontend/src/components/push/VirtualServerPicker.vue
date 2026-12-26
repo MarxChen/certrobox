@@ -2,20 +2,31 @@
 /**
  * FortiADC (M5 WP-4b, S-1..S-4): pick the certificate to replace starting from the virtual
  * server. The device's own path is virtual server -> client SSL profile -> certificate group ->
- * member; picking the server fills in the rest from the last read of the device. A group with
- * several certificates (SNI) asks which one. The binding still stores the group and the member
- * (S-5), so two virtual servers sharing a group never get two bindings on one member.
+ * member; picking the server fills in the rest from the last read of the device and shows it as
+ * a stair of steps. A group with several certificates (SNI) asks which one. The binding still
+ * stores the group and the member (S-5), so two virtual servers sharing a group never get two
+ * bindings on one member. With the target's `create_group` on, a server whose own profile uses
+ * a built-in group leads to the group a push will create (S-6).
  */
-import { NAlert, NFormItem, NSelect, NText } from 'naive-ui'
+import { NAlert, NFormItem, NSelect } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
-import { blockedReason, scopeKey, soleMember, virtualServers } from '@/composables/targets'
+import {
+  blockedReason,
+  placeSteps,
+  replacedGroup,
+  scopeKey,
+  soleMember,
+  virtualServers,
+} from '@/composables/targets'
 
 const props = defineProps<{
   options: readonly ScopeOption[]
+  /** The target creates missing certificate groups (its `create_group` parameter). */
+  createGroup: boolean
   /** When the device was last read, under the list. */
   readText: string
   read: boolean
@@ -42,10 +53,14 @@ watch(server, () => {
   const only = soleMember(members.value)
   picked.value = only ? scopeKey(only.scope) : null
 })
-/** After another read: what is no longer there is no longer picked. */
+/** After another read: what is no longer there is no longer picked; a server that got its only
+ * certificate since (its group can now be created, say) has it picked. */
 watch(choices, (list) => {
   if (!list.some((c) => c.name === server.value)) server.value = null
-  else if (!member.value) picked.value = null
+  else if (!member.value) {
+    const only = soleMember(members.value)
+    picked.value = only ? scopeKey(only.scope) : null
+  }
 })
 
 const serverOptions = computed(() => choices.value.map((c) => ({ label: c.name, value: c.name })))
@@ -70,10 +85,26 @@ const memberOptions = computed(() =>
 const blocked = computed(() => {
   const code = blockedReason(members.value)
   if (code === null) return null
-  return code === 'built_in' ? t('bindings.virtualServer.builtIn') : reason(code)
+  if (code === 'global_group') return t('bindings.virtualServer.globalGroup')
+  if (code !== 'built_in') return reason(code)
+  return props.createGroup
+    ? t('bindings.virtualServer.builtInProfile')
+    : t('bindings.virtualServer.builtIn')
 })
 
+const steps = computed(() =>
+  server.value !== null && member.value ? placeSteps(server.value, member.value) : [],
+)
+const replaced = computed(() => replacedGroup(member.value))
+
 const others = computed(() => (member.value?.used_by ?? []).filter((n) => n !== server.value))
+const shared = computed(() => {
+  if (others.value.length === 0) return null
+  const names = others.value.join(t('common.listSeparator'))
+  return replaced.value === null
+    ? t('bindings.virtualServer.shared', { names })
+    : t('bindings.virtualServer.sharedProfile', { names })
+})
 
 const feedback = computed(() => {
   if (props.missing) return t('bindings.virtualServer.required')
@@ -127,28 +158,45 @@ const feedback = computed(() => {
       :placeholder="t('bindings.virtualServer.certificatePlaceholder')"
     />
   </n-form-item>
-  <n-form-item
-    v-if="member"
-    :label="t('bindings.virtualServer.path')"
+  <div
+    v-if="steps.length > 0"
+    class="place gap"
   >
-    <n-text>
-      {{
-        t('bindings.virtualServer.pathText', {
-          profile: member.details.profile ?? t('common.none'),
-          group: member.scope.group,
-          member: member.scope.member,
-          certificate: member.details.certificate ?? t('common.none'),
-        })
-      }}
-    </n-text>
-  </n-form-item>
+    <div class="place-title">
+      {{ t('bindings.virtualServer.path') }}
+    </div>
+    <ol class="place-steps">
+      <li
+        v-for="(step, index) in steps"
+        :key="step.kind"
+        class="place-step"
+        :class="{ 'place-step--child': index > 0 }"
+        :style="{ '--place-depth': Math.max(index - 1, 0) }"
+      >
+        <span class="place-kind">{{ t(`bindings.virtualServer.steps.${step.kind}`) }}</span>
+        <span class="place-name">{{ step.name ?? t('common.none') }}</span>
+        <span
+          v-if="step.note"
+          class="place-note"
+        >{{ t(`bindings.virtualServer.notes.${step.note}`) }}</span>
+      </li>
+    </ol>
+  </div>
   <n-alert
-    v-if="others.length > 0"
+    v-if="replaced !== null"
+    type="info"
+    :show-icon="false"
+    class="gap"
+  >
+    {{ t('bindings.virtualServer.willCreate', { group: replaced }) }}
+  </n-alert>
+  <n-alert
+    v-if="shared"
     type="warning"
     :show-icon="false"
     class="gap"
   >
-    {{ t('bindings.virtualServer.shared', { names: others.join(t('common.listSeparator')) }) }}
+    {{ shared }}
   </n-alert>
 </template>
 
@@ -166,5 +214,65 @@ const feedback = computed(() => {
 .pick-select {
   flex: 1;
   min-width: 0;
+}
+
+.place {
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-200);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
+}
+
+.place-title {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.place-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.place-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+/* Each step sits one stair below its parent, joined by an elbow line. */
+.place-step--child {
+  position: relative;
+  margin-left: calc(var(--place-depth) * var(--space-5));
+  padding-left: var(--space-5);
+}
+
+.place-step--child::before {
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  left: var(--space-2);
+  width: var(--space-3);
+  height: 1.25em;
+  border-bottom: 1px solid var(--input-border);
+  border-left: 1px solid var(--input-border);
+  content: '';
+}
+
+.place-kind {
+  color: var(--ink-muted);
+}
+
+.place-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.place-note {
+  padding: 0 var(--space-2);
+  color: var(--ink-muted);
+  background: var(--bg-300);
+  border-radius: var(--radius-pill);
 }
 </style>

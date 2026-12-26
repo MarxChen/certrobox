@@ -21,9 +21,11 @@ import {
   pickedValues,
   pinExpiryWarning,
   pinRows,
+  placeSteps,
   problems,
   removalState,
   removalUsers,
+  replacedGroup,
   sameScope,
   schemaFields,
   scopeKey,
@@ -424,6 +426,39 @@ describe('M5 WP-2b what the device offers', () => {
       expect(blockedReason([builtIn])).toBe('built_in')
       expect(blockedReason([member('x', 1, ['v'], 'ocsp_stapling'), www])).toBeNull()
       expect(blockedReason([])).toBeNull()
+    })
+
+    it('offers the group a push will create instead of the built-in one it replaces', () => {
+      const shared = member('LOCAL_CERT_GROUP', 1, ['vs-default', 'vs-own'], 'built_in')
+      const base = member('crx-own_certgrp', 1, ['vs-own'])
+      const created: ScopeOption = {
+        ...base,
+        details: { certificate: 'Factory', profile: 'own', replaced_group: 'LOCAL_CERT_GROUP' },
+      }
+      const servers = virtualServers([created, shared, www])
+      expect(servers.map((s) => s.members)).toEqual([[www], [www], [shared], [created]])
+      expect(soleMember(servers[3]?.members ?? [])).toBe(created)
+      expect(replacedGroup(created)).toBe('LOCAL_CERT_GROUP')
+      expect(replacedGroup(shared)).toBeNull()
+      expect(replacedGroup(null)).toBeNull()
+    })
+
+    it('shows the way from the virtual server down to the certificate', () => {
+      const option: ScopeOption = {
+        ...www,
+        details: { certificate: 'www-2026', default: 'enable', profile: 'own' },
+      }
+      expect(placeSteps('vs-a', option)).toEqual([
+        { kind: 'server', name: 'vs-a', note: null },
+        { kind: 'profile', name: 'own', note: null },
+        { kind: 'group', name: 'sites', note: null },
+        { kind: 'member', name: '1', note: 'default' },
+        { kind: 'certificate', name: 'www-2026', note: null },
+      ])
+      // A read stored before the profile was reported, and a group still to be created.
+      const bare = placeSteps('vs-a', { ...www, details: { replaced_group: 'LOCAL_CERT_GROUP' } })
+      expect(bare.map((s) => s.name)).toEqual(['vs-a', null, 'sites', '1', null])
+      expect(bare.map((s) => s.note)).toEqual([null, null, 'create', null, null])
     })
   })
 

@@ -24,6 +24,7 @@ import {
   adomOf,
   inventoryOptions,
   listsOtherAdoms,
+  replacedGroup,
   scopeKey,
   vdomRows,
   type VdomRow,
@@ -75,9 +76,15 @@ const unsupportedLabel = (code: string) =>
   te(`bindings.inventory.unsupported.${code}`) ? t(`bindings.inventory.unsupported.${code}`) : code
 
 function status(row: ScopeOption) {
-  return row.unsupported
-    ? h(StatusBadge, { status: 'unknown', label: unsupportedLabel(row.unsupported) })
-    : h(StatusBadge, { status: 'valid', label: t('bindings.inventory.supported') })
+  if (row.unsupported) {
+    return h(StatusBadge, { status: 'unknown', label: unsupportedLabel(row.unsupported) })
+  }
+  // FortiADC (M5 WP-4b): the group is not on the device yet.
+  const label =
+    replacedGroup(row) === null
+      ? t('bindings.inventory.supported')
+      : t('bindings.virtualServer.notes.create')
+  return h(StatusBadge, { status: 'valid', label })
 }
 
 /** FortiWeb ADOMs (M5 WP-2i): which ADOM an option is in; shown by default when the target
