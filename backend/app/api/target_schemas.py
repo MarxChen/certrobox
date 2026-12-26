@@ -9,12 +9,14 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
+from app.agent.protocol import SERVERS_MAX
 from app.models.target import (
     CONFIRM_MAX,
     HOST_MAX,
     KIND_MAX,
     NAME_MAX,
     PINS_MAX,
+    SERVER_MAX,
     SERVICE_MAX,
 )
 
@@ -31,6 +33,20 @@ Confirm = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=CONFIRM_MAX)
 ]
 Params = Annotated[dict[str, Any], Field(max_length=32)]
+
+
+class ServerConfirmIn(BaseModel):
+    """The SSL Check address of one server that presents the binding's certificate (M5 WP-4m);
+    None: this one is not checked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # As the target's last read names it in ``used_by``.
+    server: Annotated[str, Field(min_length=1, max_length=SERVER_MAX)]
+    confirm: Confirm | None = None
+
+
+ServerConfirms = Annotated[list[ServerConfirmIn], Field(max_length=SERVERS_MAX)]
 
 
 class TargetCreate(BaseModel):
@@ -139,17 +155,22 @@ class BindingCreate(BaseModel):
     scope: Annotated[dict[str, Any], Field(max_length=8)] = Field(default_factory=dict)
     certificate_id: uuid.UUID
     confirm: Confirm | None = None
+    # Instead of ``confirm``, for services checked per server (M5 WP-4m).
+    confirms: ServerConfirms = []
 
 
 class BindingUpdate(BaseModel):
-    """Absent fields stay; ``confirm: null`` removes the confirmation address. Changing the
-    certificate clears the current version (it was a version of the old certificate). The
-    service and its scope cannot change (W1-c): delete the binding and create another."""
+    """Absent fields stay; ``confirm: null`` removes the confirmation address. ``confirms`` is
+    the whole list of addresses per server (M5 WP-4m) and takes the place of ``confirm``; a
+    server with the same address as before keeps its last check. Changing the certificate clears
+    the current version (it was a version of the old certificate). The service and its scope
+    cannot change (W1-c): delete the binding and create another."""
 
     model_config = ConfigDict(extra="forbid")
 
     certificate_id: uuid.UUID | None = None
     confirm: Confirm | None = None
+    confirms: ServerConfirms | None = None
 
 
 class ScopeUsage(BaseModel):
@@ -160,12 +181,26 @@ class ScopeUsage(BaseModel):
 
     FortiADC (M5 WP-4l), one entry per virtual server in ``used_by``, null where the read does
     not tell, empty when it tells for none: ``addresses`` where it listens (``<ip>:<ports>``),
-    ``client_sni`` whether its client SSL profile requires clients to send SNI."""
+    ``client_sni`` whether its client SSL profile requires clients to send SNI, ``profiles``
+    that profile (WP-4m)."""
 
     used_by: list[str]
     read_at: datetime
     addresses: list[str | None] = []
     client_sni: list[bool | None] = []
+    profiles: list[str | None] = []
+
+
+class ServerCheckOut(BaseModel):
+    """The SSL Check of one server of a binding (M5 WP-4m): the fields of ``BindingOut``."""
+
+    server: str
+    confirm: str | None
+    check_state: str
+    check_result: str | None
+    checked_at: datetime | None
+    observed_fingerprint: str | None
+    observed_at: datetime | None
 
 
 class BindingOut(BaseModel):
@@ -186,6 +221,10 @@ class BindingOut(BaseModel):
     check_state: str
     check_result: str | None
     checked_at: datetime | None
+    # Services checked per server (M5 WP-4m): every server with a check of its own, without
+    # those the last read no longer lists. ``check_state`` is then the worst of them,
+    # ``check_result`` that one's, and ``checked_at`` the oldest (None: one was never checked).
+    checks: list[ServerCheckOut] = []
     current_version_id: uuid.UUID | None
     observed_fingerprint: str | None
     observed_at: datetime | None
@@ -215,6 +254,8 @@ class DeviceKindOut(BaseModel):
     remove_when_unused: list[str] = []
     # JSON Schema of each service's scope (M5 WP-1); services not listed take none.
     scopes: dict[str, dict[str, Any]] = {}
+    # Services whose bindings have an SSL Check address per server (M5 WP-4m).
+    checks_per_server: list[str] = []
     # The device's scope options can be read from it (M5 WP-2b, W2b-a).
     inventory: bool = False
 

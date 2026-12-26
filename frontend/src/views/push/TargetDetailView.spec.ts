@@ -1,5 +1,5 @@
 /**
- * M5 WP-4l: what the lists of a FortiADC target show, read from the mounted page, also for an
+ * M5 WP-4l, WP-4m: what the lists of a FortiADC target show, read from the mounted page, also for an
  * account that arranged the binding list before the columns for virtual servers were there.
  */
 
@@ -14,14 +14,16 @@ import type { Binding } from '@/api/targets'
 import { i18n } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 
-const { bindings, get, inventory } = vi.hoisted(() => ({
+const { bindings, checkBinding, get, inventory } = vi.hoisted(() => ({
   bindings: vi.fn(),
+  checkBinding: vi.fn(),
   get: vi.fn(),
   inventory: vi.fn(),
 }))
 vi.mock('@/api/targets', () => ({
   targetsApi: {
     bindings,
+    checkBinding,
     get,
     inventory,
     deviceKinds: () =>
@@ -37,6 +39,9 @@ vi.mock('@/api/targets', () => ({
       ]),
   },
 }))
+vi.mock('@/api/certificates', () => ({
+  certificatesApi: { versions: () => Promise.resolve([]) },
+}))
 vi.mock('@/api/tenants', () => ({
   tenantsApi: { list: () => Promise.resolve([]) },
   sitesApi: { list: () => Promise.resolve([]) },
@@ -50,6 +55,7 @@ const { default: TargetDetailView } = await import('./TargetDetailView.vue')
 const SHARED = { group: 'sites', member: 1, vdom: 'global' }
 const USED_BY = ['root: root-vs', 'vd1: vd1-vs']
 const READ_AT = '2026-12-26T11:42:00Z'
+const CHECK = { check_result: 'ok', checked_at: READ_AT, observed_at: READ_AT }
 const BOUND = {
   id: 'b1',
   target_id: 't1',
@@ -58,9 +64,27 @@ const BOUND = {
   scope: SHARED,
   certificate_id: 'c1',
   certificate_name: 'www.example.com',
-  confirm: '172.16.0.164:443',
-  check_state: 'not_checked',
+  confirm: null,
+  check_address: null,
+  check_state: 'mismatch',
+  checks: [
+    {
+      ...CHECK,
+      server: USED_BY[0],
+      confirm: 'www.example.com@10.16.0.64:443',
+      check_state: 'match',
+      observed_fingerprint: 'aa'.repeat(32),
+    },
+    {
+      ...CHECK,
+      server: USED_BY[1],
+      confirm: 'www.example.com@172.16.0.164:443',
+      check_state: 'mismatch',
+      observed_fingerprint: 'bb'.repeat(32),
+    },
+  ],
   usage: {
+    profiles: ['p1', 'p2'],
     used_by: USED_BY,
     read_at: READ_AT,
     addresses: ['10.16.0.64:443', '172.16.0.164:443'],
@@ -68,15 +92,35 @@ const BOUND = {
   },
 } as unknown as Binding
 
+const ADMIN: Me['roles'] = [
+  {
+    role: 'tenant_admin',
+    tenant_id: 'o1',
+    site_id: null,
+    permissions: ['target.manage', 'push.execute'],
+  },
+]
+
 let app: VueApp | null = null
 let el: HTMLElement
 
-async function open(rows: Binding[], tables: Record<string, TableLayout> = {}): Promise<void> {
+async function settle(): Promise<void> {
+  for (let i = 0; i < 12; i++) {
+    await Promise.resolve()
+    await nextTick()
+  }
+}
+
+async function open(
+  rows: Binding[],
+  tables: Record<string, TableLayout> = {},
+  roles: Me['roles'] = [],
+): Promise<void> {
   bindings.mockResolvedValue(rows)
   const pinia = createPinia()
   setActivePinia(pinia)
   const preferences = { theme: 'light', table_density: 'compact', tables }
-  useAuthStore().me = { roles: [], preferences } as unknown as Me
+  useAuthStore().me = { roles, preferences } as unknown as Me
   const page = { render: () => null }
   const router = createRouter({
     history: createMemoryHistory(),
@@ -92,10 +136,7 @@ async function open(rows: Binding[], tables: Record<string, TableLayout> = {}): 
       h(NMessageProvider, () => h(NDialogProvider, () => h(TargetDetailView, { id: 't1' }))),
   })
   app.use(pinia).use(i18n).use(router).mount(el)
-  for (let i = 0; i < 12; i++) {
-    await Promise.resolve()
-    await nextTick()
-  }
+  await settle()
 }
 
 const table = (key: string) => {
@@ -118,7 +159,15 @@ function cells(key: string, row = 0): Record<string, string[]> {
 }
 
 beforeEach(() => {
-  get.mockResolvedValue({ id: 't1', name: 'FADC-804', kind: 'fortiadc', params: {} })
+  get.mockResolvedValue({
+    id: 't1',
+    tenant_id: 'o1',
+    site_id: 's1',
+    name: 'FADC-804',
+    kind: 'fortiadc',
+    params: {},
+    locked_at: null,
+  })
   inventory.mockResolvedValue({
     read_at: READ_AT,
     certificates: [],
@@ -150,24 +199,73 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-describe('M5 WP-4l the lists of a FortiADC target', () => {
-  it('shows a binding by its virtual servers, a line each in every column of theirs', async () => {
+/** The buttons of a row, by their text. */
+const button = (row: number, label: string) => {
+  const tr = table('target_bindings').querySelectorAll('tbody tr')[row]
+  const found = [...(tr?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label)
+  if (!found) throw new Error(`no ${label} in row ${row}`)
+  return found
+}
+
+describe('M5 WP-4m the lists of a FortiADC target', () => {
+  it('has one row per virtual server, each with its own SSL Check', async () => {
     await open([BOUND])
-    expect(titles('target_bindings').slice(0, 6)).toEqual([
+    expect(titles('target_bindings').slice(0, 7)).toEqual([
       '服務',
       'Virtual Server IP',
+      'SSL Profile',
       'SNI',
       'VDOM',
       '憑證群組',
       '憑證',
     ])
-    expect(cells('target_bindings')).toMatchObject({
-      服務: ['Virtual Server（root-vs）', 'Virtual Server（vd1-vs）'],
-      'Virtual Server IP': ['10.16.0.64:443', '172.16.0.164:443'],
-      SNI: ['停用', '啟用'],
-      VDOM: ['root', 'vd1'],
+    expect(table('target_bindings').querySelectorAll('tbody tr')).toHaveLength(2)
+    expect(cells('target_bindings', 0)).toMatchObject({
+      服務: ['Virtual Server（root-vs）'],
+      'Virtual Server IP': ['10.16.0.64:443'],
+      'SSL Profile': ['p1（Client）'],
+      SNI: ['停用'],
+      VDOM: ['root'],
       憑證群組: ['sites'],
+      'SSL Check 狀態': ['一致'],
+      'SSL Check 位址': ['www.example.com@10.16.0.64:443'],
     })
+    expect(cells('target_bindings', 1)).toMatchObject({
+      服務: ['Virtual Server（vd1-vs）'],
+      'Virtual Server IP': ['172.16.0.164:443'],
+      'SSL Profile': ['p2（Client）'],
+      SNI: ['啟用'],
+      VDOM: ['vd1'],
+      'SSL Check 狀態': ['不一致'],
+      'SSL Check 位址': ['www.example.com@172.16.0.164:443'],
+    })
+  })
+
+  it('checks the virtual server of the row, and shows its new state there', async () => {
+    await open([BOUND], {}, ADMIN)
+    const [first, second] = BOUND.checks ?? []
+    checkBinding.mockResolvedValue({
+      ...BOUND,
+      checks: [first, { ...second, check_state: 'match' }],
+    })
+    button(1, 'SSL Check').click()
+    await settle()
+    expect(checkBinding).toHaveBeenCalledWith('b1', 'vd1: vd1-vs')
+    expect(cells('target_bindings', 1)['SSL Check 狀態']).toEqual(['一致'])
+  })
+
+  it('says in the delete and push dialogs that both virtual servers are affected', async () => {
+    await open([BOUND], {}, ADMIN)
+    button(1, '刪除').click()
+    await settle()
+    expect(document.body.textContent).toContain(
+      'root-vs (root)、vd1-vs (vd1) 共用設備上的同一張憑證，也共用這個綁定',
+    )
+    button(0, '立即推送').click()
+    await settle()
+    expect(document.body.textContent).toContain(
+      'root-vs (root)、vd1-vs (vd1) 共用設備上的同一張憑證，會一起換成新憑證',
+    )
   })
 
   it('has them beside the service for an account that arranged the list before', async () => {
@@ -178,9 +276,10 @@ describe('M5 WP-4l the lists of a FortiADC target', () => {
       widths: { certificate: 260 },
     }
     await open([BOUND], { target_bindings: stored })
-    expect(titles('target_bindings').slice(0, 7)).toEqual([
+    expect(titles('target_bindings').slice(0, 8)).toEqual([
       '服務',
       'Virtual Server IP',
+      'SSL Profile',
       'SNI',
       'VDOM',
       '憑證群組',
@@ -191,7 +290,7 @@ describe('M5 WP-4l the lists of a FortiADC target', () => {
   })
 
   it('names the group and says why when no virtual server is known', async () => {
-    const unread = { ...BOUND, usage: null }
+    const unread = { ...BOUND, checks: [], usage: null }
     const unused = { ...BOUND, id: 'b2', usage: { used_by: [], read_at: READ_AT } }
     const management = { ...BOUND, id: 'b3', service: 'management', scope: {}, usage: null }
     await open([unread, unused, management])
@@ -211,7 +310,7 @@ describe('M5 WP-4l the lists of a FortiADC target', () => {
     expect(titles(key)).toEqual([
       'Virtual Server',
       'Virtual Server IP',
-      'Client SSL Profile',
+      'SSL Profile',
       'SNI',
       'VDOM',
       '憑證群組',
@@ -222,7 +321,7 @@ describe('M5 WP-4l the lists of a FortiADC target', () => {
     expect(cells(key, 1)).toMatchObject({
       'Virtual Server': ['vd1-vs'],
       'Virtual Server IP': ['172.16.0.164:443'],
-      'Client SSL Profile': ['p2'],
+      'SSL Profile': ['p2（Client）'],
       SNI: ['啟用'],
       VDOM: ['vd1'],
     })

@@ -32,8 +32,11 @@ import {
   isActive,
   jobLevel,
   seconds,
+  serversWithoutIt,
+  warnedServers,
   warnings,
 } from '@/composables/pushJobs'
+import { serverText } from '@/composables/targets'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
@@ -60,7 +63,21 @@ const resultLabel = computed(() => {
   const current = job.value
   return current ? pushLabels.result(current) : ''
 })
-const jobWarnings = computed(() => warnings(job.value?.result ?? null))
+const serverNames = (servers: readonly string[]) =>
+  servers.map(serverText).join(t('common.listSeparator'))
+/** One about virtual servers names them (M5 WP-4m). */
+const jobWarnings = computed(() => {
+  const current = job.value
+  if (!current) return []
+  return warnings(current.result).map((code) => {
+    const text = pushLabels.warning(code)
+    const names = serverNames(warnedServers(current, code))
+    return names ? t('push.detail.serverWarning', { names, text }) : text
+  })
+})
+const withoutIt = computed(() =>
+  job.value?.outcome === 'partly_confirmed' ? serverNames(serversWithoutIt(job.value)) : null,
+)
 const deleted = computed(() => deletedObjects(job.value?.result ?? null))
 const canPush = computed(
   () =>
@@ -79,6 +96,7 @@ const binding = computed<PushBinding | null>(() =>
         target_name: job.value.target_name,
         service: job.value.service,
         scope: job.value.scope,
+        usage: job.value.usage,
       }
     : null,
 )
@@ -131,6 +149,21 @@ onBeforeUnmount(() => {
       :title="t('push.detail.lockedTitle')"
     >
       {{ t('push.detail.lockedBody') }}
+      <router-link
+        class="crx-link"
+        :to="{ name: 'target-detail', params: { id: job.target_id } }"
+      >
+        {{ t('push.detail.toTarget') }}
+      </router-link>
+    </n-alert>
+
+    <n-alert
+      v-if="job && withoutIt !== null"
+      key="partly"
+      type="warning"
+      :title="t('push.detail.partlyTitle')"
+    >
+      {{ t('push.detail.partlyBody', { names: withoutIt }) }}
       <router-link
         class="crx-link"
         :to="{ name: 'target-detail', params: { id: job.target_id } }"
@@ -247,7 +280,7 @@ onBeforeUnmount(() => {
           v-if="jobWarnings.length > 0"
           :label="t('push.detail.warnings')"
         >
-          {{ jobWarnings.map((w) => pushLabels.warning(w)).join(t('common.listSeparator')) }}
+          {{ jobWarnings.join(t('common.listSeparator')) }}
         </n-descriptions-item>
         <n-descriptions-item :label="t('push.columns.created')">
           {{ labels.dateTime(job.created_at) }}

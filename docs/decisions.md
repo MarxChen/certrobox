@@ -4619,3 +4619,39 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 - 設備沒有回報、清單太長被截斷，或讀取結果是升級前的，都顯示「—」，不猜測。SNI 要重新讀取設備一次才會出現；IP 在原本的讀取結果就有。
 
 內容：後端 `app/connectors/fortiadc.py`（讀取結果多一個說明欄位 `client_sni`）、`app/push/last_read.py`、`target_schemas.py`、`routes/targets.py`；前端 `TargetDetailView.vue`、`TargetInventoryCard.vue`、`virtualServers.ts`、`targets.ts`、`usePushLabels.ts`、`table-columns/layout.ts`、文字；測試含實際掛載推送目標頁的 `TargetDetailView.spec.ts`（新）；`docs/connectors/fortiadc.md`、`status.md`、README。API 只在 `usage` 增加 `addresses` 與 `client_sni`。沒有改資料表、Connector 介面、工作協定、推送與回滾流程。
+
+結果：PR #107（2026-12-26 20:08 合併，main `97dedaa`）。crx-dev 實測 9 項通過（2026-12-26 20:25）。手動檢查由專案負責人暫停，等 WP-4m 完成後重新列清單。Q-1 與 Q-2 的「一個綁定一列、每個 Virtual Server 一行」由 WP-4m 改為一個 Virtual Server 一列。
+
+## M5 WP-4m：FortiADC 綁定一個 Virtual Server 一列，各自 SSL Check（2026-12-26）
+
+範圍：專案負責人 2026-12-26 20:25 的意見。綁定清單要以 Virtual Server 劃分，並加上 SSL Profile 欄，用括號區分 Client 與 Server。「每個 Virtual Server 各自 SSL Check」於 23:33 選定（R-1～R-4 一起核准），S-7 於 23:36 選定（S-1～S-8 一起核准）。分支 `feat/m5-wp4m-fortiadc-server-rows`，從 main `97dedaa` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| R-1 | 綁定清單一個 Virtual Server 一列，推送目標頁與憑證明細頁都是；群組有多張憑證（SNI）時每張一列（修改 Q-1） |
+| R-2 | 新增「SSL Profile」欄，寫成「名稱（Client）」；「設備上的 Virtual Server」的「Client SSL Profile」欄改成同樣的名稱與寫法（修改 P-3、Q-4） |
+| R-3 | 每個 Virtual Server 有自己的 SSL Check 位址與狀態（S-1～S-8） |
+| R-4 | 每列都有推送、SSL Check、編輯、刪除；推送與刪除的對話框列出會一起受影響的 Virtual Server |
+| S-1 | 一個綁定存多個 SSL Check 位址，每個 Virtual Server 一個。新資料表 `binding_check`（migration `0023`），原有的位址移到 IP 與埠相符的 Virtual Server |
+| S-2 | 新增與編輯綁定時，共用這張憑證的每個 Virtual Server 各有一欄位址，自動帶入 IP 與埠；清空的不檢查 |
+| S-3 | 每列的「SSL Check」只檢查那一個 Virtual Server，狀態與偵測到的憑證各自記錄 |
+| S-4 | 推送前每個位址都要對到自己的 Virtual Server，任何一個填錯就停下，不改設備，並寫出是哪一個 |
+| S-5 | 推送後同時檢查每個位址 |
+| S-6 | 推送前就連不到的 Virtual Server 不觸發回滾，結果標示哪一個沒有確認到 |
+| S-7 | 推送後至少一個確認換成新憑證，就保留新憑證，並標示沒有換成功的；全部都沒有換成功才回滾 |
+| S-8 | 推送紀錄列出每個 Virtual Server 的結果；從設備移除時也逐一確認新憑證不再出現 |
+
+### 判讀
+
+- S-7 沒有採用建議的「有一個失敗就全部回滾」：一個 Virtual Server 有問題時，不擋住其他的更新。代價是沒有換成功的網站可能持續中斷，所以另立結果 `partly_confirmed`（部分成功），不算成功：推送紀錄用警告色並寫出名稱，通知鈴也會列出，目標不鎖定。
+- 部分成功時設備上用的已經是新憑證，所以更新綁定的目前版本，排延後清理時也保留這次的物件。
+- 回滾一定影響全部，無法只換回其中一個。回滾後，推送前連得到的每個 Virtual Server 都要換回原本的憑證，才算已回滾。
+- S-4 比 WP-4e 嚴格：填到同一個群組的另一個 Virtual Server 也停下。兩個出示同一張憑證，光看憑證分不出來，狀態會記到錯的那一個。
+- 位址只能設定給上次讀取設備時列出的 Virtual Server；讀不到設備而手動填寫群組時，仍用原本的單一位址 `confirm`。兩種不能同時使用。
+- 推送紀錄、通知與拓撲圖仍是一個綁定一筆，因為推送本來就是一次換全部。拓撲圖的 SSL Check 狀態取最差的一個。
+- 工作協定只新增選填欄位（`confirms`、`servers`）與一個結果值，舊訊息照樣能解析；其他設備維持單一位址，判斷不變。
+- DNS over TLS / HTTPS 與 Real Server SSL Profile 的憑證這次只納入清單的設計，不實作：前者不屬於任何 Virtual Server，會自成一列；後者用「（Server）」標示。
+
+內容：後端 `app/agent/protocol.py`、`decision.py`、`address_guard.py`、`runner.py`、`app/push/run.py`、`check_address.py`、`binding_check.py`、`last_read.py`、`app/models/target.py`、`alembic/versions/0023_binding_check.py`（新）、`routes/targets.py`、`routes/notifications.py`、`target_schemas.py`、`app/connectors/devices.py`（設備定義 `checks_per_server`）、`fortiadc.py`（只登記服務）、`app/egress/client.py`；前端 `bindingRows.ts`、`serverAddresses.ts`（新）、`useBindingCheck.ts`、`TargetDetailView.vue`、`CertificateBindingsCard.vue`、`BindingDialog.vue`、`PushDialog.vue`、`TargetInventoryCard.vue`、`PushJobDetailView.vue`、文字；測試 `test_agent_servers.py`、`test_push_servers.py`（新）與前端掛載測試；`docs/ui/components/TopologyCanvas.md`（部分成功的顏色）、`docs/connectors/fortiadc.md`、`status.md`、README。沒有改 Connector 介面。

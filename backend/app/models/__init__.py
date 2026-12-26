@@ -33,7 +33,7 @@ from app.models.password_policy import PasswordHistory, PasswordPolicy
 from app.models.push import PushJob, PushJobStep, PushJobType, PushStatus, PushTrigger
 from app.models.replacement_policy import ReplacementPolicy
 from app.models.setting import SystemSetting
-from app.models.target import Binding, Target, TargetInventory
+from app.models.target import Binding, BindingCheck, Target, TargetInventory
 from app.models.tenant import Site, Tenant
 from app.models.truststore import TrustRoot, TrustStoreEntry, TrustStoreStatus, TrustStoreVersion
 from app.models.user import RoleAssignment, User, UserIdentity, UserTrustedIP
@@ -43,6 +43,7 @@ __all__ = [
     "AuditLog",
     "AuditResult",
     "Binding",
+    "BindingCheck",
     "CertSource",
     "CertVersion",
     "Certificate",

@@ -8,13 +8,22 @@ service presents its certificate. Left empty (decided 2026-12-09 11:02):
   rolled back on failure;
 - any other service is not checked ("not set"): its certificate is served elsewhere (another
   port or address) and checking the management port would compare the wrong certificate.
+
+A certificate that several servers of the device present (``DeviceDefinition.checks_per_server``,
+FortiADC virtual servers; M5 WP-4m) has an address and a last check for each in ``binding_check``,
+and ``binding.confirm`` is empty.
 """
 
 import ipaddress
+import uuid
+from collections.abc import Collection
 from enum import StrEnum
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.connectors.devices import DeviceDefinition
-from app.models import Binding, Target
+from app.models import Binding, BindingCheck, Target
 
 # check_result for a measurement that answered (app.probe's codes otherwise).
 CHECK_OK = "ok"
@@ -59,8 +68,40 @@ def check_address(
     return None
 
 
+async def server_checks(
+    db: AsyncSession, binding_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, list[BindingCheck]]:
+    """The checks per server of the bindings that have them (M5 WP-4m), by server name. The
+    caller has already checked that the bindings can be read."""
+    found: dict[uuid.UUID, list[BindingCheck]] = {}
+    if binding_ids:
+        rows = await db.scalars(
+            select(BindingCheck)
+            .where(BindingCheck.binding_id.in_(binding_ids))
+            .order_by(BindingCheck.server)
+        )
+        for row in rows:
+            found.setdefault(row.binding_id, []).append(row)
+    return found
+
+
+# A binding's state from its servers': the first of these that one of them has.
+_WORST = (
+    CheckState.MISMATCH,
+    CheckState.OLDER,
+    CheckState.UNREACHABLE,
+    CheckState.NOT_CHECKED,
+    CheckState.MATCH,
+)
+
+
+def worst_state(states: Collection[CheckState]) -> CheckState:
+    """What the one-line views (topology) show for a binding with a check per server."""
+    return next((state for state in _WORST if state in states), CheckState.NOT_SET)
+
+
 def check_state(
-    binding: Binding,
+    binding: Binding | BindingCheck,
     *,
     configured: bool,
     current_fingerprint: str | None,

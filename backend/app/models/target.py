@@ -38,6 +38,8 @@ HOST_MAX = 253
 KIND_MAX = 32
 SERVICE_MAX = 32
 CONFIRM_MAX = 300
+# The agent protocol's limit of a name in ``used_by``.
+SERVER_MAX = 200
 LOCK_CODE_MAX = 64
 CHECK_RESULT_MAX = 64
 # Pinned management certificate fingerprints per target (the tls_pins_count check).
@@ -127,6 +129,8 @@ class Binding(Base):
         UniqueConstraint(
             "target_id", "service", "scope", name="uq_binding_target_id_service_scope"
         ),
+        # For the composite foreign key of ``binding_check``.
+        UniqueConstraint("id", "tenant_id", name="uq_binding_id_tenant_id"),
         CheckConstraint("jsonb_typeof(scope) = 'object'", name="scope_object"),
         ForeignKeyConstraint(
             ["target_id", "tenant_id"],
@@ -183,6 +187,37 @@ class Binding(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class BindingCheck(Base):
+    """The SSL Check of one server of a binding whose certificate several servers present
+    (FortiADC virtual servers; M5 WP-4m, migration 0023). ``Binding.confirm`` is then empty.
+    A server without a row, or with ``confirm`` empty, is not checked."""
+
+    __tablename__ = "binding_check"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["binding_id", "tenant_id"],
+            ["binding.id", "binding.tenant_id"],
+            name="fk_binding_check_binding_tenant",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "observed_fingerprint IS NULL OR observed_fingerprint ~ '^[0-9a-f]{64}$'",
+            name="observed_fingerprint_hex",
+        ),
+    )
+
+    binding_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    # As the device's read names it in ``used_by``, with its VDOM when the group is global.
+    server: Mapped[str] = mapped_column(String(SERVER_MAX), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    # As ``Binding``: the address, the last measurement and the last check.
+    confirm: Mapped[str | None] = mapped_column(String(CONFIRM_MAX))
+    observed_fingerprint: Mapped[str | None] = mapped_column(CHAR(64))
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    check_result: Mapped[str | None] = mapped_column(String(CHECK_RESULT_MAX))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TargetInventory(Base):

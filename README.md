@@ -279,7 +279,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前有 `proxmox`（M4 WP-5b）、`fortigate`（M4 WP-6）、`fortiweb`（M5 WP-2）與 `fortiadc`（M5 WP-4）。
 - **帳密**：`PUT /api/targets/{id}/credential`，經 vault 加密，**只能寫不能讀**；API 只回「已設定／未設定」與時間。
-- **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全組織共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。
+- **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全組織共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。多個 Virtual Server 共用憑證的服務（FortiADC 的 `cert_group`）用 `confirms` 為每個 Virtual Server 各設一個 SSL Check 位址，取代 `confirm`；`POST /api/bindings/{id}/check?server=<名稱>` 只檢查其中一個（M5 WP-4m）。
 - **權限**：`target.manage`（系統管理員、組織管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
 - 畫面在 WP-4。
 
@@ -343,7 +343,8 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。中繼跟著憑證命名（`<憑證名稱>_chainca`、`<憑證名稱>_chaincagrp`，最長 35 字，M5 WP-4d）。開了 VDOM 時，全域的群組只匯入一份到全域，使用它的所有 VDOM 一起換（M5 WP-4i）；VDOM 自己的群組各匯入一份到那個 VDOM，名稱已被別處使用時加上 VDOM 名稱（M5 WP-4g）。使用同一個群組的 Virtual Server 會一起換。
 - 從設備移除時，管理介面換回出廠 `Factory`；`cert_group` 還在使用 CertRoboX 推送的憑證時，先換回推送前的憑證（自動建立的群組則讓 Profile 改回內建群組並刪除該群組），再刪除（M5 WP-4c）。推送前的憑證已不在設備上，或自動建立的群組裡還有其他憑證時，不改設備。讀取設備的 API 與 FortiWeb 相同，列出群組成員與使用它的 Virtual Server。
 - 新增綁定（M5 WP-4b）：上次讀取超過 10 分鐘時會自動讀一次設備（M5 WP-4f，FortiWeb 與 FortiGate 也適用），也可以按「從設備讀取」；選 Virtual Server 後，自動帶出 Client SSL Profile、憑證群組與成員，以階梯圖顯示；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備，或群組還沒有 Virtual Server 使用時，可以改成手動填寫，不必選 Virtual Server。
-- FortiADC 的畫面以 Virtual Server 為主（M5 WP-4j）：設備清單、綁定清單、推送紀錄與拓撲圖都寫 Virtual Server 與它的 VDOM。使用同一個憑證群組的 Virtual Server 共用一個綁定，選到已經綁定的會直接打開那個綁定。使用中的憑證是 CertRoboX 管理的，就自動選好並顯示 CertRoboX 的名稱與版本。清單另外列出 Virtual Server 的 IP 與埠，以及 SNI（Client SSL Profile 的「Client SNI Required」）是否啟用（M5 WP-4l）。
+- FortiADC 的畫面以 Virtual Server 為主（M5 WP-4j）：設備清單、綁定清單、推送紀錄與拓撲圖都寫 Virtual Server 與它的 VDOM。使用同一個憑證群組的 Virtual Server 共用一個綁定，選到已經綁定的會直接打開那個綁定。使用中的憑證是 CertRoboX 管理的，就自動選好並顯示 CertRoboX 的名稱與版本。清單另外列出 Virtual Server 的 IP 與埠，以及 SNI（Client SSL Profile 的「Client SNI Required」）是否啟用（M5 WP-4l）。綁定清單一個 Virtual Server 一列，另有 SSL Profile 欄（M5 WP-4m）。
+- 每個 Virtual Server 各自 SSL Check（M5 WP-4m）：共用一張憑證的 Virtual Server 各有自己的位址與狀態，推送前後逐一確認。至少一個確認換成新憑證就保留，並標示沒有換成功的（「部分成功」）；全部都沒有換成功才回滾。任何一個位址填錯就在改動設備之前停下。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
@@ -368,7 +369,7 @@ UI 文字一律放在 `src/i18n/locales/`，預設繁體中文。
 ### 推送畫面（M4 WP-4）
 
 - 選單「推送 → 推送目標」：新增目標（種類、Site、主機、埠；主機是網域名稱時可選填登錄 IP；設備參數依種類自動產生欄位）→ 在目標頁設定帳密（密碼與 Token 只能寫入；帳號、Token ID 這類識別欄位會顯示，更換時預先帶入）→「讀取目前指紋」並與設備畫面比對後釘選 → 新增綁定（服務、憑證、SSL Check 位址）。
-- SSL Check 位址是這個服務對外出示憑證的位址，推送前後連線比對指紋，失敗時回滾。管理服務會自動帶入目標的「主機（@登錄 IP）:埠」，沒有修改或留空時跟著目標的設定（M5 WP-4h）；其他服務留空就不做 TLS 檢查，改在推送後讀回設備的設定：指向這次推送的憑證時結果是「已寫入，設備設定已確認」，否則「已寫入，未能確認」（M5 WP-3b）。推送前就連不到 SSL Check 位址時，推送後只再試一次。推送前位址出示的不是這個服務目前的憑證時就停下，不改設備；FortiADC 先對照 Virtual Server 的 IP 與埠，新增綁定時也會自動帶入（M5 WP-4e），位址不符又只出示出廠憑證時一樣停下（M5 WP-4h）。綁定表格有「SSL Check 狀態」（一致／舊版本／不一致／連不到／尚未檢查／未設定），有 `push.execute` 的人可按「SSL Check」立即檢查一次（唯讀 TLS 握手，同一綁定 30 秒一次）。
+- SSL Check 位址是這個服務對外出示憑證的位址，推送前後連線比對指紋，失敗時回滾。管理服務會自動帶入目標的「主機（@登錄 IP）:埠」，沒有修改或留空時跟著目標的設定（M5 WP-4h）；其他服務留空就不做 TLS 檢查，改在推送後讀回設備的設定：指向這次推送的憑證時結果是「已寫入，設備設定已確認」，否則「已寫入，未能確認」（M5 WP-3b）。推送前就連不到 SSL Check 位址時，推送後只再試一次。推送前位址出示的不是這個服務目前的憑證時就停下，不改設備；FortiADC 先對照 Virtual Server 的 IP 與埠，新增綁定時也會自動帶入（M5 WP-4e），位址不符又只出示出廠憑證時一樣停下（M5 WP-4h）。綁定表格有「SSL Check 狀態」（一致／舊版本／不一致／連不到／尚未檢查／未設定），有 `push.execute` 的人可按「SSL Check」立即檢查一次（唯讀 TLS 握手，同一綁定 30 秒一次；FortiADC 每個 Virtual Server 各自檢查、各自計時，M5 WP-4m）。
 - 刪除綁定時，若這種設備的服務有登記原本的憑證（PVE 管理介面：`pve-ssl.pem`），且你同時有 `target.manage` 與 `push.execute`，可勾選「也從設備移除這張憑證」：排一個「從設備移除」工作，先確認設備上的是這張憑證，再換回設備原本的憑證並確認；成功後才刪除綁定，失敗時綁定保留，不回滾。PVE 移除後管理介面的指紋會改變，要重新讀取並釘選。
 - 目標被回滾失敗鎖定時，目標頁上方有紅色提示，有 `target.manage` 的人填理由後可解除。
 - 憑證明細的「綁定」區塊列出這張憑證綁在哪些目標；標題後面的「在拓撲圖查看」打開憑證拓撲圖。

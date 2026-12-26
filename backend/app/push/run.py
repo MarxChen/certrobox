@@ -56,6 +56,8 @@ from app.agent.protocol import (
     RemoveJobMessage,
     RemovePayload,
     ResultMessage,
+    ServerCheck,
+    ServerConfirm,
     TargetSpec,
 )
 from app.agent.runner import BINDING_VERIFIED, Agent, AgentDeps
@@ -74,6 +76,7 @@ from app.egress.guard import Resolver, system_resolver
 from app.models import (
     AuditResult,
     Binding,
+    BindingCheck,
     Certificate,
     CertVersion,
     PushJob,
@@ -84,10 +87,10 @@ from app.models import (
     TargetInventory,
 )
 from app.models.push import CODE_MAX, DETAIL_MAX
-from app.models.target import PINS_MAX
+from app.models.target import CHECK_RESULT_MAX, PINS_MAX
 from app.push import pin_info
 from app.push import service as svc
-from app.push.check_address import CHECK_OK, check_address
+from app.push.check_address import CHECK_OK, check_address, server_checks
 from app.services.system_settings import load_settings
 from app.vault import Vault, VaultError
 from app.vault.cert_keys import CertKeyRef, KeyUse, open_cert_key
@@ -118,6 +121,9 @@ CHANNEL_ERROR = "agent_channel_error"
 SUCCESSFUL = frozenset(
     {Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE, Outcome.ALREADY_CURRENT}
 )
+# After these the device has the version pushed. ``partly_confirmed`` (M5 WP-4m) is not a
+# success: a person has to look at the servers without it.
+IN_PLACE = SUCCESSFUL | {Outcome.PARTLY_CONFIRMED}
 # Remove jobs after which the certificate is off the service and the binding is deleted (R-b):
 # confirmed gone, or taken off a service with no SSL Check address to confirm it.
 REMOVED = frozenset({Outcome.SUCCESS, Outcome.WRITTEN_UNCONFIRMED})
@@ -139,6 +145,7 @@ WROTE = frozenset(
     {
         Outcome.SUCCESS,
         Outcome.SUCCESS_UNVERIFIED_BEFORE,
+        Outcome.PARTLY_CONFIRMED,
         Outcome.WRITTEN_UNCONFIRMED,
         Outcome.UNCONFIRMED,
         Outcome.ROLLBACK_FAILED,
@@ -265,11 +272,18 @@ def open_credential(vault: Vault, target: Target, secrets: _Secrets) -> bytearra
 
 def kept_push() -> ColumnElement[bool]:
     """Pushes whose objects a delayed cleanup keeps (M4-Q09) and that start its wait: the
-    successful ones and, since M5 WP-3c (C-2), a push without an SSL Check address whose
-    setting the agent read back (``binding_verified``, WP-3b). Not "written, unconfirmed"
-    without that: what the device uses is not known."""
+    successful ones, those confirmed on some of the servers (M5 WP-4m) and, since M5 WP-3c
+    (C-2), a push without an SSL Check address whose setting the agent read back
+    (``binding_verified``, WP-3b). Not "written, unconfirmed" without that: what the device
+    uses is not known."""
     return or_(
-        PushJob.outcome.in_([Outcome.SUCCESS.value, Outcome.SUCCESS_UNVERIFIED_BEFORE.value]),
+        PushJob.outcome.in_(
+            [
+                Outcome.SUCCESS.value,
+                Outcome.SUCCESS_UNVERIFIED_BEFORE.value,
+                Outcome.PARTLY_CONFIRMED.value,
+            ]
+        ),
         and_(
             PushJob.outcome == Outcome.WRITTEN_UNCONFIRMED.value,
             PushJob.code == BINDING_VERIFIED,
@@ -416,6 +430,13 @@ async def _message(
                 also_keep=await others_keep(db, binding),
             ),
         )
+    # M5 WP-4m: an address per server instead of the binding's own.
+    confirms = [
+        ServerConfirm(server=row.server, address=row.confirm)
+        for row in (await server_checks(db, [binding.id])).get(binding.id, [])
+        if row.confirm
+    ]
+    confirm = None if confirms else check_address(binding, target, definition)
     if job.job_type is PushJobType.REMOVE:
         factory = definition.factory_objects.get(binding.service)
         objects: list[str] = []
@@ -435,7 +456,8 @@ async def _message(
             remove=RemovePayload(
                 target=spec,
                 service=binding.service,
-                confirm=check_address(binding, target, definition),
+                confirm=confirm,
+                confirms=confirms,
                 fingerprints=await certificate_fingerprints(db, job.tenant_id, job.certificate_id),
                 default=default,
                 objects=objects,
@@ -458,7 +480,8 @@ async def _message(
             target=spec,
             service=binding.service,
             # WP-4c: empty on the management service = the target's own address.
-            confirm=check_address(binding, target, definition),
+            confirm=confirm,
+            confirms=confirms,
             material=material,
             postcheck=_postcheck(definition),
             faults=list(faults),
@@ -694,6 +717,14 @@ async def finish_job(
             await _delete_removed_binding(db, binding, job, trace_id)
         elif binding is not None and binding.certificate_id == job.certificate_id:
             _observe(binding, job.post_fingerprint, now)
+    if (
+        result is not None
+        and result.servers
+        and not removed
+        and binding is not None
+        and binding.certificate_id == job.certificate_id
+    ):
+        await _observe_servers(db, binding, result.servers, now)
     succeeded = (
         outcome in SUCCESSFUL
         if job.job_type is PushJobType.PUSH
@@ -723,6 +754,12 @@ async def finish_job(
             details["faults"] = [f.value for f in result.faults]
         if result.deleted:
             details["deleted"] = list(result.deleted)
+        if result.servers:
+            # M5 WP-4m: what each server's last check said.
+            details["servers"] = [
+                {"server": s.server, "result": "gone" if s.gone else _verdict(s)}
+                for s in result.servers
+            ]
     if job.next_retry_at is not None:
         details["next_retry_at"] = job.next_retry_at.isoformat()
     if outcome is Outcome.ROLLBACK_FAILED:
@@ -807,7 +844,7 @@ async def _update_binding(
     if binding is None or binding.certificate_id != job.certificate_id:
         return
     measured: str | None = None
-    if outcome in SUCCESSFUL:
+    if outcome in IN_PLACE:
         binding.current_version_id = job.version_id
         measured = job.post_fingerprint or job.pre_fingerprint
     elif outcome is Outcome.WRITTEN_UNCONFIRMED:
@@ -818,13 +855,42 @@ async def _update_binding(
     _observe(binding, measured, now)
 
 
-def _observe(binding: Binding, measured: str | None, now: datetime) -> None:
+def _observe(binding: Binding | BindingCheck, measured: str | None, now: datetime) -> None:
     if measured is not None:
         binding.observed_fingerprint = measured
         binding.observed_at = now
         # The job measured it: also the binding's last SSL Check (WP-4c).
         binding.check_result = CHECK_OK
         binding.checked_at = now
+
+
+def _last_check(check: ServerCheck) -> CheckRecord | None:
+    return check.rollback_check or check.postcheck or check.precheck
+
+
+def _verdict(check: ServerCheck) -> str | None:
+    record = _last_check(check)
+    return None if record is None else record.verdict.value
+
+
+async def _observe_servers(
+    db: AsyncSession, binding: Binding, checks: Sequence[ServerCheck], now: datetime
+) -> None:
+    """What the job last saw at each server's address (M5 WP-4m). A server that did not answer
+    is stored too: its previous state would say it presents what it did before the push."""
+    rows = {r.server: r for r in (await server_checks(db, [binding.id])).get(binding.id, [])}
+    for check in checks:
+        row = rows.get(check.server)
+        record = _last_check(check)
+        if row is None or check.gone or record is None or row.confirm != check.address:
+            continue
+        measured = _leaf(record)
+        _observe(row, measured, now)
+        if measured is None:
+            last = record.attempts[-1]
+            failed = next((a.result for a in last.addresses if a.result != CHECK_OK), None)
+            code = failed or last.error or "probe_no_certificate"
+            row.check_result, row.checked_at = code[:CHECK_RESULT_MAX], now
 
 
 async def _unpin_removed(

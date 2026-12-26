@@ -14,6 +14,8 @@ import {
   jobLevel,
   outcomeKey,
   seconds,
+  serversWithoutIt,
+  warnedServers,
   warnings,
 } from './pushJobs'
 
@@ -115,6 +117,37 @@ describe('helpers', () => {
     expect(warnings({ warnings: ['chain_incomplete', 3] })).toEqual(['chain_incomplete'])
     expect(warnings(null)).toEqual([])
     expect(warnings({})).toEqual([])
+  })
+
+  it('names the virtual servers without the new certificate (M5 WP-4m)', () => {
+    const seen = (server: string, before: string | null, after: string | null) => ({
+      server,
+      gone: false,
+      precheck: before && { verdict: before },
+      postcheck: after && { verdict: after },
+    })
+    const result = {
+      servers: [
+        seen('root: ok', 'mismatch', 'match'),
+        seen('root: stuck', 'mismatch', 'mismatch'),
+        seen('vd1: lost', 'mismatch', 'unreachable'),
+        seen('vd1: silent', 'unreachable', 'unreachable'),
+        { ...seen('vd1: left', null, null), gone: true },
+      ],
+    }
+    const push = { job_type: 'push', result } as const
+    expect(serversWithoutIt(push)).toEqual(['root: stuck', 'vd1: lost'])
+    expect(warnedServers(push, 'confirm_server_unreachable')).toEqual(['vd1: silent'])
+    expect(warnedServers(push, 'confirm_server_gone')).toEqual(['vd1: left'])
+    expect(warnedServers(push, 'chain_incomplete')).toEqual([])
+    // Already current: nothing was checked after.
+    const current = { servers: [seen('a', 'match', null), seen('b', 'unreachable', null)] }
+    expect(warnedServers({ ...push, result: current }, 'confirm_server_unreachable')).toEqual(['b'])
+    // A removal: only what is presented in the end counts.
+    const removal = { job_type: 'remove', result } as const
+    expect(warnedServers(removal, 'confirm_server_unreachable')).toEqual(['vd1: lost', 'vd1: silent'])
+    expect(serversWithoutIt({ job_type: 'push', result: null })).toEqual([])
+    expect(OUTCOME_LEVEL.partly_confirmed).toBe('urgent')
   })
 
   it('reads the deleted objects from a result (M5 WP-3c)', () => {

@@ -426,6 +426,111 @@ async def test_target_pin_info_migration_round_trip(pg_server: PgServer, databas
         await engine.dispose()
 
 
+async def test_server_checks_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0023 (M5 WP-4m): the SSL Check address of a certificate group moves to the virtual server
+    that listens there; where the last read does not tell which one, it stays on the binding.
+    Downgrading refuses while a push is ``partly_confirmed``, then gives the binding its first
+    server's address back."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    both = ["root: www-vs", "vd1: www-vs"]
+    listens = "10.16.0.64:443 8000-8010;[2001:db8::1]:443"
+    # Group -> its users, where they listen, the binding's address, the server it goes to.
+    cases: dict[str, tuple[list[str], str, str, str | None]] = {
+        "by-address": (both, listens, "www.example.com@10.16.0.64:443", both[0]),
+        "range": (both, listens, "10.16.0.64:8005", both[0]),
+        "ipv6": (both, listens, "www.example.com@[2001:db8::1]:443", both[1]),
+        "default-port": (both, listens, "https://10.16.0.64/", both[0]),
+        "only-one": (["www-vs"], "", "www.example.com:443", "www-vs"),
+        "other-port": (both, listens, "10.16.0.64:9443", None),
+        "host-name": (both, listens, "www.example.com:443", None),
+        "same-address": (both, "10.16.0.64:443;10.16.0.64:443", "10.16.0.64:443", None),
+        "cut-list": (both, "...", "10.16.0.64:443", None),
+        "unused": ([], "", "10.16.0.64:443", None),
+    }
+    ids = {"t": uuid.uuid4(), "g": uuid.uuid4(), "c": uuid.uuid4()}
+    engine = create_async_engine(pg_server.url(database))
+    addresses = text(
+        "SELECT b.scope ->> 'group', b.confirm, c.server, c.confirm, c.check_result"
+        " FROM binding b LEFT JOIN binding_check c ON c.binding_id = b.id"
+    )
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, "0022")
+        async with engine.begin() as conn:
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            options = [
+                {"scope": {"group": group}, "details": {"addresses": where}, "used_by": used}
+                for group, (used, where, _, _) in cases.items()
+            ]
+            await conn.execute(
+                text(
+                    "INSERT INTO target_inventory (target_id, tenant_id, data, read_at)"
+                    " VALUES (:g, :t, CAST(:data AS jsonb), now())"
+                ),
+                {
+                    "g": ids["g"],
+                    "t": ids["t"],
+                    "data": json.dumps({"scopes": {"cert_group": options}}),
+                },
+            )
+            for service, groups in (
+                ("cert_group", [*cases, "never-read"]),
+                ("other", ["only-one"]),
+            ):
+                for group in groups:
+                    confirm = cases[group][2] if group in cases else "10.16.0.64:443"
+                    await conn.execute(
+                        text(
+                            "INSERT INTO binding (id, tenant_id, target_id, service, scope,"
+                            " certificate_id, confirm, check_result, checked_at) VALUES"
+                            " (uuidv7(), :t, :g, :service, CAST(:scope AS jsonb), :c, :confirm,"
+                            " 'ok', now())"
+                        ),
+                        {
+                            **ids,
+                            "service": service,
+                            "scope": json.dumps({"group": group}),
+                            "confirm": confirm,
+                        },
+                    )
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.begin() as conn:
+            rows = (await conn.execute(addresses)).all()
+            moved = {(g, server) for g, _, server, _, _ in rows if server is not None}
+            assert moved == {(g, case[3]) for g, case in cases.items() if case[3] is not None}
+            for group, own, server, confirm, result in rows:
+                expected = cases[group][2] if group in cases else "10.16.0.64:443"
+                assert (own, confirm) == ((expected, None) if server is None else (None, expected))
+                assert result == (None if server is None else "ok")
+            # A push that the old schema has no word for.
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            await conn.execute(
+                text(
+                    "INSERT INTO push_job (id, tenant_id, site_id, target_id, binding_id,"
+                    " target_name, target_kind, service, certificate_id, version_id, status,"
+                    " \"trigger\", outcome) VALUES (uuidv7(), :t, :t, :g, :g, 'adc',"
+                    " 'fortiadc', 'cert_group', :c, :c, 'done', 'manual', 'partly_confirmed')"
+                ),
+                ids,
+            )
+        with pytest.raises(RuntimeError, match="partly_confirmed"):
+            await asyncio.to_thread(command.downgrade, cfg, "0022")
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM push_job"))
+        await asyncio.to_thread(command.downgrade, cfg, "0022")
+        async with engine.connect() as conn:
+            found = (
+                await conn.execute(text("SELECT scope ->> 'group', confirm FROM binding"))
+            ).all()
+            assert len(found) == len(cases) + 2
+            for group, own in found:
+                assert own == (cases[group][2] if group in cases else "10.16.0.64:443")
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

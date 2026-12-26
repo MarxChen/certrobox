@@ -5,7 +5,7 @@
  */
 
 import type { Binding } from '@/api/targets'
-import type { Outcome, PushJob } from '@/api/pushJobs'
+import type { Outcome, PushJob, PushJobDetail } from '@/api/pushJobs'
 import type { StatusLevel } from '@/components/status'
 
 /**
@@ -17,6 +17,7 @@ export const OUTCOME_LEVEL: Record<Outcome, StatusLevel> = {
   already_current: 'valid',
   success: 'valid',
   success_unverified_before: 'valid',
+  partly_confirmed: 'urgent',
   unconfirmed: 'urgent',
   written_unconfirmed: 'urgent',
   rolled_back: 'expired',
@@ -78,6 +79,49 @@ export function seconds(start: string | null, end: string | null): number | null
 export function warnings(result: Record<string, unknown> | null): string[] {
   const value = result?.warnings
   return Array.isArray(value) ? value.filter((w): w is string => typeof w === 'string') : []
+}
+
+/** What a push found at one virtual server (M5 WP-4m). */
+interface ServerResult {
+  server: string
+  gone?: boolean
+  precheck?: { verdict?: string } | null
+  postcheck?: { verdict?: string } | null
+}
+
+function serverResults(result: Record<string, unknown> | null): ServerResult[] {
+  const value = result?.servers
+  return Array.isArray(value)
+    ? value.filter((s): s is ServerResult => typeof (s as ServerResult | null)?.server === 'string')
+    : []
+}
+
+type ServersJob = Pick<PushJobDetail, 'job_type' | 'result'>
+
+/** Never reached by the job: says nothing about a push. For a removal, where only the end
+ * counts, not reached afterwards. */
+function silent(job: ServersJob, server: ServerResult): boolean {
+  const checks = job.job_type === 'remove' ? [server.postcheck] : [server.precheck, server.postcheck]
+  const made = checks.filter((c) => c != null)
+  return !server.gone && made.length > 0 && made.every((c) => c.verdict === 'unreachable')
+}
+
+/** The virtual servers a warning of the result is about; empty for one about the job. */
+export function warnedServers(job: ServersJob, code: string): string[] {
+  const about: Record<string, (s: ServerResult) => boolean> = {
+    confirm_server_gone: (s) => s.gone === true,
+    confirm_server_unreachable: (s) => silent(job, s),
+  }
+  const applies = about[code]
+  return applies ? serverResults(job.result).filter(applies).map((s) => s.server) : []
+}
+
+/** Of a `partly_confirmed` push: the virtual servers without the new certificate. One that was
+ * silent before the push too is told by its warning. */
+export function serversWithoutIt(job: ServersJob): string[] {
+  return serverResults(job.result)
+    .filter((s) => !s.gone && s.postcheck?.verdict !== 'match' && !silent(job, s))
+    .map((s) => s.server)
 }
 
 /** The names of the objects a cleanup or removal deleted (M5 WP-3c, C-3). */

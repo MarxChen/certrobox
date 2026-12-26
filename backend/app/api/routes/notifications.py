@@ -46,6 +46,8 @@ PUSH_OUTCOMES = (
     Outcome.ROLLED_BACK,
     Outcome.ROLLBACK_FAILED,
     Outcome.UNCONFIRMED,
+    # M5 WP-4m: some of the servers do not present the new certificate.
+    Outcome.PARTLY_CONFIRMED,
 )
 
 

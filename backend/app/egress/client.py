@@ -68,6 +68,11 @@ INVENTORY_JOB_NAME = "target_inventory_read"
 INVENTORY_WAIT_SECONDS = push_inventory.WAIT_SECONDS
 
 
+def _check_payload(binding_id: uuid.UUID, server: str | None) -> dict[str, Any]:
+    payload = {"binding_id": str(binding_id)}
+    return payload if server is None else {**payload, "server": server}
+
+
 class EgressClient(Protocol):
     async def call(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
@@ -85,7 +90,9 @@ class EgressClient(Protocol):
 
     async def fetch_pins(self, target_id: uuid.UUID) -> dict[str, Any]: ...
 
-    async def check_binding(self, binding_id: uuid.UUID) -> dict[str, Any]: ...
+    async def check_binding(
+        self, binding_id: uuid.UUID, server: str | None = None
+    ) -> dict[str, Any]: ...
 
     async def read_inventory(
         self, target_id: uuid.UUID, trace_id: str | None
@@ -226,11 +233,14 @@ class ArqEgressClient:
             timed_out=AIA_WAIT_TIMEOUT,
         )
 
-    async def check_binding(self, binding_id: uuid.UUID) -> dict[str, Any]:
-        """One SSL Check of a binding, in the worker (``BindingCheckResult``)."""
+    async def check_binding(
+        self, binding_id: uuid.UUID, server: str | None = None
+    ) -> dict[str, Any]:
+        """One SSL Check of a binding, or of one server of it (M5 WP-4m), in the worker
+        (``BindingCheckResult``)."""
         return await self._run(
             BINDING_CHECK_JOB_NAME,
-            {"binding_id": str(binding_id)},
+            _check_payload(binding_id, server),
             queue=None,
             wait=BINDING_CHECK_WAIT_SECONDS,
             unavailable=AIA_UNAVAILABLE,
@@ -336,10 +346,12 @@ class InlineEgressClient:
         self.pins_calls.append(payload)
         return await pins.run_pins_fetch(self.push_deps, payload)
 
-    async def check_binding(self, binding_id: uuid.UUID) -> dict[str, Any]:
+    async def check_binding(
+        self, binding_id: uuid.UUID, server: str | None = None
+    ) -> dict[str, Any]:
         if self.push_deps is None or self.queue_down:
             raise EgressError(AIA_UNAVAILABLE)
-        payload = {"binding_id": str(binding_id)}
+        payload = _check_payload(binding_id, server)
         self.check_calls.append(payload)
         return await binding_check.run_binding_check(self.push_deps, payload)
 

@@ -280,11 +280,11 @@ const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
   },
   {
     key: 'profile',
-    title: t('bindings.inventory.columns.profile'),
+    title: t('bindings.virtualServer.sslProfile'),
     defaultVisible: true,
     defaultWidth: 220,
     ellipsis: true,
-    render: (row) => row.profile ?? none(),
+    render: (row) => pushLabels.sslProfile(row.profile),
   },
   {
     key: 'client_sni',

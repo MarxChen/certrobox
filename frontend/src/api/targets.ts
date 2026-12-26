@@ -48,6 +48,9 @@ export interface DeviceKind {
   scopes: Record<string, ObjectSchema>
   /** The scope options can be read from the device (M5 WP-2b, W2b-a). */
   inventory?: boolean
+  /** Services whose certificate several servers of the device present, each with an SSL Check
+   * address of its own (FortiADC virtual servers, M5 WP-4m). */
+  checks_per_server?: string[]
 }
 
 /** One scope a binding may take, as the device reported it (M5 WP-2b). */
@@ -103,6 +106,8 @@ export interface ScopeUsage {
    * SSL profile requires SNI; null where the read does not tell, empty when it tells for none. */
   addresses?: (string | null)[]
   client_sni?: (boolean | null)[]
+  /** Likewise the client SSL profile of each (M5 WP-4m). */
+  profiles?: (string | null)[]
 }
 
 /** Whether deleting a binding can also remove its certificate from the device (M5 WP-2b). */
@@ -223,6 +228,18 @@ export const CHECK_STATES = [
 ] as const
 export type CheckState = (typeof CHECK_STATES)[number]
 
+/** The SSL Check of one server of a binding (M5 WP-4m); `server` as `ScopeUsage.used_by` names
+ * it. The fields mean the same as the binding's own. */
+export interface ServerCheck {
+  server: string
+  confirm: string | null
+  check_state: CheckState
+  check_result: string | null
+  checked_at: string | null
+  observed_fingerprint: string | null
+  observed_at: string | null
+}
+
 export interface Binding {
   id: string
   tenant_id: string
@@ -244,6 +261,9 @@ export interface Binding {
   /** `ok` or why the last check measured nothing (probe result codes). */
   check_result: string | null
   checked_at: string | null
+  /** One per server with a check of its own (M5 WP-4m); the binding's `check_state` is then the
+   * worst of them. */
+  checks?: ServerCheck[]
   current_version_id: string | null
   observed_fingerprint: string | null
   observed_at: string | null
@@ -254,17 +274,27 @@ export interface Binding {
   usage?: ScopeUsage | null
 }
 
+/** An SSL Check address of one server; null = not checked. */
+export interface ServerConfirm {
+  server: string
+  confirm: string | null
+}
+
 export interface BindingCreate {
   service: string
   scope?: Record<string, unknown>
   certificate_id: string
   confirm?: string | null
+  /** Instead of `confirm` for the services in `checks_per_server`. */
+  confirms?: ServerConfirm[]
 }
 
-/** Absent fields stay; `confirm: null` removes the confirmation address. */
+/** Absent fields stay; `confirm: null` removes the confirmation address; `confirms` replaces
+ * all addresses. */
 export interface BindingUpdate {
   certificate_id?: string
   confirm?: string | null
+  confirms?: ServerConfirm[]
 }
 
 /** Matches PINS_MAX of the backend (app/models/target.py). */
@@ -300,9 +330,13 @@ export const targetsApi = {
     api<Binding>(`/api/bindings/${id(bindingId)}`, { method: 'PATCH', body }),
   removeBinding: (bindingId: string) =>
     api<void>(`/api/bindings/${id(bindingId)}`, { method: 'DELETE' }),
-  /** "SSL Check now" (WP-4c): one read-only TLS handshake; returns the updated binding. */
-  checkBinding: (bindingId: string) =>
-    api<Binding>(`/api/bindings/${id(bindingId)}/check`, { method: 'POST' }),
+  /** "SSL Check now" (WP-4c): one read-only TLS handshake; returns the updated binding. With
+   * `server` (M5 WP-4m), at that server's address. */
+  checkBinding: (bindingId: string, server: string | null = null) =>
+    api<Binding>(`/api/bindings/${id(bindingId)}/check`, {
+      method: 'POST',
+      query: { server },
+    }),
   /** The target's last read of its scope options and certificates (M5 WP-2b). */
   inventory: (targetId: string) => api<TargetInventory>(`/api/targets/${id(targetId)}/inventory`),
   /** Read the device now (the agent logs in; read-only). A device failure is a 502. */

@@ -77,8 +77,16 @@ class DeviceDefinition:
     # push (the push's ``previous``) through the Connector's ``rollback``, when the service
     # still uses the certificate (M5 WP-4c T-5, approved 2026-12-26).
     remove_restores: tuple[str, ...] = ()
+    # Services whose certificate several servers of the device present, each on its own address
+    # (M5 WP-4m, approved 2026-12-26): a binding has an SSL Check address for each name in its
+    # scope's ``used_by`` instead of one. Needs ``inventory``.
+    checks_per_server: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.checks_per_server and not self.inventory:
+            raise ValueError(f"{self.kind}: checks_per_server needs inventory")
+        if not set(self.checks_per_server) <= set(self.scopes):
+            raise ValueError(f"{self.kind}: checks_per_server needs a scope")
         if not set(self.remove_restores) <= set(self.remove_when_unused):
             raise ValueError(f"{self.kind}: remove_restores needs remove_when_unused")
         for service in self.remove_when_unused:

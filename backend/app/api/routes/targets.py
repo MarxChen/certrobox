@@ -42,6 +42,8 @@ from app.api.target_schemas import (
     RemovalCheckOut,
     RemovalObjectOut,
     ScopeUsage,
+    ServerCheckOut,
+    ServerConfirmIn,
     TargetCreate,
     TargetOut,
     TargetUpdate,
@@ -51,7 +53,7 @@ from app.auth.client_ip import IPAddress
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.scope import read_filter
-from app.connectors.base import REPLACED_DETAIL
+from app.connectors.base import REPLACED_DETAIL, USED_BY_MAX
 from app.connectors.devices import (
     DefinitionError,
     DeviceDefinition,
@@ -65,6 +67,7 @@ from app.core.context import AppResources
 from app.egress.errors import EgressError
 from app.models import (
     Binding,
+    BindingCheck,
     Certificate,
     CertificateSite,
     CertVersion,
@@ -72,10 +75,17 @@ from app.models import (
     Target,
     TargetInventory,
 )
+from app.models.target import SERVER_MAX
 from app.probe.target import TargetError, normalize_host, parse_target
 from app.push import pin_info
 from app.push.binding_check import CHECK_NOT_SET, BindingCheckResult
-from app.push.check_address import CheckState, check_address, check_state
+from app.push.check_address import (
+    CheckState,
+    check_address,
+    check_state,
+    server_checks,
+    worst_state,
+)
 from app.push.inventory import InventoryReadResult
 from app.push.last_read import Place, Usage, known_certificates, usages
 from app.push.pins import PinsFetchResult
@@ -89,8 +99,11 @@ router = APIRouter(tags=["targets"])
 P = Permission
 TARGET = "target"
 BINDING = "binding"
-# "SSL Check now" at most this often per binding (WP-4c).
+# "SSL Check now" at most this often per binding, or per server of it (WP-4c, M5 WP-4m).
 CHECK_INTERVAL = timedelta(seconds=30)
+# SSL Check addresses per server for a service without, twice for one server, or together with
+# one for the binding.
+CONFIRMS_INVALID = "binding_confirms_invalid"
 
 
 def _devices(request: Request) -> DeviceRegistry:
@@ -292,7 +305,7 @@ async def _binding_outs(
     rows: Sequence[tuple[Binding, Target, str]],
 ) -> list[BindingOut]:
     """Bindings with their SSL Check address and state (WP-4c) and where their scope is used on
-    the device (M5 WP-2e, WP-4j): three queries for any number of bindings, not one per
+    the device (M5 WP-2e, WP-4j): four queries for any number of bindings, not one per
     binding. ``rows`` hold only targets the caller can read."""
     cert_ids = {binding.certificate_id for binding, _, _ in rows}
     current: dict[uuid.UUID, str] = {}
@@ -314,18 +327,65 @@ async def _binding_outs(
     used = await usages(
         db, {b.id: Place(t.id, t.tenant_id, b.service, b.scope) for b, t, _ in rows}
     )
+    per_server = await server_checks(db, [b.id for b, _, _ in rows])
     outs = []
     for binding, target, name in rows:
         address = check_address(binding, target, devices.get(target.kind))
-        state = check_state(
-            binding,
-            configured=address is not None,
-            current_fingerprint=current.get(binding.certificate_id),
-            version_fingerprints=frozenset(versions.get(binding.certificate_id, ())),
-        )
         usage = usage_out(used.get(binding.id))
-        outs.append(_binding_out(binding, target, name, address, state, usage))
+
+        def state_of(
+            check: Binding | BindingCheck, configured: bool, bound: uuid.UUID
+        ) -> CheckState:
+            return check_state(
+                check,
+                configured=configured,
+                current_fingerprint=current.get(bound),
+                version_fingerprints=frozenset(versions.get(bound, ())),
+            )
+
+        out = _binding_out(
+            binding,
+            target,
+            name,
+            address,
+            state_of(binding, address is not None, binding.certificate_id),
+            usage,
+        )
+        checks = [
+            ServerCheckOut(
+                server=row.server,
+                confirm=row.confirm,
+                check_state=state_of(row, row.confirm is not None, binding.certificate_id),
+                check_result=row.check_result,
+                checked_at=row.checked_at,
+                observed_fingerprint=row.observed_fingerprint,
+                observed_at=row.observed_at,
+            )
+            for row in per_server.get(binding.id, [])
+            if not _left(row.server, usage)
+        ]
+        outs.append(_with_checks(out, checks) if checks else out)
     return outs
+
+
+def _left(server: str, usage: ScopeUsage | None) -> bool:
+    """The last read lists every user of the scope, and ``server`` is not one any more."""
+    return usage is not None and server not in usage.used_by and len(usage.used_by) < USED_BY_MAX
+
+
+def _with_checks(out: BindingOut, checks: list[ServerCheckOut]) -> BindingOut:
+    """M5 WP-4m: the binding's own state is made of its servers'."""
+    state = worst_state([CheckState(c.check_state) for c in checks])
+    set_up = [c for c in checks if c.confirm is not None]
+    times = [c.checked_at for c in set_up if c.checked_at is not None]
+    return out.model_copy(
+        update={
+            "checks": checks,
+            "check_state": state,
+            "check_result": next((c.check_result for c in set_up if c.check_state == state), None),
+            "checked_at": min(times, default=None) if len(times) == len(set_up) else None,
+        }
+    )
 
 
 def usage_out(usage: Usage | None) -> ScopeUsage | None:
@@ -337,6 +397,7 @@ def usage_out(usage: Usage | None) -> ScopeUsage | None:
         read_at=usage.read_at,
         addresses=usage.addresses,
         client_sni=usage.client_sni,
+        profiles=usage.profiles,
     )
 
 
@@ -372,6 +433,60 @@ def _binding_out(
         updated_at=binding.updated_at,
         usage=usage,
     )
+
+
+async def _server_confirms(
+    db: AsyncSession,
+    definition: DeviceDefinition | None,
+    target: Target,
+    service: str,
+    scope: dict[str, Any],
+    given: Sequence[ServerConfirmIn],
+) -> dict[str, str | None]:
+    """Server -> its SSL Check address, checked (M5 WP-4m). Only the servers the target's last
+    read lists for the scope: another name would never be the certificate's."""
+    if not given:
+        return {}
+    if definition is None or service not in definition.checks_per_server:
+        raise unprocessable(CONFIRMS_INVALID)
+    names = {g.server for g in given}
+    if len(names) != len(given):
+        raise unprocessable(CONFIRMS_INVALID)
+    place = Place(target.id, target.tenant_id, service, scope)
+    usage = (await usages(db, {target.id: place})).get(target.id)
+    if usage is None or not names <= set(usage.used_by):
+        raise unprocessable("binding_server_unknown")
+    return {g.server: None if g.confirm is None else _confirm(g.confirm) for g in given}
+
+
+async def _store_server_confirms(
+    db: AsyncSession, binding: Binding, confirms: dict[str, str | None]
+) -> dict[str, str | None]:
+    """Make ``confirms`` the binding's addresses per server; returns the ones before. A changed
+    address starts without a last check: that one was made somewhere else."""
+    rows = {r.server: r for r in (await server_checks(db, [binding.id])).get(binding.id, [])}
+    before = {name: row.confirm for name, row in rows.items()}
+    for name, row in rows.items():
+        if name not in confirms or confirms[name] != row.confirm:
+            await db.delete(row)
+    await db.flush()
+    for name, confirm in confirms.items():
+        if name not in before or before[name] != confirm:
+            db.add(
+                BindingCheck(
+                    binding_id=binding.id,
+                    server=name,
+                    tenant_id=binding.tenant_id,
+                    confirm=confirm,
+                )
+            )
+    await db.flush()
+    return before
+
+
+def _audited(confirms: dict[str, str | None]) -> list[dict[str, str | None]]:
+    """For the audit record: names of servers are values there, never keys."""
+    return [{"server": name, "confirm": confirms[name]} for name in sorted(confirms)]
 
 
 async def _certificate_for(
@@ -441,6 +556,7 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             removable_services=sorted(s for s in d.services if removable(d, s)),
             remove_when_unused=sorted(d.remove_when_unused),
             scopes={s: m.model_json_schema() for s, m in d.scopes.items()},
+            checks_per_server=list(d.checks_per_server),
             inventory=d.inventory,
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
@@ -973,6 +1089,11 @@ async def create_binding(
         rec.details["scope"] = scope
         cert = await _certificate_for(db, principal, target, body.certificate_id)
         confirm = None if body.confirm is None else _confirm(body.confirm)
+        if confirm is not None and body.confirms:
+            raise unprocessable(CONFIRMS_INVALID)
+        confirms = await _server_confirms(
+            db, definition, target, body.service, scope, body.confirms
+        )
         taken = await db.scalar(
             select(Binding.id).where(
                 Binding.target_id == target.id,
@@ -993,11 +1114,14 @@ async def create_binding(
         )
         db.add(binding)
         await db.flush()
+        await _store_server_confirms(db, binding, confirms)
         await db.refresh(binding)
         rec.object_id = binding.id
         rec.details.update(
             {"certificate_id": str(cert.id), "certificate": cert.name, "confirm": confirm}
         )
+        if confirms:
+            rec.details["confirms"] = _audited(confirms)
     return await _one_binding_out(db, devices, binding, target)
 
 
@@ -1033,9 +1157,25 @@ async def update_binding(
             binding.current_version_id = None
         if "confirm" in body.model_fields_set:
             confirm = None if body.confirm is None else _confirm(body.confirm)
+            if confirm is not None and body.confirms:
+                raise unprocessable(CONFIRMS_INVALID)
             if confirm != binding.confirm:
                 changes["confirm"] = {"old": binding.confirm, "new": confirm}
                 binding.confirm = confirm
+        confirms: dict[str, str | None] | None = None
+        if body.confirms is not None:
+            confirms = await _server_confirms(
+                db, devices.get(target.kind), target, binding.service, binding.scope, body.confirms
+            )
+        elif binding.confirm is not None and "confirm" in changes:
+            confirms = {}  # One address for the whole binding again.
+        if confirms is not None:
+            before = await _store_server_confirms(db, binding, confirms)
+            if before != confirms:
+                changes["confirms"] = {"old": _audited(before), "new": _audited(confirms)}
+            if confirms and binding.confirm is not None:
+                changes["confirm"] = {"old": binding.confirm, "new": None}
+                binding.confirm = None
         rec.details["changes"] = changes
         await db.flush()
         await db.refresh(binding)
@@ -1068,12 +1208,17 @@ async def delete_binding(
 
 @router.post("/api/bindings/{binding_id}/check", response_model=BindingOut)
 async def check_binding(
-    binding_id: uuid.UUID, principal: CurrentPrincipal, db: DB, ctx: Ctx, devices: Devices
+    binding_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    db: DB,
+    ctx: Ctx,
+    devices: Devices,
+    server: Annotated[str | None, Query(min_length=1, max_length=SERVER_MAX)] = None,
 ) -> BindingOut:
     """ "SSL Check now" (WP-4c, F-6): the worker makes one read-only TLS handshake to the
     binding's SSL Check address (no credential, nothing changed on the device) and the result is
     stored on the binding. Needs ``push.execute`` (C-2): it connects to the customer's device.
-    Audited, success or failure."""
+    Audited, success or failure. With ``server`` (M5 WP-4m): that server's address only."""
     async with Auditor(ctx, principal).action(
         db, "binding.check", object_type=BINDING, object_id=binding_id
     ) as rec:
@@ -1097,29 +1242,38 @@ async def check_binding(
         }
         if not principal.can_site(P.PUSH_EXECUTE, target.tenant_id, target.site_id):
             raise forbidden()
-        address = check_address(binding, target, devices.get(target.kind))
+        measured_on: Binding | BindingCheck = binding
+        if server is None:
+            address = check_address(binding, target, devices.get(target.kind))
+        else:
+            rec.details["server"] = server
+            check = await db.get(BindingCheck, (binding.id, server))
+            address = None if check is None else check.confirm
+            measured_on = check or binding
         if address is None:
             raise unprocessable(CHECK_NOT_SET)
         rec.details["address"] = address
         now = datetime.now(UTC)
-        if binding.checked_at is not None and now - binding.checked_at < CHECK_INTERVAL:
+        if measured_on.checked_at is not None and now - measured_on.checked_at < CHECK_INTERVAL:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "binding_check_too_soon")
         if await active_job(db, target.id) is not None:
             # The push checks the address itself.
             raise conflict(IN_PROGRESS)
         try:
-            result = BindingCheckResult.model_validate(await ctx.egress.check_binding(binding.id))
+            result = BindingCheckResult.model_validate(
+                await ctx.egress.check_binding(binding.id, server)
+            )
         except EgressError as exc:
             if exc.code == CHECK_NOT_SET:
                 raise unprocessable(CHECK_NOT_SET) from None
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from None
         fingerprint, outcome = result.measured()
         now = datetime.now(UTC)
-        binding.check_result = outcome
-        binding.checked_at = now
+        measured_on.check_result = outcome
+        measured_on.checked_at = now
         if fingerprint is not None:
-            binding.observed_fingerprint = fingerprint
-            binding.observed_at = now
+            measured_on.observed_fingerprint = fingerprint
+            measured_on.observed_at = now
         rec.details.update({"result": outcome, "fingerprint": fingerprint})
         await db.flush()
         await db.refresh(binding)

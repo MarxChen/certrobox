@@ -280,6 +280,7 @@ DEFINITION = DeviceDefinition(
     inventory=True,
     remove_when_unused=(CERT_GROUP,),
     remove_restores=(CERT_GROUP,),
+    checks_per_server=(CERT_GROUP,),
 )
 
 

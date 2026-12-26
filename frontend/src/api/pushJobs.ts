@@ -13,6 +13,8 @@ export const OUTCOMES = [
   'already_current',
   'success',
   'success_unverified_before',
+  // M5 WP-4m: some of the virtual servers sharing the certificate present it, not all.
+  'partly_confirmed',
   'rolled_back',
   'rollback_failed',
   'unconfirmed',
@@ -97,6 +99,7 @@ export interface PushBinding {
   target_name: string
   service: string
   scope: Record<string, string | number | boolean>
+  usage?: ScopeUsage | null
 }
 
 export interface PushRequest {

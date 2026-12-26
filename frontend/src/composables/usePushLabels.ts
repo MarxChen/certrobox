@@ -2,6 +2,7 @@ import { useI18n } from 'vue-i18n'
 
 import type { KnownCertificate } from '@/api/targets'
 
+import type { BindingRow } from './bindingRows'
 import { outcomeKey } from './pushJobs'
 import { serverText } from './targets'
 import { BY_VIRTUAL_SERVER, serversOf, shownScope, type Placed } from './virtualServers'
@@ -70,12 +71,19 @@ export function usePushLabels() {
   /** A FortiADC place: its virtual servers, and which member when it is not the first (SNI); the
    * certificate group when the last read does not tell. */
   function place(item: Placed): string {
-    const { member } = shownScope(item.scope)
     if (serversOf(item).length === 0) return scope(shownScope(item.scope))
     const names = (item.usage?.used_by ?? []).map(serverText).join(i18n.t('common.listSeparator'))
+    return withMember(names, item.scope)
+  }
+  function withMember(names: string, values: ScopeValues | null | undefined): string {
+    const { member } = shownScope(values)
     return member === undefined
       ? names
       : `${names} · ${i18n.t('bindings.virtualServer.member', { member })}`
+  }
+  const placed = (item: Placed) => {
+    const text = item.service === BY_VIRTUAL_SERVER ? place(item) : scope(item.scope)
+    return text ? scoped(item.service, text) : service(item.service)
   }
 
   return {
@@ -83,16 +91,29 @@ export function usePushLabels() {
     service,
     scope,
     place,
+    /** "service (text)". */
+    scoped,
     /** Where a binding or a job is: the service with its scope, e.g. "SSL VPN (VDOM: root)", or
      * just the service. FortiADC (M5 WP-4j, WP-4l): the virtual servers when the last read tells
      * them, "Virtual Server (www-vs (root))"; else the certificate group. */
-    placed: (item: Placed) => {
-      const text = item.service === BY_VIRTUAL_SERVER ? place(item) : scope(item.scope)
-      return text ? scoped(item.service, text) : service(item.service)
+    placed,
+    /** One row of a binding list (M5 WP-4m): its own virtual server, "Virtual Server (www-vs
+     * (vd1))", or the binding as `placed` has it. */
+    row: ({ binding, server }: Pick<BindingRow, 'binding' | 'server'>) =>
+      server === null
+        ? placed(binding)
+        : scoped(binding.service, withMember(serverText(server.id), binding.scope)),
+    /** The virtual servers that share one certificate on the device, when there are several: what
+     * is done to one is done to all (M5 WP-4m). */
+    sharing(item: Placed): string | null {
+      const names = serversOf(item).map((s) => serverText(s.id))
+      return names.length > 1 ? names.join(i18n.t('common.listSeparator')) : null
     },
-    /** FortiADC (M5 WP-4l): one text per virtual server, for a list that has the VDOM and the
-     * address beside it: "Virtual Server (www-vs)". Empty when the last read tells none. */
-    placedServers: (item: Placed) => serversOf(item).map((s) => scoped(item.service, s.name)),
+    /** A client SSL profile, told from the profiles for the servers behind (M5 WP-4m). */
+    sslProfile: (name: string | null) =>
+      name === null
+        ? i18n.t('common.none')
+        : i18n.t('bindings.virtualServer.clientProfile', { name }),
     /** FortiADC's "Client SNI Required" (M5 WP-4l). */
     clientSni: (required: boolean | null) =>
       required === null
