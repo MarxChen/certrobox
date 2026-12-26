@@ -2,7 +2,7 @@
 
 程式：`backend/app/connectors/fortigate.py`（M4 WP-6；M5 WP-3 加上 SSL VPN、防火牆認證與 VDOM）。設計與決定見 `docs/decisions.md`「M4 WP-6：FortiGate management Connector」（W6-a～W6-h）與「M5 WP-3：FortiGate SSL VPN、防火牆認證與 VDOM」（W3-a～W3-k）。
 
-> **M5 WP-3 的實機驗證狀態：未驗證。** SSL VPN 與防火牆認證兩種服務依 FortiOS 7.2 文件撰寫，用模擬 FortiGate 測試。`root` VDOM 的步驟可以在 FG-VM 上跑 `tests/test_fortigate_services_lab.py`（見「實驗室測試」）；多 VDOM 要等實驗室的實體 FortiGate（FG-VM 的授權不能開多 VDOM，W3-j）。
+> **M5 WP-3 的實機驗證狀態：SSL VPN 的 `root` 已驗證，其他未驗證。** SSL VPN 與防火牆認證兩種服務依 FortiOS 7.2 文件撰寫，用模擬 FortiGate 測試。`root` VDOM 的 SSL VPN 推送在 FG-VM 由專案負責人從畫面推送成功（2026-12-25、2026-12-26）；實驗室測試 `tests/test_fortigate_services_lab.py` 還沒跑過（見「實驗室測試」）。多 VDOM：2026-12-26 在實驗室的 FortiGate 40F（FortiOS 7.4.14，`root` 與 `vd1`）用唯讀診斷確認兩個 VDOM 的清單與設定都讀得到，推送到 `vd1` 尚未測試。FG-VM 的授權不能開多 VDOM（W3-j）。
 
 > **實機驗證狀態：已驗證（三種情境）。** 2026-12-10 在實驗室 FG-VM（FortiOS 7.2.14，沒有開多 VDOM，管理埠 443）跑 `pytest -m lab tests/test_fortigate_lab.py`：第一次 4／7（重複匯入 CA），依實機回應修正（PR #57）後重跑 7／7（見下方「實機測試紀錄」）。FG100F 沒有跑。自動測試用的是程式內的模擬 FortiGate（`backend/tests/fortigate_fake.py`），已依實機改寫。FG-VM 實機錄下並去敏後的回應存放在 `backend/tests/fixtures/fortigate/`（W6-h，2026-12-11），由 `tests/test_fortigate_replay.py` 重播。
 

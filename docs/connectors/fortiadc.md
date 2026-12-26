@@ -180,7 +180,9 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 
 ## VDOM（F-5）
 
-> **依文件實作，推送未實機驗證。** 2026-12-26 在 8.0.4（開了 VDOM，另有 `804-vd1`）的目標頁確認讀得到兩個 VDOM 的群組。同一個群組名稱在兩個 VDOM 都有，兩邊是否互相獨立還沒確認。
+> **依文件實作，未實機驗證。** 實驗室的 8.0.4 在 2026-12-26 16:14 重新上傳授權後才能使用 VDOM，測試待執行。
+>
+> 補上授權之前看到兩個現象，不能當成有授權設備的行為，要重新確認：寫入 `?vdom=global` 回「Virtual domain not found」（-289），讀取則是空的清單；同一個群組名稱出現在兩個 VDOM。前者若在有授權的設備也發生，管理介面憑證的推送會被拒絕（不改設備），`global` 群組的保護（V-2）也判斷不到。先跑探測腳本 `fadc-write-probe4.py`（不在 repo），再推送。
 
 - 沒開 VDOM（`vdom-admin` 是 `disable`）：請求不帶 `?vdom=`（只有兩個上傳帶 `vdom=root`，與探測相同）；綁定填了 `root` 以外的 VDOM 時回 `device_invalid_params`。
 - 開了 VDOM：`cert_group` 的請求都帶綁定的 `vdom`，憑證匯入到那個 VDOM；`management` 用 `global`。`global` 不能當成綁定的 VDOM。
