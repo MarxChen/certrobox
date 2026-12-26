@@ -30,10 +30,14 @@ from app.agent.protocol import (
     RemoveJobMessage,
     RemovePayload,
     ResultMessage,
+    Step,
     TargetSpec,
 )
 from app.agent.runner import (
     BINDING_VERIFIED,
+    CONFIRM_NOT_COMPARED,
+    CONFIRM_OTHER_ADDRESS,
+    CONFIRM_WRONG_ADDRESS,
     REMOVE_KEPT_FOR_OTHERS,
     REMOVE_NOT_OURS,
     REMOVE_PREVIOUS_GONE,
@@ -46,6 +50,8 @@ from app.agent.runner import (
 from app.agent.secrets import Secret
 from app.connectors import fortiadc
 from app.connectors.base import (
+    ADDRESSES_CUT,
+    ADDRESSES_DETAIL,
     DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_AUTH_FAILED,
@@ -55,6 +61,9 @@ from app.connectors.base import (
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
+    PUBLIC_KEY_DETAIL,
+    SERVES_DETAIL,
+    SERVES_LISTED,
     CertMaterial,
     ConnectorError,
     ConnectorRegistry,
@@ -414,7 +423,7 @@ async def test_read_binding(adc: FakeFortiADC, versions: Versions) -> None:
         service="cert_group",
         object_name="www-old",
         fingerprint=None,
-        details={GROUP_DETAIL: "old-group"},
+        details={GROUP_DETAIL: "old-group", SERVES_DETAIL: SERVES_LISTED},
     )
     assert await c.services(target(adc)) == ["management", "cert_group"]
     assert all(authorized for _, _, _, authorized in adc.requests)
@@ -732,7 +741,10 @@ async def test_success(adc: FakeFortiADC, versions: Versions) -> None:
     assert adc.serving(SERVICE_HOST).fingerprint == versions.material().fingerprint
     assert result.previous is not None
     assert result.previous.object_name == "www-old"
-    assert result.previous.details == {GROUP_DETAIL: "old-group"}
+    assert result.previous.details == {
+        GROUP_DETAIL: "old-group",
+        SERVES_DETAIL: SERVES_LISTED,
+    }
     no_secrets(result)
 
 
@@ -1006,12 +1018,20 @@ async def test_inventory_lists_members_and_certificates(
     options = {(o.scope["group"], o.scope["member"]): o for o in found.scopes["cert_group"]}
     assert all(o.scope["vdom"] == ROOT for o in options.values())
     # The profile that leads there from the virtual server, and the default member (WP-4b).
+    # Where its virtual server listens and the certificate's public key (WP-4e).
+    served = {"profile": PROFILE, ADDRESSES_DETAIL: f"127.0.0.1:{adc.service_port}"}
     assert options[(GROUP, 1)].details == {
         "certificate": name,
         "default": "enable",
-        "profile": PROFILE,
+        PUBLIC_KEY_DETAIL: spki(versions.new),
+        **served,
     }
-    assert options[(GROUP, 2)].details == {"certificate": FACTORY, "profile": PROFILE}
+    assert options[(GROUP, 2)].details == {
+        "certificate": FACTORY,
+        PUBLIC_KEY_DETAIL: spki(adc.factory.leaf),
+        **served,
+    }
+    assert ADDRESSES_DETAIL not in options[("spare", 1)].details
     assert "profile" not in options[("spare", 1)].details
     assert options[(GROUP, 1)].unsupported is None
     # Which virtual servers use the group (through their client SSL profile).
@@ -1216,8 +1236,9 @@ async def test_a_member_in_a_vdom(adc: FakeFortiADC, versions: Versions) -> None
     assert (adc.root.local, adc.root.cas, adc.root.ca_groups) == ({}, {}, {})
     assert adc.member(ROOT) == member(FACTORY)
     assert adc.imported[0]["vdom"] == VDOM
-    # Besides that VDOM, only which groups are ``global`` (V-2) is read.
-    assert views_asked(adc) == {VDOM, GLOBAL}
+    # Besides that VDOM, which groups are ``global`` (V-2); ``root`` only by the inventory that
+    # tells whether the SSL Check address is the right one (WP-4e).
+    assert views_asked(adc) == {VDOM, GLOBAL, ROOT}
     assert views_written(adc) == {VDOM}
 
     # The inventory reads every VDOM; names in ``used_by`` say which.
@@ -1254,3 +1275,83 @@ async def test_a_vdom_the_device_does_not_have(adc: FakeFortiADC, versions: Vers
     result = await agent().run(job(versions, adc, scope={**SCOPE, "vdom": "missing"}))
     assert result.outcome is Outcome.FAILED_UNCHANGED, result
     assert writes(adc) == []
+
+
+# --- the SSL Check address before the push (M5 WP-4e) ---------------------------------------------
+
+
+def listening(adc: FakeFortiADC, **fields: str) -> None:
+    """The virtual server's own address, instead of the simulated service's."""
+    adc.root.listens[VIRTUAL_SERVER] = {"address": "172.16.0.63", "port": "443 ", **fields}
+
+
+async def test_the_address_of_another_virtual_server_stops_the_push(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """K-12: the case of 2026-12-26 14:16, which was pushed and then rolled back."""
+    install_old(adc, versions)
+    # The group is served by ``other-vs`` at 172.16.0.63; the address given is that of the
+    # first virtual server, which serves another group.
+    adc.root.groups["other"] = Group({"1": member(FACTORY)})
+    adc.root.profiles.update({PROFILE: "other", "other-ssl": GROUP})
+    adc.root.servers["other-vs"] = "other-ssl"
+    adc.root.listens["other-vs"] = {"address": "172.16.0.63", "port": "443 "}
+    before = dict(adc.member(ROOT))
+    result = await agent().run(job(versions, adc))
+    assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, CONFIRM_WRONG_ADDRESS)
+    last = result.steps[-1]
+    assert (last.step, last.ok, last.detail) == (Step.PRECHECK, False, "172.16.0.63:443")
+    assert writes(adc) == []
+    assert adc.member(ROOT) == before
+    no_secrets(result)
+
+
+async def test_an_address_behind_nat_is_pushed_with_a_warning(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """K-11."""
+    install_old(adc, versions)
+    listening(adc)
+    result = await agent().run(job(versions, adc))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert CONFIRM_OTHER_ADDRESS in result.warnings
+
+
+async def test_a_device_that_cannot_be_listed_is_pushed_as_before(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    adc.refuse = {("GET", "load_balance_virtual_server"): -37}
+    result = await agent().run(job(versions, adc))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert CONFIRM_NOT_COMPARED in result.warnings
+
+
+async def test_the_addresses_a_virtual_server_reports(adc: FakeFortiADC) -> None:
+    async def listed() -> str | None:
+        found = await connector().inventory(target(adc, {}))
+        [option] = [o for o in found.scopes["cert_group"] if o.scope == SCOPE]
+        return option.details.get(ADDRESSES_DETAIL)
+
+    for fields, expected in (
+        ({}, "172.16.0.63:443"),
+        ({"port": "80-90  100 "}, "172.16.0.63:80-90 100"),
+        ({"addr-type": "ipv6", "address6": "2001:db8::1/64"}, "[2001:db8::1]:443"),
+        ({"address": "0.0.0.0"}, None),  # noqa: S104
+        ({"address": ""}, None),
+        ({"port": "any"}, None),
+    ):
+        listening(adc, **fields)
+        assert await listed() == expected, fields
+    # Several servers: in the order of ``used_by``, one without an address keeps its place.
+    listening(adc)
+    for number in range(2):
+        adc.root.servers[f"vs-{number}"] = PROFILE
+        adc.root.listens[f"vs-{number}"] = {"address": "" if number == 0 else "172.16.0.64"}
+    assert await listed() == f"172.16.0.63:443;;172.16.0.64:{adc.service_port}"
+    # Too many to report: cut at a whole entry, and marked.
+    for number in range(2, 30):
+        adc.root.servers[f"vs-{number}"] = PROFILE
+        adc.root.listens[f"vs-{number}"] = {"address": f"172.16.0.{100 + number}"}
+    text = await listed() or ""
+    assert len(text) <= 200
+    assert text.endswith(f":{adc.service_port};{ADDRESSES_CUT}")

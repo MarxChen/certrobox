@@ -120,6 +120,9 @@ class View:
     # Client SSL profile -> certificate group; virtual server -> client SSL profile.
     profiles: dict[str, str] = field(default_factory=dict)
     servers: dict[str, str] = field(default_factory=dict)
+    # Virtual server -> fields that replace those answered for it (WP-4e); every other one
+    # listens where the simulated service does, with the port written as 7.6.8 does.
+    listens: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -500,7 +503,16 @@ class FakeFortiADC:
                     return -1, None
             case "GET", "load_balance_virtual_server":
                 answer = [
-                    {"mkey": n, "status": "enable", "client_ssl_profile": p}
+                    {
+                        "mkey": n,
+                        "status": "enable",
+                        "client_ssl_profile": p,
+                        "addr-type": "ipv4",
+                        "address": "127.0.0.1",
+                        "address6": "::",
+                        "port": f"{self.service_port} ",
+                        **v.listens.get(n, {}),
+                    }
                     for v in seen
                     for n, p in v.servers.items()
                 ]

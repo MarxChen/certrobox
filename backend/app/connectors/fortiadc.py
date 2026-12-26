@@ -68,9 +68,9 @@ ours and holds the same certificate, and is never overwritten.
 """
 
 import asyncio
-import base64
 import contextlib
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
@@ -84,7 +84,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from app.agent.protocol import DEFAULT_INTERVALS
+from app.certs.parse import public_key_pin
 from app.connectors.base import (
+    ADDRESSES_CUT,
+    ADDRESSES_DETAIL,
     DEFAULT_FINGERPRINT_DETAIL,
     DEVICE_API_ERROR,
     DEVICE_AUTH_FAILED,
@@ -95,7 +98,10 @@ from app.connectors.base import (
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
     INVENTORY_MAX,
+    PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
+    SERVES_DETAIL,
+    SERVES_LISTED,
     USED_BY_MAX,
     CertMaterial,
     ConnectorError,
@@ -143,6 +149,7 @@ GLOBAL = "global"
 DETAIL_VALUE_MAX = 64
 USED_BY_NAME_MAX = 130
 PROFILES_MAX = 200
+ADDRESSES_MAX = 200
 # How ``used_by`` names the GUI setting: its label in the GUI.
 GUI_SETTING = "HTTPS Server Cert"
 # Why a scope option would be refused (``ScopeOption.unsupported``).
@@ -182,6 +189,8 @@ _WRITABLE_HA_STATES = frozenset({"standalone", "primary", "master"})
 _TOKEN_RE = re.compile(r"^[!-~]{8,512}$")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,34}$")
 _OBJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9 _.()-]{0,62}$")
+# A virtual server's ``port``: up to eight ports or ranges.
+_PORTS_RE = re.compile(r"^\d{1,5}(-\d{1,5})?( \d{1,5}(-\d{1,5})?){0,7}$")
 _VDOM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$")
 # What a created group's name takes over from the profile's as it is.
 _PLAIN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -330,14 +339,6 @@ def _sha256(cert: x509.Certificate) -> str:
     return cert.fingerprint(hashes.SHA256()).hex()
 
 
-def _spki(cert: x509.Certificate) -> str:
-    """FortiADC's ``pin-sha256``: Base64 of the SHA-256 of the public key."""
-    der = cert.public_key().public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    return base64.b64encode(hashlib.sha256(der).digest()).decode("ascii")
-
-
 def _holds(entry: Mapping[str, Any], cert: x509.Certificate) -> bool:
     """The device's entry holds ``cert``: the same serial number, SHA-1 and public key. The
     device reports no SHA-256; SHA-1 only identifies an object here, together with the
@@ -350,7 +351,7 @@ def _holds(entry: Mapping[str, Any], cert: x509.Certificate) -> bool:
     return (
         serial == cert.serial_number
         and sha1 == cert.fingerprint(hashes.SHA1()).hex()  # noqa: S303
-        and _text(entry.get("pin-sha256")) == _spki(cert)
+        and _text(entry.get("pin-sha256")) == public_key_pin(cert)
     )
 
 
@@ -418,12 +419,52 @@ def _profile_for(profiles: Mapping[str, Mapping[str, Any]], group: str) -> str |
     return names[0] if len(names) == 1 else None
 
 
-def _member_details(member: Mapping[str, Any], profiles: Sequence[str]) -> dict[str, str]:
+def _server_address(entry: Mapping[str, Any]) -> str:
+    """Where a virtual server listens, as ``ADDRESSES_DETAIL`` has it; empty when it has no
+    address of its own. ``port`` holds up to eight ports or ranges separated by spaces, with a
+    space at the end (7.6.8)."""
+    ports = " ".join(_text(entry.get("port")).split())
+    if not _PORTS_RE.fullmatch(ports):
+        return ""
+    six = _text(entry.get("addr-type")).lower() == "ipv6"
+    try:
+        ip = ipaddress.ip_address(_text(entry.get("address6" if six else "address")).split("/")[0])
+    except ValueError:
+        return ""
+    if ip.is_unspecified:
+        return ""
+    return f"[{ip}]:{ports}" if ip.version == 6 else f"{ip}:{ports}"
+
+
+def _addresses(segments: Sequence[str]) -> str:
+    """``ADDRESSES_DETAIL``: as many segments as fit, then ``ADDRESSES_CUT``."""
+    text = ";".join(segments)
+    if len(text) <= ADDRESSES_MAX:
+        return text
+    kept: list[str] = []
+    for segment in segments:
+        if len(";".join([*kept, segment, ADDRESSES_CUT])) > ADDRESSES_MAX:
+            break
+        kept.append(segment)
+    return ";".join([*kept, ADDRESSES_CUT])
+
+
+def _member_details(
+    member: Mapping[str, Any],
+    profiles: Sequence[str],
+    local: Mapping[str, Mapping[str, Any]],
+    addresses: Sequence[str],
+) -> dict[str, str]:
     """What the binding form shows beside a member (WP-4b): the certificate it uses, whether it
-    is the group's default one, and the client SSL profiles that use the group."""
+    is the group's default one, and the client SSL profiles that use the group. For the SSL
+    Check address (WP-4e): where its virtual servers listen and the certificate's public key."""
     details: dict[str, str] = {}
     if certificate := _text(member.get("local_cert")):
         details["certificate"] = certificate[:DETAIL_VALUE_MAX]
+        if pin := _text(local.get(certificate, {}).get("pin-sha256")):
+            details[PUBLIC_KEY_DETAIL] = pin[:DETAIL_VALUE_MAX]
+    if any(addresses):
+        details[ADDRESSES_DETAIL] = _addresses(addresses)
     if _enabled(member.get("default")):
         details["default"] = "enable"
     if profiles:
@@ -1051,6 +1092,7 @@ class FortiADCConnector:
             group = _text(place.member.get("intermediate_cag"))
             if place.profile:
                 details[REPLACED_DETAIL] = place.replaces
+            details[SERVES_DETAIL] = SERVES_LISTED
         details[GROUP_DETAIL] = group
         return DeviceBinding(
             service=service,
@@ -1185,16 +1227,16 @@ class FortiADCConnector:
 
     async def _profile_users(
         self, target: TargetInfo, vdom: str | None, profiles: Mapping[str, Mapping[str, Any]]
-    ) -> dict[str, list[str]]:
-        """Client SSL profile -> the virtual servers that use it (WP-4b S-1); only profiles with
-        a certificate group and at least one server."""
-        users: dict[str, list[str]] = {}
+    ) -> dict[str, dict[str, str]]:
+        """Client SSL profile -> the virtual servers that use it and where they listen (WP-4b
+        S-1, WP-4e); only profiles with a certificate group and at least one server."""
+        users: dict[str, dict[str, str]] = {}
         for name, entry in _by_key(await self._list(target, _VIRTUAL_SERVER, vdom)).items():
             # The field naming the profile is not documented: any *ssl* field holding the name
             # of a client SSL profile.
             for profile in {_text(v) for k, v in entry.items() if "ssl" in k.lower()}:
                 if _text(profiles.get(profile, {}).get(_PROFILE_GROUP)):
-                    users.setdefault(profile, []).append(name)
+                    users.setdefault(profile, {})[name] = _server_address(entry)
         return dict(sorted(users.items()))
 
     async def inventory(self, target: TargetInfo) -> DeviceInventory:
@@ -1222,6 +1264,7 @@ class FortiADCConnector:
             groups = _by_key(await self._list(target, _LOCAL_GROUP, view))
             members_of = {g: await self._members(target, _LOCAL_GROUP, view, g) for g in groups}
             profiles = _by_key(await self._list(target, _PROFILE, view))
+            local = _by_key(await self._list(target, _LOCAL, view))
             servers = await self._profile_users(target, view, profiles)
             through: dict[str, list[str]] = {}
             # The group to create -> the client SSL profile it is for and the group it replaces.
@@ -1240,7 +1283,12 @@ class FortiADCConnector:
                 if len(options) >= INVENTORY_MAX:
                     truncated = True
                     break
-                details = _member_details(_default_member(members_of[used]), [profile])
+                details = _member_details(
+                    _default_member(members_of[used]),
+                    [profile],
+                    local,
+                    list(servers[profile].values()),
+                )
                 details[REPLACED_DETAIL] = used[:DETAIL_VALUE_MAX]
                 options.append(
                     ScopeOption(
@@ -1251,7 +1299,9 @@ class FortiADCConnector:
                 )
             for group, entry in groups.items():
                 group_profiles = through.get(group, [])
-                group_servers = [s for p in group_profiles for s in servers[p]]
+                # A server has one client SSL profile, so no name comes twice.
+                group_servers = {s: a for p in group_profiles for s, a in servers[p].items()}
+                addresses = list(group_servers.values())
                 for number, member in _by_key(members_of[group]).items():
                     certificate = _text(member.get("local_cert"))
                     for used in (certificate, _text(member.get("extra_local_cert"))):
@@ -1272,14 +1322,14 @@ class FortiADCConnector:
                                 "member": int(number),
                                 "vdom": view or ROOT_VDOM,
                             },
-                            details=_member_details(member, group_profiles),
+                            details=_member_details(member, group_profiles, local, addresses),
                             used_by=_names([f"{prefix}{s}" for s in group_servers]),
                             unsupported=UNSUPPORTED_GLOBAL
                             if group in shared
                             else _member_unsupported(entry, member),
                         )
                     )
-            for name, entry in _by_key(await self._list(target, _LOCAL, view)).items():
+            for name, entry in local.items():
                 store.setdefault(name, entry)
         objects = [
             InventoryObject(

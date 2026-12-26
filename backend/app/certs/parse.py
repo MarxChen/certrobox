@@ -12,6 +12,7 @@ decrypt and never appears in an error, a log or the result.
 
 import base64
 import binascii
+import hashlib
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -38,6 +39,14 @@ _LEGACY_ENCRYPTED_HEADER = b"Proc-Type: 4,ENCRYPTED"
 def fingerprint(cert: x509.Certificate) -> str:
     """SHA-256 fingerprint as lowercase hex (cert_version.fingerprint_sha256)."""
     return cert.fingerprint(hashes.SHA256()).hex()
+
+
+def public_key_pin(cert: x509.Certificate) -> str:
+    """SHA-256 of the public key (SubjectPublicKeyInfo) in base64, as ``pin-sha256``."""
+    der = cert.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return base64.b64encode(hashlib.sha256(der).digest()).decode("ascii")
 
 
 def private_key_pkcs8_der(key: PrivateKeyTypes) -> bytes:

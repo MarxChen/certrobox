@@ -122,6 +122,25 @@ DEFAULT_FINGERPRINT_DETAIL = "default_fingerprint"
 # ``ScopeOption.details`` when a push there would create the group.
 REPLACED_DETAIL = "replaced_group"
 
+# Where the certificate of a scope is served, for the SSL Check address (M5 WP-4e). All in
+# ``ScopeOption.details``, left out when the device does not tell.
+# One segment per name in ``used_by``, in its order, separated by ``;``: ``<ip>:<ports>`` with
+# the ports as the device writes them (``443``, ``80-90 100``), an IPv6 address in brackets;
+# empty for a server whose address cannot be read. ``ADDRESSES_CUT`` last: the rest did not fit.
+ADDRESSES_DETAIL = "addresses"
+ADDRESSES_CUT = "..."
+# SHA-256 of the public key of the certificate in use, base64 (devices without its SHA-256).
+PUBLIC_KEY_DETAIL = "public_key"
+# ``DeviceBinding.details``: how the agent compares the SSL Check address before a push. Without
+# it, with ``DeviceBinding.fingerprint`` when there is one. ``SERVES_LISTED``: with the details
+# above, from ``inventory()``. ``SERVES_ELSEWHERE``: not at all, the address may rightly present
+# another certificate (FortiWeb SNI: a domain not served by its entry yet).
+SERVES_DETAIL = "serves"
+SERVES_LISTED = "listed"
+SERVES_ELSEWHERE = "elsewhere"
+# The service every kind of device calls its own management interface.
+MANAGEMENT_SERVICE = "management"
+
 
 @dataclass(frozen=True)
 class DeviceBinding:
