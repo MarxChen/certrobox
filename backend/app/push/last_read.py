@@ -30,6 +30,7 @@ from app.connectors.base import (
     ADDRESSES_DETAIL,
     CLIENT_SNI_DETAIL,
     PUBLIC_KEY_DETAIL,
+    SERVER_PROFILES_DETAIL,
 )
 from app.models import Certificate, CertificateSite, CertVersion, Target, TargetInventory
 
@@ -49,13 +50,14 @@ class Place:
 
 @dataclass(frozen=True)
 class Usage:
-    """``addresses`` and ``client_sni`` (FortiADC, M5 WP-4l) have one entry per name in
-    ``used_by``, None where the read does not tell; empty when it tells for none."""
+    """``addresses``, ``client_sni`` (FortiADC, M5 WP-4l) and ``profiles`` (WP-4m) have one entry
+    per name in ``used_by``, None where the read does not tell; empty when it tells for none."""
 
     used_by: list[str]
     read_at: datetime
     addresses: list[str | None]
     client_sni: list[bool | None]
+    profiles: list[str | None]
 
 
 def _per_user(option: ScopeOptionRecord, detail: str) -> list[str | None]:
@@ -67,6 +69,19 @@ def _per_user(option: ScopeOptionRecord, detail: str) -> list[str | None]:
     known = [s if s and s != ADDRESSES_CUT else None for s in text.split(";")]
     size = len(option.used_by)
     return (known + [None] * size)[:size]
+
+
+def _profiles(option: ScopeOptionRecord) -> list[str | None]:
+    """The client SSL profile of each name in ``used_by``. The read has them one by one only
+    when there are several; those of a group shared by every VDOM are ``<VDOM>: <profile>``."""
+    if each := _per_user(option, SERVER_PROFILES_DETAIL):
+        return each
+    only = option.details.get("profile")
+    if not only or ", " in only:
+        return []
+    if option.scope.get("vdom") == "global":
+        only = only.partition(": ")[2] or only
+    return [only] * len(option.used_by)
 
 
 @dataclass(frozen=True)
@@ -115,6 +130,7 @@ async def usages(db: AsyncSession, places: Mapping[uuid.UUID, Place]) -> dict[uu
                         None if value is None else value == "enable"
                         for value in _per_user(option, CLIENT_SNI_DETAIL)
                     ],
+                    profiles=_profiles(option),
                 )
                 break
     return found

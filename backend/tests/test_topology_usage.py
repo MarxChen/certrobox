@@ -14,9 +14,11 @@ from httpx import AsyncClient
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy.exc import IntegrityError
 
+from app.agent.protocol import ScopeOptionRecord
 from app.connectors.devices import DeviceDefinition, DeviceRegistry
 from app.core.config import Settings
 from app.models import Role, Site, Target, TargetInventory
+from app.push.last_read import _profiles
 from tests.cert_api_helpers import created_id, key_upload_on
 from tests.conftest import ClientFactory
 from tests.helpers import Factory, login
@@ -231,6 +233,28 @@ async def test_usage_tells_where_each_user_listens(
     ]
     assert usage["SNI_a"]["client_sni"] == [True, False, None, None]
     assert (usage["SNI_b"]["addresses"], usage["SNI_b"]["client_sni"]) == ([], [])
+    assert usage["SNI_a"]["profiles"] == []
+
+
+@pytest.mark.parametrize(
+    ("details", "vdom", "profiles"),
+    [
+        ({"profile": "ssl-1"}, "root", ["ssl-1", "ssl-1"]),
+        # A group every VDOM shares: the read puts the VDOM in front.
+        ({"profile": "root: ssl-1"}, "global", ["ssl-1", "ssl-1"]),
+        ({"profile": "ssl-1, ssl-2", "server_profiles": "ssl-2;ssl-1"}, "root", ["ssl-2", "ssl-1"]),
+        ({"profile": "ssl-1, ssl-2", "server_profiles": "ssl-2;..."}, "root", ["ssl-2", None]),
+        # A read from before there was one for each.
+        ({"profile": "ssl-1, ssl-2"}, "root", []),
+        ({}, "root", []),
+    ],
+)
+def test_profile_of_each_user(
+    details: dict[str, str], vdom: str, profiles: list[str | None]
+) -> None:
+    """M5 WP-4m: the client SSL profile beside each name."""
+    option = ScopeOptionRecord(scope={"vdom": vdom}, details=details, used_by=["vs-1", "vs-2"])
+    assert _profiles(option) == profiles
 
 
 async def test_unreadable_stored_read_is_skipped(

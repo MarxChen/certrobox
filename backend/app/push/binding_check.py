@@ -1,10 +1,11 @@
 """ "SSL Check now" for one binding (M4 WP-4c, F-6, approved 2026-12-09 11:05).
 
-The API sends only the binding's id; the worker reads the binding and its target, works out the
-SSL Check address (``app.push.check_address``) and makes one read-only TLS handshake through
-``app.probe``: no HTTP request, no credential, nothing changed on the device. The address must
-pass the built-in agent's policy, like a push (C-1): inside ``CRX_AGENT_DEVICE_NETWORKS`` and
-not blocked by the platform's guard. The API stores the result on the binding and audits it.
+The API sends only the binding's id (and the server's name, M5 WP-4m); the worker reads the
+binding and its target, works out the SSL Check address (``app.push.check_address``) and makes
+one read-only TLS handshake through ``app.probe``: no HTTP request, no credential, nothing
+changed on the device. The address must pass the built-in agent's policy, like a push (C-1):
+inside ``CRX_AGENT_DEVICE_NETWORKS`` and not blocked by the platform's guard. The API stores the
+result on the binding and audits it.
 """
 
 import uuid
@@ -13,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from app.egress.errors import EGRESS_NOT_ALLOWED, EgressError
-from app.models import Binding, Target
+from app.models import Binding, BindingCheck, Target
 from app.probe import probe
 from app.probe.result import OK
 from app.probe.target import TargetError, parse_target
@@ -30,6 +31,8 @@ class BindingCheckRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     binding_id: uuid.UUID
+    # One of the servers that share the certificate (``binding_check``, M5 WP-4m).
+    server: str | None = None
 
 
 class CheckedAddress(BaseModel):
@@ -69,7 +72,11 @@ async def run_binding_check(deps: PushDeps, payload: dict[str, Any]) -> dict[str
         target = None if binding is None else await db.get(Target, binding.target_id)
         if binding is None or target is None:
             raise EgressError(EGRESS_NOT_ALLOWED)
-        address = check_address(binding, target, deps.devices.get(target.kind))
+        if req.server is None:
+            address = check_address(binding, target, deps.devices.get(target.kind))
+        else:
+            row = await db.get(BindingCheck, (binding.id, req.server))
+            address = None if row is None else row.confirm
     if address is None:
         raise EgressError(CHECK_NOT_SET)
     try:
