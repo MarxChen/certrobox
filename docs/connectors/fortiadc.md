@@ -101,7 +101,7 @@
 | `GET system_certificate_local` | `mkey`、`comments`、`sn`、`fingerprint`（SHA-1）、`pin-sha256`（公鑰的 SHA-256）；沒有 PEM、沒有憑證的 SHA-256，也沒有參照數 | 已驗證 |
 | `GET system_certificate_intermediate_ca`、`..._group`、`..._group_child_group_member?pkey=` | 中繼 CA 與群組（中繼 CA 沒有註解欄位） | 已驗證、寫入探測 |
 | `GET system_certificate_local_cert_group`、`..._child_group_member?pkey=` | 群組與成員：`local_cert`、`intermediate_cag`、`extra_local_cert`、`OCSP_stapling`、`_noneditable` | 已驗證 |
-| `GET load_balance_client_ssl_profile` | `local_certificate_group`、`_noneditable`（內建的 Profile） | 已驗證 |
+| `GET load_balance_client_ssl_profile` | `local_certificate_group`、`_noneditable`（內建的 Profile）、`client_sni_required`（`enable`／`disable`，M5 WP-4l） | 已驗證（`client_sni_required` 在 7.6.8 只看過 `disable`） |
 | `GET load_balance_virtual_server` | 使用群組的 Virtual Server。取名稱含 `ssl`、值是某個 Client SSL Profile 名稱的欄位 | 已驗證（7.6.8；欄位名稱沒有記錄） |
 | 上列憑證、中繼、群組與 Profile 的清單，不帶 `?vdom=` | 開啟 VDOM 時的全域物件（V-2、G-1） | 寫入探測（Profile 除外） |
 
@@ -168,14 +168,17 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 
 一個群組被多個 Client SSL Profile 使用時，另有 `details.server_profiles`：每個 Virtual Server 的 Profile，順序與 `used_by` 相同，以 `;` 分隔（M5 WP-4j）。
 
+`details.client_sni` 是每個 Virtual Server 的 Client SSL Profile 有沒有要求用戶端送出 SNI（「Client SNI Required」），寫法同上，例如 `disable;enable`；設備沒有回報的留空（M5 WP-4l）。
+
 新增綁定的畫面以 Virtual Server 為起點（M5 WP-4b）：從 `used_by` 找出 Virtual Server，選了以後帶出 `details` 的 `profile`（Client SSL Profile）、群組、成員與使用中憑證。畫面用階梯圖列出這五層。沒有 Virtual Server 使用的群組不在這個清單；打開「手動填寫群組與成員編號」後，改填群組與成員，不必選 Virtual Server。
 
 ### 畫面以 Virtual Server 為主（M5 WP-4j）
 
 - 服務 `cert_group` 在畫面上的名稱是「Virtual Server」。綁定存的仍是群組與成員，因為設備換憑證的地方就是那裡。
-- 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Client SSL Profile、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3）。
+- 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Virtual Server IP、Client SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3、Q-4）。
 - VDOM 一律是 Virtual Server 所在的 VDOM。內部的 `global` 只在手動填寫群組時才需要輸入，其他地方都不顯示（P-5、P-6）。
-- 綁定清單有 Virtual Server、VDOM、憑證群組三欄，內容來自上次讀取設備；還沒讀過時顯示「讀取設備後顯示」（P-4）。
+- 綁定清單的服務寫成「Virtual Server（名稱）」，每個 Virtual Server 一行，後面的 Virtual Server IP、SNI、VDOM 逐行對齊，再來是憑證群組（P-4、M5 WP-4l Q-1～Q-3）。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
+- SNI 欄是「Client SNI Required」的設定。停用只代表不強制用戶端送出網域名稱，不代表設備不會依網域選憑證（Q-3）。
 - 使用同一個群組的 Virtual Server 共用設備上的同一張憑證，所以共用一個綁定。新增綁定選到已經綁定的 Virtual Server 時，表單帶出那個綁定的憑證與 SSL Check 位址，儲存時修改它（P-7）。
 - 使用中的憑證是 CertRoboX 管理的，就自動選好，並顯示 CertRoboX 的名稱與版本，設備上的名稱放在後面（P-8）。比對用 `details.public_key`；續簽沿用同一把私鑰時，再用設備上名稱的到期日分辨版本。只比對這個組織、使用者有權限讀取，而且這個 Site 能用的憑證；同一把公鑰對到多張憑證時不猜，維持設備上的名稱。
 
