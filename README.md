@@ -334,13 +334,13 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### FortiADC（M5 WP-4）
 
-說明、權限與 Token 建立步驟見 [docs/connectors/fortiadc.md](docs/connectors/fortiadc.md)（讀取、匯入、換群組成員與建立群組經 7.6.8、8.0.4 的實驗室探測確認；完整推送、換管理介面憑證、VDOM、HA **尚未實機驗證**）。
+說明、權限與 Token 建立步驟見 [docs/connectors/fortiadc.md](docs/connectors/fortiadc.md)（讀取、匯入、換群組成員與建立群組經 7.6.8、8.0.4 的實驗室探測確認，完整的推送、回滾與移除在 7.6.8 確認；換管理介面憑證、VDOM、HA **尚未實機驗證**）。
 
 - 種類 `fortiadc`，一台 FortiADC 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，Global Admin = Yes，信任主機只填中控台），埠 443。
 - **出廠的管理介面憑證每台都一樣**，只釘選它分不出是哪一台；正式環境先換掉它再釘選、交出 Token。
 - 服務：`management`（管理介面）、`cert_group`（範圍 `group` 群組名稱＋`member` 成員編號，選填 `vdom`）。內建群組、`global` 的群組、雙憑證與 OCSP Stapling 的成員不支援；請先建立自己的 Local Certificate Group，並在 Client SSL Profile 選用。
 - 自動建立憑證群組（M5 WP-4b、WP-4c）：自己建立的 Client SSL Profile 使用內建群組時，新增綁定會出現「推送時自動建立憑證群組」開關，預設關閉。打開後，推送會建立群組 `crx-<Profile 名稱>_certgrp` 並讓 Profile 改用它；失敗時改回內建群組。內建的 Profile 要先在設備上複製一份。
-- 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。使用同一個群組的 Virtual Server 會一起換。
+- 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。中繼跟著憑證命名（`<憑證名稱>_chainca`、`<憑證名稱>_chaincagrp`，最長 35 字，M5 WP-4d）。使用同一個群組的 Virtual Server 會一起換。
 - 從設備移除時，管理介面換回出廠 `Factory`；`cert_group` 還在使用 CertRoboX 推送的憑證時，先換回推送前的憑證（自動建立的群組則讓 Profile 改回內建群組並刪除該群組），再刪除（M5 WP-4c）。推送前的憑證已不在設備上，或自動建立的群組裡還有其他憑證時，不改設備。讀取設備的 API 與 FortiWeb 相同，列出群組成員與使用它的 Virtual Server。
 - 新增綁定（M5 WP-4b）：按「從設備讀取」後選 Virtual Server，自動帶出 Client SSL Profile、憑證群組與成員，以階梯圖顯示；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備，或群組還沒有 Virtual Server 使用時，可以改成手動填寫，不必選 Virtual Server。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。

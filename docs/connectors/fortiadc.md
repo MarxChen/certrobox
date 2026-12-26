@@ -1,8 +1,8 @@
 # FortiADC Connector
 
-程式：`backend/app/connectors/fortiadc.py`（M5 WP-4、WP-4b、WP-4c）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）與「M5 WP-4c」（T-1～T-10）。
+程式：`backend/app/connectors/fortiadc.py`（M5 WP-4、WP-4b、WP-4c、WP-4d）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）與「M5 WP-4d」（N-1～N-10）。
 
-> **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 本身的完整推送還沒在實機跑過。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。**未實機驗證**：換管理介面憑證、VDOM、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
+> **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 的完整流程已在 7.6.8 由專案負責人手動確認（2026-12-26）：換群組成員、自動建立群組、SSL Check 不符時回滾、從設備移除並換回推送前的設定。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。**未實機驗證**：換管理介面憑證、VDOM、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
 
 ## 範圍
 
@@ -110,8 +110,8 @@
 
 | 步驟 | 呼叫 | 狀態 |
 | --- | --- | --- |
-| `upload` 中繼 | `POST upload/certificate_intmed_ca?vdom=`，multipart：`mkey`、`vdom`、`passwd`（空），檔案 `cert`。名稱 `crx-ca-<SHA-256 前段>`；已有而且是同一張就沿用 | 寫入探測 |
-| `upload` 群組 | `POST system_certificate_intermediate_ca_group` `{"mkey"}`；成員 `POST ..._child_group_member?pkey=` `{"intmed_ca"}`。名稱 `crx-<鏈的 SHA-256 前 16 碼>_chaincagrp`，同一條鏈的憑證共用 | 寫入探測 |
+| `upload` 中繼 | `POST upload/certificate_intmed_ca?vdom=`，multipart：`mkey`、`vdom`、`passwd`（空），檔案 `cert`。名稱 `<憑證名稱>_chainca`（見下方「中繼的名稱」）；已有而且是同一張就沿用 | 寫入探測 |
+| `upload` 群組 | `POST system_certificate_intermediate_ca_group` `{"mkey"}`；成員 `POST ..._child_group_member?pkey=` `{"intmed_ca"}`。名稱 `<憑證名稱>_chaincagrp`，每張憑證一個 | 寫入探測 |
 | `upload` 憑證 | `POST upload/certificate_local?vdom=`，multipart：`type=CertKey`、`mkey`、`passwd`、`vdom`，檔案 `cert`、`key`。私鑰以 PKCS#8、隨機一次性密碼加密 | 寫入探測 |
 | `upload` 標記 | `PUT system_certificate_local?mkey=` `{"comments": "Managed by CertRoboX"}`（F-9）。標記失敗就刪掉剛匯入的憑證，否則之後同名會一直被擋 | 寫入探測 |
 | `bind`／`rollback`（成員） | `PUT system_certificate_local_cert_group_child_group_member?pkey=&mkey=` `{"local_cert", "intermediate_cag"}`，憑證與中繼群組在同一個請求換；之後重新讀取確認 | 寫入探測 |
@@ -119,9 +119,15 @@
 | `rollback`（自動建立群組；從設備移除也用它） | 讀群組成員，有其他成員就拒絕；`PUT load_balance_client_ssl_profile?mkey=` 改回內建群組，再 `DELETE` 成員與群組 | 寫入探測 |
 | `bind`／`rollback`（管理介面） | `PUT system_global` `{"https-server-cert", "default-intermediate-ca-group"}` | **文件** |
 | `commit` | —（設定即時生效） | |
-| `cleanup` | `DELETE system_certificate_local?mkey=`，再刪沒人使用的 `crx-…_chaincagrp` 群組與它的 `crx-ca-…` 中繼 CA。使用中的物件設備會拒絕刪除（-23） | 寫入探測 |
+| `cleanup` | `DELETE system_certificate_local?mkey=`，再刪這些憑證名稱對應的群組與中繼 CA，以及沒人使用的舊名稱（`crx-<16 碼>_chaincagrp`、`crx-ca-…`）。群組裡有其他中繼 CA 時不刪。使用中的物件設備會拒絕刪除（-23） | 寫入探測 |
 
 - 憑證名稱 `<憑證簡稱>-<到期日 yyyymmdd>`，最長 35 字（設備上限）；太長時截短簡稱，保留日期。同名物件只有「有標記而且是同一張憑證」（序號、SHA-1、公鑰 SHA-256 都相同）才沿用，否則拒絕，不覆蓋。
+- **中繼的名稱**（M5 WP-4d）跟著憑證，方便在設備上對照：群組 `<憑證名稱>_chaincagrp`、中繼 CA `<憑證名稱>_chainca`；有多張中繼時是 `_chainca1`、`_chainca2`，從簽發這張憑證的那一張開始。FortiADC 的名稱最長 35 字，群組建立後不能改名（[文件](https://docs.fortinet.com/document/fortiadc/6.1.1/handbook/552876)），所以：
+  1. 憑證名稱在 24 字以內：照用，例如 `www-20270110_chaincagrp`。
+  2. 較長：年份改兩位數，例如 `crx-renewal-certs-270110_chaincagrp`。
+  3. 仍放不下：截短簡稱並加 4 碼識別碼，例如 `wp5-aia-crx-e408-270202_chaincagrp`。
+
+  同一張中繼會以不同名稱出現多次。名稱已被別的內容使用時（鏈換過，或有人手動建立），不覆蓋，改用依內容命名的舊格式。WP-4d 之前建立的物件不改名，綁定仍可使用；再推送時改用新名稱。
 - 換管理介面憑證後，HTTPS 服務可能重啟。做法同 FortiWeb：先等 10 秒，再每 2 秒讀一次設定，連續兩次讀得到才往下，最多再等 90 秒，逾時回 `device_timeout`；連不上而什麼都還沒送出時，同樣在 90 秒內重試。
 
 ## 憑證身分的判斷
@@ -198,7 +204,7 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 - 沒有填 SSL Check 位址時，自動建立與移除後只確認設備設定，不會確認對外的憑證。
 - 建立綁定後、第一次推送前，如果 Client SSL Profile 被刪除，推送會回 `device_invalid_params`（找不到群組），不改設備。
 - Forward Proxy（SSL 檢查用的簽章 CA）、Virtual Server 以外的用途不支援。
-- 中繼 CA 沒有註解欄位，只能靠名稱（`crx-ca-`＋內容的 SHA-256）辨認；清理只刪隨我們的群組一起沒人使用的。
+- 中繼 CA 與群組沒有註解欄位，只能靠名稱辨認；清理只刪隨憑證一起沒人使用的。
 - 上傳中途失敗時，已匯入的中繼 CA 與群組會留著，下次推送同一條鏈時沿用。
 - HA 只有「次機拒絕寫入」的保護。
 - 私鑰在 Python 記憶體中會有無法覆寫的副本（與其他 Connector 相同）。

@@ -29,6 +29,7 @@ const icon = computed(
 )
 
 const usage = computed(() => text.usage(props.node))
+const group = computed(() => text.group(props.node))
 
 const link = computed((): RouteLocationRaw | null => {
   const id = props.node.linkId
@@ -127,6 +128,12 @@ function choose(key: string | number): void {
       </router-link>
       <span v-else>{{ text.title(node) }}</span>
     </div>
+    <div
+      v-if="group"
+      class="crx-node__meta extra"
+    >
+      {{ group.certificate }}
+    </div>
     <div class="crx-node__meta">
       {{ text.caption(node) }}
     </div>
@@ -136,6 +143,12 @@ function choose(key: string | number): void {
       :class="{ 'usage--warn': usage.warn }"
     >
       {{ usage.text }}
+    </div>
+    <div
+      v-if="group?.vdom"
+      class="crx-node__meta extra"
+    >
+      {{ group.vdom }}
     </div>
     <div
       v-if="text.countdown(node)"
@@ -173,7 +186,8 @@ function choose(key: string | number): void {
   overflow-wrap: anywhere;
 }
 
-.usage {
+.usage,
+.extra {
   margin-top: var(--space-1);
   overflow-wrap: anywhere;
 }

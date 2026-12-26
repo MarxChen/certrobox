@@ -4,7 +4,7 @@ import type { StatusLevel } from '@/components/status'
 import { servedThrough } from '@/composables/targets'
 import { confirmedByCheck, type TopologyNode } from '@/composables/topology'
 import { useLabels } from '@/composables/useLabels'
-import { usePushLabels } from '@/composables/usePushLabels'
+import { usePushLabels, type ScopeValues } from '@/composables/usePushLabels'
 
 /** What a device shows for the worst level of its services (W4-Q4 A). */
 const TARGET_LABEL: Record<StatusLevel, string> = {
@@ -51,6 +51,36 @@ export function serviceUsage(
   }
 }
 
+/** Scope fields a service card does not write in its title (M5 WP-4d N-7..N-9): a FortiADC group
+ * member's number tells nothing, its certificate does; the VDOM gets a line of its own. */
+const UNTITLED: Record<string, readonly string[]> = { cert_group: ['member', 'vdom'] }
+
+/** The scope as the card's title shows it; elsewhere it is written in full. */
+export function titleScope(
+  service: string,
+  scope: ScopeValues | null | undefined,
+): ScopeValues {
+  const hidden = UNTITLED[service] ?? []
+  return Object.fromEntries(Object.entries(scope ?? {}).filter(([key]) => !hidden.includes(key)))
+}
+
+/**
+ * FortiADC certificate group cards only (M5 WP-4d): the certificate, which tells the bindings
+ * of one group (SNI) apart, and the VDOM. Null for the other cards.
+ */
+export function groupLines(
+  node: TopologyNode,
+  t: Translate,
+): { certificate: string; vdom: string | null } | null {
+  const b = node.binding
+  if (node.kind !== 'service' || b?.service !== 'cert_group') return null
+  const vdom = b.scope?.vdom
+  return {
+    certificate: t('topology.node.boundCertificate', { name: b.certificate_name }),
+    vdom: vdom ? t('topology.node.vdom', { name: String(vdom) }) : null,
+  }
+}
+
 /** The texts of a topology node, shared by the canvas cards and the list beside it. */
 export function useTopologyText() {
   const { t } = useI18n()
@@ -89,7 +119,10 @@ export function useTopologyText() {
       // Service cards: the device name sits in the head row (deviceName), the title is the
       // service with its scope in the short form (M5 WP-2e).
       const b = node.binding
-      return b ? push.scopedShort(b.service, b.scope) : ''
+      return b ? push.scopedShort(b.service, titleScope(b.service, b.scope)) : ''
+    },
+    group(node: TopologyNode): { certificate: string; vdom: string | null } | null {
+      return groupLines(node, t)
     },
     /** The device a service card belongs to, shown after the plug icon; '' for other cards. */
     deviceName(node: TopologyNode): string {

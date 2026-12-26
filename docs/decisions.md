@@ -4342,7 +4342,7 @@ VDOM 的部分依文件實作，未實機驗證。
 
 測試：`tests/test_fortiadc_create_group.py`（新：預設關閉、名稱、建立、回滾、設備上已被改過、中途失敗、中斷留下的群組、`global` 群組、VDOM）、`tests/test_push_fortiadc.py`（從設定開關到推送與稽核，其他組織回 404）、前端 `composables/targets.spec.ts`（要建立的群組、階梯圖的內容）。
 
-結果：已合併 PR #98（2026-12-26 08:44，main `65d14f9`）。crx-dev 實測 8 項通過（2026-12-26 10:42）。手動檢查：階梯圖與手動填寫已在畫面上看到；自動建立群組的實機推送、回滾待執行。檢查時對開關位置與刪除綁定提出的意見由 WP-4c 處理。
+結果：已合併 PR #98（2026-12-26 08:44，main `65d14f9`）。crx-dev 實測 8 項通過（2026-12-26 10:42）。手動檢查 7 項通過（2026-12-26 14:26，7.6.8）：SSL Check 故意填錯時回滾，Client SSL Profile 改回 `LOCAL_CERT_GROUP`、沒有留下建立的群組；填對時推送成功。檢查時對開關位置與刪除綁定提出的意見由 WP-4c 處理。
 
 ## M5 WP-4c：FortiADC 自動建立的開關移到綁定、刪除綁定時換回推送前的憑證（2026-12-26）
 
@@ -4375,3 +4375,34 @@ VDOM 的部分依文件實作，未實機驗證。
 
 測試：`tests/test_fortiadc_connector.py`（換回成員、已被換過、舊憑證不存在、其他綁定仍使用、沒有 SSL Check 位址）、`tests/test_fortiadc_create_group.py`（改回內建群組並刪除、群組有其他成員、先前存的開關）、`tests/test_push_fortiadc.py`（從新增綁定到移除，續期後仍換回最初的設定，其他組織回 404）、前端 `composables/targets.spec.ts`。
 
+
+結果：已合併 PR #99（2026-12-26 11:36，main `04a014a`）；crx-dev 實測 8 項通過、手動檢查 5 項通過（2026-12-26 12:47，7.6.8）。檢查時對中繼名稱與拓撲圖卡片提出的意見由 WP-4d 處理。
+
+## M5 WP-4d：FortiADC 中繼依憑證命名、拓撲圖卡片（2026-12-26）
+
+範圍：專案負責人 2026-12-26 12:47 提出名稱與拓撲圖的意見，14:26 指定卡片的排列，14:32 核准「只改中繼的兩種名稱」。分支 `feat/m5-wp4d-fortiadc-names`，從 main `04a014a` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| N-1 | 中繼 CA 群組 `<憑證名稱>_chaincagrp`，中繼 CA `<憑證名稱>_chainca`（多張時 `_chainca1`、`_chainca2`，從簽發這張憑證的開始） |
+| N-2 | 名稱最長 35 字：憑證名稱 24 字以內照用；較長時年份改兩位數；仍放不下時截短簡稱並加 4 碼識別碼。群組與中繼 CA 用同一個開頭 |
+| N-3 | 每張憑證有自己的中繼 CA 與群組，不再共用 |
+| N-4 | 清理憑證時只刪以它命名、沒人使用的群組與中繼 CA |
+| N-5 | WP-4d 之前建立的名稱不改（設備不能改名），綁定仍可使用，沒人使用時照舊清理 |
+| N-6 | 只改 FortiADC。自動建立的憑證群組仍是 `crx-<Profile 名稱>_certgrp`，因為續期後憑證名稱會變，群組不能改名 |
+| N-7 | 拓撲圖的憑證群組卡片：名稱列只寫群組，不寫成員編號 |
+| N-8 | 名稱下方一行寫憑證名稱，同一個群組有多個綁定（SNI）時靠它分辨 |
+| N-9 | VDOM 獨立一行，放在 Virtual Server 下方；root 也顯示 |
+| N-10 | 目標頁、推送紀錄與稽核維持完整的寫法 |
+
+### 判讀
+
+- 名稱已被別的內容使用時（鏈換過，或有人手動建立），計畫寫「不覆蓋並拒絕」。實作改為不覆蓋、改用 WP-4d 之前依內容命名的格式，推送不會因為名稱而失敗。
+- 中繼 CA 與群組沒有註解欄位，只能靠名稱辨認。以憑證命名的群組裡有其他中繼 CA 時，表示有人改過，不刪。
+- 資料表、Connector 介面與工作協定的格式都沒有變。
+
+內容：後端 `app/connectors/fortiadc.py`（`_drop_groups` 是**清理邏輯**，請人工審閱）；前端 `TopologyNodeCard.vue`、`useTopologyText.ts`、中英文文字；`docs/ui/components/TopologyCanvas.md`（卡片排列依 14:26 的指定）、`docs/connectors/fortiadc.md`、`status.md`、README。
+
+測試：`tests/test_fortiadc_connector.py`（名稱長度與識別碼、每張憑證自己的鏈、名稱被使用時、清理新舊名稱）、前端 `useTopologyText.spec.ts`。
