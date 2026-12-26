@@ -73,8 +73,14 @@ class DeviceDefinition:
     # device, only when nothing there uses it any more (W2b-b): the binding is never changed.
     # Needs ``inventory``.
     remove_when_unused: tuple[str, ...] = ()
+    # Those of them whose removal first binds again what the service used before the console's
+    # push (the push's ``previous``) through the Connector's ``rollback``, when the service
+    # still uses the certificate (M5 WP-4c T-5, approved 2026-12-26).
+    remove_restores: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if not set(self.remove_restores) <= set(self.remove_when_unused):
+            raise ValueError(f"{self.kind}: remove_restores needs remove_when_unused")
         for service in self.remove_when_unused:
             if service not in self.services or service in self.factory_objects:
                 raise ValueError(f"{self.kind}: remove_when_unused names {service}")

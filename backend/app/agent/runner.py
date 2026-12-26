@@ -21,6 +21,7 @@ the one the device reported). Without a matching copy the push is refused before
 changes (``rollback_unavailable``), unless the person accepted pushing without a rollback.
 """
 
+import contextlib
 import ipaddress
 import logging
 import re
@@ -126,6 +127,8 @@ REMOVE_NOTHING_LEFT = "remove_nothing_left"
 REMOVE_SCOPE_GONE = "remove_scope_gone"
 # M5 WP-3c (C-1): what is left of the binding on the device is kept for another binding.
 REMOVE_KEPT_FOR_OTHERS = "remove_kept_for_others"
+# M5 WP-4c (T-7): the certificate the service used before the push is not on the device any more.
+REMOVE_PREVIOUS_GONE = "remove_previous_gone"
 # M5 WP-3b (B-2, B-3): a push without an SSL Check address reads the setting back. The code of a
 # ``written_unconfirmed`` result says the device's setting names the new certificate; the warning
 # says it names something else (not rolled back: the bind call succeeded).
@@ -293,6 +296,10 @@ class Agent:
         also trusts the default's certificate when the device reported its fingerprint before
         the change (``DEFAULT_FINGERPRINT_DETAIL``, R-d).
 
+        A service without a factory object (W2b-b): the certificate is deleted when nothing uses
+        it. When the job names what the service used before the push (M5 WP-4c), that takes the
+        place of the default while the service still uses the binding's object.
+
         Refused before any change when the device shows a certificate that is not one of the
         job's (``remove_not_ours``). Nothing is rolled back: putting the certificate back would
         undo what the person asked for, so a removal that cannot be confirmed is ``unconfirmed``
@@ -364,10 +371,18 @@ class Agent:
                 return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
             target = _target_info(remove.target, address)
 
-            if remove.default is None:
+            objects = set(remove.objects)
+            # WP-4c (T-5, T-6): what the service used before the push is bound again only while
+            # the service uses the binding's own object.
+            restores = False
+            if remove.default is not None and objects:
+                with contextlib.suppress(ConnectorError):  # read again and reported below
+                    bound = await connector.read_binding(target, remove.service)
+                    restores = bound.object_name in objects
+
+            if remove.default is None or (objects and not restores):
                 # W2b-b: no factory object; delete the certificate only when nothing uses it.
                 started = deps.clock()
-                objects = set(remove.objects)
                 try:
                     current = await connector.read_binding(target, remove.service)
                 except ConnectorError as error:
@@ -447,13 +462,35 @@ class Agent:
             if _same_object(current, default):
                 record(Step.READ_BINDING, started, True, REMOVE_ALREADY_DEFAULT)
                 return result(Outcome.SUCCESS, REMOVE_ALREADY_DEFAULT)
-            known = {current.fingerprint} if current.fingerprint is not None else served
-            if known and not known <= absent:
-                record(Step.READ_BINDING, started, False, REMOVE_NOT_OURS)
-                return result(Outcome.REJECTED, REMOVE_NOT_OURS)
-            if not known:
-                warnings.append(REMOVE_UNVERIFIED_BEFORE)
+            if restores:
+                # The object's name tells whose it is, whatever the address serves.
+                if current.object_name not in objects:
+                    record(Step.READ_BINDING, started, False, REMOVE_NOT_OURS)
+                    return result(Outcome.REJECTED, REMOVE_NOT_OURS)
+            else:
+                known = {current.fingerprint} if current.fingerprint is not None else served
+                if known and not known <= absent:
+                    record(Step.READ_BINDING, started, False, REMOVE_NOT_OURS)
+                    return result(Outcome.REJECTED, REMOVE_NOT_OURS)
+                if not known:
+                    warnings.append(REMOVE_UNVERIFIED_BEFORE)
             record(Step.READ_BINDING, started, True)
+
+            if restores and (reader := inventory_of(connector)) is not None:
+                # T-7: the previous certificate may have been deleted since.
+                started = deps.clock()
+                try:
+                    found = await reader.inventory(target)
+                except ConnectorError as error:
+                    record(Step.INVENTORY, started, False, error.code)
+                    return result(Outcome.FAILED_UNCHANGED, error.code)
+                listed = {o.name for o in found.objects}
+                if default.object_name not in listed and not found.truncated:
+                    # Reported only now: after the change below this read is out of date.
+                    inventory = _inventory_record(found)
+                    record(Step.INVENTORY, started, False, REMOVE_PREVIOUS_GONE)
+                    return result(Outcome.REJECTED, REMOVE_PREVIOUS_GONE)
+                record(Step.INVENTORY, started, True)
 
             started = deps.clock()
             touched = True
@@ -472,6 +509,19 @@ class Agent:
                     Outcome.FAILED_UNCHANGED if unchanged else Outcome.UNCONFIRMED, error.code
                 )
             record(Step.REMOVE, started, True)
+
+            verified: str | None = None
+            if restores and confirm is None:
+                # As a push without an SSL Check address (WP-3b B-2): read the setting back.
+                started = deps.clock()
+                try:
+                    again = await connector.read_binding(target, remove.service)
+                except ConnectorError as error:
+                    record(Step.VERIFY_BINDING, started, False, error.code)
+                else:
+                    if _same_object(again, default):
+                        verified = BINDING_VERIFIED
+                    record(Step.VERIFY_BINDING, started, verified is not None)
 
             if confirm is not None:
                 started = deps.clock()
@@ -500,7 +550,9 @@ class Agent:
                 # The certificate is off the service; leftover objects are only untidy.
                 record(Step.CLEANUP, started, False, error.code)
                 warnings.append(CLEANUP_FAILED)
-            return result(Outcome.SUCCESS if confirm is not None else Outcome.WRITTEN_UNCONFIRMED)
+            if confirm is not None:
+                return result(Outcome.SUCCESS)
+            return result(Outcome.WRITTEN_UNCONFIRMED, verified)
         except Exception as exc:
             logger.error("remove job %s failed: %s", job.job_id, type(exc).__name__)
             return result(Outcome.UNCONFIRMED if touched else Outcome.FAILED_UNCHANGED, AGENT_ERROR)

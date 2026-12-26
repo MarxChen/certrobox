@@ -6,10 +6,11 @@ presents) and ``cert_group`` (one member of a local certificate group, scope ``g
 server -> client SSL profile -> local certificate group -> member: only the member changes, so
 one push takes effect on every virtual server whose profile uses the group.
 
-Creating the group (WP-4b S-6, S-11; the target parameter ``create_group``, off by default): a
-client SSL profile of the owner's that uses a built-in group has no member this Connector may
-change. The scope then names a group that does not exist yet, ``profile_group_name(profile)``,
-member 1: ``bind`` creates it with the new certificate and points the profile at it. A built-in
+Creating the group (WP-4b S-6): a client SSL profile of the owner's that uses a built-in group
+has no member this Connector may change. The scope then names a group that does not exist yet,
+``profile_group_name(profile)``, member 1: ``bind`` creates it with the new certificate and
+points the profile at it. Such a scope is the person's consent (WP-4c T-4: the binding form
+offers it behind a switch, off by default); no group is created for any other. A built-in
 profile is never changed or copied (S-7), and neither is one using a group shared by every
 VDOM (V-4).
 
@@ -92,6 +93,7 @@ from app.connectors.base import (
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
     INVENTORY_MAX,
+    REPLACED_DETAIL,
     USED_BY_MAX,
     CertMaterial,
     ConnectorError,
@@ -102,7 +104,7 @@ from app.connectors.base import (
     TargetInfo,
     UploadedObject,
 )
-from app.connectors.devices import DeviceDefinition
+from app.connectors.devices import DeviceDefinition, NoParams
 from app.connectors.pinned_http import PinMismatch, PinnedTransport, url_host
 
 KIND = "fortiadc"
@@ -130,10 +132,6 @@ GROUP_DETAIL = "intermediate_group"
 # the number the device gives the only member.
 PROFILE_GROUP_SUFFIX = "_certgrp"
 CREATED_MEMBER = 1
-# ``DeviceBinding.details`` key: the built-in group the client SSL profile used when the binding
-# was read, so a rollback can point the profile at it again (S-8). ``ScopeOption.details`` has
-# it when a push there will create the group.
-REPLACED_DETAIL = "replaced_group"
 ROOT_VDOM = "root"
 # The view of the objects every VDOM sees, where the GUI's certificate must be.
 GLOBAL = "global"
@@ -201,15 +199,6 @@ class FortiADCCredential(BaseModel):
         return value
 
 
-class FortiADCParams(BaseModel):
-    """Target parameters (WP-4b S-11): create a certificate group for a client SSL profile that
-    uses a built-in one. Off: the group and the profile must be set up on the device first."""
-
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-
-    create_group: bool = False
-
-
 class CertGroupScope(BaseModel):
     """Which member (its number) of which local certificate group (F-2), in which VDOM (F-5).
     An empty VDOM means ``root``, so one place never has two bindings."""
@@ -241,18 +230,20 @@ DEFINITION = DeviceDefinition(
     default_port=DEFAULT_PORT,
     services=SERVICES,
     credential=FortiADCCredential,
-    params=FortiADCParams,
+    params=NoParams,
     postcheck_first_wait=5.0,
     postcheck_intervals=DEFAULT_INTERVALS,
     management_service=MANAGEMENT,
     # The previous certificate stays on the device and can be bound again.
     rollback_by_reupload=False,
     # F-7: the GUI certificate is taken off by binding the factory one again; a group member
-    # has no factory certificate, so its certificate is deleted only when nothing uses it.
+    # has no factory certificate, so its certificate is deleted only when nothing uses it, after
+    # the member (or the client SSL profile) got back what it used before the push (WP-4c T-5).
     factory_objects={MANAGEMENT: FACTORY_CERT},
     scopes={CERT_GROUP: CertGroupScope},
     inventory=True,
     remove_when_unused=(CERT_GROUP,),
+    remove_restores=(CERT_GROUP,),
 )
 
 
@@ -611,13 +602,6 @@ class FortiADCConnector:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "virtual domains are not enabled")
         return None
 
-    @staticmethod
-    def _creates_groups(target: TargetInfo) -> bool:
-        try:
-            return FortiADCParams.model_validate(dict(target.params)).create_group
-        except ValueError:
-            raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid target parameters") from None
-
     async def _global_groups(self, target: TargetInfo, vdom: str | None) -> set[str]:
         """The owner's certificate groups in ``global`` (V-2): every VDOM sees them, but they
         are changed in ``global`` only, and for every VDOM at once. None without VDOMs."""
@@ -634,7 +618,7 @@ class FortiADCConnector:
         shared = await self._global_groups(target, vdom)
         if scope.group in shared:
             raise ConnectorError(DEVICE_UNSUPPORTED, _UNSUPPORTED_DETAIL[UNSUPPORTED_GLOBAL])
-        if scope.group.endswith(PROFILE_GROUP_SUFFIX) and self._creates_groups(target):
+        if scope.group.endswith(PROFILE_GROUP_SUFFIX):
             place = await self._to_create(target, vdom, scope, groups, shared)
             if place is not None:
                 return place
@@ -785,7 +769,10 @@ class FortiADCConnector:
     async def _restore_profile(self, target: TargetInfo, replaced: str) -> None:
         """S-8: the client SSL profile uses the built-in group ``replaced`` again and the group
         created for it is deleted. A profile that uses neither was changed on the device since:
-        it is left alone. A group that cannot be deleted is only untidy."""
+        it is left alone. A group that cannot be deleted is only untidy.
+
+        Refused before any change when the group got more members since (SNI, added by hand):
+        the clients of those names would lose their certificates (WP-4c T-5)."""
         vdom = self._view(target, CERT_GROUP, await self._settings(target))
         group = self._scope(target).group
         profiles = _by_key(await self._list(target, _PROFILE, vdom))
@@ -793,6 +780,9 @@ class FortiADCConnector:
         if profile is None:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "client SSL profile not found")
         if _text(profiles[profile].get(_PROFILE_GROUP)) == group:
+            members = _by_key(await self._members(target, _LOCAL_GROUP, vdom, group))
+            if not set(members) <= {str(CREATED_MEMBER)}:
+                raise ConnectorError(DEVICE_REJECTED, "the created group has other members")
             await self._point_profile(target, vdom, profile, replaced)
         with contextlib.suppress(ConnectorError):
             await self._drop_created(target, vdom, group)
@@ -1146,13 +1136,12 @@ class FortiADCConnector:
     async def inventory(self, target: TargetInfo) -> DeviceInventory:
         """The members of every local certificate group (with the virtual servers using the
         group) and the certificates with what uses them; in every VDOM when virtual domains are
-        enabled, the names in ``used_by`` then prefixed with it. With ``create_group``, also the
-        group a push would create for each client SSL profile that virtual servers use with a
-        built-in group (S-6; ``REPLACED_DETAIL``). Read-only; refused on a unit that is not
-        standalone or the HA primary, like every job. The device tells no reference count: what
-        this list cannot see still stops a deletion there (-23)."""
+        enabled, the names in ``used_by`` then prefixed with it. Also the group a push could
+        create for each client SSL profile that virtual servers use with a built-in group (S-6;
+        ``REPLACED_DETAIL``). Read-only; refused on a unit that is not standalone or the HA
+        primary, like every job. The device tells no reference count: what this list cannot see
+        still stops a deletion there (-23)."""
         await self._ha_guard(target)
-        creates = self._creates_groups(target)
         settings = await self._settings(target)
         views: list[str | None] = [None]
         shared: set[str] = set()
@@ -1178,8 +1167,7 @@ class FortiADCConnector:
                 through.setdefault(used, []).append(profile)
                 name = profile_group_name(profile)
                 if (
-                    creates
-                    and not _built_in(profiles[profile])
+                    not _built_in(profiles[profile])
                     and _built_in(groups.get(used, {}))
                     and not {used, name} & shared
                 ):

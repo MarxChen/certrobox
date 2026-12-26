@@ -365,7 +365,12 @@ class RemovePayload(_Message):
     The agent checks that the service no longer uses the certificate and that nothing on the
     device uses ``objects`` (the binding's objects, read with ``Connector.inventory``), then
     lets the Connector delete its unused objects (``cleanup`` keeping nothing). Refused before
-    any change when either is not so."""
+    any change when either is not so.
+
+    With both ``default`` and ``objects`` (M5 WP-4c): ``default`` is what the service used
+    before the console's push. It is bound again only while the service uses one of
+    ``objects``; when someone gave the service another certificate since, the job goes on as
+    without ``default``."""
 
     target: TargetSpec
     service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
@@ -373,7 +378,7 @@ class RemovePayload(_Message):
     # Every version of the binding's certificate.
     fingerprints: Annotated[list[Fingerprint], Field(min_length=1, max_length=100)]
     default: BindingRecord | None = None
-    # Without ``default``: the names of the objects pushes of this binding uploaded.
+    # Services with no factory object: the names of the objects pushes of this binding uploaded.
     objects: Annotated[list[ShortText], Field(max_length=100)] = Field(default_factory=list)
     # M5 WP-3c (C-1): the objects the target's other bindings keep. Never deleted; with no
     # ``default``, they are not this binding's to delete even when it uploaded them too.

@@ -418,6 +418,15 @@ async def _message(
         )
     if job.job_type is PushJobType.REMOVE:
         factory = definition.factory_objects.get(binding.service)
+        objects: list[str] = []
+        default: BindingRecord | None
+        if factory is not None:
+            default = BindingRecord(service=binding.service, object_name=factory)
+        else:
+            # No factory object (M5 WP-2b, W2b-b): delete the binding's objects when nothing on
+            # the device uses them, for some services after what was there before (WP-4c).
+            objects = await binding_objects(db, binding.id)
+            default = await setting_before(db, definition, binding, objects)
         return RemoveJobMessage(
             job_id=job.id,
             trace_id=job.trace_id,
@@ -428,12 +437,8 @@ async def _message(
                 service=binding.service,
                 confirm=check_address(binding, target, definition),
                 fingerprints=await certificate_fingerprints(db, job.tenant_id, job.certificate_id),
-                # No factory object (M5 WP-2b, W2b-b): delete the binding's objects when
-                # nothing on the device uses them.
-                default=None
-                if factory is None
-                else BindingRecord(service=binding.service, object_name=factory),
-                objects=[] if factory is not None else await binding_objects(db, binding.id),
+                default=default,
+                objects=objects,
                 also_keep=await others_keep(db, binding),
                 postcheck=_postcheck(definition),
             ),
@@ -496,6 +501,34 @@ async def binding_objects(db: AsyncSession, binding_id: uuid.UUID) -> list[str]:
         if isinstance(name, str) and name and name not in names:
             names.append(name)
     return names[:100]
+
+
+async def setting_before(
+    db: AsyncSession, definition: DeviceDefinition, binding: Binding, objects: Sequence[str]
+) -> BindingRecord | None:
+    """What the binding's place on the device used before the console's certificates (M5 WP-4c
+    T-5): the ``previous`` of the newest push that found none of ``objects`` (the names the
+    binding's pushes uploaded) there. None when no push tells, or when the kind does not put it
+    back (``remove_restores``)."""
+    if binding.service not in definition.remove_restores or not objects:
+        return None
+    results = await db.scalars(
+        select(PushJob.result)
+        .where(
+            PushJob.tenant_id == binding.tenant_id,
+            PushJob.binding_id == binding.id,
+            PushJob.job_type == PushJobType.PUSH,
+            PushJob.result.is_not(None),
+        )
+        .order_by(PushJob.created_at.desc())
+        .limit(500)
+    )
+    for raw in results:
+        previous = raw.get("previous") if isinstance(raw, dict) else None
+        name = previous.get("object_name") if isinstance(previous, dict) else None
+        if isinstance(name, str) and name and name not in objects:
+            return BindingRecord.model_validate(previous)
+    return None
 
 
 async def store_inventory(
