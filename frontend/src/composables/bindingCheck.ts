@@ -35,6 +35,14 @@ export function targetCheckAddress(target: Pick<Target, 'host' | 'ip' | 'port'>)
     : `${bracket(target.host)}:${target.port}`
 }
 
+/** What to store for the address field (M5 WP-4h): null when empty, and when it is still
+ * `own`, the target's address filled in for the management service, so that the check follows
+ * the target when its address changes. */
+export function storedAddress(text: string, own: string | null): string | null {
+  const typed = text.trim()
+  return typed === '' || typed === own ? null : typed
+}
+
 /** Replace one binding in a list by id (after "SSL Check now"), keeping the order. */
 export function replaceBinding(list: readonly Binding[], updated: Binding): Binding[] {
   return list.map((b) => (b.id === updated.id ? updated : b))

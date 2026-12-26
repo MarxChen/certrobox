@@ -145,11 +145,12 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 | SSL Check 的 IP 與埠 | 位址出示的憑證 | 結果 |
 | --- | --- | --- |
 | 是使用這個群組的 Virtual Server | 不影響 | 照常推送 |
-| 不是 | 這個群組目前的憑證 | 照常推送，加註警告 `confirm_other_address`（經過 NAT 或負載平衡，或同一張憑證的另一個 Virtual Server） |
-| 不是 | 別的憑證，或連不到 | `failed_unchanged`，代碼 `confirm_wrong_address`，步驟寫出設備上的位址 |
+| 不是 | 這個群組目前的憑證（出廠憑證除外） | 照常推送，加註警告 `confirm_other_address`（經過 NAT 或負載平衡，或同一張憑證的另一個 Virtual Server） |
+| 不是 | 出廠憑證 `Factory`、別的憑證，或連不到 | `failed_unchanged`，代碼 `confirm_wrong_address`，步驟寫出設備上的位址 |
 
 - 位址來自 `GET load_balance_virtual_server` 的 `address`（`addr-type` 是 `ipv6` 時用 `address6`）與 `port`。7.6.8 回報的 `port` 尾端有一個空白，例如 `443 `；最多 8 個，可以是範圍，例如 `80-90 100`（[文件](https://docs.fortinet.com/document/fortiadc/7.6.4/administration-guide/970956)）。IPv6 與多個埠沒有在實機看過。
 - 憑證以公鑰比對：設備回報的 `pin-sha256`，與位址出示的憑證自行計算的值。群組有多張憑證（SNI）時，出示其中任何一張都算。
+- 每台 FortiADC 的 `Factory` 都是同一張憑證，出示它不能證明位址正確，所以位址不符時一樣停下（M5 WP-4h）。真的經過 NAT、群組又還在用 `Factory` 時，第一次推送先把 SSL Check 位址清空（改在推送後讀回設備的設定），推送成功後再填回位址。
 - 沒有 Virtual Server 使用這個群組，或有 Virtual Server 沒有回報位址時，只比對憑證（不符時 `confirm_wrong_certificate`）。
 - 讀不到清單時照常推送，加註 `confirm_not_compared`；推送後的確認與回滾不變。
 - 開啟 VDOM 時，這一步會讀每個 VDOM 的清單，只讀取。
@@ -162,7 +163,7 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 
 另外列出推送可以建立的群組（一律列出，要不要用由新增綁定的開關決定）：`details.replaced_group` 是 Profile 目前使用的內建群組，`details.certificate` 是目前對外的憑證。
 
-`details.addresses` 是使用這個群組的 Virtual Server 位址，順序與 `used_by` 相同，以 `;` 分隔，例如 `172.16.0.63:443;172.16.0.64:80-90 100`；讀不到位址的留空，超過 200 字時截斷並以 `...` 結尾。`details.public_key` 是憑證公鑰的 SHA-256。兩者用在 SSL Check 位址的帶入、提醒與推送前比對（M5 WP-4e）。
+`details.addresses` 是使用這個群組的 Virtual Server 位址，順序與 `used_by` 相同，以 `;` 分隔，例如 `172.16.0.63:443;172.16.0.64:80-90 100`；讀不到位址的留空，超過 200 字時截斷並以 `...` 結尾。`details.public_key` 是憑證公鑰的 SHA-256；憑證是 `Factory` 時另有 `details.factory_key`（值固定 `1`，M5 WP-4h）。這些用在 SSL Check 位址的帶入、提醒與推送前比對（M5 WP-4e）。
 
 設備沒有參照數，所以「沒人使用才刪除」依上面讀到的使用者判斷；清單看不到的使用，由設備拒絕刪除（-23）擋下。
 

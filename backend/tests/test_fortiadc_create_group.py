@@ -17,6 +17,7 @@ from app.connectors.base import (
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
     DEVICE_UNSUPPORTED,
+    FACTORY_KEY_DETAIL,
     PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
     SERVES_DETAIL,
@@ -290,6 +291,7 @@ async def test_inventory_offers_the_group_to_create(bare: FakeFortiADC) -> None:
         REPLACED_DETAIL: BUILT_IN_GROUP,
         ADDRESSES_DETAIL: f"127.0.0.1:{bare.service_port}",
         PUBLIC_KEY_DETAIL: spki(bare.factory.leaf),
+        FACTORY_KEY_DETAIL: "1",
     }
     assert built_in.unsupported == "built_in"
     assert set(built_in.used_by) == {VIRTUAL_SERVER, "vs-built-in"}

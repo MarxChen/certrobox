@@ -4505,3 +4505,28 @@ VDOM 的部分依文件實作，未實機驗證。
 - 不放全域共用一份憑證：每個 VDOM 都會看得到，移除時也會互相牽動。
 
 內容：`app/connectors/fortiadc.py`；測試 `fortiadc_fake.py`、`test_fortiadc_vdom.py`（新）、`test_fortiadc_connector.py`、`test_fortiadc_create_group.py`；`docs/connectors/fortiadc.md`、`status.md`、README。沒有改資料表、Connector 介面、工作協定與畫面。
+
+結果：PR #103（2026-12-26 16:55 合併，main `f95a76f`）。crx-dev 實測與實機的手動檢查待執行。
+
+## M5 WP-4h：SSL Check 位址自動填入管理位址、出廠憑證不能證明位址正確（2026-12-26）
+
+範圍：專案負責人 2026-12-26 16:48 建議，管理介面的 SSL Check 位址應該用推送目標上已有的資訊自動填入；同時處理 WP-4e 重測時看到的情況（16:41 的推送，見上面 WP-4f）。16:50 核准 H-1～H-5（「兩項都做」）。分支 `feat/m5-wp4h-ssl-check-address`，從 main `f95a76f` 開。
+
+### 決定
+
+| 編號 | 決定 |
+| --- | --- |
+| H-1 | 新增綁定選管理介面時，SSL Check 位址直接填入推送目標的管理位址（主機、登錄 IP 與埠），可以修改；適用所有設備 |
+| H-2 | 沒有修改就儲存時存成空值，也就是「使用目標的位址」，之後跟著推送目標的 IP 與埠 |
+| H-3 | 編輯綁定時同樣顯示這個位址；換成其他服務時清掉自動填入的內容，自己填的保留 |
+| H-4 | FortiADC 的位址不符，而出示的是出廠憑證 `Factory` 時，推送前就停下（`confirm_wrong_address`），設備不變更；修訂 K-11 |
+| H-5 | 位址不符但出示群組自己的憑證（NAT、負載平衡）時，維持加註警告後推送 |
+
+### 判讀
+
+- 出廠憑證只影響「位址不符」時的判斷。位址相符，或設備沒有回報完整位址、只能比對憑證時，和以前一樣。
+- 這次要推送的就是同一張憑證時不受影響：位址已經出示新憑證，照 WP-4e 的規則處理。
+- 以前自己填了管理位址的綁定，內容與目標的位址完全相同時，下次編輯儲存後改存空值，檢查的位址不變。
+- 代價：經過 NAT、群組又還在用 `Factory` 時，第一次推送會被擋下；先清空位址推送一次，換上自己的憑證後再填回。
+
+內容：後端 `app/connectors/base.py`（`FACTORY_KEY_DETAIL`）、`fortiadc.py`、`app/agent/address_guard.py`；前端 `BindingDialog.vue`、`bindingCheck.ts`、文字；測試 `test_address_guard.py`、`test_fortiadc_connector.py`、`test_fortiadc_create_group.py`、`bindingCheck.spec.ts`；`docs/connectors/fortiadc.md`、`status.md`、README。沒有改資料表、API、Connector 介面與工作協定。

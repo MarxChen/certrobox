@@ -131,6 +131,9 @@ ADDRESSES_DETAIL = "addresses"
 ADDRESSES_CUT = "..."
 # SHA-256 of the public key of the certificate in use, base64 (devices without its SHA-256).
 PUBLIC_KEY_DETAIL = "public_key"
+# Set ("1") when that certificate is one every device of the kind has (FortiADC's ``Factory``):
+# presenting it does not tell which device or place answered (M5 WP-4h).
+FACTORY_KEY_DETAIL = "factory_key"
 # ``DeviceBinding.details``: how the agent compares the SSL Check address before a push. Without
 # it, with ``DeviceBinding.fingerprint`` when there is one. ``SERVES_LISTED``: with the details
 # above, from ``inventory()``. ``SERVES_ELSEWHERE``: not at all, the address may rightly present

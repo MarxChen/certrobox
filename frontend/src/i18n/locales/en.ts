@@ -1758,7 +1758,7 @@ const en: typeof zhTW = {
       'With another certificate, "current version" is cleared until the next push.',
     confirm: 'SSL Check address',
     confirmHintManagement:
-      'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: the target\'s management address {address}.',
+      'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. The default is the target\'s management address {address}; left unchanged or empty, it follows the target\'s settings.',
     confirmHintOther:
       'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. Empty: not checked, and a push ends as "written, not confirmed".',
     confirmHintService: {
@@ -2069,7 +2069,7 @@ const en: typeof zhTW = {
       match: 'Already this version',
       mismatch: 'The SSL Check address does not present the expected certificate',
       unreachable: 'The SSL Check address does not answer',
-      confirm_wrong_address: 'The SSL Check address is not where the device serves this service, and does not present its current certificate. Check the address, or clear it when no check is needed',
+      confirm_wrong_address: 'The SSL Check address is not where the device serves this service, and does not present a certificate of its own (a factory certificate is the same on every device and proves nothing). Check the address, or clear it when no check is needed',
       confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service uses now. Check the address, or clear it when no check is needed',
     },
     warnings: {

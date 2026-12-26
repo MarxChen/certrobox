@@ -1726,7 +1726,7 @@ export default {
     certificateHint: '只列出這個組織、全組織共用或開放給這個 Site 的憑證。',
     certificateChangeHint: '換成另一張憑證後，「目前版本」會清空，下次推送才會更新。',
     confirm: 'SSL Check 位址',
-    confirmHintManagement: '這個服務對外出示憑證的位址，推送前後都會連線比對指紋，失敗時據此回滾。格式：網域、網域:埠、網域{\'@\'}IP 或 網域{\'@\'}IP:埠。留空時用目標的管理位址 {address}。',
+    confirmHintManagement: '這個服務對外出示憑證的位址，推送前後都會連線比對指紋，失敗時據此回滾。格式：網域、網域:埠、網域{\'@\'}IP 或 網域{\'@\'}IP:埠。預設是推送目標的管理位址 {address}；沒有修改或留空時，之後會跟著推送目標的設定。',
     confirmHintOther: '這個服務對外出示憑證的位址，推送前後都會連線比對指紋，失敗時據此回滾。格式：網域、網域:埠、網域{\'@\'}IP 或 網域{\'@\'}IP:埠。留空則不檢查，推送結果會是「已寫入，未能確認」。',
     confirmHintService: {
       sslvpn: 'SSL VPN 在 FortiGate「VPN → SSL-VPN 設定」的監聽埠，例如 vpn.example.com:10443。',
@@ -2006,7 +2006,7 @@ export default {
       match: '已經是這個版本',
       mismatch: 'SSL Check 位址出示的不是預期的憑證',
       unreachable: '連不到 SSL Check 位址',
-      confirm_wrong_address: 'SSL Check 位址不是這個服務在設備上的位址，也沒有出示它目前的憑證。請檢查位址；不需要確認時可以清空',
+      confirm_wrong_address: 'SSL Check 位址不是這個服務在設備上的位址，也沒有出示它自己的憑證（出廠憑證每台都相同，不能用來確認）。請檢查位址；不需要確認時可以清空',
       confirm_wrong_certificate: 'SSL Check 位址出示的不是這個服務目前使用的憑證。請檢查位址；不需要確認時可以清空',
     },
     warnings: {
