@@ -16,8 +16,10 @@ token 401, an unknown path 404, and no answer carries a PEM or a reference count
 - ``GET/DELETE system_certificate_intermediate_ca``; ``POST upload/certificate_intmed_ca``
 - ``GET/POST/DELETE system_certificate_intermediate_ca_group``, ``GET/POST
   ..._child_group_member?pkey=``
-- ``GET system_certificate_local_cert_group``, ``GET/PUT ..._child_group_member?pkey=[&mkey=]``
-- ``GET load_balance_client_ssl_profile``, ``GET load_balance_virtual_server``
+- ``GET/POST/DELETE system_certificate_local_cert_group``, ``GET/POST/PUT/DELETE
+  ..._child_group_member?pkey=[&mkey=]``
+- ``GET/PUT load_balance_client_ssl_profile`` (``local_certificate_group``), ``GET
+  load_balance_virtual_server``
 
 **Not seen on a device** (written from the documentation): changing ``https-server-cert`` and
 the HTTPS restart after it; virtual domains (``enable_vdoms``: each VDOM has its own objects
@@ -231,8 +233,9 @@ class FakeFortiADC:
 
     def serving(self, server_name: str | None) -> Local:
         """What the virtual server presents for this server name."""
-        view = self.views[self.serve_vdom]
-        group = view.groups[view.profiles[view.servers[VIRTUAL_SERVER]]]
+        view, shared = self.views[self.serve_vdom], self.views[GLOBAL]
+        used = view.profiles[view.servers[VIRTUAL_SERVER]]
+        group = view.groups.get(used) or shared.groups[used]
         chosen: Local | None = None
         for entry in group.members.values():
             held = self._find(self.serve_vdom, entry["local_cert"])
@@ -351,6 +354,23 @@ class FakeFortiADC:
             self.restarting = self.restart_on_bind
         return 0
 
+    def _add_member(self, group: Group | None, vdom: str, body: Any) -> int:
+        """A new member gets the next free number, as on the lab units (write probe 3)."""
+        seen = list(self._seen(vdom))
+        if group is None or not any(body["local_cert"] in v.local for v in seen):
+            return REFUSED
+        number = max((int(n) for n in group.members), default=0) + 1
+        group.members[str(number)] = {**member(FACTORY), **body}
+        return 0
+
+    def _set_profile(self, view: View, vdom: str, name: str, body: Any) -> int:
+        group = body["local_certificate_group"]
+        if name not in view.profiles or not any(group in v.groups for v in self._seen(vdom)):
+            return REFUSED
+        if not self.bind_noop:
+            view.profiles[name] = group
+        return 0
+
     def _set_member(self, view: View, vdom: str, query: dict[str, str], body: Any) -> int:
         group = view.groups.get(query.get("pkey", ""))
         entry = group.members.get(query.get("mkey", "")) if group is not None else None
@@ -374,7 +394,7 @@ class FakeFortiADC:
         vdom = query.get("vdom", ROOT) if self.vdom_admin else ROOT
         if vdom not in self.views:
             return 200, REFUSED
-        view = self.views[vdom]
+        view, shared = self.views[vdom], self.views[GLOBAL]
         seen = list(self._seen(vdom))
         name, parent = query.get("mkey", ""), query.get("pkey", "")
         local, ca = "system_certificate_local", "system_certificate_intermediate_ca"
@@ -457,12 +477,27 @@ class FakeFortiADC:
                 answer = self._set_member(view, vdom, query, body)
                 if answer == 0 and self.drop_on_bind:
                     return -1, None
+            case "POST", p if p == f"{local}_cert_group":
+                answer = EXISTS if any(body["mkey"] in v.groups for v in seen) else 0
+                view.groups.setdefault(body["mkey"], Group())
+            case "DELETE", p if p == f"{local}_cert_group":
+                used = any(name in v.profiles.values() for v in self.views.values())
+                answer = self._delete(view.groups, name, used)
+            case "POST", p if p == f"{local}_cert_group_child_group_member":
+                answer = self._add_member(view.groups.get(parent), vdom, body)
+            case "DELETE", p if p == f"{local}_cert_group_child_group_member":
+                held = view.groups.get(parent, Group()).members
+                answer = self._delete(held, name, False)
             case "GET", "load_balance_client_ssl_profile":
                 answer = [
-                    {"mkey": n, "local_certificate_group": g}
+                    {"mkey": n, "local_certificate_group": g, "_noneditable": int(v is shared)}
                     for v in seen
                     for n, g in v.profiles.items()
                 ]
+            case "PUT", "load_balance_client_ssl_profile":
+                answer = self._set_profile(view, vdom, name, body)
+                if answer == 0 and self.drop_on_bind:
+                    return -1, None
             case "GET", "load_balance_virtual_server":
                 answer = [
                     {"mkey": n, "status": "enable", "client_ssl_profile": p}
