@@ -1635,6 +1635,7 @@ const en: typeof zhTW = {
       adoms: 'ADOMs to read',
       group: 'Certificate group name',
       member: 'Member number',
+      create_group: 'Create certificate groups',
     },
     fieldHints: {
       node: 'The node name under "Datacenter" in the PVE web UI, same case, e.g. PVE249.',
@@ -1651,6 +1652,7 @@ const en: typeof zhTW = {
       adoms: 'With ADOMs enabled, the ADOMs to read, comma-separated, at most 16 besides root. The default is root, which is always read first. The FortiWeb API does not list ADOMs, so type them. Keep root without ADOMs.',
       group: 'The name under "System → Manage Certificates → Local Certificate Group" in FortiADC, same case. Built-in groups cannot be changed: create your own and select it in the client SSL profile.',
       member: 'The number of the group member whose certificate is replaced, from 1. The other members are not touched.',
+      create_group: 'When on, a push to a client SSL profile that uses a built-in certificate group creates a group and makes the profile use it. The profile must be your own; built-in ones are not changed. When off (default), set up the client SSL profile and the local certificate group on the FortiADC first.',
     },
     problems: {
       required: 'Required',
@@ -1871,6 +1873,7 @@ const en: typeof zhTW = {
         duplicate_domain: 'Duplicate domain (not supported)',
         sslvpn_unavailable: 'No SSL VPN',
         built_in: 'Built-in group, cannot be changed',
+        global_group: 'Global group, cannot be changed here',
         ocsp_stapling: 'OCSP stapling (not supported)',
       },
     },
@@ -1886,13 +1889,31 @@ const en: typeof zhTW = {
       member: 'Member {member}',
       default: 'Default',
       path: 'Place on the device',
-      pathText:
-        'Client SSL profile "{profile}" → certificate group "{group}" → member {member}, certificate in use: {certificate}',
+      steps: {
+        server: 'Virtual server',
+        profile: 'Client SSL profile',
+        group: 'Certificate group',
+        member: 'Member',
+        certificate: 'Certificate in use',
+      },
+      notes: {
+        create: 'Created by the push',
+        default: 'Default',
+      },
+      willCreate:
+        'This client SSL profile uses the built-in certificate group "{group}" now. The push creates the certificate group above with the new certificate and makes the client SSL profile use it. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push.',
       shared: 'This certificate group is also used by {names}: they get the new certificate too.',
+      sharedProfile:
+        'This client SSL profile is also used by {names}: they get the new certificate too.',
       builtIn:
-        'This virtual server uses a built-in certificate group, which cannot be changed. On the FortiADC, create your own local certificate group, select it in the client SSL profile, then read again. If the client SSL profile is built in too, clone it first and let the virtual server use the clone.',
+        'This virtual server uses a built-in certificate group, which cannot be changed. Either create your own local certificate group on the FortiADC and select it in the client SSL profile, or turn on "Create certificate groups" in this push target\'s settings. Then read again. If the client SSL profile is built in too, clone it first either way and let the virtual server use the clone.',
+      builtInProfile:
+        'This virtual server uses a built-in client SSL profile, so no certificate group can be created for it. On the FortiADC, clone the client SSL profile, let the virtual server use the clone, then read again. If "Create certificate groups" was only just turned on, read again first.',
+      globalGroup:
+        'This virtual server uses a certificate group created in global, which every VDOM shares, so it cannot be changed here. Create your own local certificate group in this VDOM, select it in the client SSL profile, then read again.',
       manual: 'Enter the group and member number by hand',
-      manualHint: 'Only needed when the device cannot be read, or no virtual server uses the group yet.',
+      manualHint:
+        '(Only needed when the device cannot be read, or no virtual server uses the group yet)',
     },
     certificateIntro:
       'Devices this certificate is bound to, and what each device was last seen presenting. Bindings are added and changed on the push target\'s page.',

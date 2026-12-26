@@ -355,8 +355,48 @@ export function virtualServers(options: readonly ScopeOption[]): VirtualServerCh
     }
   }
   return [...found]
-    .map(([name, members]) => ({ name, members }))
+    .map(([name, members]) => ({ name, members: withoutReplaced(members) }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+/** A push there creates the certificate group (M5 WP-4b S-6): the built-in group the client
+ * SSL profile uses now, or null for a group that is on the device. */
+export function replacedGroup(option: ScopeOption | null | undefined): string | null {
+  return option?.details.replaced_group ?? null
+}
+
+/** A server's members without those of the built-in group a created one will replace. */
+function withoutReplaced(members: readonly ScopeOption[]): ScopeOption[] {
+  const replaced = new Set(members.map(replacedGroup).filter((name) => name !== null))
+  return members.filter((m) => replacedGroup(m) !== null || !replaced.has(String(m.scope.group)))
+}
+
+/** One step of the way from a virtual server to the certificate it serves, outermost first. */
+export interface PlaceStep {
+  kind: 'server' | 'profile' | 'group' | 'member' | 'certificate'
+  /** Null when the device did not tell. */
+  name: string | null
+  /** `create`: a push creates it; `default`: the group's default member. */
+  note: 'create' | 'default' | null
+}
+
+/** Where the picked member is on the device, for the form's tree. */
+export function placeSteps(server: string, option: ScopeOption): PlaceStep[] {
+  return [
+    { kind: 'server', name: server, note: null },
+    { kind: 'profile', name: option.details.profile ?? null, note: null },
+    {
+      kind: 'group',
+      name: String(option.scope.group),
+      note: replacedGroup(option) === null ? null : 'create',
+    },
+    {
+      kind: 'member',
+      name: String(option.scope.member),
+      note: option.details.default ? 'default' : null,
+    },
+    { kind: 'certificate', name: option.details.certificate ?? null, note: null },
+  ]
 }
 
 /** The member to pick with its virtual server: the only one, if it can be bound. With several
