@@ -157,6 +157,10 @@ class BindingCreate(BaseModel):
     # certificate of the group, picked by SNI) instead of replacing one. The number of the entry
     # must be free in the last read, and every address needs a domain of the certificate.
     adds_entry: bool = False
+    # M5 WP-4p: keep the certificate where the whole device can use it (FortiADC: ``global``)
+    # instead of in the scope's own place. Only for the services in ``shared_places``, and not
+    # for a scope that is in the shared place itself.
+    shared_store: bool = False
     certificate_id: uuid.UUID
     confirm: Confirm | None = None
     # Instead of ``confirm``, for services checked per server (M5 WP-4m).
@@ -167,8 +171,9 @@ class BindingUpdate(BaseModel):
     """Absent fields stay; ``confirm: null`` removes the confirmation address. ``confirms`` is
     the whole list of addresses per server (M5 WP-4m) and takes the place of ``confirm``; a
     server with the same address as before keeps its last check. Changing the certificate clears
-    the current version (it was a version of the old certificate). The service, its scope and
-    ``adds_entry`` cannot change (W1-c, K-9): delete the binding and create another."""
+    the current version (it was a version of the old certificate). The service, its scope,
+    ``adds_entry`` and ``shared_store`` cannot change (W1-c, K-9, O-9): delete the binding and
+    create another."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -222,6 +227,8 @@ class BindingOut(BaseModel):
     scope: dict[str, Any]
     # M5 WP-4k: the binding's push added (or will add) the scope's entry.
     adds_entry: bool
+    # M5 WP-4p: the certificate is kept where the whole device can use it.
+    shared_store: bool = False
     certificate_id: uuid.UUID
     certificate_name: str
     # The SSL Check address as entered (None = empty) and as used (WP-4c: an empty one on the
@@ -268,6 +275,9 @@ class DeviceKindOut(BaseModel):
     checks_per_server: list[str] = []
     # Services whose bindings may add an entry (M5 WP-4k), with the scope field that numbers them.
     adds_entry: dict[str, str] = {}
+    # Services whose bindings may keep their certificate in a place the whole device can use
+    # (M5 WP-4p): the scope field that names places and the value of the shared one.
+    shared_places: dict[str, tuple[str, str]] = {}
     # The device's scope options can be read from it (M5 WP-2b, W2b-a).
     inventory: bool = False
 
@@ -311,7 +321,8 @@ class RemovalCheckOut(BaseModel):
     ``mode``: ``factory`` (bind the factory object again, WP-7), ``unused`` (delete the
     certificate when nothing uses it), ``restore`` (the place still uses it: bind what was
     there before the push again, then delete it; M5 WP-4c), ``take_back`` (delete the entry the
-    binding's push added, then the certificate; the other entries stay; M5 WP-4k) or
+    binding's push added, then the certificate; the other entries stay; M5 WP-4k. With
+    ``restore_group`` the push created the group for it: the group goes too, WP-4p) or
     ``unsupported``. For ``unused``: ``removable`` is None until the device has been read."""
 
     mode: str
@@ -320,11 +331,12 @@ class RemovalCheckOut(BaseModel):
     # Why not removable: ``still_bound`` (the policy / SNI entry still uses it),
     # ``still_used`` (something else on the device uses one of its objects),
     # ``previous_gone`` (what was there before the push is not on the device any more) or
-    # ``group_shared`` (the certificate group the push created has other members by now).
+    # ``group_shared`` (the certificate group the push created has certificates by now that the
+    # group before it does not).
     reason: str | None = None
     # What the removal binds again if the place still uses the certificate: the certificate
-    # and, when the push created the group (FortiADC), the built-in group it replaced. Told
-    # whatever the last read says, because the removal decides on the device.
+    # and, when the push created the group (FortiADC), the group it replaced. Told whatever the
+    # last read says, because the removal decides on the device.
     restore_object: str | None = None
     restore_group: str | None = None
     scope_found: bool | None = None

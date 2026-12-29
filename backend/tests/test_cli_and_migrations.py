@@ -363,6 +363,8 @@ async def test_binding_scope_migration_round_trip(pg_server: PgServer, database:
     )
     unique = text(
         "SELECT conname FROM pg_constraint WHERE conrelid = 'binding'::regclass AND contype = 'u'"
+        # Of 0023, for a foreign key.
+        " AND conname <> 'uq_binding_id_tenant_id'"
     )
     engine = create_async_engine(pg_server.url(database))
     try:
@@ -564,6 +566,39 @@ async def test_adds_entry_migration_round_trip(pg_server: PgServer, database: st
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM binding"))
         await asyncio.to_thread(command.downgrade, cfg, "0023")
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+    finally:
+        await engine.dispose()
+
+
+async def test_shared_store_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0025 (M5 WP-4p): the bindings there are keep their certificate in their own place.
+    Downgrading refuses while a binding keeps it in the shared one."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, "0024")
+        async with engine.begin() as conn:
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            await conn.execute(
+                text(
+                    "INSERT INTO binding (id, tenant_id, target_id, service, scope,"
+                    " certificate_id) VALUES (uuidv7(), :i, :i, 'cert_group',"
+                    ' \'{"group": "g", "member": 1}\', :i)'
+                ),
+                {"i": uuid.uuid4()},
+            )
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.begin() as conn:
+            assert await conn.scalar(text("SELECT shared_store FROM binding")) is False
+            await conn.execute(text("UPDATE binding SET shared_store = true"))
+        with pytest.raises(RuntimeError, match="shared certificate"):
+            await asyncio.to_thread(command.downgrade, cfg, "0024")
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM binding"))
+        await asyncio.to_thread(command.downgrade, cfg, "0024")
         await asyncio.to_thread(command.upgrade, cfg, "head")
     finally:
         await engine.dispose()

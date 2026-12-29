@@ -33,6 +33,7 @@ from app.egress.client import InlineEgressClient
 from app.models import Binding, Certificate, CertVersion, PushJob, Target
 from app.push.run import PushDeps
 from app.vault import Vault
+from tests import cert_fixtures as cf
 from tests import test_push_jobs as jobs
 from tests.agent_fixtures import allow_all, no_sleep, resolve_local
 from tests.cert_api_helpers import bundle, create
@@ -199,7 +200,11 @@ async def test_fortiadc_creates_the_group_and_removes_it(
     assert (check["restore_object"], check["restore_group"]) == (FACTORY, BUILT_IN_GROUP)
 
     # A certificate for another name was added to the group by hand: nothing is taken away.
-    adc.root.groups[group].members["2"] = member(FACTORY)
+    # The built-in group does not have it.
+    key = cf.ec_key()
+    leaf = cf.make_cert("shop.example.org", key.public_key(), issuer_key=key)
+    adc.add_local("by-hand", leaf, key)
+    adc.root.groups[group].members["2"] = member("by-hand", default=False)
     await admin.post(f"{target_url}/inventory")
     check = (await admin.get(removal_url)).json()
     assert (check["mode"], check["removable"]) == ("restore", False)
@@ -209,6 +214,7 @@ async def test_fortiadc_creates_the_group_and_removes_it(
     assert adc.root.profiles[PROFILE] == group
     assert set(adc.root.groups[group].members) == {"1", "2"}
     del adc.root.groups[group].members["2"]
+    del adc.root.local["by-hand"]
 
     response = await admin.post(f"/api/bindings/{binding_id}/remove")
     assert response.json()["outcome"] == "success", response.text
