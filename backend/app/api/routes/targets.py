@@ -877,7 +877,8 @@ async def read_inventory(
 ) -> InventoryOut:
     """Have the agent read what the device offers now (``discover`` job, W2b-a) and keep it.
     Needs ``target.manage``: the agent logs in with the target's credential. Audited as
-    ``target.discover``, success or failure; a device failure answers 502 with the code."""
+    ``target.discover``, success or failure; a device failure answers 502 with the code and,
+    when the Connector gave one, its reason."""
     async with Auditor(ctx, principal).action(
         db, "target.discover", object_type=TARGET, object_id=target_id
     ) as rec:
@@ -904,7 +905,12 @@ async def read_inventory(
         if answer.outcome is not Outcome.SUCCESS or answer.inventory is None:
             code = answer.code or answer.outcome.value
             rec.reason = code
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, code)
+            if answer.reason is None:
+                raise HTTPException(status.HTTP_502_BAD_GATEWAY, code)
+            rec.details["device_reason"] = answer.reason
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY, {"code": code, "reason": answer.reason}
+            )
         rec.details["counts"] = {
             "scopes": {s: len(o) for s, o in answer.inventory.scopes.items()},
             "objects": len(answer.inventory.objects),

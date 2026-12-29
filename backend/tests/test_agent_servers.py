@@ -367,7 +367,7 @@ async def test_a_wrong_address_stops_the_push(shared: SharedConnector, versions:
     assert "upload" not in shared.calls
     last = result.steps[-1]
     assert (last.step, last.ok, last.code) == (Step.PRECHECK, False, CONFIRM_WRONG_ADDRESS)
-    assert last.detail == f"{A} · 127.0.0.1:{shared.servers[A].port}"
+    assert last.detail == f"{A} · {b} ≠ 127.0.0.1:{shared.servers[A].port}"
 
 
 async def test_a_server_that_left_is_not_checked(
