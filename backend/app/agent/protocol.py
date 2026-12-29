@@ -40,6 +40,7 @@ from app.probe.target import TargetError, parse_target
 PROTOCOL_VERSION: Literal[1] = 1
 
 ParamValue = str | int | bool
+ScopeKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 ScopeValue = Annotated[str, Field(max_length=64)] | int | bool
 Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 ShortText = Annotated[str, Field(max_length=200)]
@@ -91,6 +92,16 @@ class TargetSpec(_Message):
     # is for, for example a FortiGate VDOM. Public values; empty when the service has none.
     # Added in M5 WP-1: messages without it still parse.
     scope: Annotated[dict[str, ScopeValue], Field(max_length=8)] = Field(default_factory=dict)
+    # M5 WP-4k: the push adds the entry the scope names, and a rollback or removal deletes it
+    # (``TargetInfo.adds_entry``: the scope's key that numbers the entries). Messages without it
+    # still parse.
+    adds_entry: ScopeKey | None = None
+
+    @model_validator(mode="after")
+    def _adds_entry(self) -> Self:
+        if self.adds_entry is not None and self.adds_entry not in self.scope:
+            raise ValueError("adds_entry must be a key of the scope")
+        return self
 
     @field_validator("ip")
     @classmethod
@@ -165,6 +176,9 @@ class PushPayload(_Message):
     rollback_material: Material | None = None
     # Push even when no rollback would be possible (the person ticked it; audited).
     accept_no_rollback: bool = False
+    # M5 WP-4k (K-3), with ``target.adds_entry``: the names of the objects earlier pushes of the
+    # binding uploaded. An entry there that uses anything else is not the binding's.
+    entry_objects: Annotated[list[ShortText], Field(max_length=100)] = Field(default_factory=list)
 
     @field_validator("confirm")
     @classmethod
@@ -317,7 +331,6 @@ class BindingRecord(_Message):
 # M5 WP-3c: at most 4 objects for each of 100 other bindings of the target.
 ALSO_KEEP_MAX = 400
 
-ScopeKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 ServiceName = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
 # Same limits as ``app.connectors.base.INVENTORY_MAX`` / ``USED_BY_MAX``.
 INVENTORY_MAX = 500
@@ -435,7 +448,8 @@ class RemovePayload(_Message):
     With both ``default`` and ``objects`` (M5 WP-4c): ``default`` is what the service used
     before the console's push. It is bound again only while the service uses one of
     ``objects``; when someone gave the service another certificate since, the job goes on as
-    without ``default``."""
+    without ``default``. A ``default`` without a name (M5 WP-4k, ``target.adds_entry``): there
+    was nothing before, so the Connector's ``rollback`` deletes the entry the push added."""
 
     target: TargetSpec
     service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
@@ -464,12 +478,13 @@ class RemovePayload(_Message):
                 raise ValueError("invalid confirmation address") from None
         return value
 
-    @field_validator("default")
-    @classmethod
-    def _default(cls, value: BindingRecord | None) -> BindingRecord | None:
-        if value is not None and not value.object_name:
+    @model_validator(mode="after")
+    def _default(self) -> Self:
+        if self.default is None or self.default.object_name:
+            return self
+        if self.target.adds_entry is None or not self.objects:
             raise ValueError("the default object needs a name")
-        return value
+        return self
 
     @model_validator(mode="after")
     def _confirms(self) -> Self:

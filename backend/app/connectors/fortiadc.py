@@ -14,6 +14,13 @@ offers it behind a switch, off by default); no group is created for any other. A
 profile is never changed or copied (S-7), and neither is one using a group shared by every
 VDOM (V-4): that group is bound itself (WP-4i).
 
+Another certificate in the same group (SNI, WP-4k): with ``TargetInfo.adds_entry`` the scope's
+member is one the push adds, with that number, beside those that are there. The device then picks
+by the name the client asks for (write probe 6 on 8.0.4, 2026-12-29): a certificate whose Common
+Name or SAN matches, else the default member, else the first one; "Client SNI Required" of the
+client SSL profile plays no part. A rollback of the first push and a removal delete that member
+only. A member whose certificate is not ours is never changed.
+
 The REST API (``/api/<resource>``) takes a REST API administrator's token in the header
 ``APITOKEN`` (F-1; ``Authorization: Bearer`` is refused). It is sent only to a pinned
 management certificate. Every FortiADC VM presents the same ``Factory`` certificate (lab,
@@ -202,7 +209,12 @@ _REFUSED = {
     -15: "an object with this name already exists",
     -23: "the object is in use",
     -37: "permission denied",
+    -155: "the certificate group has a default certificate already",
+    -156: "the certificate is in the certificate group already",
 }
+# The answer to adding or deleting a member that leaves the group without a default certificate:
+# the change was made all the same (8.0.4, write probe 6 of 2026-12-29).
+_NO_DEFAULT = -154
 # ``local_state`` of a unit whose configuration can be changed; anything else is refused.
 _WRITABLE_HA_STATES = frozenset({"standalone", "primary", "master"})
 
@@ -281,6 +293,7 @@ DEFINITION = DeviceDefinition(
     remove_when_unused=(CERT_GROUP,),
     remove_restores=(CERT_GROUP,),
     checks_per_server=(CERT_GROUP,),
+    adds_entry={CERT_GROUP: "member"},
 )
 
 
@@ -611,7 +624,7 @@ class _Place:
 
     scope: CertGroupScope
     # The member that serves now: the scope's, or the built-in group's while the scope's group
-    # is still to be created.
+    # is still to be created; empty while the member itself is still to be added (WP-4k).
     member: Mapping[str, Any]
     # Only while the group is still to be created: the client SSL profile it is for, the
     # built-in group that profile uses, and whether an earlier attempt left the group behind.
@@ -668,11 +681,13 @@ class FortiADCConnector:
         form: Mapping[str, str] | None = None,
         files: Mapping[str, tuple[str, bytes, str]] | None = None,
         leaf: list[str] | None = None,
+        accept: int | None = None,
     ) -> Any:
         """One API call; returns ``payload`` (and appends the presented certificate's SHA-256
-        to ``leaf`` when given). ``vdom``: the view, ``None`` without virtual domains. Errors
-        never carry response text. Raises ``_LostResponse`` when the request went out but no
-        answer came back."""
+        to ``leaf`` when given). ``vdom``: the view, ``None`` without virtual domains.
+        ``accept``: a negative ``payload`` that is not a refusal here; the caller reads again.
+        Errors never carry response text. Raises ``_LostResponse`` when the request went out but
+        no answer came back."""
         if not target.tls_pins:
             raise ConnectorError(DEVICE_TRUST_FAILED, "no management certificate pinned")
         url = f"https://{url_host(target.host)}:{target.port}/api/{path}"
@@ -709,10 +724,12 @@ class FortiADCConnector:
             raise ConnectorError(DEVICE_API_ERROR, "connection failed during the request") from None
         finally:
             del headers
-        return self._payload(response, method, path)
+        return self._payload(response, method, path, accept)
 
     @staticmethod
-    def _payload(response: httpx.Response, method: str, path: str) -> Any:
+    def _payload(
+        response: httpx.Response, method: str, path: str, accept: int | None = None
+    ) -> Any:
         where = f"{method} {path}"
         status = response.status_code
         if status == 401:
@@ -736,6 +753,8 @@ class FortiADCConnector:
         if not isinstance(data, Mapping) or "payload" not in data:
             raise ConnectorError(DEVICE_API_ERROR, f"unexpected response: {where}")
         payload = data["payload"]
+        if accept is not None and payload == accept:
+            return payload
         if isinstance(payload, int) and payload < 0:
             reason = _REFUSED.get(payload, f"error {payload}")
             raise ConnectorError(DEVICE_REJECTED, f"{reason}: {where}")
@@ -850,7 +869,9 @@ class FortiADCConnector:
         members = _by_key(await self._members(target, _LOCAL_GROUP, vdom, scope.group))
         member = members.get(str(scope.member))
         if member is None:
-            raise ConnectorError(DEVICE_INVALID_PARAMS, "group member not found")
+            if target.adds_entry is None:
+                raise ConnectorError(DEVICE_INVALID_PARAMS, "group member not found")
+            member = {}  # Still to be added (WP-4k).
         reason = _member_unsupported(group, member)
         if reason is not None:
             raise ConnectorError(DEVICE_UNSUPPORTED, _UNSUPPORTED_DETAIL[reason])
@@ -915,6 +936,10 @@ class FortiADCConnector:
             await self._create_group(target, vdom, place, certificate, group)
             return
         scope = place.scope
+        await self._not_taken(target, vdom, place)
+        if not place.member:
+            await self._add_member(target, vdom, scope, certificate, group)
+            return
         # The answer may be lost; reading again tells.
         with contextlib.suppress(_LostResponse):
             await self._call(
@@ -927,6 +952,72 @@ class FortiADCConnector:
             )
         if await self._bound(target, service, vdom) != (certificate, group):
             raise ConnectorError(DEVICE_API_ERROR, "the device did not take the certificate")
+
+    async def _not_taken(self, target: TargetInfo, vdom: str | None, place: _Place) -> None:
+        """K-3: a binding that adds its member never changes one with a certificate that is not
+        ours: somebody else used the number meanwhile."""
+        if target.adds_entry is None or not place.member:
+            return
+        local = _by_key(await self._list(target, _LOCAL, vdom))
+        held = local.get(_text(place.member.get("local_cert")), {})
+        if _text(held.get("comments")) != MARKER:
+            raise ConnectorError(
+                DEVICE_REJECTED,
+                f"member {place.scope.member} of the certificate group is used by another"
+                " certificate",
+            )
+
+    async def _add_member(
+        self,
+        target: TargetInfo,
+        vdom: str | None,
+        scope: CertGroupScope,
+        certificate: str,
+        group: str,
+    ) -> None:
+        """K-3: another member of the group, with the scope's number; the other members and the
+        default certificate stay as they are. The device picks the certificate by the name the
+        client asks for. The answer may be lost or ``_NO_DEFAULT``; reading again tells (K-4)."""
+        with contextlib.suppress(_LostResponse):
+            await self._call(
+                target,
+                "POST",
+                _LOCAL_GROUP + _MEMBER,
+                vdom=vdom,
+                query={"pkey": scope.group},
+                body={
+                    "mkey": str(scope.member),
+                    "local_cert": certificate,
+                    "intermediate_cag": group,
+                    "default": "disable",
+                },
+                accept=_NO_DEFAULT,
+            )
+        if await self._bound(target, CERT_GROUP, vdom) != (certificate, group):
+            raise ConnectorError(DEVICE_API_ERROR, "the device did not add the group member")
+
+    async def _drop_member(
+        self, target: TargetInfo, vdom: str | None, group: str, number: str
+    ) -> None:
+        with contextlib.suppress(_LostResponse):
+            await self._call(
+                target,
+                "DELETE",
+                _LOCAL_GROUP + _MEMBER,
+                vdom=vdom,
+                query={"pkey": group, "mkey": number},
+                accept=_NO_DEFAULT,
+            )
+        if number in _by_key(await self._members(target, _LOCAL_GROUP, vdom, group)):
+            raise ConnectorError(DEVICE_API_ERROR, "the device did not delete the group member")
+
+    async def _take_back(self, target: TargetInfo) -> None:
+        """K-7: delete the member a push added; nothing to do when it is not there (any more)."""
+        vdom = self._view(target, CERT_GROUP, await self._settings(target))
+        place = await self._place(target, vdom)
+        await self._not_taken(target, vdom, place)
+        if place.member:
+            await self._drop_member(target, vdom, place.scope.group, str(place.scope.member))
 
     async def _create_group(
         self, target: TargetInfo, vdom: str | None, place: _Place, certificate: str, group: str
@@ -984,13 +1075,7 @@ class FortiADCConnector:
         if any(_text(entry.get(_PROFILE_GROUP)) == group for entry in profiles):
             return
         for number in _by_key(await self._members(target, _LOCAL_GROUP, vdom, group)):
-            await self._request(
-                target,
-                "DELETE",
-                _LOCAL_GROUP + _MEMBER,
-                vdom=vdom,
-                query={"pkey": group, "mkey": number},
-            )
+            await self._drop_member(target, vdom, group, number)
         await self._request(target, "DELETE", _LOCAL_GROUP, vdom=vdom, query={"mkey": group})
 
     async def _restore_profile(self, target: TargetInfo, replaced: str) -> None:
@@ -1317,7 +1402,10 @@ class FortiADCConnector:
         # The place that gets the objects; empty while virtual domains are off.
         store = (vdom or GLOBAL) if _enabled(settings.get("vdom-admin")) else ""
         # The scope must exist and be one this Connector handles before anything is written.
-        await self._bound(target, service, vdom)
+        if service == CERT_GROUP:
+            await self._not_taken(target, vdom, await self._place(target, vdom))
+        else:
+            await self._bound(target, service, vdom)
         leaf = _load(material.leaf_pem)
         if leaf is None or _sha256(leaf) != material.fingerprint:
             raise ConnectorError(DEVICE_API_ERROR, "certificate material is not consistent")
@@ -1350,6 +1438,9 @@ class FortiADCConnector:
         self._service(service)
         if service == CERT_GROUP and (replaced := previous.details.get(REPLACED_DETAIL)):
             await self._restore_profile(target, replaced)
+            return
+        if target.adds_entry is not None and previous.object_name is None:
+            await self._take_back(target)
             return
         if not previous.object_name:
             raise ConnectorError(DEVICE_UNSUPPORTED, "previous certificate unknown")

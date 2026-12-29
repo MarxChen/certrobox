@@ -141,7 +141,9 @@ def test_the_certificates_of_the_same_virtual_servers_belong_together() -> None:
     def place(member: int) -> Place | None:
         return place_of(found, "cert_group", {"member": member, "group": "g"})
 
-    assert place(1) == Place(frozenset({OURS, NEW}), ("172.16.0.63:443",), incomplete=True)
+    assert place(1) == Place(
+        frozenset({OURS, NEW}), ("172.16.0.63:443",), incomplete=True, own_key=OURS
+    )
     # The factory certificate is marked, also when it is another member's (WP-4h).
     found.scopes["cert_group"] = [
         option(1, OURS, "vs"),
@@ -152,8 +154,14 @@ def test_the_certificates_of_the_same_virtual_servers_belong_together() -> None:
     assert marked is not None
     assert marked.factory_keys == {OTHER}
     # Used by nothing: not grouped with the others nothing uses.
-    assert place(4) == Place(frozenset({OTHER}), (), incomplete=True)
+    assert place(4) == Place(frozenset({OTHER}), (), incomplete=True, own_key=OTHER)
     assert place(6) is None
+    # Still to be added (M5 WP-4k): the group's servers and certificates, none of its own.
+    scope = {"member": 6, "group": "g"}
+    added = place_of(found, "cert_group", scope, adds_entry="member")
+    assert added is not None
+    assert (added.public_keys, added.own_key) == ({OURS, OTHER}, None)
+    assert place_of(found, "cert_group", {**scope, "group": "h"}, adds_entry="member") is None
 
 
 # --- devices that tell the certificate's fingerprint (K-1, K-3, K-4) -------------------------

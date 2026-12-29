@@ -86,6 +86,12 @@ class TargetInfo:
     # lives when one device has several of it, for example a FortiGate VDOM or a FortiWeb server
     # policy. Validated against the device definition's ``scopes``; empty for services without.
     scope: Mapping[str, ParamValue] = field(default_factory=dict)
+    # Set when the scope names an entry of a list that the binding's push adds instead of
+    # changing one that is there: the scope's key that tells the entries apart (FortiADC: another
+    # member of a certificate group, for SNI; M5 WP-4k, approved 2026-12-29). ``read_binding``
+    # then reports no object while the entry is missing, ``bind`` adds it, and ``rollback`` to
+    # such a binding deletes it again. An entry that is not ours is never changed.
+    adds_entry: str | None = None
 
 
 @dataclass(frozen=True)
@@ -249,6 +255,27 @@ class DeviceInventory:
     scopes: Mapping[str, Sequence[ScopeOption]] = field(default_factory=dict)
     objects: Sequence[InventoryObject] = ()
     truncated: bool = False
+
+
+class HasScope(Protocol):
+    @property
+    def scope(self) -> Mapping[str, ParamValue]: ...
+
+
+def find_option[T: HasScope](
+    options: Sequence[T], scope: Mapping[str, ParamValue], adds_entry: str | None = None
+) -> T | None:
+    """The option for ``scope``. While an entry the push adds is not on the device
+    (``TargetInfo.adds_entry``): another entry of its list, which tells where the new one will
+    be used, but not which certificate it has. ``option.scope`` tells the two apart."""
+
+    def rest(of: Mapping[str, ParamValue]) -> dict[str, ParamValue]:
+        return {key: value for key, value in of.items() if key != adds_entry}
+
+    exact = next((o for o in options if dict(o.scope) == dict(scope)), None)
+    if exact is not None or adds_entry is None:
+        return exact
+    return next((o for o in options if rest(o.scope) == rest(scope)), None)
 
 
 class SupportsInventory(Protocol):

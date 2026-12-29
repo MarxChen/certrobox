@@ -11,7 +11,7 @@ from cryptography.x509.oid import NameOID
 from app.certs.parse import fingerprint
 from app.checker import PLATFORMS, evaluate_certificates, evaluate_probe
 from app.checker.certs import leaf_name
-from app.checker.hostname import dns_matches, host_matches
+from app.checker.hostname import dns_matches, host_matches, named_for
 from app.checker.order import analyse_chain
 from app.checker.report import InspectionReport
 from app.checker.server import guess_server
@@ -80,6 +80,12 @@ def test_ip_target_uses_ip_san_only() -> None:
     assert host_matches(p.leaf.cert, "192.0.2.11") is False
     no_san = c.issue("x", issuer=p.inter)
     assert host_matches(no_san.cert, HOST) is None
+    # What a device picks by server name (M5 WP-4k): the CN counts too, an IP address never does.
+    assert named_for(p.leaf.cert, HOST.upper())
+    assert named_for(no_san.cert, "X")
+    assert not named_for(no_san.cert, HOST)
+    assert not named_for(no_san.cert, "a.x")
+    assert not named_for(p.leaf.cert, "192.0.2.10")
 
 
 def test_ip_target_report() -> None:
