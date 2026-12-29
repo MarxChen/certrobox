@@ -149,7 +149,11 @@ async function settle(): Promise<void> {
   }
 }
 
-async function open(bindings: Binding[], binding: Binding | null = null): Promise<void> {
+async function open(
+  bindings: Binding[],
+  binding: Binding | null = null,
+  rowServer: string | null = null,
+): Promise<void> {
   const show = ref(false)
   el = document.createElement('div')
   document.body.append(el)
@@ -163,6 +167,7 @@ async function open(bindings: Binding[], binding: Binding | null = null): Promis
         binding,
         taken: bindings.map((b) => b.service),
         bindings,
+        rowServer,
       }),
   })
   app.use(createPinia()).use(i18n).mount(el)
@@ -198,12 +203,14 @@ async function pick(at: number, value: string): Promise<void> {
   select.dispatchEvent(new Event('change'))
   await settle()
 }
-async function save(label: string): Promise<void> {
+async function press(label: string): Promise<void> {
   const button = [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
   if (!button) throw new Error(`no button ${label}`)
   button.click()
   await settle()
 }
+const save = press
+const showOthers = () => press('顯示 SSL Check 位址')
 
 beforeEach(() => {
   inventory.mockResolvedValue(READ)
@@ -234,8 +241,10 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     expect(text()).toContain('www.example.com（第 3 版）')
     expect(text()).toContain('設備上的名稱：www-20270202')
     // The other virtual server of the group is named before saving.
-    expect(text()).toContain('www-vs (root) 也使用這張憑證')
-    // Each of the two has its own address (M5 WP-4m).
+    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
+    // Each of the two has its own address (M5 WP-4m); the other's on request (WP-4m2).
+    expect(address()).toEqual({ 'www-vs (vd1)': '172.16.0.164:443' })
+    await showOthers()
     expect(address()).toEqual({
       'www-vs (root)': '10.16.0.64:443',
       'www-vs (vd1)': '172.16.0.164:443',
@@ -288,9 +297,11 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
   it('opens the binding a virtual server already has, and saves into it', async () => {
     await open([BOUND])
     await pick(1, 'vd1: www-vs')
-    expect(text()).toContain('www-vs (root)、www-vs (vd1) 共用設備上的同一張憑證')
+    expect(text()).toContain('這個 Virtual Server 已經綁定憑證「www.example.com」')
+    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
     expect(certificate()).toBe('c-www')
     // What is stored, also that one is not checked.
+    await showOthers()
     expect(address()).toEqual({
       'www-vs (root)': 'www.example.com@10.16.0.64:443',
       'www-vs (vd1)': '',
@@ -317,9 +328,15 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
 
   it('names the virtual servers of a binding being changed, never `global`', async () => {
     const usage = { used_by: ['root: www-vs', 'vd1: www-vs'], read_at: READ.read_at ?? '' }
-    await open([BOUND], { ...BOUND, usage })
-    expect(text()).toContain('www-vs (root)、www-vs (vd1)')
+    await open([BOUND], { ...BOUND, usage }, 'vd1: www-vs')
+    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
     expect(text()).not.toMatch(/global|全域/)
+    // The edited row's own, with its place on the device (M5 WP-4m2).
+    expect(address()).toEqual({ 'www-vs (vd1)': '' })
+    for (const step of ['設備上的位置', 'p2', 'sites', 'www.example.com（第 3 版）']) {
+      expect(text()).toContain(step)
+    }
+    expect(text()).not.toContain('p1')
     await type('www-vs (vd1)', 'www.example.com@172.16.0.164:443')
     await save('儲存')
     expect(updateBinding).toHaveBeenCalledWith('b1', {
@@ -328,6 +345,38 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
         { server: 'vd1: www-vs', confirm: 'www.example.com@172.16.0.164:443' },
       ],
     })
+  })
+
+  it("shows another server's address by itself when it is not where the device has it", async () => {
+    const usage = { used_by: ['root: www-vs', 'vd1: www-vs'], read_at: READ.read_at ?? '' }
+    const checks = [
+      { server: 'root: www-vs', confirm: '10.16.0.64:443' },
+      { server: 'vd1: www-vs', confirm: '10.16.0.64:443' },
+    ]
+    const wrong = { ...BOUND, checks, usage } as unknown as Binding
+    await open([wrong], wrong, 'root: www-vs')
+    expect(address()).toEqual({
+      'www-vs (root)': '10.16.0.64:443',
+      'www-vs (vd1)': '10.16.0.64:443',
+    })
+    expect(text()).toContain('這個位址不是「www-vs (vd1)」，設備上的位址是 172.16.0.164:443')
+    // Corrected, it does not disappear under the cursor.
+    await type('www-vs (vd1)', '172.16.0.164:443')
+    expect(address()['www-vs (vd1)']).toBe('172.16.0.164:443')
+    await press('收起')
+    expect(address()).toEqual({ 'www-vs (root)': '10.16.0.64:443' })
+  })
+
+  it('has no steps for a place the last read does not have, and still saves', async () => {
+    const usage = { used_by: ['root: old-vs'], read_at: READ.read_at ?? '' }
+    const scope = { group: 'deleted', member: 2, vdom: 'root' }
+    const old = { ...BOUND, scope, checks: [], usage } as unknown as Binding
+    await open([old], old, 'root: old-vs')
+    expect(text()).toContain('old-vs (root) · 成員 2')
+    expect(text()).not.toContain('設備上的位置')
+    await pick(1, 'c-other')
+    await save('儲存')
+    expect(updateBinding).toHaveBeenCalledTimes(1)
   })
 
   it('replaces the one address of a binding from before, and says which (M5 WP-4m)', async () => {

@@ -242,6 +242,8 @@ async function unlock(): Promise<void> {
 
 const showBinding = ref(false)
 const editingBinding = ref<Binding | null>(null)
+/** The virtual server of the row being edited (FortiADC). */
+const editingServer = ref<string | null>(null)
 const takenServices = computed(() => bindings.value.map((b) => b.service))
 const canAddBinding = computed(
   () =>
@@ -249,8 +251,9 @@ const canAddBinding = computed(
     (kind.value?.services ?? []).some((s) => serviceAvailable(kind.value, s, takenServices.value)),
 )
 
-function openBinding(binding: Binding | null): void {
-  editingBinding.value = binding
+function openBinding(row: BindingRow | null): void {
+  editingBinding.value = row?.binding ?? null
+  editingServer.value = row?.server?.id ?? null
   showBinding.value = true
 }
 
@@ -569,7 +572,7 @@ const bindingColumns = (): TableColumnDef<BindingRow>[] => [
 
 function manageButtons(row: BindingRow) {
   return [
-    tableButton(t('common.edit'), () => openBinding(row.binding), {
+    tableButton(t('common.edit'), () => openBinding(row), {
       ariaLabel: t('bindings.editLabel', { service: pushLabels.row(row) }),
     }),
     tableButton(t('common.delete'), () => removeBinding(row.binding), {
@@ -887,6 +890,7 @@ onMounted(async () => {
     :target="target"
     :kind="kind"
     :binding="editingBinding"
+    :row-server="editingServer"
     :taken="takenServices"
     :bindings="bindings"
     @saved="onBindingSaved"

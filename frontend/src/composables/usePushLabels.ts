@@ -91,6 +91,9 @@ export function usePushLabels() {
     service,
     scope,
     place,
+    /** One virtual server, and which member of its certificate group when not the first (SNI). */
+    server: (id: string, values: ScopeValues | null | undefined) =>
+      withMember(serverText(id), values),
     /** "service (text)". */
     scoped,
     /** Where a binding or a job is: the service with its scope, e.g. "SSL VPN (VDOM: root)", or
@@ -145,6 +148,21 @@ export function usePushLabels() {
     step: (step: string) => lookup(`push.steps.${step}`, step),
     /** A fixed reason code from the console, the agent or a Connector. */
     code: (code: string) => lookup(`push.codes.${code}`, code),
+    /** What a step is about. For an SSL Check address that is not the service's (M5 WP-4m2):
+     * "[<server> · ]<entered> ≠ <on the device>". */
+    stepDetail(step: { code?: string | null; detail?: string | null }): string {
+      const detail = step.detail ?? ''
+      const [entered, onDevice, ...rest] = detail.split(' ≠ ')
+      if (step.code !== 'confirm_wrong_address' || !entered || !onDevice || rest.length > 0) {
+        return detail
+      }
+      const at = entered.lastIndexOf(' · ')
+      const text = i18n.t('push.detail.wrongAddress', {
+        entered: at < 0 ? entered : entered.slice(at + 3),
+        listed: onDevice,
+      })
+      return at < 0 ? text : `${serverText(entered.slice(0, at))} · ${text}`
+    },
     warning: (code: string) => lookup(`push.warnings.${code}`, code),
   }
 }

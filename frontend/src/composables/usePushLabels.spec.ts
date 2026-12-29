@@ -48,6 +48,20 @@ describe('M5 WP-4j where a FortiADC binding is', () => {
     expect(['p1', null].map(labels.sslProfile)).toEqual(['p1（Client）', '—'])
   })
 
+  it('tells the entered SSL Check address from the right one (M5 WP-4m2)', () => {
+    const wrong = (detail: string) => labels.stepDetail({ code: 'confirm_wrong_address', detail })
+    expect(wrong('vd1: www-vs · 10.16.0.64:443 ≠ 172.16.0.164:443')).toBe(
+      'www-vs (vd1) · 填的是 10.16.0.64:443，設備上是 172.16.0.164:443',
+    )
+    expect(wrong('10.16.0.64:443 ≠ 172.16.0.63:443, 172.16.0.64:443')).toBe(
+      '填的是 10.16.0.64:443，設備上是 172.16.0.63:443, 172.16.0.64:443',
+    )
+    // A job from before, and every other step, as recorded.
+    expect(wrong('vd1: www-vs · 172.16.0.164:443')).toBe('vd1: www-vs · 172.16.0.164:443')
+    expect(labels.stepDetail({ code: null, detail: 'a ≠ b' })).toBe('a ≠ b')
+    expect(labels.stepDetail({ code: null, detail: null })).toBe('')
+  })
+
   it('is the certificate group when the read does not tell, never `global`', () => {
     expect(labels.placed({ service: 'cert_group', scope })).toBe(
       'Virtual Server（憑證群組名稱: sites）',
