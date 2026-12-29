@@ -81,8 +81,19 @@ class DeviceDefinition:
     # (M5 WP-4m, approved 2026-12-26): a binding has an SSL Check address for each name in its
     # scope's ``used_by`` instead of one. Needs ``inventory``.
     checks_per_server: tuple[str, ...] = ()
+    # Services whose scope names one entry of a list by a number, by that key of the scope: a
+    # binding may also add an entry with a free number instead of changing one that is there
+    # (FortiADC: another member of a certificate group, for SNI; M5 WP-4k, approved 2026-12-29;
+    # ``TargetInfo.adds_entry``). The removal deletes the entry again: ``remove_restores``.
+    adds_entry: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        for service, key in self.adds_entry.items():
+            model = self.scopes.get(service)
+            if model is None or key not in model.model_fields:
+                raise ValueError(f"{self.kind}: adds_entry of {service} needs the scope key {key}")
+            if service not in self.remove_restores:
+                raise ValueError(f"{self.kind}: adds_entry needs remove_restores")
         if self.checks_per_server and not self.inventory:
             raise ValueError(f"{self.kind}: checks_per_server needs inventory")
         if not set(self.checks_per_server) <= set(self.scopes):

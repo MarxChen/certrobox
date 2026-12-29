@@ -13,6 +13,9 @@ anything is written:
 Where each virtual server has its own address (M5 WP-4m), each must be that server's, not another
 one's of the same certificate.
 
+A certificate added beside others (SNI, M5 WP-4k) is picked by name: no other one of the place may
+be for the address's name (``name_taken``).
+
 What cannot be judged (no answer, or the device does not tell) is left to the check after the
 push, as before. Pure functions: the runner does the reading.
 """
@@ -22,7 +25,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from cryptography import x509
+
 from app.agent.protocol import CheckAttempt, Verdict
+from app.checker.hostname import named_for
 from app.connectors.base import (
     ADDRESSES_CUT,
     ADDRESSES_DETAIL,
@@ -32,6 +38,7 @@ from app.connectors.base import (
     DeviceInventory,
     ParamValue,
     ScopeOption,
+    find_option,
 )
 from app.probe import Target
 from app.probe.result import OK
@@ -61,23 +68,22 @@ class Place:
     factory_keys: frozenset[str] = frozenset()
     # With ``server`` (``place_of``): where the other virtual servers of the scope listen.
     others: tuple[str, ...] = ()
+    # ``PUBLIC_KEY_DETAIL`` of the scope's own certificate; None while there is none.
+    own_key: str | None = None
 
     def listed(self) -> str:
         return ", ".join(self.addresses)
 
 
-def _option(
-    found: DeviceInventory, service: str, scope: Mapping[str, ParamValue]
-) -> ScopeOption | None:
-    options = found.scopes.get(service, ())
-    return next((o for o in options if dict(o.scope) == dict(scope)), None)
-
-
 def is_gone(
-    found: DeviceInventory, service: str, scope: Mapping[str, ParamValue], server: str
+    found: DeviceInventory,
+    service: str,
+    scope: Mapping[str, ParamValue],
+    server: str,
+    adds_entry: str | None = None,
 ) -> bool:
     """The device lists the scope and all its users, and ``server`` is not one (M5 WP-4m)."""
-    mine = _option(found, service, scope)
+    mine = find_option(found.scopes.get(service, ()), scope, adds_entry)
     return mine is not None and server not in mine.used_by and len(mine.used_by) < USED_BY_MAX
 
 
@@ -86,11 +92,13 @@ def place_of(
     service: str,
     scope: Mapping[str, ParamValue],
     server: str | None = None,
+    adds_entry: str | None = None,
 ) -> Place | None:
     """The scope in what the device offers; ``None`` when it is not listed. With ``server`` (one
-    of its users, M5 WP-4m) only the address of that one."""
+    of its users, M5 WP-4m) only the address of that one. With ``adds_entry``
+    (``TargetInfo.adds_entry``) also a scope whose entry is still to be added."""
     options = found.scopes.get(service, ())
-    mine = _option(found, service, scope)
+    mine = find_option(options, scope, adds_entry)
     if mine is None:
         return None
 
@@ -112,6 +120,7 @@ def place_of(
         addresses=tuple(s for s in segments if s and s != ADDRESSES_CUT),
         incomplete=any(s in ("", ADDRESSES_CUT) for s in segments),
         others=tuple(others),
+        own_key=mine.details.get(PUBLIC_KEY_DETAIL) if dict(mine.scope) == dict(scope) else None,
     )
 
 
@@ -168,6 +177,22 @@ def judge_place(
     if not presented or not place.public_keys or ours or new_key in place.public_keys:
         return AddressVerdict.OK
     return AddressVerdict.WRONG_CERTIFICATE
+
+
+def name_taken(
+    confirm: Target,
+    leaves: Mapping[str, x509.Certificate],
+    leaf_keys: Mapping[str, str],
+    own_key: str | None,
+) -> bool:
+    """M5 WP-4k (K-6), for a certificate added beside others: the address answers the name with
+    another certificate that is for it, so the device would not pick the new one. The place's
+    certificate for no name in particular answers too, but is not for this one. ``own_key``:
+    the public key of the certificate the place has now, None before the first push."""
+    return any(
+        named_for(leaf, confirm.host) and (own_key is None or leaf_keys.get(sha256) != own_key)
+        for sha256, leaf in leaves.items()
+    )
 
 
 def judge_certificate(attempt: CheckAttempt, current: str, new: str) -> AddressVerdict:

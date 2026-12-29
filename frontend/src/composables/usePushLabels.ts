@@ -1,11 +1,17 @@
 import { useI18n } from 'vue-i18n'
 
-import type { KnownCertificate } from '@/api/targets'
+import type { KnownCertificate, ScopeOption } from '@/api/targets'
 
 import type { BindingRow } from './bindingRows'
 import { outcomeKey } from './pushJobs'
 import { serverText } from './targets'
-import { BY_VIRTUAL_SERVER, serversOf, shownScope, type Placed } from './virtualServers'
+import {
+  BY_VIRTUAL_SERVER,
+  knownCertificate,
+  serversOf,
+  shownScope,
+  type Placed,
+} from './virtualServers'
 
 export type ScopeValues = Record<string, string | number | boolean>
 
@@ -73,14 +79,29 @@ export function usePushLabels() {
   function place(item: Placed): string {
     if (serversOf(item).length === 0) return scope(shownScope(item.scope))
     const names = (item.usage?.used_by ?? []).map(serverText).join(i18n.t('common.listSeparator'))
-    return withMember(names, item.scope)
+    return withMember(names, item.scope, item.usage?.is_default)
   }
-  function withMember(names: string, values: ScopeValues | null | undefined): string {
+  /** Which certificate of the group: its member, and whether it is the default of several (M5
+   * WP-4k). */
+  function withMember(
+    names: string,
+    values: ScopeValues | null | undefined,
+    isDefault = false,
+  ): string {
     const { member } = shownScope(values)
-    return member === undefined
-      ? names
-      : `${names} · ${i18n.t('bindings.virtualServer.member', { member })}`
+    return [
+      names,
+      ...(member === undefined ? [] : [i18n.t('bindings.virtualServer.member', { member })]),
+      ...(isDefault ? [i18n.t('bindings.virtualServer.default')] : []),
+    ].join(' · ')
   }
+  const certificateText = (known: KnownCertificate) =>
+    known.version_no === null
+      ? known.certificate_name
+      : i18n.t('bindings.inventory.knownVersion', {
+          name: known.certificate_name,
+          no: known.version_no,
+        })
   const placed = (item: Placed) => {
     const text = item.service === BY_VIRTUAL_SERVER ? place(item) : scope(item.scope)
     return text ? scoped(item.service, text) : service(item.service)
@@ -105,7 +126,10 @@ export function usePushLabels() {
     row: ({ binding, server }: Pick<BindingRow, 'binding' | 'server'>) =>
       server === null
         ? placed(binding)
-        : scoped(binding.service, withMember(serverText(server.id), binding.scope)),
+        : scoped(
+            binding.service,
+            withMember(serverText(server.id), binding.scope, binding.usage?.is_default),
+          ),
     /** The virtual servers that share one certificate on the device, when there are several: what
      * is done to one is done to all (M5 WP-4m). */
     sharing(item: Placed): string | null {
@@ -123,13 +147,17 @@ export function usePushLabels() {
         ? i18n.t('common.none')
         : i18n.t(`bindings.virtualServer.clientSni.${required ? 'enabled' : 'disabled'}`),
     /** A certificate on the device as the library knows it: "www.example.com (version 3)". */
-    knownCertificate: (known: KnownCertificate) =>
-      known.version_no === null
-        ? known.certificate_name
-        : i18n.t('bindings.inventory.knownVersion', {
-            name: known.certificate_name,
-            no: known.version_no,
-          }),
+    knownCertificate: certificateText,
+    /** A member of a certificate group: its certificate, under the library's name when it is
+     * there, its number and whether it is the default one. */
+    groupMember(option: ScopeOption, certificates: readonly KnownCertificate[]): string {
+      const known = knownCertificate(option, certificates)
+      return [
+        known ? certificateText(known) : (option.details.certificate ?? i18n.t('common.none')),
+        i18n.t('bindings.virtualServer.member', { member: option.scope.member }),
+        ...(option.details.default ? [i18n.t('bindings.virtualServer.default')] : []),
+      ].join(' · ')
+    },
     /** The short form for narrow places, e.g. "Server Policy: policy_162" (shortScopedText). */
     scopedShort: (name: string, values: ScopeValues | null | undefined) =>
       shortScopedText(service(name), values, (key) => lookup(`targets.fields.${key}`, key)),

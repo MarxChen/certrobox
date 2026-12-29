@@ -347,10 +347,12 @@ function removeBinding(binding: Binding): void {
   const restores = () => check.value?.restore_object != null && state.value !== 'removable'
   const checkboxText = () => {
     if (!unused) return t('bindings.removeFromDevice')
+    if (binding.adds_entry) return t('bindings.removeFromDeviceTakeBack')
     return t(restores() ? 'bindings.removeFromDeviceRestore' : 'bindings.removeFromDeviceUnused')
   }
   const hintText = () => {
     if (!unused) return t('bindings.removeFromDeviceHint')
+    if (binding.adds_entry) return t('bindings.removeFromDeviceTakeBackHint')
     // Told whatever the last read says: the job decides on the device.
     return t(
       check.value?.restore_object != null
@@ -358,7 +360,7 @@ function removeBinding(binding: Binding): void {
         : 'bindings.removeFromDeviceUnusedHint',
     )
   }
-  const warns = () => state.value === 'blocked' || state.value === 'restore'
+  const warns = () => ['blocked', 'restore', 'takeBack'].includes(state.value)
   const unusedPart = () => {
     const note = removalText()
     return [

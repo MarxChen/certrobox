@@ -11,7 +11,7 @@ Stored data only: the device is not contacted.
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -31,6 +31,7 @@ from app.connectors.base import (
     CLIENT_SNI_DETAIL,
     PUBLIC_KEY_DETAIL,
     SERVER_PROFILES_DETAIL,
+    find_option,
 )
 from app.models import Certificate, CertificateSite, CertVersion, Target, TargetInventory
 
@@ -46,18 +47,37 @@ class Place:
     tenant_id: uuid.UUID
     service: str
     scope: Mapping[str, Any]
+    # ``Binding.adds_entry``: the entry may not be on the device yet; it will be used where the
+    # others of its list are.
+    adds_entry: str | None = None
 
 
 @dataclass(frozen=True)
 class Usage:
     """``addresses``, ``client_sni`` (FortiADC, M5 WP-4l) and ``profiles`` (WP-4m) have one entry
-    per name in ``used_by``, None where the read does not tell; empty when it tells for none."""
+    per name in ``used_by``, None where the read does not tell; empty when it tells for none.
+    ``is_default`` (WP-4k): the certificate for clients that ask for none of the group's
+    domains, told only when the group has several."""
 
     used_by: list[str]
     read_at: datetime
     addresses: list[str | None]
     client_sni: list[bool | None]
     profiles: list[str | None]
+    is_default: bool = False
+
+
+def _is_default(
+    options: Sequence[ScopeOptionRecord], option: ScopeOptionRecord, scope: Mapping[str, Any]
+) -> bool:
+    def group(of: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in of.items() if key != "member"}
+
+    return (
+        option.scope == scope
+        and option.details.get("default") == "enable"
+        and sum(group(o.scope) == group(scope) for o in options) > 1
+    )
 
 
 def _per_user(option: ScopeOptionRecord, detail: str) -> list[str | None]:
@@ -120,19 +140,21 @@ async def usages(db: AsyncSession, places: Mapping[uuid.UUID, Place]) -> dict[uu
         read = reads.get((place.target_id, place.tenant_id))
         if read is None:
             continue
-        for option in read[1].scopes.get(place.service, []):
-            if option.scope == place.scope:
-                found[key] = Usage(
-                    used_by=list(option.used_by),
-                    read_at=read[0],
-                    addresses=_per_user(option, ADDRESSES_DETAIL),
-                    client_sni=[
-                        None if value is None else value == "enable"
-                        for value in _per_user(option, CLIENT_SNI_DETAIL)
-                    ],
-                    profiles=_profiles(option),
-                )
-                break
+        options = read[1].scopes.get(place.service, [])
+        option = find_option(options, place.scope, place.adds_entry)
+        if option is None:
+            continue
+        found[key] = Usage(
+            used_by=list(option.used_by),
+            read_at=read[0],
+            addresses=_per_user(option, ADDRESSES_DETAIL),
+            client_sni=[
+                None if value is None else value == "enable"
+                for value in _per_user(option, CLIENT_SNI_DETAIL)
+            ],
+            profiles=_profiles(option),
+            is_default=_is_default(options, option, place.scope),
+        )
     return found
 
 

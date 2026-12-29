@@ -13,7 +13,8 @@ device may be restarting its service.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Sequence
+import contextlib
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -41,8 +42,8 @@ class CheckTools:
     sleep: Sleep = asyncio.sleep
 
 
-def _leaf(address: AddressResult) -> tuple[str | None, str | None]:
-    """The leaf's fingerprint and its public key's pin (``None`` when it cannot be read)."""
+def _leaf(address: AddressResult) -> tuple[str | None, x509.Certificate | None]:
+    """The leaf's fingerprint and the leaf (``None`` when it cannot be read)."""
     if not address.chain:
         return None, None
     try:
@@ -54,10 +55,16 @@ def _leaf(address: AddressResult) -> tuple[str | None, str | None]:
         (sent.sha256 for sent, cert in zip(address.chain, certs, strict=True) if cert is leaf),
         address.chain[0].sha256,
     )
-    try:
-        return sha256, None if leaf is None else public_key_pin(leaf)
-    except (ValueError, UnsupportedAlgorithm):
-        return sha256, None
+    return sha256, leaf
+
+
+def public_keys(leaves: Mapping[str, x509.Certificate]) -> dict[str, str]:
+    """The public key's pin of each leaf, without those whose key cannot be read."""
+    keys: dict[str, str] = {}
+    for sha256, leaf in leaves.items():
+        with contextlib.suppress(ValueError, UnsupportedAlgorithm):
+            keys[sha256] = public_key_pin(leaf)
+    return keys
 
 
 def verdict(addresses: Sequence[AddressCheck], expected: Collection[str]) -> Verdict:
@@ -88,17 +95,17 @@ async def check_once(
     absent: Collection[str] | None = None,
 ) -> CheckAttempt:
     """One check; with ``absent`` the verdict is ``verdict_gone`` instead."""
-    return (await check_with_keys(target, expected, tools, absent=absent))[0]
+    return (await check_with_leaves(target, expected, tools, absent=absent))[0]
 
 
-async def check_with_keys(
+async def check_with_leaves(
     target: Target,
     expected: Collection[str],
     tools: CheckTools,
     *,
     absent: Collection[str] | None = None,
-) -> tuple[CheckAttempt, dict[str, str]]:
-    """``check_once``, and the public key's pin of each leaf seen (M5 WP-4e; not reported)."""
+) -> tuple[CheckAttempt, dict[str, x509.Certificate]]:
+    """``check_once``, and each leaf seen by its fingerprint (M5 WP-4e; not reported)."""
     at = datetime.now(UTC)
     result = await probe(
         target,
@@ -109,11 +116,11 @@ async def check_with_keys(
         details=False,
     )
     addresses: list[AddressCheck] = []
-    keys: dict[str, str] = {}
+    leaves: dict[str, x509.Certificate] = {}
     for a in result.addresses:
-        leaf, key = _leaf(a)
-        if leaf is not None and key is not None:
-            keys[leaf] = key
+        leaf, cert = _leaf(a)
+        if leaf is not None and cert is not None:
+            leaves[leaf] = cert
         addresses.append(
             AddressCheck(
                 ip=a.ip, result=a.result, leaf=leaf, chain=[sent.sha256 for sent in a.chain]
@@ -121,7 +128,7 @@ async def check_with_keys(
         )
     judged = verdict(addresses, expected) if absent is None else verdict_gone(addresses, absent)
     attempt = CheckAttempt(at=at, verdict=judged, addresses=addresses, error=result.error)
-    return attempt, keys
+    return attempt, leaves
 
 
 async def check_until_match(

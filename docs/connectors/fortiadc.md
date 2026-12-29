@@ -1,6 +1,6 @@
 # FortiADC Connector
 
-程式：`backend/app/connectors/fortiadc.py`（M5 WP-4、WP-4b、WP-4c、WP-4d）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）、「M5 WP-4d」（N-1～N-10）、「M5 WP-4g」（G-1～G-7）與「M5 WP-4i」（J-1～J-7）。
+程式：`backend/app/connectors/fortiadc.py`（M5 WP-4 到 WP-4k）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）、「M5 WP-4d」（N-1～N-10）、「M5 WP-4g」（G-1～G-7）、「M5 WP-4i」（J-1～J-7）與「M5 WP-4k」（K-1～K-9）。
 
 > **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 的完整流程已在 7.6.8 由專案負責人手動確認（2026-12-26）：換群組成員、自動建立群組、SSL Check 不符時回滾、從設備移除並換回推送前的設定。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。VDOM 的 API 行為在 8.0.4 以兩次寫入探測確認（2026-12-26，見「VDOM」）。**未實機驗證**：換管理介面憑證、在 VDOM 的完整推送、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
 
@@ -60,6 +60,7 @@
 | 綁定的位置目前使用 | 做法 |
 | --- | --- |
 | CertRoboX 推送的憑證 | 先換回推送前的設定並確認，再刪除憑證（T-5） |
+| CertRoboX 在群組新增的成員（SNI，WP-4k） | 只刪除這個成員，再刪除憑證（K-7） |
 | 其他憑證（有人在設備上改過） | 不改回去；設備上沒有任何地方使用時才刪除憑證（T-6） |
 
 - 換回什麼：這個綁定最近一次「推送前不是 CertRoboX 憑證」的推送所記錄的憑證與中繼群組。續期推送不影響。
@@ -116,6 +117,8 @@
 | `bind`／`rollback`（成員） | `PUT system_certificate_local_cert_group_child_group_member?pkey=&mkey=` `{"local_cert", "intermediate_cag"}`，憑證與中繼群組在同一個請求換；之後重新讀取確認 | 寫入探測 |
 | `bind`（自動建立群組） | `POST system_certificate_local_cert_group` `{"mkey"}`；成員 `POST ..._child_group_member?pkey=` `{"local_cert", "intermediate_cag", "default"}`，第一個成員的編號是 1；`PUT load_balance_client_ssl_profile?mkey=` `{"local_certificate_group"}`，其他欄位不變。之後重新讀取確認；中途失敗就刪掉建立的群組 | 寫入探測 |
 | `rollback`（自動建立群組；從設備移除也用它） | 讀群組成員，有其他成員就拒絕；`PUT load_balance_client_ssl_profile?mkey=` 改回內建群組，再 `DELETE` 成員與群組 | 寫入探測 |
+| `bind`（加一張憑證，WP-4k） | `POST ..._child_group_member?pkey=` `{"mkey", "local_cert", "intermediate_cag", "default": "disable"}`，之後重新讀取確認；-154 不是失敗 | 寫入探測（8.0.4） |
+| `rollback`（加一張憑證；從設備移除也用它） | `DELETE ..._child_group_member?pkey=&mkey=`，之後重新讀取確認；-154 不是失敗 | 寫入探測（8.0.4） |
 | `bind`／`rollback`（管理介面） | `PUT system_global` `{"https-server-cert", "default-intermediate-ca-group"}` | **文件** |
 | `commit` | —（設定即時生效） | |
 | `cleanup` | `DELETE system_certificate_local?mkey=`，再刪這些憑證名稱對應的群組與中繼 CA，以及沒人使用的舊名稱（`crx-<16 碼>_chaincagrp`、`crx-ca-…`）。群組裡有其他中繼 CA 時不刪。使用中的物件設備會拒絕刪除（-23） | 寫入探測 |
@@ -211,11 +214,26 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 
 FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多張憑證，設備依用戶端送來的主機名稱選用。
 
-1. 每個網域在群組裡加一個成員，其中一個設為 Default。
+1. 每個網域在群組裡有一個成員，其中一個是 Default。
 2. Client SSL Profile 選這個群組，Virtual Server 選這個 Profile。「Client SNI Required」開啟後，會要求用戶端一定要送主機名稱。
 3. 在 CertRoboX 每個成員建一個綁定，SSL Check 位址填該成員的網域，例如 `api.example.com@172.16.0.163:443`。
 
-現在 CertRoboX 只更換已經存在的成員，新成員要先在 FortiADC 加；由 CertRoboX 新增成員是 WP-4k（**Planned**）。
+### 由 CertRoboX 加一張憑證（M5 WP-4k）
+
+> 只用模擬設備測過（依 2026-12-29 的寫入探測撰寫），**經 CertRoboX 新增成員還沒有實機驗證**。
+
+新增綁定選好 Virtual Server 後，打開「加一張其他網域的憑證（SNI）」。預設關閉，也就是更換使用中的憑證（K-1）。
+
+- **推送**：在群組新增一個成員，編號在新增綁定時取最小的空號。原本的成員與預設憑證都不變（K-3）。之後再推送（續期、換憑證）只更換這個成員。
+- **編號被用掉**：成員使用的不是這個綁定推送過的憑證時停下，不覆蓋，代碼 `entry_taken`（K-3）。Connector 在寫入前再確認一次。
+- **-154**：群組沒有預設憑證時設備回 -154，但成員已經加入。Connector 重新讀取群組，看到成員才算成功（K-4）。回覆遺失時也一樣。
+- **SSL Check 位址要有新憑證的網域**（K-5），否則確認到的是別張憑證。表單自動帶入憑證的第一個網域；只有萬用字元網域時由使用者填寫。儲存時檢查（422 `binding_confirm_name`），推送前再檢查一次（`confirm_name_not_covered`）。
+- **網域已經有憑證**：推送前用這個網域連線，出示的是群組裡另一張也涵蓋這個網域的憑證時停下（`confirm_name_taken`），因為設備不會選到新的那一張（K-6）。連不到或沒有填位址時不檢查。
+- **回滾與從設備移除**：只刪除 CertRoboX 新增的成員，再刪除憑證；其他成員不動。成員已經被改用別的憑證時不動它（K-7）。
+- 使用同一個群組的 Virtual Server 都會多這一張，各自 SSL Check；結果的判斷與換憑證相同（WP-4m）。
+- 清單每張憑證一列，群組的預設憑證另外標示（K-8）。
+- 修改綁定可以換這個成員的憑證，不能把「加一張」改成「更換」；要改請刪除再新增（K-9）。
+- 群組要在上次讀取設備的清單裡，手動填寫的位置不提供這個開關（422 `binding_entry_list_unknown`）。內建群組與自動建立還沒建立的群組不能加。
 
 設備的行為（2026-12-29 寫入探測，8.0.4，「Client SNI Required」停用）：
 
@@ -286,7 +304,8 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 - 出廠管理憑證每台相同（見「注意」）。
 - 內建群組（沒有選擇自動建立時）、雙憑證、OCSP Stapling 的成員不支援。
 - 兩個 VDOM 有同名的 Client SSL Profile，而且都要自動建立群組時，第二個會因為群組重名被拒絕，Profile 不變更。設備是否允許 Profile 同名沒有測過。
-- 自動建立的群組只有一張憑證；要用 SNI 時，先在設備上加成員，再為每個成員建立綁定。之後要從設備移除第一張憑證，得先移走其他成員。
+- 自動建立的群組第一次推送時只有一張憑證；要用 SNI 時，推送並重新讀取設備後再加（WP-4k）。之後要從設備移除第一張憑證，得先移走其他成員。
+- 加一張憑證（WP-4k）還沒有實機驗證，7.6.8 也還沒有探測依網域選憑證的行為。兩張憑證有相同網域時，設備選哪一張只測過一組，所以 CertRoboX 直接擋下。
 - 沒有填 SSL Check 位址時，自動建立與移除後只確認設備設定，不會確認對外的憑證。
 - 建立綁定後、第一次推送前，如果 Client SSL Profile 被刪除，推送會回 `device_invalid_params`（找不到群組），不改設備。
 - Forward Proxy（SSL 檢查用的簽章 CA）、Virtual Server 以外的用途不支援。

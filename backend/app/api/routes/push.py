@@ -76,9 +76,22 @@ async def _outs(db: AsyncSession, jobs: Sequence[PushJob]) -> list[PushJobOut]:
             select(CertVersion.id, CertVersion.version_no).where(CertVersion.id.in_(version_ids))
         )
         numbers = {version_id: number for version_id, number in version_rows}
+    # The bindings that add an entry (WP-4k); a job's binding shares its tenant and target.
+    adding: dict[uuid.UUID, str | None] = {}
+    if jobs:
+        binding_rows = await db.execute(
+            select(Binding.id, Binding.adds_entry).where(
+                Binding.id.in_({job.binding_id for job in jobs}), Binding.adds_entry.is_not(None)
+            )
+        )
+        adding = {binding_id: entry for binding_id, entry in binding_rows}
     # The target belongs to the job's Site, so it is in the caller's read scope as well.
     used = await usages(
-        db, {j.id: Place(j.target_id, j.tenant_id, j.service, j.scope) for j in jobs}
+        db,
+        {
+            j.id: Place(j.target_id, j.tenant_id, j.service, j.scope, adding.get(j.binding_id))
+            for j in jobs
+        },
     )
     return [
         PushJobOut.model_validate(job, from_attributes=True).model_copy(
@@ -86,6 +99,7 @@ async def _outs(db: AsyncSession, jobs: Sequence[PushJob]) -> list[PushJobOut]:
                 "certificate_name": names.get(job.certificate_id),
                 "version_no": numbers.get(job.version_id),
                 "usage": usage_out(used.get(job.id)),
+                "adds_entry": job.binding_id in adding,
             }
         )
         for job in jobs

@@ -8,6 +8,9 @@
  * in several, share one binding (M5 WP-4j); the form names the others. For a server whose own
  * profile uses a built-in group, a switch (off at first) leads to the group a push will create
  * (S-6, M5 WP-4c T-1): the binding then names that group, which is the person's consent.
+ *
+ * M5 WP-4k (K-1): another switch, off at first, adds a certificate for another domain to the
+ * group instead of replacing one; the form gives the member it will get (`toAdd`).
  */
 import { NAlert, NFormItem, NSelect, NSwitch, NText } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
@@ -26,7 +29,7 @@ import {
   virtualServers,
 } from '@/composables/targets'
 import { usePushLabels } from '@/composables/usePushLabels'
-import { bindingAt, knownCertificate } from '@/composables/virtualServers'
+import { bindingAt } from '@/composables/virtualServers'
 
 const props = defineProps<{
   options: readonly ScopeOption[]
@@ -40,6 +43,8 @@ const props = defineProps<{
   reading: boolean
   /** Nothing picked although the person tried to save. */
   missing: boolean
+  /** The member a push can add for the picked virtual server; null: none can be added. */
+  toAdd: ScopeOption | null
 }>()
 
 /** The key (`scopeKey`) of the picked member, or null. */
@@ -53,6 +58,8 @@ const pushLabels = usePushLabels()
 
 /** The picked virtual server: the form fills in its address (M5 WP-4e). */
 const server = defineModel<string | null>('server', { default: null })
+/** The push adds a certificate to the group; asked again for each server. */
+const adds = defineModel<boolean>('adds', { default: false })
 /** The push creates the certificate group; asked again for each server. */
 const create = ref(false)
 const choices = computed(() => virtualServers(props.options))
@@ -62,15 +69,16 @@ const member = computed(() => members.value.find((m) => scopeKey(m.scope) === pi
 
 /** The only certificate of a server is picked with it; of several the person picks one. */
 function pickSole(): void {
-  const only = soleMember(members.value)
+  const only = adds.value ? null : soleMember(members.value)
   picked.value = only ? scopeKey(only.scope) : null
 }
 watch(server, () => {
   // Already bound to the group its next push creates: that was agreed to then.
   create.value = bindingAt(choice.value?.create, props.bindings) !== null
+  adds.value = false
   pickSole()
 })
-watch(create, pickSole)
+watch([create, adds], pickSole)
 /** After another read: what is no longer there is no longer picked; a server that got its only
  * certificate since has it picked. */
 watch(choices, (list) => {
@@ -82,22 +90,13 @@ const serverOptions = computed(() =>
   choices.value.map((c) => ({ label: serverText(c.name), value: c.name })),
 )
 
-/** A member's certificate under the library's name when it is there, else the device's. */
-function certificateName(option: ScopeOption): string {
-  const known = knownCertificate(option, props.certificates)
-  if (known) return pushLabels.knownCertificate(known)
-  return option.details.certificate ?? t('common.none')
-}
-
 const reason = (code: string) =>
   te(`bindings.inventory.unsupported.${code}`) ? t(`bindings.inventory.unsupported.${code}`) : code
 
 const memberOptions = computed(() =>
   members.value.map((m) => ({
     label: [
-      certificateName(m),
-      t('bindings.virtualServer.member', { member: m.scope.member }),
-      ...(m.details.default ? [t('bindings.virtualServer.default')] : []),
+      pushLabels.groupMember(m, props.certificates),
       ...(m.unsupported ? [reason(m.unsupported)] : []),
     ].join(' · '),
     value: scopeKey(m.scope),
@@ -170,7 +169,18 @@ const feedback = computed(() => {
     {{ blocked }}
   </n-alert>
   <n-form-item
-    v-else-if="members.length > 1"
+    v-if="toAdd !== null"
+    :label="t('bindings.virtualServer.add')"
+  >
+    <div class="switch-row">
+      <n-switch v-model:value="adds" />
+      <n-text depth="3">
+        {{ t('bindings.virtualServer.addHint') }}
+      </n-text>
+    </div>
+  </n-form-item>
+  <n-form-item
+    v-if="!blocked && !adds && members.length > 1"
     :label="t('bindings.virtualServer.certificate')"
     required
     :feedback="t('bindings.virtualServer.certificateHint')"
@@ -182,7 +192,14 @@ const feedback = computed(() => {
     />
   </n-form-item>
   <device-place
-    v-if="server !== null && member"
+    v-if="server !== null && adds && toAdd !== null"
+    :server="server"
+    :option="toAdd"
+    :certificates="certificates"
+    :present="members"
+  />
+  <device-place
+    v-else-if="server !== null && member"
     :server="server"
     :option="member"
     :certificates="certificates"

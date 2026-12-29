@@ -4669,3 +4669,35 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 - M-5 從設備讀取失敗時，畫面寫「設備不接受這張憑證」，但讀取沒有送憑證。`device_rejected` 的文字改為「設備拒絕了這個要求」，並顯示 Connector 寫的原因（被拒絕的是哪一個請求；不含設備回應原文與機密）。API 在有原因時回 502 `{code, reason}`，稽核記在 `device_reason`。
 
 內容：後端 `app/agent/runner.py`（讀取失敗的原因、位址填錯的步驟文字；推送與回滾的判斷不變）、`app/push/inventory.py`、`routes/targets.py`；前端 `DevicePlace.vue`（新，從 `VirtualServerPicker.vue` 移出樹狀圖）、`BindingDialog.vue`、`TargetDetailView.vue`、`PushJobDetailView.vue`、`serverAddresses.ts`、`usePushLabels.ts`、`useInventoryReadError.ts`、文字；`docs/connectors/fortiadc.md`、`status.md`。沒有改資料表、Connector 介面與工作協定。
+
+結果：PR #109（2026-12-29 13:35 合併，main `89dfa4c`）。crx-dev 實測與手動檢查 5 項待執行。
+
+## M5 WP-4k：在 FortiADC 的憑證群組加一張憑證（SNI）
+
+範圍：專案負責人 2026-12-29 13:01 的意見（新增與修改綁定沒有 SNI 的開關，一個憑證群組放不了兩張不同的憑證）。計畫 13:11 核准（K-1～K-9）。分支 `feat/m5-wp4k-fortiadc-sni`，從 main `89dfa4c` 開。依據是 2026-12-29 在 FortiADC 8.0.4 的寫入探測，設備的行為見 `docs/connectors/fortiadc.md`「SNI」。
+
+| 編號 | 決定 |
+| --- | --- |
+| K-1 | 新增綁定選好 Virtual Server 後，出現開關「加一張其他網域的憑證（SNI）」，預設關閉。關閉：更換使用中的憑證。開啟：在群組加一個成員 |
+| K-2 | 開啟後，樹狀圖的成員寫「成員 2（推送時新增）」，並列出群組裡現有的憑證 |
+| K-3 | 推送時指定編號新增成員，不改原本的成員，也不改預設憑證。編號在推送前已經被別人用掉時停下，不覆蓋 |
+| K-4 | 設備回 -154（群組沒有預設憑證）時重新讀取群組，確認成員存在才算成功 |
+| K-5 | SSL Check 位址必須有新憑證的網域。表單自動帶入憑證的第一個網域；只有萬用字元網域時由使用者填寫 |
+| K-6 | 群組裡已有另一張憑證涵蓋這個網域時，推送前就停下並說明 |
+| K-7 | 回滾，或刪除綁定並從設備移除時，只刪除 CertRoboX 新增的成員，其他成員不動 |
+| K-8 | 綁定清單每張憑證一列，標示哪一張是預設 |
+| K-9 | 修改綁定可以換這個成員的憑證，不能把「加一張」改成「更換」；要改請刪除再新增 |
+
+實作時的判讀：
+
+- `binding.adds_entry`（migration `0024`，可為空）記的是範圍裡哪一個欄位是編號，例如 `member`；空值是更換現有的。沒有存成布林，因為 agent 與 Connector 需要知道是哪一個欄位，而且之後別的設備也能用。降版時若還有這種綁定就拒絕，否則移除時會去換回一張從來不存在的憑證。
+- 工作協定只加選填欄位：`TargetSpec.adds_entry` 與 `PushPayload.entry_objects`（這個綁定推送過的物件名稱，最多 100 個）。沒有這些欄位的訊息照舊。Connector 介面的方法沒有增減，`TargetInfo` 多一個選填欄位 `adds_entry`。
+- 「編號被別人用掉」檢查兩次：agent 比對成員使用的物件是不是這個綁定推送過的；Connector 在寫入前確認那張憑證有 CertRoboX 的標記。
+- 第一次推送前成員還不存在，所以「推送前的設定」是空的，回滾就是刪除成員。之後的推送回滾到前一張。
+- K-6 以推送前的 TLS 連線判斷，所以連不到或沒有填位址時不檢查。
+- 設備的位置要在上次讀取的清單裡才能加（422 `binding_entry_list_unknown`），手動填寫的位置不提供開關。
+- 綁定清單的 SSL Check 狀態：檢查的位址和設備上的 Virtual Server 位址不同時，寫出檢查的是哪一個位址（2026-12-29 13:17 的意見）。
+
+內容：後端 `app/agent/`（`protocol.py`、`runner.py`、`confirm.py`、`address_guard.py`）、`app/connectors/`（`base.py`、`devices.py`、`fortiadc.py`）、`app/checker/hostname.py`、`app/push/`（`run.py`、`last_read.py`）、`app/api/`、`app/models/target.py`、migration `0024`；前端 `addedMember.ts`（新）、綁定表單、推送與刪除對話框、綁定清單、文字；文件。推送、回滾與移除都有改到，PR 標示需要人工審閱。
+
+限制：只用模擬設備測過，經 CertRoboX 新增成員還沒有實機驗證；7.6.8 還沒有探測依網域選憑證的行為。

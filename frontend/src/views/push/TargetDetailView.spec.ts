@@ -289,6 +289,17 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
     expect(titles('target_bindings')).not.toContain('SSL Check 位址')
   })
 
+  it('names the address checked when it is not the virtual server’s (WP-4k)', async () => {
+    const [first, second] = BOUND.checks ?? []
+    const wrong = { ...second, confirm: 'www.example.com@10.16.0.64:443' }
+    const checks = [first, wrong] as Binding['checks']
+    await open([{ ...BOUND, checks }])
+    expect(cells('target_bindings', 0)['SSL Check 狀態']).toEqual(['一致'])
+    expect(cells('target_bindings', 1)['SSL Check 狀態']).toEqual([
+      '不一致檢查的位址：www.example.com@10.16.0.64:443',
+    ])
+  })
+
   it('names the group and says why when no virtual server is known', async () => {
     const unread = { ...BOUND, checks: [], usage: null }
     const unused = { ...BOUND, id: 'b2', usage: { used_by: [], read_at: READ_AT } }

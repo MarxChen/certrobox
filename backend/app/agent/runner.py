@@ -42,6 +42,7 @@ from app.agent.address_guard import (
     is_management,
     judge_certificate,
     judge_place,
+    name_taken,
     place_of,
 )
 from app.agent.confirm import (
@@ -50,7 +51,8 @@ from app.agent.confirm import (
     check_once,
     check_until_gone,
     check_until_match,
-    check_with_keys,
+    check_with_leaves,
+    public_keys,
 )
 from app.agent.decision import (
     Next,
@@ -89,6 +91,7 @@ from app.agent.protocol import (
 )
 from app.certs.parse import fingerprint, public_key_pin
 from app.checker.certs import is_self_signed
+from app.checker.hostname import named_for
 from app.connectors.base import (
     DEFAULT_FINGERPRINT_DETAIL,
     DETAIL_MAX,
@@ -165,6 +168,13 @@ BINDING_NOT_NEW = "binding_not_new"
 # (K-12: neither one of its addresses nor presenting its certificate; K-1: another certificate).
 CONFIRM_WRONG_ADDRESS = "confirm_wrong_address"
 CONFIRM_WRONG_CERTIFICATE = "confirm_wrong_certificate"
+# M5 WP-4k, a certificate added beside others and picked by name (SNI), refused before any
+# change: the entry's number is used by a certificate that is not the binding's (K-3); the SSL
+# Check address has no domain of the new certificate (K-5); another certificate there is for the
+# domain already, so the new one would not be picked (K-6).
+ENTRY_TAKEN = "entry_taken"
+CONFIRM_NAME_NOT_COVERED = "confirm_name_not_covered"
+CONFIRM_NAME_TAKEN = "confirm_name_taken"
 # Warnings: the address presents the right certificate but is not one the device names (K-11);
 # the device could not be asked, so nothing was compared.
 CONFIRM_OTHER_ADDRESS = "confirm_other_address"
@@ -210,8 +220,8 @@ class _Check:
     # M5 WP-4m: the server it is for; None for the job's only address (``confirm``).
     server: str | None = None
     precheck: CheckRecord | None = None
-    # The public key of each leaf the precheck saw.
-    leaf_keys: Mapping[str, str] = field(default_factory=dict)
+    # Each leaf the precheck saw, by its fingerprint.
+    leaves: Mapping[str, x509.Certificate] = field(default_factory=dict)
     postcheck: CheckRecord | None = None
     rollback_check: CheckRecord | None = None
     gone: bool = False
@@ -624,7 +634,9 @@ class Agent:
                     warnings.append(REMOVE_UNVERIFIED_BEFORE)
             record(Step.READ_BINDING, started, True)
 
-            if restores and (reader := inventory_of(connector)) is not None:
+            # M5 WP-4k (K-7): before the push there was no entry; the rollback deletes ours.
+            added = default.object_name is None
+            if restores and not added and (reader := inventory_of(connector)) is not None:
                 # T-7: the previous certificate may have been deleted since.
                 started = deps.clock()
                 try:
@@ -667,7 +679,7 @@ class Agent:
                 except ConnectorError as error:
                     record(Step.VERIFY_BINDING, started, False, error.code)
                 else:
-                    if _same_object(again, default):
+                    if _same_object(again, default) or (added and again.object_name is None):
                         verified = BINDING_VERIFIED
                     record(Step.VERIFY_BINDING, started, verified is not None)
 
@@ -780,16 +792,7 @@ class Agent:
             record(Step.POLICY, started, True)
             if deps.clock() >= job.deadline:
                 return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
-            target = TargetInfo(
-                kind=cleanup.target.kind,
-                host=cleanup.target.host,
-                port=cleanup.target.port,
-                address=str(address),
-                params=dict(cleanup.target.params),
-                credential=cleanup.target.credential,
-                tls_pins=tuple(cleanup.target.tls_pins),
-                scope=dict(cleanup.target.scope),
-            )
+            target = _target_info(cleanup.target, address)
             keep = [
                 DeviceBinding(
                     service=k.service,
@@ -948,26 +951,25 @@ class Agent:
             raise
         run.record(Step.POLICY, started, True)
 
-        target = TargetInfo(
-            kind=push.target.kind,
-            host=push.target.host,
-            port=push.target.port,
-            address=str(address),
-            params=dict(push.target.params),
-            credential=push.target.credential,
-            tls_pins=tuple(push.target.tls_pins),
-            scope=dict(push.target.scope),
-        )
+        target = _target_info(push.target, address)
         material = _cert_material(push.material)
         new = {material.fingerprint}
+        if target.adds_entry is not None and self._names_not_covered(run, material):
+            return run.result(Outcome.FAILED_UNCHANGED, CONFIRM_NAME_NOT_COVERED)
 
         # Precheck: TLS, then the binding.
         async def before(check: _Check) -> None:
-            attempt, check.leaf_keys = await check_with_keys(check.where, new, deps.tools())
+            attempt, check.leaves = await check_with_leaves(check.where, new, deps.tools())
             check.precheck = CheckRecord(
                 expected=sorted(new), verdict=attempt.verdict, attempts=[attempt]
             )
 
+        def already_current() -> ResultMessage:
+            if any(c.before is Verdict.UNREACHABLE for c in run.checks):
+                run.warn(CONFIRM_SERVER_UNREACHABLE)
+            return run.result(Outcome.ALREADY_CURRENT)
+
+        current = False
         if run.checks:
             await self._each(
                 run,
@@ -976,10 +978,10 @@ class Agent:
                 before,
                 lambda c: (True, None if c.before is Verdict.MISMATCH else c.before.value),
             )
-            if together([c.before for c in run.checks]) is Verdict.MATCH:
-                if any(c.before is Verdict.UNREACHABLE for c in run.checks):
-                    run.warn(CONFIRM_SERVER_UNREACHABLE)
-                return run.result(Outcome.ALREADY_CURRENT)
+            current = together([c.before for c in run.checks]) is Verdict.MATCH
+            # An entry still to be added cannot be what presents it: ``_check_places`` tells.
+            if current and target.adds_entry is None:
+                return already_current()
 
         started = deps.clock()
         try:
@@ -1001,7 +1003,14 @@ class Agent:
                 raise _Rejected(ROLLBACK_UNAVAILABLE)
             else:
                 run.warnings.append(ROLLBACK_UNAVAILABLE)
+        there = run.previous.object_name
+        if target.adds_entry is not None and there is not None and there not in push.entry_objects:
+            # K-3: somebody else used the entry's number meanwhile.
+            run.record(Step.READ_BINDING, started, False, ENTRY_TAKEN, there[:DETAIL_MAX])
+            return run.result(Outcome.FAILED_UNCHANGED, ENTRY_TAKEN)
         run.record(Step.READ_BINDING, started, True)
+        if current and there is not None:
+            return already_current()
 
         if run.checks:
             wrong = await self._check_places(run, connector, target, material)
@@ -1082,12 +1091,23 @@ class Agent:
             ok, code = judged(check)
             run.record(step, started, ok, code, check.detail, finished)
 
+    def _names_not_covered(self, run: _Run, material: CertMaterial) -> bool:
+        """M5 WP-4k (K-5): an address without a domain of the new certificate, which the device
+        picks by name: the push could never be confirmed there."""
+        leaf = x509.load_pem_x509_certificate(material.leaf_pem.encode())
+        wrong = [c for c in run.checks if not named_for(leaf, c.where.host)]
+        for check in wrong:
+            said = " · ".join(s for s in (check.server, check.address) if s)[:DETAIL_MAX]
+            run.record(Step.PRECHECK, self._deps.clock(), False, CONFIRM_NAME_NOT_COVERED, said)
+        return bool(wrong)
+
     async def _check_places(
         self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
     ) -> str | None:
         """M5 WP-4e: the code to stop with when an SSL Check address is not the place this push
         changes, else ``None``. Only reads. With an address per server (WP-4m) each must be its
-        own server's; a server that left the place is not checked any further."""
+        own server's; a server that left the place is not checked any further. For a certificate
+        added beside others also when one of them already has the address's domain (WP-4k)."""
         service = run.job.push.service
         previous = run.previous
         if previous is None:
@@ -1120,30 +1140,44 @@ class Agent:
                 continue
             attempt = check.precheck.attempts[-1]
             listed: str | None = None
+            keys = public_keys(check.leaves)
+            adds = target.adds_entry
+            own_key: str | None = None
             if previous.fingerprint is not None:
                 judged = judge_certificate(attempt, previous.fingerprint, material.fingerprint)
             else:
                 if found is not None and check.server is not None:
-                    check.gone = is_gone(found, service, target.scope, check.server)
+                    check.gone = is_gone(found, service, target.scope, check.server, adds)
                 if check.gone:
                     run.warn(CONFIRM_SERVER_GONE)
                     run.record(Step.PRECHECK, started, True, CONFIRM_SERVER_GONE, check.detail)
                     continue
                 place = (
-                    None if found is None else place_of(found, service, target.scope, check.server)
+                    None
+                    if found is None
+                    else place_of(found, service, target.scope, check.server, adds)
                 )
                 if place is None:
                     run.warn(CONFIRM_NOT_COMPARED)
-                    continue
-                new_key = public_key_pin(x509.load_pem_x509_certificate(material.leaf_pem.encode()))
-                judged = judge_place(check.where, attempt, check.leaf_keys, place, new_key)
-                listed = place.listed() or None
+                    judged = AddressVerdict.OK
+                else:
+                    new_key = public_key_pin(
+                        x509.load_pem_x509_certificate(material.leaf_pem.encode())
+                    )
+                    judged = judge_place(check.where, attempt, keys, place, new_key)
+                    listed = place.listed() or None
+                    own_key = place.own_key
             if judged is AddressVerdict.ELSEWHERE:
                 run.warn(CONFIRM_OTHER_ADDRESS)
             code = {
                 AddressVerdict.WRONG_ADDRESS: CONFIRM_WRONG_ADDRESS,
                 AddressVerdict.WRONG_CERTIFICATE: CONFIRM_WRONG_CERTIFICATE,
             }.get(judged)
+            # With an entry there whose certificate is not known, nothing can be told.
+            told = previous.object_name is None or own_key is not None
+            taken = adds is not None and name_taken(check.where, check.leaves, keys, own_key)
+            if code is None and told and taken:
+                code, listed = CONFIRM_NAME_TAKEN, check.where.host
             if code is not None:
                 about = listed
                 if listed is not None and code == CONFIRM_WRONG_ADDRESS:
@@ -1346,6 +1380,7 @@ def _target_info(spec: TargetSpec, address: IPAddress) -> TargetInfo:
         credential=spec.credential,
         tls_pins=tuple(spec.tls_pins),
         scope=dict(spec.scope),
+        adds_entry=spec.adds_entry,
     )
 
 

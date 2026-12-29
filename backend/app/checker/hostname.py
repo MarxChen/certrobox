@@ -12,6 +12,7 @@ RFC 6125 as browsers apply it today:
 import ipaddress
 
 from cryptography import x509
+from cryptography.x509.oid import NameOID
 
 
 def san_names(cert: x509.Certificate) -> tuple[list[str], list[str]] | None:
@@ -63,6 +64,15 @@ def host_matches(cert: x509.Certificate, host: str) -> bool | None:
         target = ipaddress.ip_address(host.strip("[]"))
         return any(ipaddress.ip_address(ip) == target for ip in ips)
     return any(dns_matches(pattern, host) for pattern in dns)
+
+
+def named_for(cert: x509.Certificate, host: str) -> bool:
+    """A device that picks certificates by server name takes ``cert`` for ``host``: a DNS name of
+    the SAN or the Common Name matches (FortiADC 8.0.4 uses both, write probe 6 of 2026-12-29).
+    Not a check of the certificate: that is ``host_matches``."""
+    dns, _ = san_names(cert) or ([], [])
+    common = [str(a.value) for a in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
+    return not is_ip(host) and any(dns_matches(pattern, host) for pattern in (*dns, *common))
 
 
 def within(name: str, base: str) -> bool:

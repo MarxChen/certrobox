@@ -411,6 +411,7 @@ async def _message(
         credential=Secret(credential),
         tls_pins=pins,
         scope=dict(binding.scope),
+        adds_entry=binding.adds_entry,
     )
     deadline = now + JOB_DEADLINE
     if job.job_type is PushJobType.CLEANUP:
@@ -487,6 +488,9 @@ async def _message(
             faults=list(faults),
             rollback_material=spare,
             accept_no_rollback=job.accept_no_rollback,
+            entry_objects=[]
+            if binding.adds_entry is None
+            else await binding_objects(db, binding.id),
         ),
     )
 
@@ -532,9 +536,12 @@ async def setting_before(
     """What the binding's place on the device used before the console's certificates (M5 WP-4c
     T-5): the ``previous`` of the newest push that found none of ``objects`` (the names the
     binding's pushes uploaded) there. None when no push tells, or when the kind does not put it
-    back (``remove_restores``)."""
+    back (``remove_restores``). A record without an object for a binding whose push added its
+    place (``Binding.adds_entry``, WP-4k): there was nothing, so the removal deletes it."""
     if binding.service not in definition.remove_restores or not objects:
         return None
+    if binding.adds_entry is not None:
+        return BindingRecord(service=binding.service)
     results = await db.scalars(
         select(PushJob.result)
         .where(

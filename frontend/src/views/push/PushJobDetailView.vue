@@ -97,6 +97,7 @@ const binding = computed<PushBinding | null>(() =>
         service: job.value.service,
         scope: job.value.scope,
         usage: job.value.usage,
+        adds_entry: job.value.adds_entry,
       }
     : null,
 )

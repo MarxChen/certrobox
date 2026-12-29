@@ -56,6 +56,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.x509.oid import NameOID
 
 from app.certs.parse import fingerprint
 from tests import cert_fixtures as cf
@@ -80,6 +81,11 @@ IN_USE = -23
 DENIED = -37
 EMPTY = -56
 REFUSED = -1
+# Certificate groups (write probe 6): done, but no member is the default; refused for a second
+# default; refused for a certificate that is a member already.
+NO_DEFAULT = -154
+SECOND_DEFAULT = -155
+SAME_CERTIFICATE = -156
 
 
 def group_of(vdom: str) -> str:
@@ -96,6 +102,19 @@ def spki(cert: x509.Certificate) -> str:
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )
     return base64.b64encode(hashlib.sha256(der).digest()).decode("ascii")
+
+
+def _is_for(cert: x509.Certificate, server_name: str) -> bool:
+    """The unit's choice by server name (write probe 6): SAN and CN, whatever the case, a
+    wildcard for one level."""
+    try:
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        names = san.get_values_for_type(x509.DNSName)
+    except x509.ExtensionNotFound:
+        names = []
+    names += [str(a.value) for a in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
+    asked = server_name.lower()
+    return any(n.lower() in (asked, f"*.{asked.partition('.')[2]}") for n in names)
 
 
 @dataclass
@@ -268,18 +287,13 @@ class FakeFortiADC:
         view, shared = self.views[self.serve_vdom], self.views[GLOBAL]
         used = view.profiles[view.servers[VIRTUAL_SERVER]]
         group = view.groups.get(used) or shared.groups[used]
-        chosen: Local | None = None
-        for entry in group.members.values():
-            held = self._find(self.serve_vdom, entry["local_cert"])
-            names = held.leaf.extensions.get_extension_for_class(
-                x509.SubjectAlternativeName
-            ).value.get_values_for_type(x509.DNSName)
-            if server_name in names:
-                return held
-            if entry["default"] == "enable":
-                chosen = held
-        assert chosen is not None
-        return chosen
+        entries = [group.members[n] for n in sorted(group.members, key=int)]
+        held = [self._find(self.serve_vdom, entry["local_cert"]) for entry in entries]
+        for one in held:
+            if server_name is not None and _is_for(one.leaf, server_name):
+                return one
+        chosen = [h for h, e in zip(held, entries, strict=True) if e["default"] == "enable"]
+        return (chosen or held)[0]
 
     def confirm(self, server_name: str = SERVICE_HOST) -> str:
         return f"{server_name}@127.0.0.1:{self.service_port}"
@@ -387,13 +401,28 @@ class FakeFortiADC:
         return 0
 
     def _add_member(self, group: Group | None, vdom: str, body: Any) -> int:
-        """A new member gets the next free number, as on the lab units (write probe 3)."""
+        """A new member gets the number asked for, else the lowest free one (write probe 6)."""
         seen = list(self._seen(vdom))
         if group is None or not any(body["local_cert"] in v.local for v in seen):
             return REFUSED
-        number = max((int(n) for n in group.members), default=0) + 1
-        group.members[str(number)] = {**member(FACTORY), **body}
-        return 0
+        held = group.members
+        entry = {**member(FACTORY), **{k: v for k, v in body.items() if k != "mkey"}}
+        if any(m["local_cert"] == entry["local_cert"] for m in held.values()):
+            return SAME_CERTIFICATE
+        if entry["default"] == "enable" and any(m["default"] == "enable" for m in held.values()):
+            return SECOND_DEFAULT
+        free = next(n for n in range(1, len(held) + 2) if str(n) not in held)
+        number = str(body.get("mkey") or free)
+        if number in held:
+            return EXISTS
+        held[number] = entry
+        return self._without_default(group)
+
+    @staticmethod
+    def _without_default(group: Group) -> int:
+        """The answer to a member added or deleted: done either way."""
+        members = group.members.values()
+        return NO_DEFAULT if members and all(m["default"] != "enable" for m in members) else 0
 
     def _set_profile(self, view: View, vdom: str, name: str, body: Any) -> int:
         group = body["local_certificate_group"]
@@ -532,9 +561,13 @@ class FakeFortiADC:
                 answer = self._delete(view, "groups", name, used)
             case "POST", p if p == f"{local}_cert_group_child_group_member":
                 answer = self._add_member(view.groups.get(parent), vdom, body)
+                # Not while a new group gets its first member: nothing is bound by that.
+                if self.drop_on_bind and body["default"] != "enable" and answer in (0, NO_DEFAULT):
+                    return -1, None
             case "DELETE", p if p == f"{local}_cert_group_child_group_member":
-                held = view.groups.get(parent, Group()).members
-                answer = REFUSED if held.pop(name, None) is None else 0
+                group = view.groups.get(parent, Group())
+                gone = group.members.pop(name, None) is not None
+                answer = self._without_default(group) if gone else REFUSED
             case "GET", "load_balance_client_ssl_profile":
                 answer = [
                     {
