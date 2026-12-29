@@ -47,19 +47,26 @@ export function useBindingCheck(bindings: Ref<Binding[]>) {
     h(StatusBadge, {
       status: CHECK_LEVEL[check.check_state],
       label: t(`bindings.checkStates.${check.check_state}`),
-      value: stateValue(check),
       title: check.checked_at ? labels.dateTime(check.checked_at) : undefined,
     })
 
-  /** Below the state: the address checked when it is not where the device says the virtual server
-   * listens, for the state is then about another place (M5 WP-4k). Wraps instead of being cut. */
-  function elsewhere({ server, check }: BindingRow) {
-    if (!check.confirm) return null
-    if (otherAddress({ listens: server?.address ?? null, text: check.confirm }) === null) return null
-    const text = t('bindings.checkedElsewhere', { address: check.confirm })
-    return h('div', { style: { whiteSpace: 'normal', overflowWrap: 'anywhere' } }, [
-      h(NText, { type: 'warning' }, () => text),
+  const wrapped = (text: string, type?: 'warning') =>
+    h('div', { style: { whiteSpace: 'normal', overflowWrap: 'anywhere' } }, [
+      h(NText, type ? { type } : { depth: 3 }, () => text),
     ])
+
+  /** Below the state, wrapped instead of being cut: why nothing answered (in the badge until M5
+   * WP-4q, where a narrow column cut it), and the address checked when it is not where the device
+   * says the virtual server listens, for the state is then about another place (M5 WP-4k). */
+  function stateNotes({ server, check }: BindingRow) {
+    const reason = stateValue(check)
+    const other =
+      check.confirm !== null &&
+      otherAddress({ listens: server?.address ?? null, text: check.confirm }) !== null
+    return [
+      reason === undefined ? null : wrapped(reason),
+      other ? wrapped(t('bindings.checkedElsewhere', { address: check.confirm }), 'warning') : null,
+    ]
   }
 
   const columns = (): TableColumnDef<BindingRow>[] => [
@@ -67,9 +74,8 @@ export function useBindingCheck(bindings: Ref<Binding[]>) {
       key: 'check_state',
       title: t('bindings.checkState'),
       defaultVisible: true,
-      defaultWidth: 170,
-      ellipsis: true,
-      render: (row) => [stateBadge(row), elsewhere(row)],
+      defaultWidth: 150,
+      render: (row) => [stateBadge(row), ...stateNotes(row)],
     },
     {
       key: 'confirm',

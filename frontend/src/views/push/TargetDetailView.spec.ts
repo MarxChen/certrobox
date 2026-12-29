@@ -221,9 +221,9 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
     ])
     expect(table('target_bindings').querySelectorAll('tbody tr')).toHaveLength(2)
     expect(cells('target_bindings', 0)).toMatchObject({
-      服務: ['Virtual Server（root-vs）'],
+      服務: ['Virtual Server', '(root-vs)'],
       'Virtual Server IP': ['10.16.0.64:443'],
-      'SSL Profile': ['p1（Client）'],
+      'SSL Profile': ['Client SSL', 'p1'],
       SNI: ['停用'],
       VDOM: ['root'],
       憑證群組: ['sites'],
@@ -231,9 +231,9 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
       'SSL Check 位址': ['www.example.com@10.16.0.64:443'],
     })
     expect(cells('target_bindings', 1)).toMatchObject({
-      服務: ['Virtual Server（vd1-vs）'],
+      服務: ['Virtual Server', '(vd1-vs)'],
       'Virtual Server IP': ['172.16.0.164:443'],
-      'SSL Profile': ['p2（Client）'],
+      'SSL Profile': ['Client SSL', 'p2'],
       SNI: ['啟用'],
       VDOM: ['vd1'],
       'SSL Check 狀態': ['不一致'],
@@ -305,9 +305,9 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
     const unused = { ...BOUND, id: 'b2', usage: { used_by: [], read_at: READ_AT } }
     const management = { ...BOUND, id: 'b3', service: 'management', scope: {}, usage: null }
     await open([unread, unused, management])
-    const place = 'Virtual Server（憑證群組名稱: sites）'
-    expect(cells('target_bindings', 0).服務).toEqual([place, '讀取設備後顯示'])
-    expect(cells('target_bindings', 1).服務).toEqual([place, '沒有被任何 Virtual Server 使用'])
+    const place = ['Virtual Server', '(憑證群組名稱: sites)']
+    expect(cells('target_bindings', 0).服務).toEqual([...place, '讀取設備後顯示'])
+    expect(cells('target_bindings', 1).服務).toEqual([...place, '沒有被任何 Virtual Server 使用'])
     expect(cells('target_bindings', 2)).toMatchObject({
       服務: ['管理介面'],
       'Virtual Server IP': ['—'],
@@ -332,9 +332,18 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
     expect(cells(key, 1)).toMatchObject({
       'Virtual Server': ['vd1-vs'],
       'Virtual Server IP': ['172.16.0.164:443'],
-      'SSL Profile': ['p2（Client）'],
+      'SSL Profile': ['Client SSL', 'p2'],
       SNI: ['啟用'],
       VDOM: ['vd1'],
     })
+  })
+
+  it('says below the badge why nothing answered, where it is not cut (M5 WP-4q)', async () => {
+    const [first, second] = BOUND.checks ?? []
+    const silent = { ...second, check_state: 'unreachable', check_result: 'some_reason' }
+    await open([{ ...BOUND, checks: [first, silent] as Binding['checks'] }])
+    const td = table('target_bindings').querySelectorAll('tbody tr')[1]
+    expect(td?.querySelector('.crx-status')?.textContent).toBe('連不到')
+    expect(cells('target_bindings', 1)['SSL Check 狀態']).toEqual(['連不到some_reason'])
   })
 })

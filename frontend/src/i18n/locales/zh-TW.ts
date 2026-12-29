@@ -1856,7 +1856,7 @@ export default {
       server: 'Virtual Server',
       address: 'Virtual Server IP',
       sslProfile: 'SSL Profile',
-      clientProfile: '{name}（Client）',
+      clientProfile: 'Client SSL',
       sni: 'SNI',
       clientSni: {
         enabled: '啟用',
@@ -2194,6 +2194,10 @@ export default {
       vdom: 'VDOM：{name}',
       readAt: '{text} · {time} 讀取',
       lastRead: '{time} 讀取設備',
+      tags: {
+        sni: 'SNI',
+        sni_required: '需要 SNI',
+      },
       confirmedByCheck: '已由 SSL Check 確認',
       viewHere: '在拓撲圖查看',
       details: '明細頁',

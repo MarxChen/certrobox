@@ -64,7 +64,17 @@ describe('M5 WP-4j where a FortiADC binding is', () => {
     expect(labels.sharing(alone)).toBeNull()
     const management = { service: 'management', scope: {} } as unknown as Binding
     expect(labels.row({ binding: management, server: null })).toBe('管理介面')
-    expect(['p1', null].map(labels.sslProfile)).toEqual(['p1（Client）', '—'])
+  })
+
+  it('has a line each for the narrow list cells (M5 WP-4q)', () => {
+    const several = { ...usage, used_by: ['vd1: www-vs'], is_default: true }
+    const binding = { service: 'cert_group', scope, usage: several } as unknown as Binding
+    const management = { service: 'management', scope: {} } as unknown as Binding
+    expect(bindingRows([binding]).map(labels.rowLines)).toEqual([
+      ['Virtual Server', 'www-vs (vd1) · 預設'],
+    ])
+    expect(labels.rowLines({ binding: management, server: null })).toEqual(['管理介面'])
+    expect(['p1', null].map(labels.sslProfileLines)).toEqual([['Client SSL', 'p1'], ['—']])
   })
 
   it('tells the entered SSL Check address from the right one (M5 WP-4m2)', () => {

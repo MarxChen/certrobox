@@ -71,9 +71,15 @@ async function open(rows: unknown[]): Promise<void> {
   }
 }
 const titles = () => [...el.querySelectorAll('th')].map((th) => th.textContent?.trim())
-const cells = (column: string) =>
+const column = (title: string) =>
   [...el.querySelectorAll('tbody tr')].map(
-    (tr) => tr.querySelectorAll('td')[titles().indexOf(column)]?.textContent,
+    (tr) => tr.querySelectorAll('td')[titles().indexOf(title)],
+  )
+const cells = (title: string) => column(title).map((td) => td?.textContent)
+/** The lines of each cell. */
+const lines = (title: string) =>
+  column(title).map((td) =>
+    [...(td?.querySelectorAll('div[title]') ?? [])].map((div) => div.textContent),
   )
 
 afterEach(() => {
@@ -85,12 +91,12 @@ describe('M5 WP-4m the bindings of a certificate', () => {
   it('have a row per virtual server with its SSL profile and its own SSL Check', async () => {
     await open([PLAIN, SHARED])
     expect(cells('推送目標')).toEqual(['pve249', 'FADC-804', 'FADC-804'])
-    expect(cells('服務')).toEqual([
-      '管理介面',
-      'Virtual Server（www-vs (root)）',
-      'Virtual Server（www-vs (vd1)）',
+    expect(lines('服務')).toEqual([
+      ['管理介面'],
+      ['Virtual Server', 'www-vs (root)'],
+      ['Virtual Server', 'www-vs (vd1)'],
     ])
-    expect(cells('SSL Profile')).toEqual(['—', 'p1（Client）', 'p2（Client）'])
+    expect(lines('SSL Profile')).toEqual([['—'], ['Client SSL', 'p1'], ['Client SSL', 'p2']])
     expect(cells('SSL Check 狀態')).toEqual(['一致', '未設定', '連不到'])
     expect(cells('SSL Check 位址')).toEqual(['（留空）10.16.0.249:8006', '未設定', 'a.example:443'])
   })

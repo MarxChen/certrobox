@@ -1912,7 +1912,7 @@ const en: typeof zhTW = {
       server: 'Virtual server',
       address: 'Virtual server IP',
       sslProfile: 'SSL profile',
-      clientProfile: '{name} (Client)',
+      clientProfile: 'Client SSL',
       sni: 'SNI',
       clientSni: {
         enabled: 'Enabled',
@@ -2276,6 +2276,10 @@ const en: typeof zhTW = {
       vdom: 'VDOM: {name}',
       readAt: '{text} · read {time}',
       lastRead: 'Device read {time}',
+      tags: {
+        sni: 'SNI',
+        sni_required: 'SNI required',
+      },
       confirmedByCheck: 'Confirmed by SSL Check',
       viewHere: 'View in the topology',
       details: 'Details page',
