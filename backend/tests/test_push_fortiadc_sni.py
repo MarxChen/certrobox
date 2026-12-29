@@ -179,6 +179,8 @@ async def test_add_push_and_remove(lab: Lab, factory: Factory) -> None:
     check = (await lab.admin.get(f"{url}/removal")).json()
     [bound] = (await lab.admin.get(f"/api/targets/{lab.target_id}/bindings")).json()
     assert bound["usage"]["is_default"] is False
+    # The other one counts without a binding (M5 WP-4q).
+    assert bound["usage"]["certificates"] == 2
     response = await lab.bind(scope={**SCOPE, "member": 1}, adds_entry=False)
     assert response.json()["usage"]["is_default"] is True
     await lab.admin.delete(f"/api/bindings/{response.json()['id']}")

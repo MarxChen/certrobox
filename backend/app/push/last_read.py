@@ -57,7 +57,8 @@ class Usage:
     """``addresses``, ``client_sni`` (FortiADC, M5 WP-4l) and ``profiles`` (WP-4m) have one entry
     per name in ``used_by``, None where the read does not tell; empty when it tells for none.
     ``is_default`` (WP-4k): the certificate for clients that ask for none of the group's
-    domains, told only when the group has several."""
+    domains, told only when the group has several. ``certificates`` (WP-4q): how many the group
+    has on the device; 1 for a place that holds one certificate."""
 
     used_by: list[str]
     read_at: datetime
@@ -65,18 +66,25 @@ class Usage:
     client_sni: list[bool | None]
     profiles: list[str | None]
     is_default: bool = False
+    certificates: int = 1
+
+
+def _certificates(options: Sequence[ScopeOptionRecord], scope: Mapping[str, Any]) -> int:
+    """The entries of the list ``scope`` is an entry of."""
+
+    def group(of: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in of.items() if key != "member"}
+
+    return sum(group(o.scope) == group(scope) for o in options)
 
 
 def _is_default(
     options: Sequence[ScopeOptionRecord], option: ScopeOptionRecord, scope: Mapping[str, Any]
 ) -> bool:
-    def group(of: Mapping[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in of.items() if key != "member"}
-
     return (
         option.scope == scope
         and option.details.get("default") == "enable"
-        and sum(group(o.scope) == group(scope) for o in options) > 1
+        and _certificates(options, scope) > 1
     )
 
 
@@ -154,6 +162,7 @@ async def usages(db: AsyncSession, places: Mapping[uuid.UUID, Place]) -> dict[uu
             ],
             profiles=_profiles(option),
             is_default=_is_default(options, option, place.scope),
+            certificates=_certificates(options, option.scope),
         )
     return found
 

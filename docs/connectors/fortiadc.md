@@ -202,8 +202,9 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 - 服務 `cert_group` 在畫面上的名稱是「Virtual Server」。綁定存的仍是群組與成員，因為設備換憑證的地方就是那裡。
 - 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3、Q-4）。
 - VDOM 一律是 Virtual Server 所在的 VDOM。內部的 `global` 只在手動填寫群組時才需要輸入，其他地方都不顯示（P-5、P-6）。
-- 綁定清單一個 Virtual Server 一列，服務寫成「Virtual Server（名稱）」，後面是 Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、憑證與自己的 SSL Check 狀態；群組有多張憑證（SNI）時每張一列（P-4、M5 WP-4l Q-1～Q-3、M5 WP-4m R-1）。推送目標頁與憑證明細頁相同。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
-- SSL Profile 寫成「名稱（Client）」。之後支援 Real Server SSL Profile 時用「（Server）」區分（R-2）。
+- 綁定清單一個 Virtual Server 一列，服務欄第一行寫 `Virtual Server`、第二行寫 `(名稱)`（M5 WP-4q T-4），後面是 Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、憑證與自己的 SSL Check 狀態；群組有多張憑證（SNI）時每張一列（P-4、M5 WP-4l Q-1～Q-3、M5 WP-4m R-1）。推送目標頁與憑證明細頁相同。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
+- SSL Profile 欄第一行寫 `Client SSL`、第二行寫名稱。之後支援 Real Server SSL Profile 時，第一行寫 `Server SSL` 區分（M5 WP-4q T-4，取代 R-2 的括號）。
+- 拓撲圖一個 Virtual Server 一張卡片，列出它的每張憑證；群組有兩張以上的憑證時標示「SNI」，啟用「Client SNI Required」時另外標示「需要 SNI」（M5 WP-4q T-1～T-3）。
 - 每列都有推送、SSL Check、編輯、刪除。SSL Check 只檢查那一個 Virtual Server；推送、換憑證與刪除會影響共用憑證的每一個，對話框會列出來（R-4）。
 - SNI 欄是「Client SNI Required」的設定。停用只代表不強制用戶端送出網域名稱，不代表設備不會依網域選憑證（Q-3）。
 - 使用同一個群組的 Virtual Server 共用設備上的同一張憑證，所以共用一個綁定。新增綁定選到已經綁定的 Virtual Server 時，表單帶出那個綁定的憑證與 SSL Check 位址，儲存時修改它（P-7）。
@@ -220,7 +221,7 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 
 ### 由 CertRoboX 加一張憑證（M5 WP-4k）
 
-> 只用模擬設備測過（依 2026-12-29 的寫入探測撰寫），**經 CertRoboX 新增成員還沒有實機驗證**。
+> 新增成員、推送與移除已在 8.0.4 實機確認（2026-12-29 18:12，專案負責人的手動檢查）；7.6.8 尚未驗證。
 
 新增綁定選好 Virtual Server 後，打開「加一張其他網域的憑證（SNI）」。預設關閉，也就是更換使用中的憑證（K-1）。
 
@@ -305,7 +306,7 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 - 內建群組（沒有選擇自動建立時）、雙憑證、OCSP Stapling 的成員不支援。
 - 兩個 VDOM 有同名的 Client SSL Profile，而且都要自動建立群組時，第二個會因為群組重名被拒絕，Profile 不變更。設備是否允許 Profile 同名沒有測過。
 - 自動建立的群組第一次推送時只有一張憑證；要用 SNI 時，推送並重新讀取設備後再加（WP-4k）。之後要從設備移除第一張憑證，得先移走其他成員。
-- 加一張憑證（WP-4k）還沒有實機驗證，7.6.8 也還沒有探測依網域選憑證的行為。兩張憑證有相同網域時，設備選哪一張只測過一組，所以 CertRoboX 直接擋下。
+- 加一張憑證（WP-4k）在 7.6.8 還沒有驗證，也還沒有探測依網域選憑證的行為。兩張憑證有相同網域時，設備選哪一張只測過一組，所以 CertRoboX 直接擋下。
 - 沒有填 SSL Check 位址時，自動建立與移除後只確認設備設定，不會確認對外的憑證。
 - 建立綁定後、第一次推送前，如果 Client SSL Profile 被刪除，推送會回 `device_invalid_params`（找不到群組），不改設備。
 - Forward Proxy（SSL 檢查用的簽章 CA）、Virtual Server 以外的用途不支援。

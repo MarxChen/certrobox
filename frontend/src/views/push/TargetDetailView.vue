@@ -448,7 +448,7 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
     key: 'server_address',
     title: t('bindings.virtualServer.address'),
     defaultVisible: true,
-    defaultWidth: 190,
+    defaultWidth: 150,
     ellipsis: true,
     render: ({ server }) => server?.address ?? t('common.none'),
   },
@@ -457,14 +457,13 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
     title: t('bindings.virtualServer.sslProfile'),
     defaultVisible: true,
     defaultWidth: 220,
-    ellipsis: true,
-    render: ({ server }) => pushLabels.sslProfile(server?.profile ?? null),
+    render: ({ server }) => cellLines(pushLabels.sslProfileLines(server?.profile ?? null)),
   },
   {
     key: 'client_sni',
     title: t('bindings.virtualServer.sni'),
     defaultVisible: true,
-    defaultWidth: 90,
+    defaultWidth: 80,
     ellipsis: true,
     render: ({ server }) => pushLabels.clientSni(server?.clientSni ?? null),
   },
@@ -475,7 +474,7 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
     defaultVisible: rows.value.some(
       (row) => (row.server?.vdom ?? null) !== null || (vdomOf(row) ?? 'root') !== 'root',
     ),
-    defaultWidth: 130,
+    defaultWidth: 100,
     ellipsis: true,
     render: (row) => vdomOf(row) ?? t('common.none'),
   },
@@ -483,22 +482,24 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
     key: 'group',
     title: t('bindings.inventory.columns.group'),
     defaultVisible: true,
-    defaultWidth: 210,
+    defaultWidth: 190,
     ellipsis: true,
     render: ({ binding }) => groupText(binding),
   },
 ]
 
-/** The service with the row's virtual server (its VDOM has a column); when none is known, with the
- * certificate group and why: no virtual server uses it, or the last read does not tell. */
+/** The service, and below it the row's virtual server (its VDOM has a column); when none is known,
+ * the certificate group and why: no virtual server uses it, or the last read does not tell. A line
+ * each keeps the column narrow (the owner's wish of 2026-12-30, M5 WP-4q). */
 function serverCell({ binding, server }: BindingRow) {
-  if (server !== null) return cellLines([pushLabels.scoped(binding.service, server.name)])
-  if (binding.service !== BY_VIRTUAL_SERVER) return pushLabels.service(binding.service)
+  const service = pushLabels.service(binding.service)
+  if (server !== null) return cellLines([service, `(${server.name})`])
+  if (binding.service !== BY_VIRTUAL_SERVER) return service
   const [type, why] = binding.usage
     ? (['warning', t('bindings.inventory.unusedGroup')] as const)
     : (['default', t('bindings.virtualServer.unread')] as const)
   return [
-    cellLines([serviceLabel(binding)]),
+    cellLines([service, `(${pushLabels.place(binding)})`]),
     h(NText, { type, depth: binding.usage ? undefined : 3 }, () => cellLines([why])),
   ]
 }
@@ -517,7 +518,7 @@ const bindingColumns = (): TableColumnDef<BindingRow>[] => [
     title: t('bindings.service'),
     defaultVisible: true,
     // Room for a virtual server's name; each line of the cell is cut by itself.
-    defaultWidth: byVirtualServer.value ? 300 : 130,
+    defaultWidth: byVirtualServer.value ? 190 : 130,
     pin: 'start',
     ellipsis: !byVirtualServer.value,
     render: (row) => (byVirtualServer.value ? serverCell(row) : serviceLabel(row.binding)),

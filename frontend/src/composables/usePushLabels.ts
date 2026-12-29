@@ -136,11 +136,21 @@ export function usePushLabels() {
       const names = serversOf(item).map((s) => serverText(s.id))
       return names.length > 1 ? names.join(i18n.t('common.listSeparator')) : null
     },
-    /** A client SSL profile, told from the profiles for the servers behind (M5 WP-4m). */
-    sslProfile: (name: string | null) =>
+    /** The lines of a narrow list's service cell (M5 WP-4q): the service, then the row's virtual
+     * server with its VDOM; one line for the services without virtual servers. */
+    rowLines: ({ binding, server }: Pick<BindingRow, 'binding' | 'server'>): string[] =>
+      server === null
+        ? [placed(binding)]
+        : [
+            service(binding.service),
+            withMember(serverText(server.id), binding.scope, binding.usage?.is_default),
+          ],
+    /** The lines of an SSL profile cell (M5 WP-4q): the kind of profile, told from the profiles
+     * for the servers behind (M5 WP-4m), then its name. */
+    sslProfileLines: (name: string | null): string[] =>
       name === null
-        ? i18n.t('common.none')
-        : i18n.t('bindings.virtualServer.clientProfile', { name }),
+        ? [i18n.t('common.none')]
+        : [i18n.t('bindings.virtualServer.clientProfile'), name],
     /** FortiADC's "Client SNI Required" (M5 WP-4l). */
     clientSni: (required: boolean | null) =>
       required === null

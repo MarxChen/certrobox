@@ -24,6 +24,7 @@ import type {
 import type { Target } from '@/api/targets'
 import type { StatusLevel } from '@/components/status'
 
+import { bindingRows, type BindingRow, type RowCheck } from './bindingRows'
 import { EXPIRY_BADGE } from './certificateList'
 import { bindingState, jobLevel, type BindingState } from './pushJobs'
 
@@ -133,6 +134,15 @@ export function openingViewport(
   }
 }
 
+/** One certificate of a service card, with its own push result and SSL Check: of a FortiADC
+ * virtual server (M5 WP-4q), or the only one of any other binding. Also a row of the list below
+ * the canvas. */
+export interface ServiceRow extends BindingRow<TopologyBinding> {
+  level: StatusLevel
+  /** Null for a certificate the caller cannot read. */
+  versionState: BindingState | null
+}
+
 /** What a node shows; the page turns it into text (no strings here). */
 export interface TopologyNode {
   id: string
@@ -146,8 +156,9 @@ export interface TopologyNode {
   certificate?: Certificate | null
   /** A certificate the caller cannot read: its name only. */
   certificateName?: string
-  binding?: TopologyBinding
-  versionState?: BindingState | null
+  /** A service card's certificates, never empty; several for a FortiADC virtual server with SNI
+   * (M5 WP-4q). They share the target, the service and the virtual server. */
+  rows?: ServiceRow[]
   target?: Target
   siteName?: string
 }
@@ -196,19 +207,25 @@ export function worstLevel(levels: readonly StatusLevel[]): StatusLevel {
  * time), and an SSL Check made after that push found the device presenting the current version
  * (M5 WP-2f K-3). The same for a push that some virtual servers did not confirm (M5 WP-4m): the
  * binding's state is the worst of theirs, its time the oldest. The push record itself stays as it
- * was; only the topology shows it confirmed.
+ * was; only the topology shows it confirmed. `check` is one virtual server's own (M5 WP-4q).
  */
-export function confirmedByCheck(binding: TopologyBinding): boolean {
+export function confirmedByCheck(
+  binding: TopologyBinding,
+  check: Pick<RowCheck, 'check_state' | 'checked_at'> = binding,
+): boolean {
   const job = binding.last_job
   if (!job || job.status !== 'done') return false
   if (job.outcome !== 'written_unconfirmed' && job.outcome !== 'partly_confirmed') return false
-  if (binding.check_state !== 'match' || !binding.checked_at || !job.finished_at) return false
-  return new Date(binding.checked_at).getTime() >= new Date(job.finished_at).getTime()
+  if (check.check_state !== 'match' || !check.checked_at || !job.finished_at) return false
+  return new Date(check.checked_at).getTime() >= new Date(job.finished_at).getTime()
 }
 
 /** A service's level: its last push job, or grey when it was never pushed. */
-export function serviceLevel(binding: TopologyBinding): StatusLevel {
-  if (confirmedByCheck(binding)) return 'valid'
+export function serviceLevel(
+  binding: TopologyBinding,
+  check?: Pick<RowCheck, 'check_state' | 'checked_at'>,
+): StatusLevel {
+  if (confirmedByCheck(binding, check)) return 'valid'
   return binding.last_job ? jobLevel(binding.last_job) : 'unknown'
 }
 
@@ -218,7 +235,7 @@ export function certificateLevel(certificate: Certificate | null): StatusLevel {
 
 export function targetLevel(target: Target, services: readonly TopologyBinding[]): StatusLevel {
   if (target.locked_at !== null) return 'running'
-  return worstLevel(services.map(serviceLevel))
+  return worstLevel(services.map((binding) => serviceLevel(binding)))
 }
 
 const nodeId = {
@@ -321,7 +338,11 @@ function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
 /**
  * Three columns from bindings. From certificates: certificates (in binding order) → their
  * services (grouped per certificate, binding order inside) → targets (first appearance). From
- * devices: targets (by name) → their services (by service) → certificates (first appearance).
+ * devices: targets (by name) → their services (by service, the virtual servers last) →
+ * certificates (first appearance).
+ *
+ * A service is a binding; for FortiADC it is a virtual server with all its certificates (M5
+ * WP-4q): a binding that several of them share is on the card of each.
  */
 export function relationGraph(data: RelationData, view: TopologyView): TopologyGraph {
   const sites = new Map(data.sites.map((s) => [s.id, s.name]))
@@ -343,19 +364,24 @@ export function relationGraph(data: RelationData, view: TopologyView): TopologyG
       certificateName: byCertificate.get(id)?.[0]?.certificate_name ?? '',
     }
   }
-  const serviceNode = (binding: TopologyBinding): Placed['nodes'][number] => {
-    const certificate = readable.get(binding.certificate_id) ?? null
+  const serviceRow = (row: BindingRow<TopologyBinding>): ServiceRow => {
+    const certificate = readable.get(row.binding.certificate_id) ?? null
     return {
-      id: nodeId.service(binding.id),
-      kind: 'service',
-      level: serviceLevel(binding),
-      linkId: binding.last_job?.id ?? null,
-      binding,
+      ...row,
+      level: serviceLevel(row.binding, row.check),
       versionState: certificate
-        ? bindingState(binding, certificate.current_version?.id ?? null)
+        ? bindingState(row.binding, certificate.current_version?.id ?? null)
         : null,
     }
   }
+  const serviceNode = ([key, rows]: [string, ServiceRow[]]): Placed['nodes'][number] => ({
+    id: nodeId.service(key),
+    kind: 'service',
+    level: worstLevel(rows.map((r) => r.level)),
+    // With several certificates, each links to its own push.
+    linkId: rows.length === 1 ? (rows[0]?.binding.last_job?.id ?? null) : null,
+    rows,
+  })
   const targetNode = (id: string): Placed['nodes'][number] => {
     const target = targets.get(id) as Target
     return {
@@ -368,53 +394,65 @@ export function relationGraph(data: RelationData, view: TopologyView): TopologyG
     }
   }
 
-  let ordered: TopologyBinding[]
+  const cardsOf = (rows: BindingRow<TopologyBinding>[]) => [
+    ...groupBy(rows.map(serviceRow), cardKey),
+  ]
+  let cards: [string, ServiceRow[]][]
   let placed: Placed[]
   if (view === 'certificate') {
     const certOrder = firstSeen(bindings.map((b) => b.certificate_id))
-    ordered = certOrder.flatMap((id) => byCertificate.get(id) ?? [])
+    const ordered = certOrder.flatMap((id) => byCertificate.get(id) ?? [])
+    cards = cardsOf(ordered.flatMap((b) => bindingRows([b])))
     placed = [
       { kind: 'certificate', nodes: certOrder.map(certificateNode) },
-      { kind: 'service', nodes: ordered.map(serviceNode) },
+      { kind: 'service', nodes: cards.map(serviceNode) },
       { kind: 'target', nodes: firstSeen(ordered.map((b) => b.target_id)).map(targetNode) },
     ]
   } else {
     const targetOrder = [...byTarget.keys()].sort((a, b) =>
       (targets.get(a)?.name ?? '').localeCompare(targets.get(b)?.name ?? ''),
     )
-    ordered = targetOrder.flatMap((id) =>
-      [...(byTarget.get(id) ?? [])].sort((a, b) => a.service.localeCompare(b.service)),
+    const rows = bindingRows(
+      targetOrder.flatMap((id) =>
+        [...(byTarget.get(id) ?? [])].sort((a, b) => a.service.localeCompare(b.service)),
+      ),
     )
+    cards = cardsOf(rows)
     placed = [
       { kind: 'target', nodes: targetOrder.map(targetNode) },
-      { kind: 'service', nodes: ordered.map(serviceNode) },
+      { kind: 'service', nodes: cards.map(serviceNode) },
       {
         kind: 'certificate',
-        nodes: firstSeen(ordered.map((b) => b.certificate_id)).map(certificateNode),
+        nodes: firstSeen(rows.map((r) => r.binding.certificate_id)).map(certificateNode),
       },
     ]
   }
 
   const { columns, nodes } = place(placed)
-  const edges: TopologyEdge[] = []
-  for (const binding of ordered) {
-    const level = serviceLevel(binding)
-    const certificate = nodeId.certificate(binding.certificate_id)
-    const service = nodeId.service(binding.id)
-    const target = nodeId.target(binding.target_id)
-    if (view === 'certificate') {
-      edges.push(
-        { id: `e:${binding.certificate_id}:${binding.id}`, source: certificate, target: service, level },
-        { id: `e:${binding.id}:${binding.target_id}`, source: service, target, level },
-      )
-    } else {
-      edges.push(
-        { id: `e:${binding.target_id}:${binding.id}`, source: target, target: service, level },
-        { id: `e:${binding.id}:${binding.certificate_id}`, source: service, target: certificate, level },
-      )
-    }
-  }
+  const edges = cards.flatMap(([key, rows]) => cardEdges(key, rows, view))
   return { columns, nodes, edges }
+}
+
+/** The card of a row: its virtual server's, or its binding's own. */
+function cardKey({ binding, server }: ServiceRow): string {
+  return server ? `${binding.target_id}:${encodeURIComponent(server.id)}` : binding.id
+}
+
+/** A card's lines, left to right: one for each certificate at that certificate's level, one for
+ * the device at the worst of them. */
+function cardEdges(key: string, rows: readonly ServiceRow[], view: TopologyView): TopologyEdge[] {
+  const service = nodeId.service(key)
+  const line = (left: string, right: string, level: StatusLevel): TopologyEdge =>
+    view === 'certificate'
+      ? { id: `e:${left}:${right}`, source: left, target: right, level }
+      : { id: `e:${right}:${left}`, source: right, target: left, level }
+  const certificates = [...groupBy(rows, (r) => r.binding.certificate_id)].map(([id, bound]) =>
+    line(nodeId.certificate(id), service, worstLevel(bound.map((r) => r.level))),
+  )
+  const devices = firstSeen(rows.map((r) => r.binding.target_id)).map((id) =>
+    line(service, nodeId.target(id), worstLevel(rows.map((r) => r.level))),
+  )
+  return view === 'certificate' ? [...certificates, ...devices] : [...devices, ...certificates]
 }
 
 /** From a certificate: certificate → services (by target name, service) → targets. */

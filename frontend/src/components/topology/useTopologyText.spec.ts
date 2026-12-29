@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { TopologyBinding } from '@/api/topology'
+import { bindingRows } from '@/composables/bindingRows'
 import type { TopologyNode } from '@/composables/topology'
 
-import { groupLines, serverTitle, serviceUsage, shortTime } from './useTopologyText'
+import { groupLines, serviceUsage, shortTime, sniTags } from './useTopologyText'
 
 /** Echoes the key and its values, so the tests see what would be translated. */
 const t = (key: string, values: Record<string, unknown> = {}) =>
@@ -20,12 +21,14 @@ function serviceNode(binding: Partial<TopologyBinding>): TopologyNode {
     y: 0,
     level: 'valid',
     linkId: null,
-    binding: {
-      service: 'sni',
-      scope: { sni: 'SNI_a', domain: '.*' },
-      target_name: 'FWB-7611',
-      ...binding,
-    } as TopologyBinding,
+    rows: bindingRows([
+      {
+        service: 'sni',
+        scope: { sni: 'SNI_a', domain: '.*' },
+        target_name: 'FWB-7611',
+        ...binding,
+      } as TopologyBinding,
+    ]).map((row) => ({ ...row, level: 'valid', versionState: 'current' })),
   }
 }
 
@@ -45,21 +48,26 @@ describe('M5 WP-4j FortiADC virtual server cards', () => {
     scope: { vdom: 'vd1', group: 'crx-lab-group', member: 2 },
     certificate_name: 'api-example',
   }
-  const lines = [
-    'topology.node.group{"name":"crx-lab-group"}',
-    'topology.node.boundCertificate{"name":"api-example"}',
-  ]
+  const lines = ['topology.node.group{"name":"crx-lab-group"}']
+  const usage = { used_by: ['vd1: www-vs'], read_at: READ_AT }
 
-  it('names the virtual servers in the title, with their VDOM', () => {
-    expect(serverTitle('VS', ['www-vs'])).toBe('VS: www-vs')
-    expect(serverTitle('VS', ['root: www-vs', 'vd1: www-vs'])).toBe('VS: www-vs (root), www-vs (vd1)')
-    expect(serverTitle('VS', ['a', 'b', 'c', 'd', 'e'])).toBe('VS: a, b, c +2')
-    expect(serverTitle('VS', [])).toBe('VS')
+  it('has the certificate group below the title', () => {
+    expect(groupLines(serviceNode({ ...card, usage }), t)).toEqual(lines)
   })
 
-  it('has the certificate group and the bound certificate below it', () => {
-    const usage = { used_by: ['vd1: www-vs'], read_at: READ_AT }
-    expect(groupLines(serviceNode({ ...card, usage }), t)).toEqual(lines)
+  it('is marked for SNI: several certificates, or a client that has to ask (M5 WP-4q)', () => {
+    const tags = (more: object) => sniTags(serviceNode({ ...card, usage: { ...usage, ...more } }))
+    expect(tags({})).toEqual([])
+    expect(tags({ certificates: 1, client_sni: [false] })).toEqual([])
+    // The group's other certificate has no binding, or its card is about one certificate only.
+    expect(tags({ certificates: 2, client_sni: [false] })).toEqual(['sni'])
+    expect(tags({ certificates: 1, client_sni: [true] })).toEqual(['sni_required'])
+    expect(tags({ certificates: 3, client_sni: [true] })).toEqual(['sni', 'sni_required'])
+    // Bound, but added by the next push only: the device has one yet.
+    const node = serviceNode({ ...card, usage })
+    expect(sniTags({ ...node, rows: [...(node.rows ?? []), ...(node.rows ?? [])] })).toEqual(['sni'])
+    // FortiWeb's SNI service says so itself.
+    expect(sniTags(serviceNode({ usage: { ...usage, certificates: 2 } }))).toEqual([])
   })
 
   it('adds the VDOM only when the title cannot tell it, and never `global`', () => {
@@ -69,8 +77,8 @@ describe('M5 WP-4j FortiADC virtual server cards', () => {
   })
 
   it('adds nothing to other cards', () => {
-    expect(groupLines(serviceNode({}), t)).toBeNull()
-    expect(groupLines({ ...serviceNode({ service: 'cert_group' }), kind: 'target' }, t)).toBeNull()
+    expect(groupLines(serviceNode({}), t)).toEqual([])
+    expect(groupLines({ ...serviceNode(card), kind: 'target' }, t)).toEqual([])
   })
 })
 
