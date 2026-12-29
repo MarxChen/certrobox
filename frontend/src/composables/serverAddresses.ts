@@ -65,6 +65,18 @@ export function serverAddresses(
   })
 }
 
+/** The address of the virtual server the form is about, and those of the others that share its
+ * certificate (M5 WP-4m2); all of them are its own while none is picked or known. */
+export function splitAddresses(
+  addresses: readonly ServerAddress[],
+  main: string | null,
+): { own: ServerAddress[]; others: ServerAddress[] } {
+  const own = addresses.filter((a) => a.server === main)
+  return own.length > 0
+    ? { own, others: addresses.filter((a) => a.server !== main) }
+    : { own: [...addresses], others: [] }
+}
+
 /** The binding's one address when none of the fields took it over. */
 export function addressLeftOut(
   binding: Binding | null,

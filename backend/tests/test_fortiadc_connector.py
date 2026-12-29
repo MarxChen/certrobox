@@ -1295,7 +1295,8 @@ async def test_the_address_of_another_virtual_server_stops_the_push(
     result = await agent().run(job(versions, adc))
     assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, CONFIRM_WRONG_ADDRESS)
     last = result.steps[-1]
-    assert (last.step, last.ok, last.detail) == (Step.PRECHECK, False, "172.16.0.63:443")
+    said = f"{adc.confirm()} ≠ 172.16.0.63:443"
+    assert (last.step, last.ok, last.detail) == (Step.PRECHECK, False, said)
     assert writes(adc) == []
     assert adc.member(ROOT) == before
     no_secrets(result)
@@ -1321,7 +1322,7 @@ async def test_another_address_with_the_factory_certificate_stops_the_push(
     assert adc.member()["local_cert"] == FACTORY
     result = await agent().run(job(versions, adc))
     assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, CONFIRM_WRONG_ADDRESS)
-    assert result.steps[-1].detail == "172.16.0.63:443"
+    assert result.steps[-1].detail == f"{adc.confirm()} ≠ 172.16.0.63:443"
     assert writes(adc) == []
 
 

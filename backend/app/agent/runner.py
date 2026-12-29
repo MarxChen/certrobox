@@ -837,10 +837,21 @@ class Agent:
         steps: list[StepRecord] = []
         inventory: InventoryRecord | None = None
 
-        def record(step: Step, started: datetime, ok: bool, code: str | None = None) -> None:
+        def record(
+            step: Step,
+            started: datetime,
+            ok: bool,
+            code: str | None = None,
+            detail: str | None = None,
+        ) -> None:
             steps.append(
                 StepRecord(
-                    step=step, started_at=started, finished_at=deps.clock(), ok=ok, code=code
+                    step=step,
+                    started_at=started,
+                    finished_at=deps.clock(),
+                    ok=ok,
+                    code=code,
+                    detail=detail,
                 )
             )
 
@@ -880,7 +891,7 @@ class Agent:
             try:
                 found = await reader.inventory(_target_info(spec, address))
             except ConnectorError as error:
-                record(Step.INVENTORY, started, False, error.code)
+                record(Step.INVENTORY, started, False, error.code, error.detail)
                 return result(Outcome.FAILED_UNCHANGED, error.code)
             inventory = _inventory_record(found)
             record(Step.INVENTORY, started, True)
@@ -1134,7 +1145,11 @@ class Agent:
                 AddressVerdict.WRONG_CERTIFICATE: CONFIRM_WRONG_CERTIFICATE,
             }.get(judged)
             if code is not None:
-                said = " · ".join(s for s in (check.server, listed) if s)[:DETAIL_MAX]
+                about = listed
+                if listed is not None and code == CONFIRM_WRONG_ADDRESS:
+                    # The entered address beside the right one (M5 WP-4m2).
+                    about = f"{check.address} ≠ {listed}"
+                said = " · ".join(s for s in (check.server, about) if s)[:DETAIL_MAX]
                 run.record(Step.PRECHECK, started, False, code, said or None)
                 first = first or code
         return first

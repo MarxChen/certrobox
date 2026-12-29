@@ -11,8 +11,10 @@
  * filled in; manual entry shows their fields instead of the virtual server. Every virtual server
  * that has the certificate gets an SSL Check address of its own (M5 WP-4m), filled in with where
  * it listens; another address gets a warning, also when editing (M5 WP-4e; it may be right behind
- * NAT, so it can be saved). For the management service the target's own address is filled in, and
- * stored as "empty" while unchanged (M5 WP-4h).
+ * NAT, so it can be saved). The form is about one virtual server, the picked one or the edited
+ * row's: those that share its certificate are named, their addresses shown on request (M5 WP-4m2).
+ * For the management service the target's own address is filled in, and stored as "empty" while
+ * unchanged (M5 WP-4h).
  *
  * M5 WP-4j: the certificate a picked virtual server uses now is selected by itself when it is in
  * the library. A virtual server whose certificate group is already bound opens that binding: the
@@ -47,6 +49,7 @@ import {
 } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
+import DevicePlace from '@/components/push/DevicePlace.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
 import { storedAddress, targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
 import {
@@ -58,6 +61,7 @@ import {
   otherAddress,
   serverAddresses,
   serverConfirms,
+  splitAddresses,
   type Listening,
   type ServerAddress,
 } from '@/composables/serverAddresses'
@@ -98,6 +102,8 @@ const props = defineProps<{
   taken: readonly string[]
   /** The target's bindings. */
   bindings: readonly Binding[]
+  /** FortiADC: the virtual server of the row being edited, as `used_by` names it. */
+  rowServer?: string | null
 }>()
 
 const show = defineModel<boolean>('show', { required: true })
@@ -263,14 +269,11 @@ const bound = computed(() =>
 )
 /** The binding a save changes; null: it adds one. */
 const existing = computed(() => props.binding ?? bound.value)
-const boundText = computed(() => {
-  if (!bound.value) return null
-  const servers = pickedOption.value?.used_by ?? []
-  return t(`bindings.virtualServer.${servers.length > 1 ? 'boundShared' : 'bound'}`, {
-    certificate: bound.value.certificate_name,
-    names: servers.map(serverText).join(t('common.listSeparator')),
-  })
-})
+const boundText = computed(() =>
+  bound.value
+    ? t('bindings.virtualServer.bound', { certificate: bound.value.certificate_name })
+    : null,
+)
 /** The certificate the picked place uses now, when it is in the library. */
 const inUse = computed(() =>
   offersInventory.value
@@ -340,6 +343,35 @@ function addressWarning(address: ServerAddress): string | null {
     ? null
     : t('bindings.confirmOtherServer', { server: serverText(address.server), address: right })
 }
+
+// The form is about one virtual server; the others that share its certificate are named, and their
+// addresses are a click away (M5 WP-4m2). They are saved with it either way.
+const mainServer = computed(() => {
+  if (props.binding === null) return server.value
+  const using = place.value?.used_by ?? []
+  const row = props.rowServer ?? null
+  return using.length === 0 || (row !== null && using.includes(row)) ? row : (using[0] ?? null)
+})
+const shown = computed(() => splitAddresses(addresses.value, mainServer.value))
+const othersText = computed(() =>
+  shown.value.others.length === 0
+    ? null
+    : t('bindings.virtualServer.sharedWith', {
+        names: shown.value.others.map((a) => serverText(a.server)).join(t('common.listSeparator')),
+      }),
+)
+const showOthers = ref(false)
+/** An address to look at is never hidden; once corrected, it stays in view. */
+const othersWarn = computed(() => shown.value.others.some((a) => otherAddress(a) !== null))
+watch(mainServer, () => {
+  showOthers.value = false
+})
+/** The bound place in the last read, for the steps shown when editing. */
+const boundPlace = computed(() =>
+  props.binding?.service === BY_VIRTUAL_SERVER && place.value && place.value.used_by.length > 0
+    ? place.value
+    : null,
+)
 
 // --- reading the device (by the button, or by itself: M5 WP-4f) --------------------------------
 
@@ -443,6 +475,7 @@ watch(show, (open) => {
   filled.value = ownAddress.value
   manual.value = false
   gone.value = false
+  showOthers.value = false
   fillAddresses([])
   void loadCertificates()
   void loadLast()
@@ -544,9 +577,13 @@ async function save(): Promise<void> {
       <n-form-item
         v-if="binding && binding.service === BY_VIRTUAL_SERVER"
         :label="t('bindings.virtualServer.server')"
-        :feedback="t('bindings.scopeHint')"
+        :feedback="boundPlace
+          ? t('bindings.virtualServer.placeHint', { read: readText })
+          : t('bindings.scopeHint')"
       >
-        {{ pushLabels.place(binding) }}
+        {{ mainServer === null
+          ? pushLabels.place(binding)
+          : pushLabels.server(mainServer, binding.scope) }}
       </n-form-item>
       <n-form-item
         v-else-if="binding && Object.keys(binding.scope).length > 0"
@@ -555,6 +592,12 @@ async function save(): Promise<void> {
       >
         {{ pushLabels.scope(binding.scope) }}
       </n-form-item>
+      <device-place
+        v-if="boundPlace && mainServer !== null"
+        :server="mainServer"
+        :option="boundPlace"
+        :certificates="inventory?.certificates ?? []"
+      />
       <template v-if="byServer">
         <virtual-server-picker
           v-if="!manual"
@@ -650,11 +693,11 @@ async function save(): Promise<void> {
       >
         <div class="servers">
           <div
-            v-for="address in addresses"
+            v-for="address in shown.own"
             :key="address.server"
             class="server"
           >
-            <span>{{ serverText(address.server) }}</span>
+            <span v-if="shown.own.length > 1">{{ serverText(address.server) }}</span>
             <n-input
               v-model:value="address.text"
               :maxlength="300"
@@ -682,6 +725,46 @@ async function save(): Promise<void> {
           :input-props="{ spellcheck: false }"
         />
       </n-form-item>
+      <n-alert
+        v-if="othersText"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        <div class="others">
+          <span>{{ othersText }}</span>
+          <div
+            v-if="showOthers || othersWarn"
+            class="servers"
+          >
+            <div
+              v-for="address in shown.others"
+              :key="address.server"
+              class="server"
+            >
+              <span>{{ t('bindings.virtualServer.otherAddress', { server: serverText(address.server) }) }}</span>
+              <n-input
+                v-model:value="address.text"
+                :maxlength="300"
+                :placeholder="t('bindings.checkAddressNotSet')"
+                :input-props="{ spellcheck: false, 'aria-label': serverText(address.server) }"
+                @update:value="showOthers = true"
+              />
+              <n-text
+                v-if="addressWarning(address)"
+                type="warning"
+              >
+                {{ addressWarning(address) }}
+              </n-text>
+            </div>
+          </div>
+          <div v-if="!othersWarn">
+            <action-button @click="showOthers = !showOthers">
+              {{ t(`bindings.virtualServer.${showOthers ? 'hideOthers' : 'showOthers'}`) }}
+            </action-button>
+          </div>
+        </div>
+      </n-alert>
       <n-space justify="end">
         <action-button @click="show = false">
           {{ t('common.cancel') }}
@@ -718,6 +801,12 @@ async function save(): Promise<void> {
 .switch-row {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
+}
+
+.others {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
 }
 

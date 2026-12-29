@@ -1767,7 +1767,7 @@ const en: typeof zhTW = {
       cert_group: 'Picking a virtual server fills in its IP and port; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate.',
     },
     confirmServersHint:
-      'Where each virtual server presents its certificate; each is checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; with all empty, the push reads the device settings back instead.',
+      'Where the virtual server presents its certificate; checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; when every virtual server sharing the certificate has none, the push reads the device settings back instead.',
     confirmOtherServer: 'This address is not "{server}"; on the device it is {address}. That is fine behind NAT or a load balancer. If it is wrong, a push stops before the device is changed.',
     confirmBefore: 'The SSL Check address used so far, {address}, belongs to none of these virtual servers. Once saved, the addresses below are used.',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
@@ -1841,6 +1841,7 @@ const en: typeof zhTW = {
       read: 'Read from the device',
       readDone: 'Read from the device',
       readFailed: 'Reading the device failed: {reason}',
+      readFailedDetail: 'Reading the device failed: {reason} ({detail})',
       readAt: 'Last read: {time}',
       never: 'Not read from the device yet',
       readingAgain: 'Reading the device; the last list ({time}) is shown meanwhile',
@@ -1934,14 +1935,15 @@ const en: typeof zhTW = {
       unread: 'Shown after reading the device',
       willCreate:
         'This client SSL profile uses the built-in certificate group "{group}" now. The push creates the certificate group above with the new certificate and makes the client SSL profile use it. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push.',
-      shared:
-        '{names} also use this certificate. A push gives them the new one too; only if none of them presents it afterwards do they all go back to the previous one.',
+      sharedWith:
+        '{names} share this one certificate on the device: a push gives them the new one too. Only if none of them presents it afterwards do they all go back to the previous one.',
+      showOthers: 'Show SSL Check addresses',
+      hideOthers: 'Hide',
+      otherAddress: 'SSL Check address of {server}',
+      placeHint:
+        'Cannot be changed later; to use another place, delete this binding and add a new one. {read}',
       bound:
         'This virtual server is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
-      boundShared:
-        '{names} share one certificate on the device, already bound to "{certificate}", so they need no binding each. Saving changes that binding; a push takes effect on all of them.',
-      sharedProfile:
-        'This client SSL profile is also used by {names}: they get the new certificate too.',
       createGroup: 'Create the certificate group with the push',
       createGroupHint: '(Only needed when the client SSL profile uses a built-in certificate group)',
       builtIn:
@@ -2073,7 +2075,7 @@ const en: typeof zhTW = {
       device_auth_failed: 'Device credentials rejected',
       device_trust_failed: 'Device management certificate fingerprint mismatch',
       device_api_error: 'The device returned an error',
-      device_rejected: 'The device rejected the certificate',
+      device_rejected: 'The device refused the request',
       device_unsupported: 'Device version or settings not supported',
       device_invalid_params: 'Invalid device parameters',
       egress_not_allowed: 'SSL Check address is not in the allowed device networks',
@@ -2090,7 +2092,7 @@ const en: typeof zhTW = {
       match: 'Already this version',
       mismatch: 'The SSL Check address does not present the expected certificate',
       unreachable: 'The SSL Check address does not answer',
-      confirm_wrong_address: 'The SSL Check address is not where the device serves this service, and does not present a certificate of its own (a factory certificate is the same on every device and proves nothing); or it is another virtual server\'s, even one with the same certificate. Check the address, or clear it when no check is needed',
+      confirm_wrong_address: 'The SSL Check address is wrong: it is not where the device serves this service, so the push stopped before the device was changed. The steps name the right address. Behind NAT, the address has to present the certificate this service uses now (a factory certificate is the same on every device and proves nothing). Clear it when no check is needed',
       confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service uses now. Check the address, or clear it when no check is needed',
     },
     warnings: {
@@ -2141,6 +2143,7 @@ const en: typeof zhTW = {
       seconds: '{s} s',
       stepOk: 'Done',
       stepFailed: 'Failed',
+      wrongAddress: 'entered {entered}, on the device {listed}',
       deleted: 'Deleted from the device: ',
       deletedNone: 'No objects were deleted',
       keptInUse:

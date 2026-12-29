@@ -301,14 +301,17 @@ async def test_fortiweb_inventory_and_removal_when_unused(
     audit = audits[-1]
     assert audit.details["counts"] == {"scopes": {"server_policy": 1, "sni": 0}, "objects": 0}
 
-    # A device failure is a 502 with the Connector's code, audited as a failure; the last
-    # good read stays.
+    # A device failure is a 502 with the Connector's code and reason, audited as a failure; the
+    # last good read stays.
     fw.ha_state = "Secondary"
     response = await admin.post(inventory_url)
-    assert (response.status_code, response.json()["detail"]) == (502, "device_rejected")
+    detail = response.json()["detail"]
+    assert (response.status_code, detail["code"]) == (502, "device_rejected")
+    assert "HA secondary" in detail["reason"]
     fw.ha_state = None
     failed = (await factory.audit("target.discover"))[-1]
     assert (failed.result.value, failed.reason) == ("failure", "device_rejected")
+    assert failed.details["device_reason"] == detail["reason"]
     assert (await admin.get(inventory_url)).json()["read_at"] == read["read_at"]
 
     # Push to the policy, then ask whether deleting the binding could remove the certificate.

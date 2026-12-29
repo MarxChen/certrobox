@@ -247,6 +247,14 @@ async def test_fortiadc_member_and_gui_end_to_end(
     inventory_url = f"/api/targets/{target_id}/inventory"
     other = await as_user(make_client, "beta-admin")
     assert (await other.post(inventory_url)).status_code == 404
+    # A refused request is named (2026-12-29: a lab unit refused the read).
+    adc.refuse["GET", "system_ha/status"] = -37
+    response = await admin.post(inventory_url)
+    assert (response.status_code, response.json()["detail"]) == (
+        502,
+        {"code": "device_rejected", "reason": "permission denied: GET system_ha/status"},
+    )
+    adc.refuse.clear()
     response = await admin.post(inventory_url)
     assert response.status_code == 200, response.text
     options = {o["scope"]["group"]: o for o in response.json()["inventory"]["scopes"]["cert_group"]}

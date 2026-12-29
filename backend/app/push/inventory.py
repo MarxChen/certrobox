@@ -45,10 +45,13 @@ class InventoryReadRequest(BaseModel):
 
 
 class InventoryReadResult(BaseModel):
-    """What the worker answers: the agent's outcome and code, and the read on success."""
+    """What the worker answers: the agent's outcome and code, and the read on success.
+    ``reason`` is the Connector's own words for a failure (``ConnectorError.detail``: never
+    device response text or a secret), for example which request the device refused."""
 
     outcome: Outcome
     code: str | None = None
+    reason: str | None = None
     inventory: InventoryRecord | None = None
 
 
@@ -108,5 +111,8 @@ async def run_inventory_read(deps: PushDeps, payload: dict[str, Any]) -> dict[st
     finally:
         message.wipe()
     return InventoryReadResult(
-        outcome=result.outcome, code=result.code, inventory=result.inventory
+        outcome=result.outcome,
+        code=result.code,
+        reason=next((s.detail for s in result.steps if not s.ok), None),
+        inventory=result.inventory,
     ).model_dump(mode="json")

@@ -325,7 +325,7 @@ onBeforeUnmount(() => {
             <span
               v-if="step.detail"
               class="mono detail"
-            > · {{ step.detail }}</span>
+            > · {{ pushLabels.stepDetail(step) }}</span>
           </div>
           <div
             v-if="step.step === 'cleanup' && step.ok"

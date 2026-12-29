@@ -2,10 +2,10 @@
 /**
  * FortiADC (M5 WP-4b, S-1..S-4): pick the certificate to replace starting from the virtual
  * server. The device's own path is virtual server -> client SSL profile -> certificate group ->
- * member; picking the server fills in the rest from the last read of the device and shows it as
- * a stair of steps. A group with several certificates (SNI) asks which one. The binding still
+ * member; picking the server fills in the rest from the last read of the device and shows it
+ * (`DevicePlace`). A group with several certificates (SNI) asks which one. The binding still
  * stores the group and the member (S-5), so two virtual servers sharing a group, in one VDOM or
- * in several, share one binding (M5 WP-4j); they are named before saving. For a server whose own
+ * in several, share one binding (M5 WP-4j); the form names the others. For a server whose own
  * profile uses a built-in group, a switch (off at first) leads to the group a push will create
  * (S-6, M5 WP-4c T-1): the binding then names that group, which is the person's consent.
  */
@@ -15,10 +15,10 @@ import { useI18n } from 'vue-i18n'
 
 import type { Binding, KnownCertificate, ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
+import DevicePlace from '@/components/push/DevicePlace.vue'
 import {
   blockedReason,
   offeredMembers,
-  placeSteps,
   replacedGroup,
   scopeKey,
   serverText,
@@ -116,32 +116,7 @@ const blocked = computed(() => {
     : t('bindings.virtualServer.builtInProfile')
 })
 
-const steps = computed(() => {
-  const option = member.value
-  if (server.value === null || option === null) return []
-  const known = knownCertificate(option, props.certificates)
-  return placeSteps(server.value, option).map((step) => {
-    const inLibrary = step.kind === 'certificate' && known !== null
-    return {
-      kind: step.kind,
-      name: inLibrary ? pushLabels.knownCertificate(known) : (step.name ?? t('common.none')),
-      note: inLibrary
-        ? t('bindings.virtualServer.onDevice', { name: step.name })
-        : step.note && t(`bindings.virtualServer.notes.${step.note}`),
-    }
-  })
-})
 const replaced = computed(() => replacedGroup(member.value))
-
-const others = computed(() => (member.value?.used_by ?? []).filter((n) => n !== server.value))
-const shared = computed(() => {
-  // The form says so itself for a place that is already bound.
-  if (others.value.length === 0 || bindingAt(member.value, props.bindings)) return null
-  const names = others.value.map(serverText).join(t('common.listSeparator'))
-  return replaced.value === null
-    ? t('bindings.virtualServer.shared', { names })
-    : t('bindings.virtualServer.sharedProfile', { names })
-})
 
 const feedback = computed(() => {
   if (props.missing) return t('bindings.virtualServer.required')
@@ -206,30 +181,12 @@ const feedback = computed(() => {
       :placeholder="t('bindings.virtualServer.certificatePlaceholder')"
     />
   </n-form-item>
-  <div
-    v-if="steps.length > 0"
-    class="place gap"
-  >
-    <div class="place-title">
-      {{ t('bindings.virtualServer.path') }}
-    </div>
-    <ol class="place-steps">
-      <li
-        v-for="(step, index) in steps"
-        :key="step.kind"
-        class="place-step"
-        :class="{ 'place-step--child': index > 0 }"
-        :style="{ '--place-depth': Math.max(index - 1, 0) }"
-      >
-        <span class="place-kind">{{ t(`bindings.virtualServer.steps.${step.kind}`) }}</span>
-        <span class="place-name">{{ step.name }}</span>
-        <span
-          v-if="step.note"
-          class="place-note"
-        >{{ step.note }}</span>
-      </li>
-    </ol>
-  </div>
+  <device-place
+    v-if="server !== null && member"
+    :server="server"
+    :option="member"
+    :certificates="certificates"
+  />
   <n-alert
     v-if="replaced !== null"
     type="info"
@@ -237,14 +194,6 @@ const feedback = computed(() => {
     class="gap"
   >
     {{ t('bindings.virtualServer.willCreate', { group: replaced }) }}
-  </n-alert>
-  <n-alert
-    v-if="shared"
-    type="warning"
-    :show-icon="false"
-    class="gap"
-  >
-    {{ shared }}
   </n-alert>
 </template>
 
@@ -268,65 +217,5 @@ const feedback = computed(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.place {
-  padding: var(--space-3) var(--space-4);
-  background: var(--bg-200);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-}
-
-.place-title {
-  margin-bottom: var(--space-2);
-  font-weight: 600;
-}
-
-.place-steps {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.place-step {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-2);
-  padding: var(--space-1) 0;
-}
-
-/* Each step sits one stair below its parent, joined by an elbow line. */
-.place-step--child {
-  position: relative;
-  margin-left: calc(var(--place-depth) * var(--space-5));
-  padding-left: var(--space-5);
-}
-
-.place-step--child::before {
-  position: absolute;
-  top: calc(var(--space-1) * -1);
-  left: var(--space-2);
-  width: var(--space-3);
-  height: 1.25em;
-  border-bottom: 1px solid var(--input-border);
-  border-left: 1px solid var(--input-border);
-  content: '';
-}
-
-.place-kind {
-  color: var(--ink-muted);
-}
-
-.place-name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.place-note {
-  padding: 0 var(--space-2);
-  color: var(--ink-muted);
-  background: var(--bg-300);
-  border-radius: var(--radius-pill);
 }
 </style>
