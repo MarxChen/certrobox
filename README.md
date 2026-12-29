@@ -279,7 +279,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 - **目標**：`/api/targets`，一台設備或主機，屬於一個 Site；種類必須是已登記的設備定義（`GET /api/device-kinds`）。目前有 `proxmox`（M4 WP-5b）、`fortigate`（M4 WP-6）、`fortiweb`（M5 WP-2）與 `fortiadc`（M5 WP-4）。
 - **帳密**：`PUT /api/targets/{id}/credential`，經 vault 加密，**只能寫不能讀**；API 只回「已設定／未設定」與時間。
-- **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全組織共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。多個 Virtual Server 共用憑證的服務（FortiADC 的 `cert_group`）用 `confirms` 為每個 Virtual Server 各設一個 SSL Check 位址，取代 `confirm`；`POST /api/bindings/{id}/check?server=<名稱>` 只檢查其中一個（M5 WP-4m）。
+- **綁定**：`/api/targets/{id}/bindings`、`/api/bindings/{id}`，目標的一個服務與它應該送出的憑證。憑證要是全組織共用，或已連到目標的 Site。`GET /api/certificates/{id}/bindings` 列出憑證綁在哪裡。多個 Virtual Server 共用憑證的服務（FortiADC 的 `cert_group`）用 `confirms` 為每個 Virtual Server 各設一個 SSL Check 位址，取代 `confirm`；`POST /api/bindings/{id}/check?server=<名稱>` 只檢查其中一個（M5 WP-4m）。`adds_entry: true` 表示推送時新增範圍指定的成員，不更換現有的（只有 FortiADC 的 `cert_group`，M5 WP-4k）。
 - **權限**：`target.manage`（系統管理員、組織管理員、Site 管理員）新增、修改、刪除；讀取用 `cert.read`，依目標的 Site 過濾。有目標的 Site 不能刪除。
 - 畫面在 WP-4。
 
@@ -345,6 +345,7 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 新增綁定（M5 WP-4b）：上次讀取超過 10 分鐘時會自動讀一次設備（M5 WP-4f，FortiWeb 與 FortiGate 也適用），也可以按「從設備讀取」；選 Virtual Server 後，自動帶出 Client SSL Profile、憑證群組與成員，以階梯圖顯示；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備，或群組還沒有 Virtual Server 使用時，可以改成手動填寫，不必選 Virtual Server。
 - FortiADC 的畫面以 Virtual Server 為主（M5 WP-4j）：設備清單、綁定清單、推送紀錄與拓撲圖都寫 Virtual Server 與它的 VDOM。使用同一個憑證群組的 Virtual Server 共用一個綁定，選到已經綁定的會直接打開那個綁定。使用中的憑證是 CertRoboX 管理的，就自動選好並顯示 CertRoboX 的名稱與版本。清單另外列出 Virtual Server 的 IP 與埠，以及 SNI（Client SSL Profile 的「Client SNI Required」）是否啟用（M5 WP-4l）。綁定清單一個 Virtual Server 一列，另有 SSL Profile 欄（M5 WP-4m）。
 - 每個 Virtual Server 各自 SSL Check（M5 WP-4m）：共用一張憑證的 Virtual Server 各有自己的位址與狀態，推送前後逐一確認。至少一個確認換成新憑證就保留，並標示沒有換成功的（「部分成功」）；全部都沒有換成功才回滾。任何一個位址填錯就在改動設備之前停下。
+- 加一張其他網域的憑證（SNI，M5 WP-4k）：新增綁定時打開開關，推送會在憑證群組新增一個成員，原本的憑證與預設憑證不變。SSL Check 位址要有新憑證的網域；群組裡已有憑證涵蓋這個網域時，推送前就停下。回滾與從設備移除只刪除新增的成員（只用模擬設備測過，**尚未實機驗證**）。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。
 
 測試會用 Docker SDK 啟動一個 `postgres:18` 容器（只綁 127.0.0.1、隨機埠，測試結束即移除），先跑 Alembic 遷移建立範本資料庫，每個測試再複製一份乾淨的資料庫。已有 PostgreSQL 時可設 `CRX_TEST_DATABASE_URL=postgresql://user:pass@host:port/postgres` 改用它（帳號需能建立資料庫）。
