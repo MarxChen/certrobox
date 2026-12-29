@@ -18,9 +18,9 @@ export interface RowCheck extends Omit<ServerCheck, 'server'> {
   check_address: string | null
 }
 
-export interface BindingRow {
+export interface BindingRow<B extends Binding = Binding> {
   key: string
-  binding: Binding
+  binding: B
   /** Null: another service, or no virtual server is known. */
   server: ListedServer | null
   check: RowCheck
@@ -73,8 +73,8 @@ function checkOf(binding: Binding, server: ListedServer | null): RowCheck {
 
 /** In the order of the bindings; of each target, the virtual servers come last, root's first,
  * then by VDOM and name, so that one with several certificates (SNI) has its rows together. */
-export function bindingRows(bindings: readonly Binding[]): BindingRow[] {
-  const targets = new Map<string, { plain: BindingRow[]; byServer: BindingRow[] }>()
+export function bindingRows<B extends Binding>(bindings: readonly B[]): BindingRow<B>[] {
+  const targets = new Map<string, { plain: BindingRow<B>[]; byServer: BindingRow<B>[] }>()
   for (const binding of bindings) {
     const rows = targets.get(binding.target_id) ?? { plain: [], byServer: [] }
     targets.set(binding.target_id, rows)

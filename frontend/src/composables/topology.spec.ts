@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Certificate } from '@/api/certificates'
-import type { Target } from '@/api/targets'
+import type { ServerCheck, Target } from '@/api/targets'
 import type { TopologyBinding, TopologyJob } from '@/api/topology'
 
 import {
@@ -315,8 +315,8 @@ describe('certificate view', () => {
 
   it('tells the version on the device, the site and the links', () => {
     const byId = new Map(graph.nodes.map((n) => [n.id, n]))
-    expect(byId.get('service:b1')?.versionState).toBe('current')
-    expect(byId.get('service:b2')?.versionState).toBe('older')
+    expect(byId.get('service:b1')?.rows?.map((r) => r.versionState)).toEqual(['current'])
+    expect(byId.get('service:b2')?.rows?.map((r) => r.versionState)).toEqual(['older'])
     expect(byId.get('service:b2')?.linkId).toBeNull()
     expect(byId.get('service:b1')?.linkId).toBe('j1')
     expect(byId.get('target:tg2')?.siteName).toBe('DC2')
@@ -348,6 +348,104 @@ describe('device view', () => {
     ])
     expect(certs[1]?.certificateName).toBe('vpn')
     expect(graph.edges.filter((e) => e.source === 'target:tg1')).toHaveLength(2)
+  })
+})
+
+describe('FortiADC: a card per virtual server (M5 WP-4q)', () => {
+  const READ_AT = '2026-12-29T10:00:00Z'
+  const check = (server: string, check_state: ServerCheck['check_state']): ServerCheck => ({
+    server,
+    confirm: null,
+    check_state,
+    check_result: null,
+    checked_at: '2026-12-01T00:05:00Z',
+    observed_fingerprint: null,
+    observed_at: null,
+  })
+  const member = (id: string, number: number, overrides: Partial<TopologyBinding>) =>
+    binding({
+      id,
+      service: 'cert_group',
+      scope: { vdom: 'global', group: 'sites', member: number },
+      usage: { used_by: ['vd1: www-vs', 'root: www-vs'], read_at: READ_AT, certificates: 2 },
+      ...overrides,
+    })
+  // Two virtual servers share a group of two certificates; one of them did not confirm the first.
+  const www = member('b1', 1, {
+    last_job: job({ outcome: 'partly_confirmed' }),
+    checks: [check('root: www-vs', 'match'), check('vd1: www-vs', 'mismatch')],
+  })
+  const api = member('b2', 2, {
+    certificate_id: 'c2',
+    certificate_name: 'api',
+    last_job: job({ id: 'j2' }),
+  })
+  const data = {
+    bindings: [www, api, binding({ id: 'b3' })],
+    certificates: [cert(), cert({ id: 'c2', name: 'api' })],
+    targets: [target()],
+    sites: SITES,
+    total: 3,
+    limit: 200,
+  }
+  const ROOT = 'service:tg1:root%3A%20www-vs'
+  const VD1 = 'service:tg1:vd1%3A%20www-vs'
+
+  it('has all certificates of the server, and one line to the device', () => {
+    const graph = overviewGraph(data, 'certificate')
+    const cards = graph.nodes.filter((n) => n.kind === 'service')
+    expect(cards.map((n) => [n.id, n.level, n.rows?.map((r) => r.binding.id)])).toEqual([
+      [ROOT, 'valid', ['b1', 'b2']],
+      [VD1, 'urgent', ['b1', 'b2']],
+      ['service:b3', 'valid', ['b3']],
+    ])
+    expect(graph.columns[1]?.count).toBe(3)
+    // Several pushes: each certificate links to its own.
+    expect(cards.map((n) => n.linkId)).toEqual([null, null, 'j1'])
+    expect(graph.edges.map((e) => [e.source, e.target, e.level])).toEqual([
+      ['certificate:c1', ROOT, 'valid'],
+      ['certificate:c2', ROOT, 'valid'],
+      [ROOT, 'target:tg1', 'valid'],
+      ['certificate:c1', VD1, 'urgent'],
+      ['certificate:c2', VD1, 'valid'],
+      [VD1, 'target:tg1', 'urgent'],
+      ['certificate:c1', 'service:b3', 'valid'],
+      ['service:b3', 'target:tg1', 'valid'],
+    ])
+    expect(new Set(graph.edges.map((e) => e.id)).size).toBe(graph.edges.length)
+    expect(graph.nodes.find((n) => n.kind === 'target')?.level).toBe('urgent')
+  })
+
+  it('has them after the other services in the device view', () => {
+    const graph = overviewGraph(data, 'target')
+    const cards = graph.nodes.filter((n) => n.kind === 'service')
+    expect(cards.map((n) => n.id)).toEqual(['service:b3', ROOT, VD1])
+    expect(graph.edges.map((e) => [e.source, e.target]).slice(2, 5)).toEqual([
+      ['target:tg1', ROOT],
+      [ROOT, 'certificate:c1'],
+      [ROOT, 'certificate:c2'],
+    ])
+  })
+
+  it('keeps servers of the same name on two devices apart', () => {
+    const other = member('b4', 1, { target_id: 'tg2', target_name: 'fw2' })
+    const two = { ...data, bindings: [www, other], targets: [target(), target({ id: 'tg2' })] }
+    const cards = overviewGraph(two, 'certificate').nodes.filter((n) => n.kind === 'service')
+    expect(cards.map((n) => n.rows?.map((r) => r.binding.id))).toEqual([
+      ['b1'],
+      ['b1'],
+      ['b4'],
+      ['b4'],
+    ])
+  })
+
+  it('has a card per binding when no virtual server is known', () => {
+    const unused = { used_by: [], read_at: READ_AT }
+    const bindings = [member('b1', 1, { usage: null }), member('b2', 2, { usage: unused })]
+    const cards = overviewGraph({ ...data, bindings }, 'certificate').nodes.filter(
+      (n) => n.kind === 'service',
+    )
+    expect(cards.map((n) => n.id)).toEqual(['service:b1', 'service:b2'])
   })
 })
 

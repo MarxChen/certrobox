@@ -114,6 +114,8 @@ export interface ScopeUsage {
   /** Of a group's several certificates (SNI, M5 WP-4k), the one for clients that ask for none of
    * their domains. */
   is_default?: boolean
+  /** How many certificates the group has on the device (M5 WP-4q), bound here or not. */
+  certificates?: number
 }
 
 /** Whether deleting a binding can also remove its certificate from the device (M5 WP-2b). */

@@ -2,10 +2,10 @@ import { useI18n } from 'vue-i18n'
 
 import type { StatusLevel } from '@/components/status'
 import { servedThrough, serverText } from '@/composables/targets'
-import { confirmedByCheck, type TopologyNode } from '@/composables/topology'
+import { confirmedByCheck, type ServiceRow, type TopologyNode } from '@/composables/topology'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
-import { BY_VIRTUAL_SERVER, serversOf, vdomsOf } from '@/composables/virtualServers'
+import { BY_VIRTUAL_SERVER, vdomsOf } from '@/composables/virtualServers'
 
 /** What a device shows for the worst level of its services (W4-Q4 A). */
 const TARGET_LABEL: Record<StatusLevel, string> = {
@@ -29,6 +29,9 @@ export function shortTime(iso: string): string {
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
 
+/** What the rows of a service card share: target, service, place and its last read. */
+const bindingOf = (node: TopologyNode) => node.rows?.[0]?.binding
+
 /**
  * SNI and FortiADC cards only: which server policies use the SNI configuration, or whether any
  * virtual server uses the certificate group (M5 WP-4; the title names them), from the target's
@@ -40,7 +43,7 @@ export function serviceUsage(
   node: TopologyNode,
   t: Translate,
 ): { text: string; warn: boolean } | null {
-  const b = node.binding
+  const b = bindingOf(node)
   const through = servedThrough(b?.service)
   if (node.kind !== 'service' || !through || !b?.usage) return null
   const names = b.usage.used_by
@@ -54,32 +57,37 @@ export function serviceUsage(
   return { text: t('topology.node.readAt', { text, time }), warn: names.length === 0 }
 }
 
+/** FortiADC cards list their certificates (M5 WP-4q), the other cards are about one. */
+const byServer = (node: TopologyNode) =>
+  node.kind === 'service' && bindingOf(node)?.service === BY_VIRTUAL_SERVER
+
 /**
- * FortiADC cards only, whose title is the virtual servers (M5 WP-4j): the certificate group, the
- * bound certificate, which tells the bindings of one group (SNI) apart (M5 WP-4d), and the VDOM
- * when the title does not tell it. Null for the other cards.
+ * FortiADC cards only, whose title is the virtual server (M5 WP-4j): the certificate group, and
+ * the VDOM when the title does not tell it. Empty for the other cards.
  */
-export function groupLines(node: TopologyNode, t: Translate): string[] | null {
-  const b = node.binding
-  if (node.kind !== 'service' || b?.service !== BY_VIRTUAL_SERVER) return null
-  const [vdom] = serversOf(b).length > 0 ? [] : vdomsOf(b)
+export function groupLines(node: TopologyNode, t: Translate): string[] {
+  const row = node.rows?.[0]
+  if (!byServer(node) || !row) return []
+  const [vdom] = row.server ? [] : vdomsOf(row.binding)
   return [
-    t('topology.node.group', { name: String(b.scope.group ?? '') }),
-    t('topology.node.boundCertificate', { name: b.certificate_name }),
+    t('topology.node.group', { name: String(row.binding.scope.group ?? '') }),
     ...(vdom === undefined ? [] : [t('topology.node.vdom', { name: vdom })]),
   ]
 }
 
-/** A card's title names this many virtual servers; the target's page lists all of them. */
-const TITLE_SERVERS = 3
-
-/** A FortiADC card's title: "Virtual server: www-vs (root), www-vs (vd1)", or the service alone
- * when the device has not been read. */
-export function serverTitle(service: string, usedBy: readonly string[]): string {
-  if (usedBy.length === 0) return service
-  const more = usedBy.length - TITLE_SERVERS
-  const names = usedBy.slice(0, TITLE_SERVERS).map(serverText).join(', ')
-  return `${service}: ${names}${more > 0 ? ` +${more}` : ''}`
+/**
+ * FortiADC cards only (M5 WP-4q): `sni` when the certificate group has several certificates, of
+ * which the device picks one by the domain the client asks for; `sni_required` when the client
+ * SSL profile turns away clients that ask for none.
+ */
+export function sniTags(node: TopologyNode): ('sni' | 'sni_required')[] {
+  const rows = node.rows ?? []
+  if (!byServer(node)) return []
+  const certificates = Math.max(rows.length, ...rows.map((r) => r.binding.usage?.certificates ?? 1))
+  return [
+    ...(certificates > 1 ? (['sni'] as const) : []),
+    ...(rows.some((r) => r.server?.clientSni) ? (['sni_required'] as const) : []),
+  ]
 }
 
 /** The texts of a topology node, shared by the canvas cards and the list beside it. */
@@ -92,22 +100,23 @@ export function useTopologyText() {
     return node.certificate?.name ?? node.certificateName ?? ''
   }
 
-  function lastPush(node: TopologyNode): string {
-    const job = node.binding?.last_job
+  function lastPush({ binding, check }: ServiceRow): string {
+    const job = binding.last_job
     if (!job) return t('topology.node.notPushed')
-    if (node.binding && confirmedByCheck(node.binding)) return t('topology.node.confirmedByCheck')
+    if (confirmedByCheck(binding, check)) return t('topology.node.confirmedByCheck')
     if (job.status !== 'done') return push.status(job.status)
     return job.outcome ? push.result(job) : t('common.none')
   }
 
-  function versionText(node: TopologyNode): string {
-    return node.versionState ? t(`impact.states.${node.versionState}`) : t('common.none')
+  function versionText({ versionState }: ServiceRow): string {
+    return versionState ? t(`impact.states.${versionState}`) : t('common.none')
   }
 
-  function checkText(node: TopologyNode): string {
-    const state = node.binding?.check_state
-    return state ? t(`bindings.checkStates.${state}`) : t('common.none')
-  }
+  const checkText = ({ check }: ServiceRow) => t(`bindings.checkStates.${check.check_state}`)
+
+  /** Which version the device has, and the SSL Check. */
+  const stateText = (row: ServiceRow) =>
+    t('topology.node.serviceMeta', { version: versionText(row), check: checkText(row) })
 
   return {
     certificateName,
@@ -119,16 +128,36 @@ export function useTopologyText() {
       if (node.kind === 'target') return node.target?.name ?? ''
       // Service cards: the device name sits in the head row (deviceName), the title is the
       // service with its scope in the short form (M5 WP-2e).
-      const b = node.binding
-      if (!b) return ''
-      return b.service === BY_VIRTUAL_SERVER
-        ? serverTitle(push.service(b.service), b.usage?.used_by ?? [])
-        : push.scopedShort(b.service, b.scope)
+      const row = node.rows?.[0]
+      if (!row) return ''
+      const { service, scope } = row.binding
+      if (!byServer(node)) return push.scopedShort(service, scope)
+      // FortiADC: its virtual server, or the service alone when none is known.
+      return row.server
+        ? `${push.service(service)}: ${serverText(row.server.id)}`
+        : push.service(service)
     },
-    group: (node: TopologyNode) => groupLines(node, t) ?? [],
+    group: (node: TopologyNode) => groupLines(node, t),
+    /** "SNI", "SNI required" (sniTags). */
+    tags: (node: TopologyNode) => sniTags(node).map((tag) => t(`topology.node.tags.${tag}`)),
+    /** The certificates of a FortiADC card, each with its last push (with a link to it when the
+     * card's title has none) and its SSL Check (M5 WP-4q). Null for the other cards. */
+    certificates(node: TopologyNode) {
+      if (!byServer(node)) return null
+      return (node.rows ?? []).map((row) => ({
+        key: row.key,
+        name: [
+          t('topology.node.boundCertificate', { name: row.binding.certificate_name }),
+          ...(row.binding.usage?.is_default ? [t('bindings.virtualServer.default')] : []),
+        ].join(' · '),
+        push: lastPush(row),
+        jobId: node.linkId === null ? (row.binding.last_job?.id ?? null) : null,
+        state: stateText(row),
+      }))
+    },
     /** The device a service card belongs to, shown after the plug icon; '' for other cards. */
     deviceName(node: TopologyNode): string {
-      return node.kind === 'service' ? (node.binding?.target_name ?? '') : ''
+      return node.kind === 'service' ? (bindingOf(node)?.target_name ?? '') : ''
     },
     usage(node: TopologyNode): { text: string; warn: boolean } | null {
       return serviceUsage(node, t)
@@ -139,7 +168,11 @@ export function useTopologyText() {
           ? t(`certs.status.${node.certificate.expiry_status}`)
           : t('topology.node.noPermissionShort')
       }
-      if (node.kind === 'service') return lastPush(node)
+      if (node.kind === 'service') {
+        // The worst of its certificates, like the card's colour.
+        const worst = node.rows?.find((row) => row.level === node.level)
+        return worst ? lastPush(worst) : ''
+      }
       return t(`topology.node.${TARGET_LABEL[node.level]}`)
     },
     caption(node: TopologyNode): string {
@@ -158,10 +191,9 @@ export function useTopologyText() {
         if (!target) return ''
         return [push.kind(target.kind), node.siteName, target.host].filter(Boolean).join(' · ')
       }
-      return t('topology.node.serviceMeta', {
-        version: versionText(node),
-        check: checkText(node),
-      })
+      // A FortiADC card says it for each certificate.
+      const row = byServer(node) ? undefined : node.rows?.[0]
+      return row ? stateText(row) : ''
     },
     countdown(node: TopologyNode): string | null {
       const cert = node.certificate

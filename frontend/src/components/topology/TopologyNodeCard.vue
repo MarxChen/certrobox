@@ -7,7 +7,7 @@
  */
 import { Certificate, Plug, Server } from '@vicons/tabler'
 import { Handle, Position } from '@xyflow/vue'
-import { NDropdown, NIcon, type DropdownOption } from 'naive-ui'
+import { NDropdown, NIcon, NTag, type DropdownOption } from 'naive-ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
@@ -30,6 +30,9 @@ const icon = computed(
 
 const usage = computed(() => text.usage(props.node))
 const group = computed(() => text.group(props.node))
+const tags = computed(() => text.tags(props.node))
+const certificates = computed(() => text.certificates(props.node) ?? [])
+const caption = computed(() => text.caption(props.node))
 
 const link = computed((): RouteLocationRaw | null => {
   const id = props.node.linkId
@@ -127,6 +130,16 @@ function choose(key: string | number): void {
         {{ text.title(node) }}
       </router-link>
       <span v-else>{{ text.title(node) }}</span>
+      <n-tag
+        v-for="tag in tags"
+        :key="tag"
+        class="tag"
+        size="small"
+        :bordered="false"
+        round
+      >
+        {{ tag }}
+      </n-tag>
     </div>
     <div
       v-for="line in group"
@@ -135,8 +148,31 @@ function choose(key: string | number): void {
     >
       {{ line }}
     </div>
-    <div class="crx-node__meta">
-      {{ text.caption(node) }}
+    <div
+      v-for="item in certificates"
+      :key="item.key"
+      class="crx-node__meta certificate"
+    >
+      <div>{{ item.name }}</div>
+      <div>
+        <router-link
+          v-if="item.jobId"
+          class="crx-link nodrag"
+          :to="{ name: 'push-job-detail', params: { id: item.jobId } }"
+        >
+          {{ item.push }}
+        </router-link>
+        <template v-else>
+          {{ item.push }}
+        </template>
+        · {{ item.state }}
+      </div>
+    </div>
+    <div
+      v-if="caption"
+      class="crx-node__meta"
+    >
+      {{ caption }}
     </div>
     <div
       v-if="usage"
@@ -185,6 +221,22 @@ function choose(key: string | number): void {
 .extra {
   margin-top: var(--space-1);
   overflow-wrap: anywhere;
+}
+
+.tag {
+  margin-left: var(--space-2);
+  vertical-align: middle;
+}
+
+/* One block per certificate, set off from the next by a hairline (M5 WP-4q). */
+.certificate {
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.certificate + .certificate {
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--hairline);
 }
 
 .usage--warn {

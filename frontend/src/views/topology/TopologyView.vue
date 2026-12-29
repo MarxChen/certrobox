@@ -31,6 +31,7 @@ import { targetsApi, type Target } from '@/api/targets'
 import { topologyApi, type OverviewTopology } from '@/api/topology'
 import ActionButton from '@/components/ActionButton.vue'
 import CardHeader from '@/components/CardHeader.vue'
+import { cellLines } from '@/components/cellLines'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { StatusLevel } from '@/components/status'
@@ -48,8 +49,8 @@ import {
   overviewGraph,
   targetGraph,
   viewFromQuery,
+  type ServiceRow,
   type TopologyGraph,
-  type TopologyNode,
   type TopologyView,
 } from '@/composables/topology'
 import { useApiError } from '@/composables/useApiError'
@@ -181,8 +182,9 @@ watch(
   { immediate: true },
 )
 
-const services = computed<TopologyNode[]>(() =>
-  (graph.value?.nodes ?? []).filter((n) => n.kind === 'service'),
+/** One per certificate of each service card (M5 WP-4q). */
+const services = computed<ServiceRow[]>(() =>
+  (graph.value?.nodes ?? []).flatMap((n) => n.rows ?? []),
 )
 
 // --- list beside the canvas -------------------------------------------------------------------
@@ -209,8 +211,8 @@ function toggleList(): void {
 }
 
 /** The row's certificate is one the caller may read (it is drawn as a card, not a name only). */
-function certificateReadable(row: TopologyNode): boolean {
-  const id = row.binding?.certificate_id
+function certificateReadable(row: ServiceRow): boolean {
+  const id = row.binding.certificate_id
   return (graph.value?.nodes ?? []).some((n) => n.kind === 'certificate' && n.certificate?.id === id)
 }
 
@@ -223,14 +225,14 @@ function filterTo(kind: TopologyView, id: string): void {
   window.scrollTo({ top: 0 })
 }
 
-function siteOf(node: TopologyNode): string {
+function siteOf({ binding }: ServiceRow): string {
   const target = graph.value?.nodes.find(
-    (n) => n.kind === 'target' && n.target?.id === node.binding?.target_id,
+    (n) => n.kind === 'target' && n.target?.id === binding.target_id,
   )
   return target?.siteName ?? ''
 }
 
-const columns = (): TableColumnDef<TopologyNode>[] => [
+const columns = (): TableColumnDef<ServiceRow>[] => [
   {
     key: 'certificate',
     title: t('topology.list.certificate'),
@@ -241,7 +243,6 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     // (M5 WP-2f K-2, owner's choice 2026-12-21; other tables still open the details).
     render: (row) => {
       const b = row.binding
-      if (!b) return ''
       return certificateReadable(row)
         ? tableAction(b.certificate_name, () => filterTo('certificate', b.certificate_id))
         : b.certificate_name
@@ -253,18 +254,16 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     defaultVisible: true,
     defaultWidth: 180,
     ellipsis: true,
-    render: (row) => {
-      const b = row.binding
-      return b ? tableAction(b.target_name, () => filterTo('target', b.target_id)) : ''
-    },
+    render: ({ binding: b }) =>
+      tableAction(b.target_name, () => filterTo('target', b.target_id)),
   },
   {
     key: 'service',
     title: t('topology.list.service'),
     defaultVisible: true,
-    defaultWidth: 120,
-    ellipsis: true,
-    render: (row) => (row.binding ? pushLabels.placed(row.binding) : ''),
+    // Room for a virtual server's name with its VDOM.
+    defaultWidth: services.value.some((row) => row.server !== null) ? 220 : 120,
+    render: (row) => cellLines(pushLabels.rowLines(row)),
   },
   {
     key: 'site',
@@ -280,7 +279,7 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     defaultVisible: true,
     defaultWidth: 200,
     render: (row) => {
-      const job = row.binding?.last_job
+      const job = row.binding.last_job
       const badge = h(StatusBadge, { status: row.level, label: text.lastPush(row) })
       return job
         ? h(RouterLink, { to: { name: 'push-job-detail', params: { id: job.id } } }, () => badge)
@@ -312,7 +311,6 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
     className: 'crx-nowrap',
     render: (row) => {
       const b = row.binding
-      if (!b) return ''
       return h(NSpace, { size: 4, wrap: false }, () => [
         certificateReadable(row)
           ? tableButton(
@@ -331,7 +329,7 @@ const columns = (): TableColumnDef<TopologyNode>[] => [
   },
 ]
 
-const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (e) =>
+const columnsCtl = useTableColumns<ServiceRow>('topology_bindings', columns, (e) =>
   message.error(t('preferences.saveFailed', { error: describe(e) })),
 )
 </script>
@@ -491,7 +489,7 @@ const columnsCtl = useTableColumns<TopologyNode>('topology_bindings', columns, (
             :columns="columnsCtl.tableColumns.value"
             :data="services"
             :loading="loading"
-            :row-key="(row: TopologyNode) => row.id"
+            :row-key="(row: ServiceRow) => row.key"
             :scroll-x="columnsCtl.scrollX.value"
             table-layout="fixed"
             :data-table-key="columnsCtl.tableKey"
