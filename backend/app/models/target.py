@@ -156,6 +156,9 @@ class Binding(Base):
             "observed_fingerprint IS NULL OR observed_fingerprint ~ '^[0-9a-f]{64}$'",
             name="observed_fingerprint_hex",
         ),
+        CheckConstraint(
+            "adds_entry IS NULL OR (scope -> adds_entry) IS NOT NULL", name="adds_entry_in_scope"
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -168,6 +171,11 @@ class Binding(Base):
     scope: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb"), default=dict
     )
+    # M5 WP-4k (migration 0024): the push adds the scope's entry beside those on the device
+    # (FortiADC: another member of a certificate group, for SNI) and the removal deletes it. The
+    # key of ``scope`` that numbers the entries (``DeviceDefinition.adds_entry``); NULL = the
+    # push replaces the certificate of what the scope names. Fixed once created, like the scope.
+    adds_entry: Mapped[str | None] = mapped_column(String(32))
     certificate_id: Mapped[uuid.UUID] = mapped_column(index=True)
     # Confirmation address in app.probe's format; Linux targets may have none.
     confirm: Mapped[str | None] = mapped_column(String(CONFIRM_MAX))

@@ -9,6 +9,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.models  # noqa: F401
@@ -526,6 +527,43 @@ async def test_server_checks_migration_round_trip(pg_server: PgServer, database:
             assert len(found) == len(cases) + 2
             for group, own in found:
                 assert own == (cases[group][2] if group in cases else "10.16.0.64:443")
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+    finally:
+        await engine.dispose()
+
+
+async def test_adds_entry_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0024 (M5 WP-4k): the bindings there are replace; the key must be one of the scope.
+    Downgrading refuses while a binding adds an entry."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    engine = create_async_engine(pg_server.url(database))
+    change = text("UPDATE binding SET adds_entry = :key")
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, "0023")
+        async with engine.begin() as conn:
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            await conn.execute(
+                text(
+                    "INSERT INTO binding (id, tenant_id, target_id, service, scope,"
+                    " certificate_id) VALUES (uuidv7(), :i, :i, 'cert_group',"
+                    ' \'{"group": "g", "member": 2}\', :i)'
+                ),
+                {"i": uuid.uuid4()},
+            )
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        with pytest.raises(IntegrityError, match="adds_entry_in_scope"):
+            async with engine.begin() as conn:
+                await conn.execute(change, {"key": "number"})
+        async with engine.begin() as conn:
+            assert await conn.scalar(text("SELECT adds_entry FROM binding")) is None
+            await conn.execute(change, {"key": "member"})
+        with pytest.raises(RuntimeError, match="add an entry"):
+            await asyncio.to_thread(command.downgrade, cfg, "0023")
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM binding"))
+        await asyncio.to_thread(command.downgrade, cfg, "0023")
         await asyncio.to_thread(command.upgrade, cfg, "head")
     finally:
         await engine.dispose()

@@ -17,10 +17,11 @@ not (M1a).
 
 import ipaddress
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
+from cryptography import x509
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import ColumnElement, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
@@ -53,7 +54,8 @@ from app.auth.client_ip import IPAddress
 from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.scope import read_filter
-from app.connectors.base import REPLACED_DETAIL, USED_BY_MAX
+from app.checker.hostname import named_for
+from app.connectors.base import REPLACED_DETAIL, USED_BY_MAX, find_option
 from app.connectors.devices import (
     DefinitionError,
     DeviceDefinition,
@@ -325,7 +327,8 @@ async def _binding_outs(
         )
         current = {cert_id: fingerprint for cert_id, fingerprint in result}
     used = await usages(
-        db, {b.id: Place(t.id, t.tenant_id, b.service, b.scope) for b, t, _ in rows}
+        db,
+        {b.id: Place(t.id, t.tenant_id, b.service, b.scope, b.adds_entry) for b, t, _ in rows},
     )
     per_server = await server_checks(db, [b.id for b, _, _ in rows])
     outs = []
@@ -398,6 +401,7 @@ def usage_out(usage: Usage | None) -> ScopeUsage | None:
         addresses=usage.addresses,
         client_sni=usage.client_sni,
         profiles=usage.profiles,
+        is_default=usage.is_default,
     )
 
 
@@ -418,6 +422,7 @@ def _binding_out(
         site_id=target.site_id,
         service=binding.service,
         scope=binding.scope,
+        adds_entry=binding.adds_entry is not None,
         certificate_id=binding.certificate_id,
         certificate_name=certificate_name,
         confirm=binding.confirm,
@@ -441,6 +446,7 @@ async def _server_confirms(
     target: Target,
     service: str,
     scope: dict[str, Any],
+    adds_entry: str | None,
     given: Sequence[ServerConfirmIn],
 ) -> dict[str, str | None]:
     """Server -> its SSL Check address, checked (M5 WP-4m). Only the servers the target's last
@@ -452,11 +458,47 @@ async def _server_confirms(
     names = {g.server for g in given}
     if len(names) != len(given):
         raise unprocessable(CONFIRMS_INVALID)
-    place = Place(target.id, target.tenant_id, service, scope)
+    place = Place(target.id, target.tenant_id, service, scope, adds_entry)
     usage = (await usages(db, {target.id: place})).get(target.id)
     if usage is None or not names <= set(usage.used_by):
         raise unprocessable("binding_server_unknown")
     return {g.server: None if g.confirm is None else _confirm(g.confirm) for g in given}
+
+
+async def _entry_free(
+    db: AsyncSession, target: Target, service: str, scope: dict[str, Any], adds_entry: str
+) -> None:
+    """M5 WP-4k (K-3): the last read must list the entries the new one goes beside, and none with
+    its number. The push asks the device again."""
+    row = await _inventory_row(db, target)
+    options = (
+        [] if row is None else InventoryRecord.model_validate(row.data).scopes.get(service, [])
+    )
+    option = find_option(options, scope, adds_entry)
+    if option is None:
+        raise unprocessable("binding_entry_list_unknown")
+    if option.scope == scope:
+        raise conflict("binding_entry_taken")
+
+
+async def _addresses_named(
+    db: AsyncSession, cert: Certificate, addresses: Iterable[str | None]
+) -> None:
+    """M5 WP-4k (K-5): the device picks an added certificate by the name the client asks for, so
+    an address without a domain of the certificate would check another one."""
+    hosts = [parse_target(address).host for address in addresses if address is not None]
+    if not hosts:
+        return
+    der = await db.scalar(
+        select(CertVersion.leaf_der).where(
+            CertVersion.id == cert.current_version_id, CertVersion.tenant_id == cert.tenant_id
+        )
+    )
+    if der is None:
+        return  # Nothing to push yet; the push checks its version again.
+    leaf = x509.load_der_x509_certificate(der)
+    if not all(named_for(leaf, host) for host in hosts):
+        raise unprocessable("binding_confirm_name")
 
 
 async def _store_server_confirms(
@@ -557,6 +599,7 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             remove_when_unused=sorted(d.remove_when_unused),
             scopes={s: m.model_json_schema() for s, m in d.scopes.items()},
             checks_per_server=list(d.checks_per_server),
+            adds_entry=dict(d.adds_entry),
             inventory=d.inventory,
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
@@ -996,7 +1039,10 @@ async def get_removal_check(
         )
     ok, reason, scope_found, out = _removal_check(binding, row.data, objects)
     mode = "unused"
-    if reason == "still_bound" and restore_object is not None:
+    if reason == "still_bound" and binding.adds_entry is not None:
+        # WP-4k: only the entry the push added goes away.
+        mode, ok, reason = "take_back", True, None
+    elif reason == "still_bound" and restore_object is not None:
         # WP-4c: the place gets back what it used before; other uses keep the certificate.
         mode = "restore"
         reason = None
@@ -1093,12 +1139,18 @@ async def create_binding(
         except DefinitionError as exc:
             raise _invalid("binding_scope_invalid", exc.fields) from None
         rec.details["scope"] = scope
+        adds_entry = None
+        if body.adds_entry:
+            rec.details["adds_entry"] = True
+            adds_entry = definition.adds_entry.get(body.service)
+            if adds_entry is None:
+                raise unprocessable("binding_adds_entry_unsupported")
         cert = await _certificate_for(db, principal, target, body.certificate_id)
         confirm = None if body.confirm is None else _confirm(body.confirm)
         if confirm is not None and body.confirms:
             raise unprocessable(CONFIRMS_INVALID)
         confirms = await _server_confirms(
-            db, definition, target, body.service, scope, body.confirms
+            db, definition, target, body.service, scope, adds_entry, body.confirms
         )
         taken = await db.scalar(
             select(Binding.id).where(
@@ -1110,11 +1162,15 @@ async def create_binding(
         )
         if taken is not None:
             raise conflict("binding_service_taken")
+        if adds_entry is not None:
+            await _entry_free(db, target, body.service, scope, adds_entry)
+            await _addresses_named(db, cert, [confirm, *confirms.values()])
         binding = Binding(
             tenant_id=target.tenant_id,
             target_id=target.id,
             service=body.service,
             scope=scope,
+            adds_entry=adds_entry,
             certificate_id=cert.id,
             confirm=confirm,
         )
@@ -1171,7 +1227,13 @@ async def update_binding(
         confirms: dict[str, str | None] | None = None
         if body.confirms is not None:
             confirms = await _server_confirms(
-                db, devices.get(target.kind), target, binding.service, binding.scope, body.confirms
+                db,
+                devices.get(target.kind),
+                target,
+                binding.service,
+                binding.scope,
+                binding.adds_entry,
+                body.confirms,
             )
         elif binding.confirm is not None and "confirm" in changes:
             confirms = {}  # One address for the whole binding again.
@@ -1184,6 +1246,10 @@ async def update_binding(
                 binding.confirm = None
         rec.details["changes"] = changes
         await db.flush()
+        if binding.adds_entry is not None and changes:
+            bound = await db.get_one(Certificate, binding.certificate_id)
+            rows = (await server_checks(db, [binding.id])).get(binding.id, [])
+            await _addresses_named(db, bound, [binding.confirm, *(r.confirm for r in rows)])
         await db.refresh(binding)
     return await _one_binding_out(db, devices, binding, target)
 

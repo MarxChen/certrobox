@@ -69,6 +69,9 @@ class PushJobOut(BaseModel):
     # Where the scope is used according to the target's last device read, which may be newer
     # than the job; None when that does not tell (M5 WP-4j).
     usage: ScopeUsage | None = None
+    # The binding adds the scope's entry instead of replacing one (M5 WP-4k); False once the
+    # binding is gone.
+    adds_entry: bool = False
 
 
 class PushStepOut(BaseModel):

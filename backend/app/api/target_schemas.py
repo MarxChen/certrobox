@@ -153,6 +153,10 @@ class BindingCreate(BaseModel):
     service: Service
     # Validated against the kind's ``scopes`` for this service (M5 WP-1); fixed once created.
     scope: Annotated[dict[str, Any], Field(max_length=8)] = Field(default_factory=dict)
+    # M5 WP-4k: the push adds the scope's entry beside those on the device (FortiADC: another
+    # certificate of the group, picked by SNI) instead of replacing one. The number of the entry
+    # must be free in the last read, and every address needs a domain of the certificate.
+    adds_entry: bool = False
     certificate_id: uuid.UUID
     confirm: Confirm | None = None
     # Instead of ``confirm``, for services checked per server (M5 WP-4m).
@@ -163,8 +167,8 @@ class BindingUpdate(BaseModel):
     """Absent fields stay; ``confirm: null`` removes the confirmation address. ``confirms`` is
     the whole list of addresses per server (M5 WP-4m) and takes the place of ``confirm``; a
     server with the same address as before keeps its last check. Changing the certificate clears
-    the current version (it was a version of the old certificate). The service and its scope
-    cannot change (W1-c): delete the binding and create another."""
+    the current version (it was a version of the old certificate). The service, its scope and
+    ``adds_entry`` cannot change (W1-c, K-9): delete the binding and create another."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -182,13 +186,15 @@ class ScopeUsage(BaseModel):
     FortiADC (M5 WP-4l), one entry per virtual server in ``used_by``, null where the read does
     not tell, empty when it tells for none: ``addresses`` where it listens (``<ip>:<ports>``),
     ``client_sni`` whether its client SSL profile requires clients to send SNI, ``profiles``
-    that profile (WP-4m)."""
+    that profile (WP-4m). ``is_default`` (WP-4k): of a group's several certificates, the one for
+    clients that ask for none of their domains."""
 
     used_by: list[str]
     read_at: datetime
     addresses: list[str | None] = []
     client_sni: list[bool | None] = []
     profiles: list[str | None] = []
+    is_default: bool = False
 
 
 class ServerCheckOut(BaseModel):
@@ -212,6 +218,8 @@ class BindingOut(BaseModel):
     site_id: uuid.UUID
     service: str
     scope: dict[str, Any]
+    # M5 WP-4k: the binding's push added (or will add) the scope's entry.
+    adds_entry: bool
     certificate_id: uuid.UUID
     certificate_name: str
     # The SSL Check address as entered (None = empty) and as used (WP-4c: an empty one on the
@@ -256,6 +264,8 @@ class DeviceKindOut(BaseModel):
     scopes: dict[str, dict[str, Any]] = {}
     # Services whose bindings have an SSL Check address per server (M5 WP-4m).
     checks_per_server: list[str] = []
+    # Services whose bindings may add an entry (M5 WP-4k), with the scope field that numbers them.
+    adds_entry: dict[str, str] = {}
     # The device's scope options can be read from it (M5 WP-2b, W2b-a).
     inventory: bool = False
 
@@ -298,8 +308,9 @@ class RemovalCheckOut(BaseModel):
 
     ``mode``: ``factory`` (bind the factory object again, WP-7), ``unused`` (delete the
     certificate when nothing uses it), ``restore`` (the place still uses it: bind what was
-    there before the push again, then delete it; M5 WP-4c) or ``unsupported``. For
-    ``unused``: ``removable`` is None until the device has been read."""
+    there before the push again, then delete it; M5 WP-4c), ``take_back`` (delete the entry the
+    binding's push added, then the certificate; the other entries stay; M5 WP-4k) or
+    ``unsupported``. For ``unused``: ``removable`` is None until the device has been read."""
 
     mode: str
     read_at: datetime | None = None
