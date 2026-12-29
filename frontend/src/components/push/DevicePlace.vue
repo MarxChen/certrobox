@@ -19,6 +19,8 @@ const props = defineProps<{
   option: ScopeOption
   /** The certificates of the read that are in the library. */
   certificates: readonly KnownCertificate[]
+  /** With a member still to be added (M5 WP-4k): those the group has now. */
+  present?: readonly ScopeOption[]
 }>()
 
 const { t } = useI18n()
@@ -60,6 +62,18 @@ const steps = computed(() => {
         >{{ step.note }}</span>
       </li>
     </ol>
+    <template v-if="present && present.length > 0">
+      <div class="place-title place-title--more">
+        {{ t('bindings.virtualServer.present') }}
+      </div>
+      <div
+        v-for="member in present"
+        :key="String(member.scope.member)"
+        class="place-present"
+      >
+        {{ pushLabels.groupMember(member, certificates) }}
+      </div>
+    </template>
   </div>
 </template>
 
@@ -75,6 +89,15 @@ const steps = computed(() => {
 .place-title {
   margin-bottom: var(--space-2);
   font-weight: 600;
+}
+
+.place-title--more {
+  margin-top: var(--space-3);
+}
+
+.place-present {
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
 }
 
 .place-steps {

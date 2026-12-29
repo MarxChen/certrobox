@@ -32,6 +32,25 @@ describe('M5 WP-4j where a FortiADC binding is', () => {
     expect([true, false, null].map(labels.clientSni)).toEqual(['啟用', '停用', '—'])
   })
 
+  it('says which certificate of a group is the default one (M5 WP-4k)', () => {
+    const several = { ...usage, is_default: true }
+    const binding = { service: 'cert_group', scope, usage: several } as unknown as Binding
+    expect(bindingRows([binding]).map(labels.row)[0]).toBe('Virtual Server（www-vs (root) · 預設）')
+    const option = (details: Record<string, string>) => ({
+      scope: { ...scope, member: 3 },
+      details,
+      used_by: [],
+      unsupported: null,
+    })
+    const known = [
+      { object_name: 'www-1', certificate_id: 'c', certificate_name: 'www', version_no: 2 },
+    ]
+    expect(labels.groupMember(option({ certificate: 'www-1', default: 'enable' }), known)).toBe(
+      'www（第 2 版） · 成員 3 · 預設',
+    )
+    expect(labels.groupMember(option({ certificate: 'by-hand' }), known)).toBe('by-hand · 成員 3')
+  })
+
   it('is one virtual server on its row, and names those that share it (M5 WP-4m)', () => {
     const own = { service: 'cert_group', scope: { ...scope, member: 2 }, usage }
     const binding = own as unknown as Binding

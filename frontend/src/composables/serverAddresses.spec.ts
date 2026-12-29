@@ -107,7 +107,7 @@ describe('serverAddresses', () => {
 describe('otherAddress', () => {
   it("warns of another server's address, not of what it cannot tell", () => {
     const at = (text: string, listens: string | null = '10.16.0.64:443') =>
-      otherAddress({ server: A, text, filled: null, listens })
+      otherAddress({ text, listens })
     expect(at('www.example.com@10.16.0.64:443')).toBeNull()
     expect(at('172.16.0.164:443')).toBe('10.16.0.64:443')
     expect(at('')).toBeNull()

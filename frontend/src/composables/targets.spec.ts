@@ -557,6 +557,9 @@ describe('M5 WP-2b what the device offers', () => {
     const shared = check({ mode: 'restore', removable: false, reason: 'group_shared', ...before })
     expect(removalNote(shared)).toBe('group_shared')
     // Not read yet; already taken off by hand; services without it.
+    // Only the group member the push added goes (M5 WP-4k).
+    const added = check({ mode: 'take_back' })
+    expect([removalState(added), removalNote(added)]).toEqual(['takeBack', 'takeBack'])
     expect(removalNote(check({ removable: null, ...before }))).toBe('unknownRestore')
     expect(removalNote(check(before))).toBe('removable')
     expect(removalNote(check({ removable: null }))).toBe('unknown')

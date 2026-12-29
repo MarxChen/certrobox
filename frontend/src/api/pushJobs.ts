@@ -59,6 +59,8 @@ export interface PushJob {
   /** Where the scope is used, from the target's last device read (M5 WP-4j); it may be newer
    * than the job. */
   usage?: ScopeUsage | null
+  /** The binding adds a certificate beside others (M5 WP-4k). */
+  adds_entry?: boolean
 }
 
 export interface PushStep {
@@ -100,6 +102,7 @@ export interface PushBinding {
   service: string
   scope: Record<string, string | number | boolean>
   usage?: ScopeUsage | null
+  adds_entry?: boolean
 }
 
 export interface PushRequest {

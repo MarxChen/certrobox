@@ -51,7 +51,24 @@ vi.mock('@/api/certificates', () => ({
       Promise.resolve({
         items: [
           { id: 'c-www', name: 'www.example.com', site_ids: [] },
-          { id: 'c-other', name: 'other.example.com', site_ids: [] },
+          {
+            id: 'c-other',
+            name: 'other.example.com',
+            site_ids: [],
+            current_version: {
+              subject_dn: 'CN=other.example.com',
+              san: [{ type: 'dns', value: 'other.example.com' }],
+            },
+          },
+          {
+            id: 'c-wild',
+            name: 'wildcard',
+            site_ids: [],
+            current_version: {
+              subject_dn: 'O=Example',
+              san: [{ type: 'dns', value: '*.example.org' }],
+            },
+          },
         ],
       }),
   },
@@ -75,6 +92,7 @@ const KIND = {
   inventory: true,
   services: ['cert_group'],
   checks_per_server: ['cert_group'],
+  adds_entry: { cert_group: 'member' },
   scopes: {
     cert_group: {
       type: 'object',
@@ -391,5 +409,102 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
         { server: 'vd1: www-vs', confirm: '172.16.0.164:443' },
       ],
     })
+  })
+})
+
+describe('M5 WP-4k adding a certificate for another domain (SNI)', () => {
+  const ADD = '加一張其他網域的憑證（SNI）'
+  /** The switch after its label (the hint names it too, elsewhere). */
+  async function toggle(): Promise<void> {
+    const [first] = el.querySelectorAll<HTMLElement>('[role="switch"]')
+    first?.click()
+    await settle()
+  }
+
+  it('asks after a virtual server is picked, off at first, also when it has a binding', async () => {
+    await open([BOUND])
+    expect(text()).not.toContain(ADD)
+    await pick(1, 'vd1: www-vs')
+    expect(text()).toContain(ADD)
+    expect(text()).toContain('這個 Virtual Server 已經綁定憑證')
+    await toggle()
+    // Another binding, not a change of the one there.
+    expect(text()).not.toContain('這個 Virtual Server 已經綁定憑證')
+    expect(certificate()).toBeNull()
+    // Asked again for each server.
+    await pick(1, 'vd1: api-vs')
+    expect(text()).not.toContain('推送時新增')
+  })
+
+  it('shows the new member with those that stay, and sends it with a domain', async () => {
+    await open([BOUND])
+    await pick(1, 'vd1: www-vs')
+    await toggle()
+    expect(text()).toContain('成員2推送時新增')
+    expect(text()).toContain('群組裡現有的憑證（不會變動）www.example.com（第 3 版） · 成員 1')
+    expect(text()).toContain('www-vs (root) 使用同一個憑證群組')
+    await pick(2, 'c-other')
+    expect(address()).toEqual({ 'www-vs (vd1)': 'other.example.com@172.16.0.164:443' })
+    expect(text()).not.toContain('設備依網域選用這張憑證，位址前面要有它的網域')
+    await save('新增')
+    expect(updateBinding).not.toHaveBeenCalled()
+    expect(createBinding).toHaveBeenCalledWith('t1', {
+      service: 'cert_group',
+      scope: { ...SHARED, member: 2 },
+      adds_entry: true,
+      certificate_id: 'c-other',
+      confirms: [
+        { server: 'root: www-vs', confirm: 'other.example.com@10.16.0.64:443' },
+        { server: 'vd1: www-vs', confirm: 'other.example.com@172.16.0.164:443' },
+      ],
+    })
+  })
+
+  it('goes back to replacing when switched off', async () => {
+    await open([])
+    await pick(1, 'vd1: www-vs')
+    await toggle()
+    await pick(2, 'c-other')
+    await toggle()
+    expect(text()).not.toContain('推送時新增')
+    expect(address()).toEqual({ 'www-vs (vd1)': '172.16.0.164:443' })
+    await save('新增')
+    expect(createBinding.mock.calls[0]?.[1]).toMatchObject({ scope: SHARED })
+    expect(createBinding.mock.calls[0]?.[1]).not.toHaveProperty('adds_entry')
+  })
+
+  it('asks for the domain of a wildcard certificate, also of the other servers', async () => {
+    await open([])
+    await pick(1, 'vd1: www-vs')
+    await toggle()
+    await pick(2, 'c-wild')
+    expect(address()).toEqual({
+      'www-vs (root)': '10.16.0.64:443',
+      'www-vs (vd1)': '172.16.0.164:443',
+    })
+    expect(text()).toContain('這張憑證的網域：*.example.org')
+    await type('www-vs (root)', 'www.example.org@10.16.0.64:443')
+    await type('www-vs (vd1)', 'www.example.org@172.16.0.164:443')
+    expect(text()).not.toContain('這張憑證的網域：')
+  })
+
+  it('shows where a binding not pushed yet will be, and warns when its domain changes', async () => {
+    const usage = { used_by: ['vd1: api-vs'], read_at: READ.read_at ?? '' }
+    const added = {
+      ...BOUND,
+      scope: { ...OWN, member: 2 },
+      adds_entry: true,
+      certificate_id: 'c-wild',
+      certificate_name: 'wildcard',
+      checks: [{ server: 'vd1: api-vs', confirm: 'api.example.org@172.16.0.165:443' }],
+      usage,
+    } as unknown as Binding
+    await open([added], added, 'vd1: api-vs')
+    expect(text()).toContain('成員2推送時新增')
+    expect(text()).toContain('by-hand · 成員 1')
+    expect(text()).not.toContain(ADD)
+    expect(text()).not.toContain('這張憑證的網域：')
+    await pick(1, 'c-other')
+    expect(text()).toContain('這張憑證的網域：other.example.com')
   })
 })

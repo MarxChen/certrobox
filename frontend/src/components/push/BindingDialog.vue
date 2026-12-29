@@ -20,6 +20,10 @@
  * the library. A virtual server whose certificate group is already bound opens that binding: the
  * device has one certificate there, so saving changes the binding instead of adding another.
  *
+ * M5 WP-4k: instead, a certificate for another domain can be added to the group (SNI). The device
+ * picks it by the domain the client asks for, so every address gets a domain of the certificate.
+ * What a binding does, replace or add, is fixed once it is created (K-9).
+ *
  * A new binding whose place is picked from a read older than ten minutes reads the device by
  * itself, once per opening (M5 WP-4f): the last list stays usable meanwhile, and after a failure.
  */
@@ -51,6 +55,15 @@ import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import DevicePlace from '@/components/push/DevicePlace.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
+import {
+  addedAt,
+  asksForDomain,
+  certificateDomains,
+  firstDomain,
+  groupMembers,
+  isAdded,
+  memberToAdd,
+} from '@/composables/addedMember'
 import { storedAddress, targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
 import {
   addressLeftOut,
@@ -187,8 +200,17 @@ const readText = computed(() => {
   })
 })
 const options = computed(() => inventoryOptions(inventory.value?.inventory, service.value))
-const pickedOption = computed(
-  () => options.value.find((o) => scopeKey(o.scope) === picked.value) ?? null,
+/** FortiADC: add a certificate to the group of the picked virtual server (M5 WP-4k). */
+const adds = ref(false)
+const toAdd = computed(() =>
+  byServer.value && (props.kind?.adds_entry ?? {})[BY_VIRTUAL_SERVER] !== undefined
+    ? memberToAdd(options.value, server.value, props.bindings)
+    : null,
+)
+const pickedOption = computed(() =>
+  adds.value
+    ? toAdd.value
+    : (options.value.find((o) => scopeKey(o.scope) === picked.value) ?? null),
 )
 const unsupportedLabel = (code: string) =>
   te(`bindings.inventory.unsupported.${code}`) ? t(`bindings.inventory.unsupported.${code}`) : code
@@ -235,9 +257,10 @@ const unusedWarning = computed(() =>
 
 watch(service, () => {
   picked.value = null
+  adds.value = false
   gone.value = false
 })
-const pickedKey = computed(() => (pickedOption.value ? picked.value : null))
+const pickedKey = computed(() => (pickedOption.value ? scopeKey(pickedOption.value.scope) : null))
 // By key: the same place in a new read must not undo what was typed since it was picked.
 watch(pickedKey, () => {
   const option = pickedOption.value
@@ -256,6 +279,7 @@ watch(pickedKey, () => {
 watch(manual, (on) => {
   if (!byServer.value) return
   picked.value = null
+  adds.value = false
   server.value = null
   gone.value = false
   if (!on) scopeValues.value = initialValues(scopeFields.value)
@@ -311,8 +335,18 @@ watch(ownAddress, (next) => {
 const place = computed(() => {
   if (pickedOption.value) return pickedOption.value
   const scope = props.binding?.scope ?? toBody(scopeFields.value, scopeValues.value)
-  return options.value.find((o) => sameScope(o.scope, scope as ScopeOption['scope'])) ?? null
+  const found = options.value.find((o) => sameScope(o.scope, scope as ScopeOption['scope']))
+  // Not pushed yet: where its member will be.
+  return found ?? (props.binding?.adds_entry ? addedAt(options.value, props.binding.scope) : null)
 })
+/** The certificate is picked by domain: added by the form, or by the binding it changes. */
+const byDomain = computed(() => adds.value || existing.value?.adds_entry === true)
+/** The domains of the chosen certificate; null: it is not among those loaded. */
+const domains = computed(() => {
+  const chosen = certificates.value.find((c) => c.id === certificateId.value)
+  return chosen?.current_version ? certificateDomains(chosen.current_version) : null
+})
+const domain = computed(() => (byDomain.value ? firstDomain(domains.value ?? []) : null))
 const perServer = computed(
   () => service.value !== null && (props.kind?.checks_per_server ?? []).includes(service.value),
 )
@@ -326,9 +360,11 @@ const servers = computed<Listening | null>(() => {
 })
 const addresses = ref<ServerAddress[]>([])
 function fillAddresses(from: readonly ServerAddress[]): void {
-  addresses.value = servers.value ? serverAddresses(servers.value, existing.value, from) : []
+  addresses.value = servers.value
+    ? serverAddresses(servers.value, existing.value, from, domain.value)
+    : []
 }
-watch([servers, () => existing.value?.id], ([, id], [, before]) =>
+watch([servers, () => existing.value?.id, domain], ([, id], [, before]) =>
   // A binding that exists shows its own addresses.
   fillAddresses(id === before ? addresses.value : []),
 )
@@ -339,9 +375,12 @@ const asksAddress = computed(
 const leftOut = computed(() => addressLeftOut(existing.value, addresses.value))
 function addressWarning(address: ServerAddress): string | null {
   const right = otherAddress(address)
-  return right === null
-    ? null
-    : t('bindings.confirmOtherServer', { server: serverText(address.server), address: right })
+  if (right !== null) {
+    return t('bindings.confirmOtherServer', { server: serverText(address.server), address: right })
+  }
+  return byDomain.value && domains.value !== null && !asksForDomain(address.text, domains.value)
+    ? t('bindings.confirmNeedsDomain', { domains: domains.value.join(t('common.listSeparator')) })
+    : null
 }
 
 // The form is about one virtual server; the others that share its certificate are named, and their
@@ -356,13 +395,13 @@ const shown = computed(() => splitAddresses(addresses.value, mainServer.value))
 const othersText = computed(() =>
   shown.value.others.length === 0
     ? null
-    : t('bindings.virtualServer.sharedWith', {
+    : t(`bindings.virtualServer.${byDomain.value ? 'sharedAdd' : 'sharedWith'}`, {
         names: shown.value.others.map((a) => serverText(a.server)).join(t('common.listSeparator')),
       }),
 )
 const showOthers = ref(false)
 /** An address to look at is never hidden; once corrected, it stays in view. */
-const othersWarn = computed(() => shown.value.others.some((a) => otherAddress(a) !== null))
+const othersWarn = computed(() => shown.value.others.some((a) => addressWarning(a) !== null))
 watch(mainServer, () => {
   showOthers.value = false
 })
@@ -371,6 +410,11 @@ const boundPlace = computed(() =>
   props.binding?.service === BY_VIRTUAL_SERVER && place.value && place.value.used_by.length > 0
     ? place.value
     : null,
+)
+const boundPresent = computed(() =>
+  boundPlace.value && isAdded(boundPlace.value)
+    ? groupMembers(options.value, boundPlace.value.scope)
+    : [],
 )
 
 // --- reading the device (by the button, or by itself: M5 WP-4f) --------------------------------
@@ -471,6 +515,7 @@ watch(show, (open) => {
   filledCertificate = null
   confirmAddress.value = props.binding?.confirm ?? ownAddress.value ?? ''
   picked.value = null
+  adds.value = false
   server.value = null
   filled.value = ownAddress.value
   manual.value = false
@@ -512,6 +557,7 @@ async function save(): Promise<void> {
           ...(scopeFields.value.length > 0
             ? { scope: toBody(scopeFields.value, scopeValues.value) }
             : {}),
+          ...(adds.value ? { adds_entry: true } : {}),
           certificate_id: certificateId.value,
           ...checks,
         })
@@ -597,12 +643,15 @@ async function save(): Promise<void> {
         :server="mainServer"
         :option="boundPlace"
         :certificates="inventory?.certificates ?? []"
+        :present="boundPresent"
       />
       <template v-if="byServer">
         <virtual-server-picker
           v-if="!manual"
           v-model="picked"
           v-model:server="server"
+          v-model:adds="adds"
+          :to-add="toAdd"
           :options="options"
           :certificates="inventory?.certificates ?? []"
           :bindings="bindings"

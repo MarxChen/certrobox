@@ -450,13 +450,15 @@ export interface PlaceStep {
   kind: 'server' | 'profile' | 'group' | 'member' | 'certificate'
   /** Null when the device did not tell. */
   name: string | null
-  /** `create`: a push creates it; `default`: the group's default member. */
-  note: 'create' | 'default' | null
+  /** `create`: a push creates it; `add`: a push adds it (M5 WP-4k); `default`: the group's default
+   * member. */
+  note: 'create' | 'add' | 'default' | null
 }
 
 /** Where the picked member is on the device, for the form's tree. */
 export function placeSteps(server: string, option: ScopeOption): PlaceStep[] {
-  return [
+  const added = option.details.added === 'enable'
+  const steps: PlaceStep[] = [
     { kind: 'server', name: serverText(server), note: null },
     { kind: 'profile', name: profileOf(server, option), note: null },
     {
@@ -467,10 +469,13 @@ export function placeSteps(server: string, option: ScopeOption): PlaceStep[] {
     {
       kind: 'member',
       name: String(option.scope.member),
-      note: option.details.default ? 'default' : null,
+      note: added ? 'add' : option.details.default ? 'default' : null,
     },
-    { kind: 'certificate', name: option.details.certificate ?? null, note: null },
   ]
+  // A member still to be added has no certificate in use.
+  return added
+    ? steps
+    : [...steps, { kind: 'certificate', name: option.details.certificate ?? null, note: null }]
 }
 
 /** The member to pick with its virtual server: the only one, if it can be bound. With several
@@ -488,15 +493,24 @@ export function blockedReason(members: readonly ScopeOption[]): string | null {
 
 /** What the delete dialog offers for removing the certificate from the device (W2b-b):
  * `factory` (bind the device's own again), `removable`, `restore` (still used there, but what
- * was there before the push is put back first; M5 WP-4c), `blocked` (still used), `unknown`
- * (the device has not been read), `none` (not offered). */
-export type RemovalState = 'factory' | 'removable' | 'restore' | 'blocked' | 'unknown' | 'none'
+ * was there before the push is put back first; M5 WP-4c), `takeBack` (still used there, in the
+ * group member the push added, which goes; M5 WP-4k), `blocked` (still used), `unknown` (the
+ * device has not been read), `none` (not offered). */
+export type RemovalState =
+  | 'factory'
+  | 'removable'
+  | 'restore'
+  | 'takeBack'
+  | 'blocked'
+  | 'unknown'
+  | 'none'
 
 export function removalState(check: RemovalCheck | null | undefined): RemovalState {
   if (!check || check.mode === 'unsupported') return 'none'
   if (check.mode === 'factory') return 'factory'
   if (check.removable === null) return 'unknown'
   if (!check.removable) return 'blocked'
+  if (check.mode === 'take_back') return 'takeBack'
   return check.mode === 'restore' ? 'restore' : 'removable'
 }
 
@@ -505,6 +519,8 @@ export function removalNote(check: RemovalCheck | null | undefined): string | nu
   switch (removalState(check)) {
     case 'removable':
       return 'removable'
+    case 'takeBack':
+      return 'takeBack'
     case 'restore':
       return check?.restore_group ? 'restoreGroup' : 'restore'
     case 'unknown':

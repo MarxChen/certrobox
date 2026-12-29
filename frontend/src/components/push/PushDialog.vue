@@ -112,7 +112,7 @@ async function send(): Promise<void> {
         :show-icon="false"
         class="gap"
       >
-        {{ t('push.dialog.shared', { names: sharing }) }}
+        {{ t(`push.dialog.${binding?.adds_entry ? 'sharedAdd' : 'shared'}`, { names: sharing }) }}
       </n-alert>
       <n-alert
         v-if="error"

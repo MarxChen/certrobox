@@ -41,11 +41,13 @@ export function listeningOf({ usage, checks }: Binding): Listening {
 }
 
 /** The fields for the servers of a place; `binding` is the one it has, `current` the fields so
- * far, whose typed addresses stay. */
+ * far, whose typed addresses stay. `domain` (M5 WP-4k) is written before the address of a
+ * certificate that the device picks by it. */
 export function serverAddresses(
   servers: Listening,
   binding: Binding | null,
   current: readonly ServerAddress[],
+  domain: string | null = null,
 ): ServerAddress[] {
   const stored = new Map((binding?.checks ?? []).map((c) => [c.server, c.confirm]))
   // One address for the whole binding, from before each server had its own.
@@ -53,9 +55,13 @@ export function serverAddresses(
   const takesShared = (listens: string | null) =>
     shared !== null &&
     (servers.size === 1 || (listens !== null && listensOn(listens, shared) === true))
+  const suggested = (listens: string | null) => {
+    const address = firstAddress(listens)
+    return address !== null && domain !== null ? `${domain}@${address}` : address
+  }
   return [...servers].map(([server, listens]) => {
     const own = stored.get(server)
-    const next = own !== undefined ? own : takesShared(listens) ? shared : firstAddress(listens)
+    const next = own !== undefined ? own : takesShared(listens) ? shared : suggested(listens)
     const before = current.find((a) => a.server === server)
     if (before === undefined) return { server, listens, text: next ?? '', filled: next }
     // A new read with the same address: one the person emptied stays empty.
@@ -88,7 +94,10 @@ export function addressLeftOut(
 
 /** Where the device says the server listens, when the address typed for it is another; null when
  * it is right, or when that cannot be told. */
-export function otherAddress({ listens, text }: ServerAddress): string | null {
+export function otherAddress({
+  listens,
+  text,
+}: Pick<ServerAddress, 'listens' | 'text'>): string | null {
   return listens !== null && listensOn(listens, text) === false ? listens : null
 }
 

@@ -51,6 +51,9 @@ export interface DeviceKind {
   /** Services whose certificate several servers of the device present, each with an SSL Check
    * address of its own (FortiADC virtual servers, M5 WP-4m). */
   checks_per_server?: string[]
+  /** Services whose bindings may add a certificate beside those there (SNI, M5 WP-4k), with the
+   * scope field that numbers them. */
+  adds_entry?: Record<string, string>
 }
 
 /** One scope a binding may take, as the device reported it (M5 WP-2b). */
@@ -108,13 +111,17 @@ export interface ScopeUsage {
   client_sni?: (boolean | null)[]
   /** Likewise the client SSL profile of each (M5 WP-4m). */
   profiles?: (string | null)[]
+  /** Of a group's several certificates (SNI, M5 WP-4k), the one for clients that ask for none of
+   * their domains. */
+  is_default?: boolean
 }
 
 /** Whether deleting a binding can also remove its certificate from the device (M5 WP-2b). */
 export interface RemovalCheck {
   /** `restore` (M5 WP-4c): the place still uses the certificate; the removal puts back what it
-   * used before the push, then deletes the certificate. */
-  mode: 'factory' | 'unused' | 'restore' | 'unsupported'
+   * used before the push, then deletes the certificate. `take_back` (M5 WP-4k): it deletes the
+   * group member the push added, then the certificate. */
+  mode: 'factory' | 'unused' | 'restore' | 'take_back' | 'unsupported'
   read_at: string | null
   /** For `unused`: null until the device has been read. */
   removable: boolean | null
@@ -250,6 +257,8 @@ export interface Binding {
   service: string
   /** Empty for services without a scope. */
   scope: BindingScope
+  /** The push added (or will add) this place beside others (M5 WP-4k); it never replaces one. */
+  adds_entry?: boolean
   certificate_id: string
   certificate_name: string
   /** The SSL Check address as entered (`host`, `host:port`, `host@ip:port`); null = empty. */
@@ -283,6 +292,7 @@ export interface ServerConfirm {
 export interface BindingCreate {
   service: string
   scope?: Record<string, unknown>
+  adds_entry?: boolean
   certificate_id: string
   confirm?: string | null
   /** Instead of `confirm` for the services in `checks_per_server`. */

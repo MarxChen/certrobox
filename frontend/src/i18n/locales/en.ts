@@ -1769,6 +1769,7 @@ const en: typeof zhTW = {
     confirmServersHint:
       'Where the virtual server presents its certificate; checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; when every virtual server sharing the certificate has none, the push reads the device settings back instead.',
     confirmOtherServer: 'This address is not "{server}"; on the device it is {address}. That is fine behind NAT or a load balancer. If it is wrong, a push stops before the device is changed.',
+    confirmNeedsDomain: 'The device picks this certificate by domain: put one of its domains before the address, or it cannot be checked. Format: domain{\'@\'}IP:port; domains of this certificate: {domains}',
     confirmBefore: 'The SSL Check address used so far, {address}, belongs to none of these virtual servers. Once saved, the addresses below are used.',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
@@ -1782,6 +1783,7 @@ const en: typeof zhTW = {
     },
     checkAddressDefault: '(empty) {address}',
     checkAddressNotSet: 'Not set',
+    checkedElsewhere: 'Address checked: {address}',
     checkNow: 'SSL Check',
     checking: 'Checking…',
     checkNowLabel: 'Run SSL Check now on "{service}" of "{target}"',
@@ -1814,7 +1816,13 @@ const en: typeof zhTW = {
       'Also remove this certificate from the device (put back what was there before the push, then delete it)',
     removeFromDeviceRestoreHint:
       'A remove job puts back what the bound location used before the push while it still uses the certificate CertRoboX pushed, checks it, then deletes the certificate and its intermediate group. A certificate someone chose since is left alone. A certificate that something else on the device or another binding still uses is kept. The binding is deleted only when it succeeds; otherwise it stays and the push records show why. There is no rollback.',
+    removeFromDeviceTakeBack:
+      'Also remove this certificate from the device (only the group member CertRoboX added)',
+    removeFromDeviceTakeBackHint:
+      'A remove job takes the member the push added out of the certificate group, checks it, then deletes the certificate and its intermediate group. The other certificates of the group and the default one stay as they are. A member that someone gave another certificate since is left alone. A certificate that something else on the device or another binding still uses is kept. The binding is deleted only when it succeeds; otherwise it stays and the push records show why. There is no rollback.',
     removal: {
+      takeBack:
+        'As read at {time}, the certificate group still uses this certificate. Once removed, clients of its domains get the default certificate of the group instead and browsers will warn; the other certificates of the group are not affected.',
       restore:
         'As read at {time}, the bound location still uses this certificate. The removal first puts back "{certificate}", used before the push. The site will use it, and it may have expired: check its expiry on the device first.',
       restoreGroup:
@@ -1929,14 +1937,21 @@ const en: typeof zhTW = {
       },
       notes: {
         create: 'Created by the push',
+        add: 'Added by the push',
         default: 'Default',
       },
+      present: 'Certificates in the group now (they stay)',
+      add: 'Add a certificate for another domain (SNI)',
+      addHint:
+        '(Off: replace the certificate in use. On: keep the certificates there and add one more; the device chooses by the domain the client asks for)',
       onDevice: 'On the device: {name}',
       unread: 'Shown after reading the device',
       willCreate:
         'This client SSL profile uses the built-in certificate group "{group}" now. The push creates the certificate group above with the new certificate and makes the client SSL profile use it. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push.',
       sharedWith:
         '{names} share this one certificate on the device: a push gives them the new one too. Only if none of them presents it afterwards do they all go back to the previous one.',
+      sharedAdd:
+        '{names} use the same certificate group: a push adds the new certificate there too, and the ones they have stay. Only if none of them presents it afterwards is the added member taken out again.',
       showOthers: 'Show SSL Check addresses',
       hideOthers: 'Hide',
       otherAddress: 'SSL Check address of {server}',
@@ -2094,6 +2109,9 @@ const en: typeof zhTW = {
       unreachable: 'The SSL Check address does not answer',
       confirm_wrong_address: 'The SSL Check address is wrong: it is not where the device serves this service, so the push stopped before the device was changed. The steps name the right address. Behind NAT, the address has to present the certificate this service uses now (a factory certificate is the same on every device and proves nothing). Clear it when no check is needed',
       confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service uses now. Check the address, or clear it when no check is needed',
+      confirm_name_not_covered: 'The domain of the SSL Check address is not in the certificate to push, so the push stopped before changing the device. The device chooses the certificate by domain: use "domain of the certificate{\'@\'}IP:port"',
+      confirm_name_taken: 'Another certificate of the group already has the domain of the SSL Check address and the device would go on using it, so the push stopped before changing the device. To replace that one, delete this binding and add it again with "Add a certificate for another domain (SNI)" off',
+      entry_taken: 'Another certificate uses this member number of the certificate group by now (perhaps added on the device); nothing was changed. Read the device again, then delete this binding and add it again',
     },
     warnings: {
       binding_not_new: 'Read back after the push, the device settings use another certificate (someone may have changed them meanwhile)',
@@ -2111,6 +2129,8 @@ const en: typeof zhTW = {
       title: 'Push now',
       intro:
         'Push certificate "{certificate}" to "{service}" on "{target}". The site is checked before and after the push, and the previous certificate is restored on failure.',
+      sharedAdd:
+        '{names} use the same certificate group and all have this certificate after the push; the others of the group stay. If at least one presents it, it stays and those that did not are named; only if none does, the device goes back to how it was before the push.',
       shared:
         '{names} share one certificate on the device and all get the new one. If at least one presents it after the push, it stays and the others are named; only if none does, the previous certificate is restored.',
       versionLabel: 'Version',
@@ -2463,6 +2483,13 @@ const en: typeof zhTW = {
     binding_service_unsupported: 'This kind of device has no such service',
     binding_service_taken: 'This service already has a certificate bound',
     binding_confirms_invalid: 'This service does not take an SSL Check address per virtual server',
+    binding_confirm_name:
+      'The SSL Check address needs a domain of this certificate, as domain{\'@\'}IP:port. The device chooses the certificate by domain: another domain, or an IP alone, would check another certificate',
+    binding_adds_entry_unsupported: 'This service has only one certificate; none can be added',
+    binding_entry_list_unknown:
+      'The last read of the device does not have this certificate group. Read the device again first',
+    binding_entry_taken:
+      'This member number of the certificate group is in use. Read the device again, then retry',
     binding_server_unknown:
       'As last read from the device, one of these virtual servers does not use this certificate group. Read the device again before changing the SSL Check addresses',
     binding_scope_invalid: 'The service location is not valid; check the marked fields',
