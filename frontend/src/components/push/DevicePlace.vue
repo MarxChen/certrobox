@@ -8,7 +8,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { KnownCertificate, ScopeOption } from '@/api/targets'
-import { placeSteps } from '@/composables/targets'
+import { placeSteps, replacedGroup } from '@/composables/targets'
 import { usePushLabels } from '@/composables/usePushLabels'
 import { knownCertificate } from '@/composables/virtualServers'
 
@@ -19,7 +19,8 @@ const props = defineProps<{
   option: ScopeOption
   /** The certificates of the read that are in the library. */
   certificates: readonly KnownCertificate[]
-  /** With a member still to be added (M5 WP-4k): those the group has now. */
+  /** With a member still to be added (M5 WP-4k): those the group has now. With a group still to be
+   * created (M5 WP-4p): those it takes over from the group in use. */
   present?: readonly ScopeOption[]
 }>()
 
@@ -64,7 +65,7 @@ const steps = computed(() => {
     </ol>
     <template v-if="present && present.length > 0">
       <div class="place-title place-title--more">
-        {{ t('bindings.virtualServer.present') }}
+        {{ t(`bindings.virtualServer.${replacedGroup(option) === null ? 'present' : 'carried'}`) }}
       </div>
       <div
         v-for="member in present"

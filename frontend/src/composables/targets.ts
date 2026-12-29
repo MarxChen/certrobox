@@ -354,9 +354,10 @@ export function unusedOption(
 export interface VirtualServerChoice {
   name: string
   members: ScopeOption[]
-  /** The group a push can create for it, when its own client SSL profile uses a built-in one
-   * (M5 WP-4c T-1); null when there is nothing to create. */
-  create: ScopeOption | null
+  /** The group a push can create for it alone (M5 WP-4c, WP-4p), with a member for each
+   * certificate it takes over from the group its client SSL profile uses now; empty when there is
+   * nothing to create. */
+  creates: ScopeOption[]
 }
 
 /** The virtual servers of a FortiADC read, by name, each with its group's members in the
@@ -373,25 +374,39 @@ export function virtualServers(options: readonly ScopeOption[]): VirtualServerCh
     .map(([name, all]) => ({
       name,
       members: all.filter((m) => replacedGroup(m) === null),
-      create: all.find((m) => replacedGroup(m) !== null) ?? null,
+      creates: all.filter((m) => replacedGroup(m) !== null),
     }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
-/** A push there creates the certificate group (M5 WP-4b S-6): the built-in group the client
- * SSL profile uses now, or null for a group that is on the device. */
+/** A push there creates the certificate group (M5 WP-4b S-6): the group the client SSL profile uses
+ * now, or null for a group that is on the device. */
 export function replacedGroup(option: ScopeOption | null | undefined): string | null {
   return option?.details.replaced_group ?? null
 }
 
-/** The members to choose from: those on the device, or the group a push will create when the
- * person switched that on (M5 WP-4c T-1). */
+/** Whether a certificate group of its own would free a virtual server from something: the one it
+ * uses is built in, is shared by all VDOMs or serves other virtual servers too (M5 WP-4p O-1). */
+export function gainsOwnGroup(choice: VirtualServerChoice | null | undefined): boolean {
+  if (!choice || choice.creates.length === 0) return false
+  const { members } = choice
+  return (
+    // The list was cut before the group in use.
+    members.length === 0 ||
+    members.some(
+      (m) => m.unsupported === 'built_in' || m.used_by.length > 1 || isGlobalGroup(m.scope),
+    )
+  )
+}
+
+/** The members to choose from: those on the device, or those of the group a push will create for
+ * the virtual server (M5 WP-4c T-1, WP-4p). */
 export function offeredMembers(
   choice: VirtualServerChoice | null | undefined,
   create: boolean,
 ): ScopeOption[] {
   if (!choice) return []
-  return create && choice.create ? [choice.create] : choice.members
+  return create && choice.creates.length > 0 ? choice.creates : choice.members
 }
 
 /** A FortiADC certificate group created in `global` (M5 WP-4i): every VDOM shares it, so a push
@@ -520,13 +535,16 @@ export function removalNote(check: RemovalCheck | null | undefined): string | nu
     case 'removable':
       return 'removable'
     case 'takeBack':
-      return 'takeBack'
+      // The push created the group too, and nothing else needs it (M5 WP-4p).
+      return check?.restore_group ? 'takeBackGroup' : 'takeBack'
     case 'restore':
       return check?.restore_group ? 'restoreGroup' : 'restore'
     case 'unknown':
       return check?.restore_object ? 'unknownRestore' : 'unknown'
     case 'blocked':
-      return check?.reason ?? 'still_bound'
+      return check?.reason === 'previous_gone' && check.restore_group
+        ? 'group_gone'
+        : (check?.reason ?? 'still_bound')
     default:
       return null
   }

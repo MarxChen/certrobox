@@ -67,6 +67,7 @@ from app.connectors.base import (
     DEVICE_API_ERROR,
     DEVICE_TIMEOUT,
     DEVICE_UNREACHABLE,
+    REPLACED_DETAIL,
     ConnectorRegistry,
 )
 from app.connectors.devices import DeviceDefinition, DeviceRegistry, default_connectors
@@ -412,6 +413,7 @@ async def _message(
         tls_pins=pins,
         scope=dict(binding.scope),
         adds_entry=binding.adds_entry,
+        shared_store=binding.shared_store,
     )
     deadline = now + JOB_DEADLINE
     if job.job_type is PushJobType.CLEANUP:
@@ -537,11 +539,13 @@ async def setting_before(
     T-5): the ``previous`` of the newest push that found none of ``objects`` (the names the
     binding's pushes uploaded) there. None when no push tells, or when the kind does not put it
     back (``remove_restores``). A record without an object for a binding whose push added its
-    place (``Binding.adds_entry``, WP-4k): there was nothing, so the removal deletes it."""
+    place (``Binding.adds_entry``, WP-4k): there was nothing, so the removal deletes it.
+
+    A push that created the place itself (``REPLACED_DETAIL``) tells it whatever it found: what
+    was used before may have had the same object (M5 WP-4p)."""
     if binding.service not in definition.remove_restores or not objects:
         return None
-    if binding.adds_entry is not None:
-        return BindingRecord(service=binding.service)
+    adds = binding.adds_entry is not None
     results = await db.scalars(
         select(PushJob.result)
         .where(
@@ -555,10 +559,17 @@ async def setting_before(
     )
     for raw in results:
         previous = raw.get("previous") if isinstance(raw, dict) else None
-        name = previous.get("object_name") if isinstance(previous, dict) else None
-        if isinstance(name, str) and name and name not in objects:
-            return BindingRecord.model_validate(previous)
-    return None
+        if not isinstance(previous, dict):
+            continue
+        record = BindingRecord.model_validate(previous)
+        name, replaced = record.object_name, record.details.get(REPLACED_DETAIL)
+        if adds:
+            if not name:
+                details = {} if replaced is None else {REPLACED_DETAIL: replaced}
+                return BindingRecord(service=binding.service, details=details)
+        elif name and (name not in objects or replaced is not None):
+            return record
+    return BindingRecord(service=binding.service) if adds else None
 
 
 async def store_inventory(
@@ -715,10 +726,11 @@ async def finish_job(
             minutes = (await load_settings(db)).push_retry_minutes
             job.next_retry_at = now + timedelta(minutes=minutes)
     removed = job.job_type is PushJobType.REMOVE and outcome in REMOVED
+    if result is not None and result.inventory is not None and target is not None:
+        # W2b-b: what a removal read before deleting (who still uses the certificate). WP-4p:
+        # what a push or removal read after it changed which places the device has.
+        await store_inventory(db, target, result.inventory, now, None)
     if job.job_type is PushJobType.REMOVE:
-        if result is not None and result.inventory is not None and target is not None:
-            # W2b-b: what the removal read before deleting (who still uses the certificate).
-            await store_inventory(db, target, result.inventory, now, None)
         pins_change = await _unpin_removed(db, devices, target, job, outcome)
         if removed and binding is not None:
             await _delete_removed_binding(db, binding, job, trace_id)

@@ -17,7 +17,7 @@ not (M1a).
 
 import ipaddress
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
@@ -424,6 +424,7 @@ def _binding_out(
         service=binding.service,
         scope=binding.scope,
         adds_entry=binding.adds_entry is not None,
+        shared_store=binding.shared_store,
         certificate_id=binding.certificate_id,
         certificate_name=certificate_name,
         confirm=binding.confirm,
@@ -601,6 +602,7 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             scopes={s: m.model_json_schema() for s, m in d.scopes.items()},
             checks_per_server=list(d.checks_per_server),
             adds_entry=dict(d.adds_entry),
+            shared_places=dict(d.shared_places),
             inventory=d.inventory,
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
@@ -1000,16 +1002,27 @@ def _on_device(data: dict[str, Any], name: str) -> bool:
     return record.truncated or any(o.name == name for o in record.objects)
 
 
-def _group_has_others(binding: Binding, data: dict[str, Any]) -> bool:
-    """The certificate group the push created holds other members by now (FortiADC): it cannot
-    be taken away without what they serve."""
+def _group_there(binding: Binding, data: dict[str, Any], group: str) -> bool:
+    """The certificate group was there at the stored read (FortiADC), as ``_on_device``."""
+    record = InventoryRecord.model_validate(data)
+    options = record.scopes.get(binding.service, [])
+    return record.truncated or any(o.scope.get("group") == group for o in options)
 
-    def group(scope: dict[str, Any]) -> dict[str, Any]:
+
+def _group_has_others(binding: Binding, data: dict[str, Any], before: str) -> bool:
+    """The certificate group the push created holds certificates by now that the group ``before``
+    it does not (FortiADC): it cannot be taken away without what they serve. No two groups of a
+    device have one name."""
+
+    def group(scope: Mapping[str, Any]) -> dict[str, Any]:
         return {name: value for name, value in scope.items() if name != "member"}
 
     options = InventoryRecord.model_validate(data).scopes.get(binding.service, [])
+    held = {o.details.get("certificate") for o in options if o.scope.get("group") == before}
     return any(
-        o.scope != binding.scope and group(dict(o.scope)) == group(dict(binding.scope))
+        o.scope != binding.scope
+        and group(o.scope) == group(binding.scope)
+        and o.details.get("certificate") not in held
         for o in options
     )
 
@@ -1041,16 +1054,23 @@ async def get_removal_check(
     ok, reason, scope_found, out = _removal_check(binding, row.data, objects)
     mode = "unused"
     if reason == "still_bound" and binding.adds_entry is not None:
-        # WP-4k: only the entry the push added goes away.
+        # WP-4k: only the entry the push added goes away; its group too when that was created
+        # for it and holds nothing else of its own (WP-4p).
         mode, ok, reason = "take_back", True, None
+        if restore_group is not None and _group_has_others(binding, row.data, restore_group):
+            restore_group = None
     elif reason == "still_bound" and restore_object is not None:
         # WP-4c: the place gets back what it used before; other uses keep the certificate.
         mode = "restore"
         reason = None
-        if not _on_device(row.data, restore_object):
+        if restore_group is not None:
+            # WP-4p: the group from before is used again, with the certificates it has now.
+            if not _group_there(binding, row.data, restore_group):
+                reason = "previous_gone"
+            elif _group_has_others(binding, row.data, restore_group):
+                reason = "group_shared"
+        elif not _on_device(row.data, restore_object):
             reason = "previous_gone"
-        elif restore_group is not None and _group_has_others(binding, row.data):
-            reason = "group_shared"
         ok = reason is None
     return RemovalCheckOut(
         mode=mode,
@@ -1146,6 +1166,11 @@ async def create_binding(
             adds_entry = definition.adds_entry.get(body.service)
             if adds_entry is None:
                 raise unprocessable("binding_adds_entry_unsupported")
+        if body.shared_store:
+            rec.details["shared_store"] = True
+            place = definition.shared_places.get(body.service)
+            if place is None or scope.get(place[0]) == place[1]:
+                raise unprocessable("binding_shared_store_unsupported")
         cert = await _certificate_for(db, principal, target, body.certificate_id)
         confirm = None if body.confirm is None else _confirm(body.confirm)
         if confirm is not None and body.confirms:
@@ -1172,6 +1197,7 @@ async def create_binding(
             service=body.service,
             scope=scope,
             adds_entry=adds_entry,
+            shared_store=body.shared_store,
             certificate_id=cert.id,
             confirm=confirm,
         )

@@ -122,19 +122,19 @@ def test_the_name_with_the_vdom(versions: Versions) -> None:
 async def test_each_place_has_its_own_objects(
     adc: FakeFortiADC, versions: Versions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """G-2, G-3: ``root``, a VDOM and the GUI get the same certificate; taking it off one leaves
-    the others as they were."""
+    """G-2, O-8: ``root``, a VDOM and the GUI get the same certificate, each under its own name;
+    taking it off one leaves the others as they were."""
     as_factory(monkeypatch, adc)
     adc.enable_vdoms(VDOM)
     material = cert_material(versions.material())
     first = await push(adc, versions, ROOT)
     second = await push(adc, versions, VDOM)
-    assert (first, second) == (object_name(material), vdom_object_name(material, VDOM))
+    assert (first, second) == tuple(vdom_object_name(material, v) for v in (ROOT, VDOM))
     adc.requests.clear()
     result = await agent().run(job(versions, adc, "management"))
     assert result.outcome is Outcome.SUCCESS, result
     third = adc.settings["https-server-cert"]
-    assert third == vdom_object_name(material, GLOBAL)
+    assert third == object_name(material)
     # Only the uploads name ``global``; the marker and the group are written without a VDOM.
     assert views_written(adc) == {GLOBAL, None}
     assert {q for m, _, q, _ in adc.requests if m == "GET" and f"vdom={GLOBAL}" in q} == set()
@@ -174,25 +174,28 @@ async def test_a_vdom_does_not_use_the_global_certificate(
 
 
 async def test_a_second_push_uses_what_is_there(adc: FakeFortiADC, versions: Versions) -> None:
-    """Also after the plain name became free: no second copy."""
+    """No second copy; nor of one from before WP-4p, whose name does not have the VDOM (O-8)."""
     adc.enable_vdoms(VDOM)
-    first = await push(adc, versions, ROOT)
-    second = await push(adc, versions, VDOM)
-    adc.member(ROOT).update(member(FACTORY))
-    adc.root.ca_groups.clear()
-    adc.root.cas.clear()
-    del adc.root.local[first]
+    name = await push(adc, versions, VDOM)
     adc.member(VDOM).update(member(FACTORY))
-    assert await push(adc, versions, VDOM) == second
-    assert owned(adc, VDOM) == chain_of(second)
-    assert len(adc.imported) == 2
+    assert await push(adc, versions, VDOM) == name
+    assert owned(adc, VDOM) == chain_of(name)
+    assert len(adc.imported) == 1
+    view = adc.views[VDOM]
+    older = object_name(cert_material(versions.material()))
+    view.local[older] = view.local.pop(name)
+    adc.member(VDOM).update(member(FACTORY))
+    assert await push(adc, versions, VDOM) == older
+    assert len(adc.imported) == 1
 
 
 @pytest.mark.parametrize("kind", ["local", "cas", "ca_groups"])
 async def test_a_name_taken_elsewhere(adc: FakeFortiADC, versions: Versions, kind: str) -> None:
-    """The certificate's own name, or one its chain would get."""
+    """The certificate's own name, or one its chain would get. In ``global`` there is another
+    name left, in a VDOM there is none."""
     adc.enable_vdoms(VDOM, OTHER)
     material = cert_material(versions.material())
+    plain = object_name(material)
 
     def take(vdom: str, name: str) -> None:
         if kind == "local":
@@ -202,17 +205,15 @@ async def test_a_name_taken_elsewhere(adc: FakeFortiADC, versions: Versions, kin
         else:
             adc.views[vdom].ca_groups[group_name(name)] = {}
 
-    take(OTHER, object_name(material))
-    t = target(adc, scope_of(VDOM))
-    obj = await connector().upload(t, "cert_group", material)
-    name = vdom_object_name(material, VDOM)
+    take(OTHER, plain)
+    share_group(adc, VDOM)
+    obj = await connector().upload(target(adc, SHARED_SCOPE), "cert_group", material)
+    name = vdom_object_name(material, GLOBAL)
     assert (obj.object_name, obj.details) == (name, {GROUP_DETAIL: group_name(name)})
 
-    # G-4: the name with the VDOM is taken too: refused before anything is written.
-    adc.views[VDOM].local.clear()
-    adc.views[VDOM].cas.clear()
-    adc.views[VDOM].ca_groups.clear()
-    take(ROOT, name)
+    # G-4: refused before anything is written.
+    t = target(adc, scope_of(VDOM))
+    take(ROOT, vdom_object_name(material, VDOM))
     adc.requests.clear()
     with pytest.raises(ConnectorError) as exc:
         await connector().upload(t, "cert_group", material)
@@ -224,7 +225,7 @@ async def test_replaced_chains_in_two_vdoms(adc: FakeFortiADC, versions: Version
     """The names after the chain's content do not collide either."""
     adc.enable_vdoms(VDOM)
     material = cert_material(versions.material())
-    names = {ROOT: object_name(material), VDOM: vdom_object_name(material, VDOM)}
+    names = {vdom: vdom_object_name(material, vdom) for vdom in (ROOT, VDOM)}
     for vdom, name in names.items():
         obj = await connector().upload(target(adc, scope_of(vdom)), "cert_group", material)
         assert obj.object_name == name

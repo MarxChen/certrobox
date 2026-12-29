@@ -147,14 +147,24 @@ async def check_until_match(
 
 
 async def check_until_gone(
-    target: Target, absent: Collection[str], plan: PostcheckPlan, tools: CheckTools
+    target: Target,
+    absent: Collection[str],
+    plan: PostcheckPlan,
+    tools: CheckTools,
+    rightful: Collection[str] = (),
 ) -> CheckRecord:
-    """After a removal: repeat with back-off until no address serves any of ``absent``."""
+    """After a removal: repeat with back-off until no address serves any of ``absent``.
+    ``rightful`` (M5 WP-4p): public keys of the certificates the device now uses there; one of
+    ``absent`` with such a key is the certificate from before, not one left behind."""
     attempts: list[CheckAttempt] = []
     for wait in [plan.first_wait, *plan.intervals]:
         if wait > 0:
             await tools.sleep(wait)
-        attempt = await check_once(target, (), tools, absent=absent)
+        attempt, leaves = await check_with_leaves(target, (), tools, absent=absent)
+        back = {sha256 for sha256, key in public_keys(leaves).items() if key in rightful}
+        if back:
+            judged = verdict_gone(attempt.addresses, set(absent) - back)
+            attempt = attempt.model_copy(update={"verdict": judged})
         attempts.append(attempt)
         if attempt.verdict is Verdict.MATCH:
             break

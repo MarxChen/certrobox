@@ -96,6 +96,9 @@ class TargetSpec(_Message):
     # (``TargetInfo.adds_entry``: the scope's key that numbers the entries). Messages without it
     # still parse.
     adds_entry: ScopeKey | None = None
+    # M5 WP-4p: keep the certificate where the whole device can use it
+    # (``TargetInfo.shared_store``). Messages without it still parse.
+    shared_store: bool = False
 
     @model_validator(mode="after")
     def _adds_entry(self) -> Self:

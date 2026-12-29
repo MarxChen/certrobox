@@ -171,6 +171,7 @@ async function open(
   bindings: Binding[],
   binding: Binding | null = null,
   rowServer: string | null = null,
+  kind: DeviceKind = KIND,
 ): Promise<void> {
   const show = ref(false)
   el = document.createElement('div')
@@ -181,7 +182,7 @@ async function open(
         show: show.value,
         'onUpdate:show': (value: boolean) => (show.value = value),
         target: TARGET,
-        kind: KIND,
+        kind,
         binding,
         taken: bindings.map((b) => b.service),
         bindings,
@@ -506,5 +507,209 @@ describe('M5 WP-4k adding a certificate for another domain (SNI)', () => {
     expect(text()).not.toContain('這張憑證的網域：')
     await pick(1, 'c-other')
     expect(text()).toContain('這張憑證的網域：other.example.com')
+  })
+})
+
+describe('M5 WP-4p a certificate group of its own, and where the certificate is kept', () => {
+  const HOMES = { ...KIND, shared_places: { cert_group: ['vdom', 'global'] } } as DeviceKind
+  const LABEL = '為這個 Virtual Server 建立自己的憑證群組'
+  const CREATED = 'crx-p2-vd1_certgrp'
+  const WWW = 'vd1: www-vs'
+  const own = (member: number) => ({ group: CREATED, member, vdom: 'vd1' })
+  const places = READ.inventory?.scopes.cert_group ?? []
+  const second = {
+    scope: { ...SHARED, member: 2 },
+    details: { ...places[0]?.details, certificate: 'mail-20270303' },
+    used_by: places[0]?.used_by ?? [],
+    unsupported: null,
+  }
+  const created = (member: number, certificate: string) => ({
+    scope: own(member),
+    details: {
+      certificate,
+      profile: 'p2',
+      addresses: '172.16.0.164:443',
+      replaced_group: 'sites',
+      ...(member === 1 ? { default: 'enable' } : {}),
+    },
+    used_by: [WWW],
+    unsupported: null as string | null,
+  })
+  const one = created(1, 'www-20270202')
+  const read = (...options: unknown[]) =>
+    ({
+      ...READ,
+      inventory: { truncated: false, scopes: { cert_group: [...places, ...options] } },
+    }) as unknown as TargetInventory
+  const adding = (bindings: Binding[] = []) => open(bindings, null, null, HOMES)
+  const switches = () => [...el.querySelectorAll<HTMLElement>('[role="switch"]')]
+  async function toggle(at: number): Promise<void> {
+    switches()[at]?.click()
+    await settle()
+  }
+  const sent = () => createBinding.mock.calls[0]?.[1] as Record<string, unknown>
+
+  it('is what a virtual server of a shared group gets, also when that group is bound', async () => {
+    inventory.mockResolvedValue(read(one))
+    await adding([BOUND])
+    expect(text()).not.toContain(LABEL)
+    await pick(1, WWW)
+    expect(switches()[0]?.getAttribute('aria-checked')).toBe('true')
+    expect(text()).toContain(LABEL)
+    expect(text()).toContain(
+      `推送時會在設備上建立憑證群組「${CREATED}」，再讓 Client SSL Profile「p2」從「sites」改用它`,
+    )
+    expect(text()).toContain(`憑證群組${CREATED}推送時建立`)
+    // A binding of its own; the other virtual server is not in it.
+    expect(text()).not.toContain('已經綁定憑證')
+    expect(text()).not.toContain('共用設備上的同一張憑證')
+    expect(address()).toEqual({ 'www-vs (vd1)': '172.16.0.164:443' })
+    await save('新增')
+    expect(createBinding).toHaveBeenCalledWith('t1', {
+      service: 'cert_group',
+      scope: own(1),
+      certificate_id: 'c-www',
+      confirms: [{ server: WWW, confirm: '172.16.0.164:443' }],
+    })
+    expect(updateBinding).not.toHaveBeenCalled()
+  })
+
+  it('changes the shared group when switched off, and asks again for the next server', async () => {
+    inventory.mockResolvedValue(read(one))
+    await adding([BOUND])
+    await pick(1, WWW)
+    await toggle(0)
+    expect(text()).toContain('這個 Virtual Server 已經綁定憑證「www.example.com」')
+    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
+    expect(text()).not.toContain('推送時會在設備上建立')
+    // Its group is its own already.
+    await pick(1, 'vd1: api-vs')
+    expect(text()).not.toContain(LABEL)
+    await pick(1, WWW)
+    expect(switches()[0]?.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('opens the binding whose next push creates the group', async () => {
+    inventory.mockResolvedValue(read(one))
+    const pending = { ...BOUND, id: 'b2', scope: own(1), checks: [] } as unknown as Binding
+    await adding([pending])
+    await pick(1, WWW)
+    expect(text()).toContain('這個 Virtual Server 已經綁定憑證「www.example.com」')
+    await save('儲存')
+    expect(updateBinding).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes over the other certificates of the group (SNI)', async () => {
+    inventory.mockResolvedValue(read(second, one, created(2, 'mail-20270303')))
+    await adding()
+    await pick(1, WWW)
+    expect(optionsOf(2)).toEqual([
+      'www.example.com（第 3 版） · 成員 1 · 預設',
+      'mail-20270303 · 成員 2',
+    ])
+    await pick(2, JSON.stringify([['group', CREATED], ['member', 2], ['vdom', 'vd1']]))
+    expect(text()).toContain('從原本的群組帶過來的憑證')
+    expect(text()).toContain('請各自新增綁定）www.example.com（第 3 版） · 成員 1 · 預設')
+    await pick(3, 'c-other')
+    await save('新增')
+    expect(sent()).toMatchObject({ scope: own(2), certificate_id: 'c-other' })
+  })
+
+  it('can get another certificate beside those it takes over', async () => {
+    inventory.mockResolvedValue(read(second, one, created(2, 'mail-20270303')))
+    await adding()
+    await pick(1, WWW)
+    await toggle(1)
+    expect(text()).toContain(`憑證群組${CREATED}推送時建立`)
+    expect(text()).toContain('成員3推送時新增')
+    expect(text()).toContain('從「sites」改用它')
+    await pick(2, 'c-other')
+    await save('新增')
+    expect(sent()).toEqual({
+      service: 'cert_group',
+      scope: own(3),
+      adds_entry: true,
+      certificate_id: 'c-other',
+      confirms: [{ server: WWW, confirm: 'other.example.com@172.16.0.164:443' }],
+    })
+  })
+
+  it('is not offered when other virtual servers use the profile, and says which', async () => {
+    const both = { ...one, used_by: [WWW, 'vd1: api-vs'], unsupported: 'shared_profile' }
+    inventory.mockResolvedValue(read(both))
+    await adding()
+    await pick(1, WWW)
+    expect(text()).toContain(
+      '不能為這個 Virtual Server 建立自己的憑證群組，因為 api-vs (vd1) 也使用它的 Client SSL Profile「p2」',
+    )
+    expect(text()).not.toContain('（開啟：這個 Virtual Server 改用自己的憑證群組')
+    // The shared group can still be changed.
+    await save('新增')
+    expect(sent()).toMatchObject({ scope: SHARED })
+  })
+
+  it('is offered as soon as a new read of the device tells of it', async () => {
+    await adding()
+    await pick(1, WWW)
+    expect(text()).not.toContain(LABEL)
+    inventory.mockResolvedValue(read(one))
+    await press('從設備讀取')
+    expect(text()).toContain(LABEL)
+    await save('新增')
+    expect(sent()).toMatchObject({ scope: own(1) })
+  })
+
+  it('keeps the certificate in the VDOM unless Global is chosen', async () => {
+    inventory.mockResolvedValue(read(one))
+    await adding()
+    expect(text()).not.toContain('憑證放在')
+    await pick(1, WWW)
+    expect(optionsOf(3)).toEqual(['vd1（只有這個 VDOM 使用）', 'Global（所有 VDOM 共用）'])
+    expect(selects()[3]?.dataset.value).toBe('vdom')
+    expect(text()).toContain('設備上的名稱會加上 VDOM')
+    await pick(3, 'global')
+    expect(text()).toContain('設備上的名稱不加 VDOM')
+    await save('新增')
+    expect(sent()).toMatchObject({ scope: own(1), shared_store: true })
+  })
+
+  it('has no choice for a group of Global, and starts over with another server', async () => {
+    inventory.mockResolvedValue(read(one))
+    await adding()
+    await pick(1, WWW)
+    await pick(3, 'global')
+    await toggle(0)
+    expect(optionsOf(3)).toEqual(['Global（所有 VDOM 共用）'])
+    expect(text()).toContain('這個憑證群組建在 Global')
+    await save('新增')
+    expect(sent()).not.toHaveProperty('shared_store')
+    await adding()
+    await pick(1, 'vd1: api-vs')
+    expect(selects()[3]?.dataset.value).toBe('vdom')
+  })
+
+  it('shows where a binding keeps its certificate, which cannot be changed', async () => {
+    const kept = { ...BOUND, scope: OWN, shared_store: true, checks: [] } as unknown as Binding
+    await open([kept], kept, 'vd1: api-vs', HOMES)
+    expect(selects()[2]?.dataset.value).toBe('global')
+    expect(text()).toContain('建立後不能修改；要換位置請刪除這個綁定再新增。')
+    await save('儲存')
+    expect(updateBinding.mock.calls[0]?.[1]).not.toHaveProperty('shared_store')
+  })
+
+  it('does not ask on a unit without virtual domains', async () => {
+    const plain = {
+      scope: { group: 'sites', member: 1, vdom: 'root' },
+      details: { certificate: 'by-hand', profile: 'p' },
+      used_by: ['www-vs'],
+      unsupported: null,
+    }
+    inventory.mockResolvedValue({
+      ...READ,
+      inventory: { truncated: false, scopes: { cert_group: [plain] } },
+    })
+    await adding()
+    await pick(1, 'www-vs')
+    expect(text()).not.toContain('憑證放在')
   })
 })

@@ -4725,3 +4725,49 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 - 自己調過的欄寬照舊保留；在表頭右緣按兩下會回到新的預設寬度。
 
 內容：前端 `topology.ts`、`useTopologyText.ts`、`TopologyNodeCard.vue`、`TopologyView.vue`、`bindingRows.ts`、`usePushLabels.ts`、`useBindingCheck.ts`、`TargetDetailView.vue`、`CertificateBindingsCard.vue`、`TargetInventoryCard.vue`、文字；後端 `app/push/last_read.py`、`target_schemas.py`、`routes/targets.py`（只加 `certificates`）；`docs/ui/components/TopologyCanvas.md`、`docs/connectors/fortiadc.md`、`status.md`、README。沒有改推送、回滾、資料表、Connector 介面與工作協定。
+
+結果：PR #111（2026-12-30 00:51 合併，main `135e462`）。crx-dev 實測 8 項通過（2026-12-30 01:13），手動檢查 7 項進行中。
+
+## M5 WP-4p：每個 Virtual Server 自己的憑證群組，憑證位置可選
+
+範圍：專案負責人 2026-12-29 18:12 修正之前的兩點認知：VDOM 也可以有自己的憑證，不是只有 Global；一個 Virtual Server 用自己的憑證群組比較好，因為共用時牽動太多，尤其多 VDOM 又用 SNI。計畫 2026-12-30 00:27 核准（「獨立群組，憑證位置可選」）。分支 `feat/m5-wp4p-fortiadc-own-group`，從 main `135e462` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| O-1 | 新增綁定時，Virtual Server 使用共用、全域或內建的群組，就出現開關「為這個 Virtual Server 建立自己的憑證群組」，預設開啟。關閉時照原本的做法：共用群組一起換，內建群組不能綁定（取代 WP-4c T-1「只有內建群組才出現，預設關閉」） |
+| O-2 | 開關下面寫明推送會建立哪個群組、改哪一個 Client SSL Profile；樹狀圖顯示建立後的樣子 |
+| O-3 | 原本的群組有多張憑證（SNI）時，新群組帶著同樣的成員、編號與預設憑證，只換選到的那一張 |
+| O-4 | 同一個 VDOM 裡有別的 Virtual Server 使用同一個 Client SSL Profile 時不建立，列出是哪一個，請先在設備上複製 Profile。不自動複製 Profile，也不改 Virtual Server |
+| O-5 | 回滾與從設備移除：Profile 改回推送前的群組（共用的也一樣），再刪除建立的群組 |
+| O-6 | 群組建在 Virtual Server 所在的 VDOM，名稱加上 VDOM。已建立的群組不改名 |
+| O-7 | 「憑證放在」：這個 VDOM（預設）或 Global（所有 VDOM 共用）。沒有開 VDOM 時不顯示；沿用全域的共用群組時固定是 Global |
+| O-8 | 放在 VDOM 的憑證名稱一律在日期前加上 VDOM（取代 WP-4g G-3「重複才加」）；放在 Global 的不加，重複時才加 `global`。設備上已有的物件不改名 |
+| O-9 | 憑證位置建立後不能改，要改請刪除綁定再新增 |
+
+預設放在 VDOM 的理由：VDOM 通常用來分開不同單位，放在 Global 的憑證連同私鑰每個 VDOM 都能使用。
+
+修訂先前的決定：WP-4j P-7（共用綁定）仍適用於沿用共用群組的情況，但不再是唯一的做法；WP-4c T-1 由 O-1 取代；WP-4g G-3 由 O-8 取代；WP-4b V-4（使用 `global` 群組的 Profile 不建立群組）由 O-1、O-3 取代，當時擔心的「其他網域失去憑證」由帶著原本的成員解決。
+
+設備的行為（寫入探測 7，2026-12-30 00:28，8.0.4，`804-vd1`，只用測試物件，結束時全部刪除）：
+
+- VDOM 的 Client SSL Profile 可以使用全域群組、改用 VDOM 自己的群組，再改回去。
+- VDOM 的群組可以同時放 VDOM 與全域的憑證，搭配全域的中繼群組。
+- 建立群組時可以一次放多個成員、指定編號，預設的那一個放最後。
+- 使用中的群組不能刪除（-23）。
+
+判讀：
+
+- 開關只在有差別時出現：群組已經是這個 Virtual Server 自己的，就不顯示。新增綁定時自動重讀設備後才發現可以建立的，也預設開啟。
+- 綁定的範圍寫著要建立的群組名稱，就是同意（沿用 WP-4c T-4）。有人在設備上把 Profile 改到別的群組，而建立的群組沒人使用時，下次推送會重新建立並改用它。
+- 對外已經是同一張憑證、但群組還沒建立時，推送照樣執行，不會因為憑證相同就提早結束。
+- 帶過來的憑證不會自動更新，表單寫明要各自新增綁定。
+- 加一張憑證（SNI）可以同時建立群組，但取代內建群組時不行，先推送第一張再加。
+- 移除時，建立的群組裡有推送前的群組沒有的憑證，就不移除（`group_shared`）；移除的正是加進去的那一張時，只刪除那個成員。
+- 移除後 SSL Check 看到同一張憑證，而換回的群組現在用的就是它時，算正確。
+- 建立或刪除群組後，crx-agent 重新讀取設備，中控台存下結果，畫面不必再按一次「從設備讀取」。
+- 原本的共用綁定不自動轉換。Virtual Server 離開共用群組後，共用綁定不再檢查它（`confirm_server_gone`）。
+- WP-4p 之前存的群組名稱（不含 VDOM）仍可推送，新增綁定只提供新的名稱。
+
+資料：migration `0025` `binding.shared_store`（預設 false，現有的綁定不變）。工作協定的 `TargetSpec` 與 `TargetInfo` 多一個選填欄位 `shared_store`，設備定義多 `shared_places`；沒有增減 Connector 的方法。API 新增錯誤代碼 `binding_shared_store_unsupported`。
+
+限制：從共用群組分出 Virtual Server 的完整推送、回滾與移除只用模擬設備測過，還沒有實機驗證；7.6.8 沒有探測過指定多個成員的編號。

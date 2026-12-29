@@ -5,23 +5,29 @@
  * member; picking the server fills in the rest from the last read of the device and shows it
  * (`DevicePlace`). A group with several certificates (SNI) asks which one. The binding still
  * stores the group and the member (S-5), so two virtual servers sharing a group, in one VDOM or
- * in several, share one binding (M5 WP-4j); the form names the others. For a server whose own
- * profile uses a built-in group, a switch (off at first) leads to the group a push will create
- * (S-6, M5 WP-4c T-1): the binding then names that group, which is the person's consent.
+ * in several, share one binding (M5 WP-4j); the form names the others.
+ *
+ * M5 WP-4p (O-1): a server that uses a built-in or a shared group gets a group of its own, unless
+ * the person switches that off. The binding then names the group the push creates, which is the
+ * person's consent; the text below tells what changes on the device (O-2). It takes over the
+ * other certificates of the group in use (O-3). A client SSL profile that several servers use is
+ * not split: the person is told which ones, and what to do (O-4).
  *
  * M5 WP-4k (K-1): another switch, off at first, adds a certificate for another domain to the
  * group instead of replacing one; the form gives the member it will get (`toAdd`).
  */
 import { NAlert, NFormItem, NSelect, NSwitch, NText } from 'naive-ui'
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { Binding, KnownCertificate, ScopeOption } from '@/api/targets'
+import type { KnownCertificate, ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DevicePlace from '@/components/push/DevicePlace.vue'
 import {
   blockedReason,
+  gainsOwnGroup,
   offeredMembers,
+  profileOf,
   replacedGroup,
   scopeKey,
   serverText,
@@ -29,14 +35,11 @@ import {
   virtualServers,
 } from '@/composables/targets'
 import { usePushLabels } from '@/composables/usePushLabels'
-import { bindingAt } from '@/composables/virtualServers'
 
 const props = defineProps<{
   options: readonly ScopeOption[]
   /** The certificates of the read that are in the library. */
   certificates: readonly KnownCertificate[]
-  /** The target's bindings: a place that has one is opened with it. */
-  bindings: readonly Binding[]
   /** When the device was last read, under the list. */
   readText: string
   read: boolean
@@ -60,22 +63,27 @@ const pushLabels = usePushLabels()
 const server = defineModel<string | null>('server', { default: null })
 /** The push adds a certificate to the group; asked again for each server. */
 const adds = defineModel<boolean>('adds', { default: false })
-/** The push creates the certificate group; asked again for each server. */
-const create = ref(false)
+/** The push creates a certificate group for the server alone; asked again for each server. */
+const create = defineModel<boolean>('create', { default: false })
 const choices = computed(() => virtualServers(props.options))
 const choice = computed(() => choices.value.find((c) => c.name === server.value) ?? null)
 const members = computed(() => offeredMembers(choice.value, create.value))
 const member = computed(() => members.value.find((m) => scopeKey(m.scope) === picked.value) ?? null)
+
+/** A group of its own is worth having, and why a push cannot create it (null: it can). */
+const gains = computed(() => gainsOwnGroup(choice.value))
+const refused = computed(() => (gains.value ? blockedReason(choice.value?.creates ?? []) : null))
+const offersCreate = computed(() => gains.value && refused.value === null)
 
 /** The only certificate of a server is picked with it; of several the person picks one. */
 function pickSole(): void {
   const only = adds.value ? null : soleMember(members.value)
   picked.value = only ? scopeKey(only.scope) : null
 }
-watch(server, () => {
-  // Already bound to the group its next push creates: that was agreed to then.
-  create.value = bindingAt(choice.value?.create, props.bindings) !== null
-  adds.value = false
+// Also when a new read tells what the last one, from before WP-4p, did not.
+watch([server, offersCreate], ([, offers], [before]) => {
+  create.value = offers
+  if (server.value !== before) adds.value = false
   pickSole()
 })
 watch([create, adds], pickSole)
@@ -104,18 +112,52 @@ const memberOptions = computed(() =>
   })),
 )
 
-/** Why nothing of this server's group can be replaced, with what to do about it. */
-const blocked = computed(() => {
-  const code = blockedReason(members.value)
+const names = (servers: readonly string[]) =>
+  servers.map(serverText).join(t('common.listSeparator'))
+
+/** Why the server cannot get a group of its own, with what to do about it. */
+const refusedText = computed(() => {
+  const [first] = choice.value?.creates ?? []
+  if (refused.value === null || !first || server.value === null) return null
+  if (refused.value !== 'shared_profile') {
+    return t('bindings.virtualServer.createRefused', { reason: reason(refused.value) })
+  }
+  return t('bindings.virtualServer.sharedProfile', {
+    profile: profileOf(server.value, first) ?? t('common.none'),
+    names: names(first.used_by.filter((name) => name !== server.value)),
+  })
+})
+
+/** Nothing of this server's group can be replaced. */
+const blocked = computed(() => blockedReason(members.value))
+/** Why, with what to do about it. */
+const blockedText = computed(() => {
+  const code = blocked.value
   if (code === null) return null
   if (code === 'global_group') return t('bindings.virtualServer.globalGroup')
   if (code !== 'built_in') return reason(code)
-  return choice.value?.create
+  if (refused.value !== null) return null
+  return offersCreate.value
     ? t('bindings.virtualServer.builtIn')
     : t('bindings.virtualServer.builtInProfile')
 })
 
-const replaced = computed(() => replacedGroup(member.value))
+/** The picked place, on the device or still to be made. */
+const place = computed(() => (adds.value ? props.toAdd : member.value))
+/** What the push does to create the group. */
+const willCreate = computed(() => {
+  const group = replacedGroup(place.value)
+  if (group === null || !place.value || server.value === null) return null
+  return t('bindings.virtualServer.willCreate', {
+    group,
+    own: String(place.value.scope.group),
+    profile: profileOf(server.value, place.value) ?? t('common.none'),
+  })
+})
+/** The certificates it takes over besides the picked one. */
+const carried = computed(() =>
+  willCreate.value === null || adds.value ? [] : members.value.filter((m) => m !== member.value),
+)
 
 const feedback = computed(() => {
   if (props.missing) return t('bindings.virtualServer.required')
@@ -150,7 +192,7 @@ const feedback = computed(() => {
     </div>
   </n-form-item>
   <n-form-item
-    v-if="choice?.create"
+    v-if="offersCreate"
     :label="t('bindings.virtualServer.createGroup')"
   >
     <div class="switch-row">
@@ -161,12 +203,20 @@ const feedback = computed(() => {
     </div>
   </n-form-item>
   <n-alert
-    v-if="blocked"
+    v-if="refusedText"
     type="warning"
     :show-icon="false"
     class="gap"
   >
-    {{ blocked }}
+    {{ refusedText }}
+  </n-alert>
+  <n-alert
+    v-if="blockedText"
+    type="warning"
+    :show-icon="false"
+    class="gap"
+  >
+    {{ blockedText }}
   </n-alert>
   <n-form-item
     v-if="toAdd !== null"
@@ -180,7 +230,7 @@ const feedback = computed(() => {
     </div>
   </n-form-item>
   <n-form-item
-    v-if="!blocked && !adds && members.length > 1"
+    v-if="blocked === null && !adds && members.length > 1"
     :label="t('bindings.virtualServer.certificate')"
     required
     :feedback="t('bindings.virtualServer.certificateHint')"
@@ -192,25 +242,19 @@ const feedback = computed(() => {
     />
   </n-form-item>
   <device-place
-    v-if="server !== null && adds && toAdd !== null"
+    v-if="server !== null && place"
     :server="server"
-    :option="toAdd"
+    :option="place"
     :certificates="certificates"
-    :present="members"
-  />
-  <device-place
-    v-else-if="server !== null && member"
-    :server="server"
-    :option="member"
-    :certificates="certificates"
+    :present="adds ? members : carried"
   />
   <n-alert
-    v-if="replaced !== null"
+    v-if="willCreate"
     type="info"
     :show-icon="false"
     class="gap"
   >
-    {{ t('bindings.virtualServer.willCreate', { group: replaced }) }}
+    {{ willCreate }}
   </n-alert>
 </template>
 

@@ -176,6 +176,9 @@ class Binding(Base):
     # key of ``scope`` that numbers the entries (``DeviceDefinition.adds_entry``); NULL = the
     # push replaces the certificate of what the scope names. Fixed once created, like the scope.
     adds_entry: Mapped[str | None] = mapped_column(String(32))
+    # M5 WP-4p (migration 0025): the certificate is kept where the whole device can use it
+    # (FortiADC: ``global``) instead of in the scope's own place (its VDOM). Fixed once created.
+    shared_store: Mapped[bool] = mapped_column(server_default=text("false"), default=False)
     certificate_id: Mapped[uuid.UUID] = mapped_column(index=True)
     # Confirmation address in app.probe's format; Linux targets may have none.
     confirm: Mapped[str | None] = mapped_column(String(CONFIRM_MAX))
