@@ -5,8 +5,8 @@
  * Node positions are computed here and never stored.
  *
  * Status (W4-Q4 A): a certificate shows its expiry status; a service its last push result
- * (M4-Q06 levels, "not pushed" grey); a device the worst level of its services, or "pushing"
- * while a job holds its lock. The SSL Check state is part of the service's caption only.
+ * (M4-Q06 levels, "not pushed" grey) or its SSL Check when that is worse (M5 WP-4q2); a device
+ * the worst level of its services, or "pushing" while a job holds its lock.
  *
  * With nothing picked the page shows every binding the caller can read (the overview, owner
  * request 2026-12-13), capped by the API at OVERVIEW_LIMIT bindings.
@@ -24,6 +24,7 @@ import type {
 import type { Target } from '@/api/targets'
 import type { StatusLevel } from '@/components/status'
 
+import { CHECK_LEVEL } from './bindingCheck'
 import { bindingRows, type BindingRow, type RowCheck } from './bindingRows'
 import { EXPIRY_BADGE } from './certificateList'
 import { bindingState, jobLevel, type BindingState } from './pushJobs'
@@ -138,7 +139,10 @@ export function openingViewport(
  * virtual server (M5 WP-4q), or the only one of any other binding. Also a row of the list below
  * the canvas. */
 export interface ServiceRow extends BindingRow<TopologyBinding> {
+  /** Of the last push and the SSL Check together (`serviceLevel`). */
   level: StatusLevel
+  /** Of the last push alone; another one than `level` = the SSL Check is what is wrong. */
+  pushLevel: StatusLevel
   /** Null for a certificate the caller cannot read. */
   versionState: BindingState | null
 }
@@ -220,13 +224,32 @@ export function confirmedByCheck(
   return new Date(check.checked_at).getTime() >= new Date(job.finished_at).getTime()
 }
 
-/** A service's level: its last push job, or grey when it was never pushed. */
-export function serviceLevel(
+/** The level of a service's last push job, or grey when it was never pushed. */
+export function pushLevel(
   binding: TopologyBinding,
   check?: Pick<RowCheck, 'check_state' | 'checked_at'>,
 ): StatusLevel {
   if (confirmedByCheck(binding, check)) return 'valid'
   return binding.last_job ? jobLevel(binding.last_job) : 'unknown'
+}
+
+/** Never pushed, being pushed, rolled back: the device is not expected to present the
+ * certificate, so its SSL Check adds nothing to what the push says. */
+const NOT_ON_DEVICE: readonly StatusLevel[] = ['unknown', 'running', 'expired']
+
+/**
+ * A service's level (M5 WP-4q2): the worse of its last push and its SSL Check, so a device that
+ * presents another certificate after a successful push is not green. A check never made, or
+ * without an address, does not count.
+ */
+export function serviceLevel(
+  binding: TopologyBinding,
+  check: Pick<RowCheck, 'check_state' | 'checked_at'> = binding,
+): StatusLevel {
+  const pushed = pushLevel(binding, check)
+  const measured = CHECK_LEVEL[check.check_state]
+  if (measured === 'unknown' || NOT_ON_DEVICE.includes(pushed)) return pushed
+  return worstLevel([pushed, measured])
 }
 
 export function certificateLevel(certificate: Certificate | null): StatusLevel {
@@ -235,7 +258,8 @@ export function certificateLevel(certificate: Certificate | null): StatusLevel {
 
 export function targetLevel(target: Target, services: readonly TopologyBinding[]): StatusLevel {
   if (target.locked_at !== null) return 'running'
-  return worstLevel(services.map((binding) => serviceLevel(binding)))
+  // Per virtual server, like the cards: one that left the certificate group does not count.
+  return worstLevel(bindingRows(services).map((row) => serviceLevel(row.binding, row.check)))
 }
 
 const nodeId = {
@@ -369,6 +393,7 @@ export function relationGraph(data: RelationData, view: TopologyView): TopologyG
     return {
       ...row,
       level: serviceLevel(row.binding, row.check),
+      pushLevel: pushLevel(row.binding, row.check),
       versionState: certificate
         ? bindingState(row.binding, certificate.current_version?.id ?? null)
         : null,

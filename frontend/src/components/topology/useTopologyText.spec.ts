@@ -28,7 +28,7 @@ function serviceNode(binding: Partial<TopologyBinding>): TopologyNode {
         target_name: 'FWB-7611',
         ...binding,
       } as TopologyBinding,
-    ]).map((row) => ({ ...row, level: 'valid', versionState: 'current' })),
+    ]).map((row) => ({ ...row, level: 'valid', pushLevel: 'valid', versionState: 'current' })),
   }
 }
 
@@ -55,17 +55,18 @@ describe('M5 WP-4j FortiADC virtual server cards', () => {
     expect(groupLines(serviceNode({ ...card, usage }), t)).toEqual(lines)
   })
 
-  it('is marked for SNI: several certificates, or a client that has to ask (M5 WP-4q)', () => {
+  it('is marked for several certificates, and for a client that has to ask (M5 WP-4q2)', () => {
     const tags = (more: object) => sniTags(serviceNode({ ...card, usage: { ...usage, ...more } }))
     expect(tags({})).toEqual([])
     expect(tags({ certificates: 1, client_sni: [false] })).toEqual([])
     // The group's other certificate has no binding, or its card is about one certificate only.
-    expect(tags({ certificates: 2, client_sni: [false] })).toEqual(['sni'])
-    expect(tags({ certificates: 1, client_sni: [true] })).toEqual(['sni_required'])
-    expect(tags({ certificates: 3, client_sni: [true] })).toEqual(['sni', 'sni_required'])
+    expect(tags({ certificates: 2, client_sni: [false] })).toEqual(['multi_cert'])
+    expect(tags({ certificates: 1, client_sni: [true] })).toEqual(['sni'])
+    expect(tags({ certificates: 3, client_sni: [true] })).toEqual(['multi_cert', 'sni'])
     // Bound, but added by the next push only: the device has one yet.
     const node = serviceNode({ ...card, usage })
-    expect(sniTags({ ...node, rows: [...(node.rows ?? []), ...(node.rows ?? [])] })).toEqual(['sni'])
+    const rows = [...(node.rows ?? []), ...(node.rows ?? [])]
+    expect(sniTags({ ...node, rows })).toEqual(['multi_cert'])
     // FortiWeb's SNI service says so itself.
     expect(sniTags(serviceNode({ usage: { ...usage, certificates: 2 } }))).toEqual([])
   })

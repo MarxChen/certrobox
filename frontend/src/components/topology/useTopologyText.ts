@@ -10,7 +10,7 @@ import { BY_VIRTUAL_SERVER, vdomsOf } from '@/composables/virtualServers'
 /** What a device shows for the worst level of its services (W4-Q4 A). */
 const TARGET_LABEL: Record<StatusLevel, string> = {
   valid: 'normal',
-  soon: 'normal',
+  soon: 'outdated',
   urgent: 'pending',
   expired: 'rolledBack',
   critical: 'abnormal',
@@ -76,17 +76,18 @@ export function groupLines(node: TopologyNode, t: Translate): string[] {
 }
 
 /**
- * FortiADC cards only (M5 WP-4q): `sni` when the certificate group has several certificates, of
- * which the device picks one by the domain the client asks for; `sni_required` when the client
- * SSL profile turns away clients that ask for none.
+ * FortiADC cards only (M5 WP-4q, named by the owner in WP-4q2): `multi_cert` when the certificate
+ * group has several certificates, of which the device picks one by the domain the client asks
+ * for; `sni` when the client SSL profile turns away clients that ask for none ("Client SNI
+ * Required"), like the SNI column of the binding list.
  */
-export function sniTags(node: TopologyNode): ('sni' | 'sni_required')[] {
+export function sniTags(node: TopologyNode): ('multi_cert' | 'sni')[] {
   const rows = node.rows ?? []
   if (!byServer(node)) return []
   const certificates = Math.max(rows.length, ...rows.map((r) => r.binding.usage?.certificates ?? 1))
   return [
-    ...(certificates > 1 ? (['sni'] as const) : []),
-    ...(rows.some((r) => r.server?.clientSni) ? (['sni_required'] as const) : []),
+    ...(certificates > 1 ? (['multi_cert'] as const) : []),
+    ...(rows.some((r) => r.server?.clientSni) ? (['sni'] as const) : []),
   ]
 }
 
@@ -138,7 +139,7 @@ export function useTopologyText() {
         : push.service(service)
     },
     group: (node: TopologyNode) => groupLines(node, t),
-    /** "SNI", "SNI required" (sniTags). */
+    /** "Multi-Cert", "SNI" (sniTags). */
     tags: (node: TopologyNode) => sniTags(node).map((tag) => t(`topology.node.tags.${tag}`)),
     /** The certificates of a FortiADC card, each with its last push (with a link to it when the
      * card's title has none) and its SSL Check (M5 WP-4q). Null for the other cards. */
@@ -171,7 +172,11 @@ export function useTopologyText() {
       if (node.kind === 'service') {
         // The worst of its certificates, like the card's colour.
         const worst = node.rows?.find((row) => row.level === node.level)
-        return worst ? lastPush(worst) : ''
+        if (!worst) return ''
+        // What is wrong: the SSL Check (M5 WP-4q2), or the push.
+        return worst.level === worst.pushLevel
+          ? lastPush(worst)
+          : t('topology.node.checkBadge', { check: checkText(worst) })
       }
       return t(`topology.node.${TARGET_LABEL[node.level]}`)
     },
