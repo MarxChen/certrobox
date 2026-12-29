@@ -73,6 +73,7 @@ import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
 import {
   BY_VIRTUAL_SERVER,
+  keptInGlobal,
   shownScope,
   vdomsOf,
 } from '@/composables/virtualServers'
@@ -343,20 +344,24 @@ function removeBinding(binding: Binding): void {
       group: check.value?.restore_group ?? '',
     })
   }
+  /** M5 WP-4k: only the group member the push added goes, not a group created for it (WP-4p). */
+  const takesBack = () => binding.adds_entry === true && !check.value?.restore_group
   /** M5 WP-4c: the removal may put back what was there before the push. */
-  const restores = () => check.value?.restore_object != null && state.value !== 'removable'
+  const putsBack = () =>
+    check.value?.restore_object != null || check.value?.restore_group != null
+  const restores = () => putsBack() && state.value !== 'removable'
   const checkboxText = () => {
     if (!unused) return t('bindings.removeFromDevice')
-    if (binding.adds_entry) return t('bindings.removeFromDeviceTakeBack')
+    if (takesBack()) return t('bindings.removeFromDeviceTakeBack')
     return t(restores() ? 'bindings.removeFromDeviceRestore' : 'bindings.removeFromDeviceUnused')
   }
   const hintText = () => {
     if (!unused) return t('bindings.removeFromDeviceHint')
-    if (binding.adds_entry) return t('bindings.removeFromDeviceTakeBackHint')
+    if (takesBack()) return t('bindings.removeFromDeviceTakeBackHint')
     // Told whatever the last read says: the job decides on the device.
     return t(
-      check.value?.restore_object != null
-        ? 'bindings.removeFromDeviceRestoreHint'
+      putsBack()
+        ?'bindings.removeFromDeviceRestoreHint'
         : 'bindings.removeFromDeviceUnusedHint',
     )
   }
@@ -530,11 +535,16 @@ const bindingColumns = (): TableColumnDef<BindingRow>[] => [
     defaultVisible: true,
     defaultWidth: 200,
     ellipsis: true,
-    render: ({ binding }) =>
+    render: ({ binding }) => [
       tableLink(
         { name: 'certificate-detail', params: { id: binding.certificate_id } },
         binding.certificate_name,
       ),
+      // M5 WP-4p (O-7): every VDOM can use it.
+      keptInGlobal(binding)
+        ? h(NText, { depth: 3 }, () => cellLines([t('bindings.home.short')]))
+        : null,
+    ],
   },
   ...checks.columns(),
   {

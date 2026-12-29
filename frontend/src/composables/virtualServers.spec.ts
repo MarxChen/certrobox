@@ -4,6 +4,8 @@ import type { Binding, KnownCertificate, ScopeOption } from '@/api/targets'
 
 import {
   bindingAt,
+  certificateHome,
+  keptInGlobal,
   knownCertificate,
   readIsOutdated,
   refill,
@@ -81,14 +83,57 @@ describe('M5 WP-4j FortiADC by virtual server', () => {
       replaced_group: 'LOCAL_CERT_GROUP',
     })
     const both = virtualServerRows([create, builtIn('root', ['own-vs'], 'own')])
-    expect(both.map((r) => [r.name, r.group, r.create])).toEqual([
-      ['own-vs', 'LOCAL_CERT_GROUP', create],
+    expect(both.map((r) => [r.name, r.group, r.create, r.needsCreate])).toEqual([
+      ['own-vs', 'LOCAL_CERT_GROUP', create, true],
     ])
     // The list was cut before the built-in group.
     expect(virtualServerRows([create])).toMatchObject([
-      { name: 'own-vs', group: 'LOCAL_CERT_GROUP', create },
+      { name: 'own-vs', group: 'LOCAL_CERT_GROUP', create, needsCreate: true },
     ])
-    expect(virtualServerRows([builtIn('root', ['vs'])])[0]?.create).toBeNull()
+    expect(virtualServerRows([builtIn('root', ['vs'])])[0]).toMatchObject({
+      create: null,
+      needsCreate: false,
+    })
+    // Several virtual servers use the profile: a push cannot create it.
+    const refused = { ...create, unsupported: 'shared_profile' }
+    const rows = virtualServerRows([refused, builtIn('root', ['own-vs'], 'own')])
+    expect(rows[0]?.needsCreate).toBe(false)
+  })
+
+  it('has no other rows for the group a push can create instead of a shared one (WP-4p)', () => {
+    const second = { ...shared, scope: { ...shared.scope, member: 2 } }
+    const [one, two] = [1, 2].map((member) =>
+      option({ group: 'crx-own-2-vd1_certgrp', member, vdom: 'vd1' }, ['vd1: www-vs'], {
+        replaced_group: 'sites',
+      }),
+    ) as [ScopeOption, ScopeOption]
+    const rows = virtualServerRows([shared, second, one, two])
+    expect(rows.map((r) => [r.vdom, r.option, r.create])).toEqual([
+      ['root', shared, null],
+      ['root', second, null],
+      ['vd1', shared, one],
+      ['vd1', second, two],
+    ])
+    expect(rows.some((r) => r.needsCreate)).toBe(false)
+  })
+
+  it('knows where a certificate can be kept (M5 WP-4p)', () => {
+    const places = ['vdom', 'global'] as [string, string]
+    const own = { group: 'g', member: 1, vdom: 'root' }
+    expect(certificateHome(own, [shared], places)).toEqual({ vdom: 'root' })
+    expect(certificateHome({ ...own, vdom: 'vd1' }, [], places)).toEqual({ vdom: 'vd1' })
+    expect(certificateHome(shared.scope, [shared], places)).toEqual({ vdom: null })
+    // No virtual domains, nothing picked yet, or a service without the choice.
+    expect(certificateHome(own, [option(own, ['www-vs'])], places)).toBeNull()
+    expect(certificateHome({ ...own, vdom: '' }, [shared], places)).toBeNull()
+    expect(certificateHome(null, [shared], places)).toBeNull()
+    expect(certificateHome(own, [shared], undefined)).toBeNull()
+
+    const binding = { service: 'cert_group', scope: own }
+    expect(keptInGlobal(binding)).toBe(false)
+    expect(keptInGlobal({ ...binding, shared_store: true })).toBe(true)
+    expect(keptInGlobal({ ...binding, scope: shared.scope })).toBe(true)
+    expect(keptInGlobal({ service: 'sslvpn', scope: { vdom: 'global' } })).toBe(false)
   })
 
   it('asks for another read when an older one refused global groups', () => {

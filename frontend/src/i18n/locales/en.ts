@@ -1756,6 +1756,18 @@ const en: typeof zhTW = {
       'Only certificates of this organization that are shared organization-wide or with this site are listed.',
     certificateChangeHint:
       'With another certificate, "current version" is cleared until the next push.',
+    home: {
+      label: 'Keep the certificate in',
+      vdom: '{vdom} (only this VDOM uses it)',
+      global: 'Global (shared by every VDOM)',
+      short: 'Kept in Global',
+      vdomHint:
+        'The certificate and its intermediates go into this VDOM only; their names on the device include the VDOM. Cannot be changed once the binding is created.',
+      globalHint:
+        'The certificate and its intermediates go into Global, where every VDOM can use the same copy; their names on the device do not include a VDOM. Cannot be changed once the binding is created.',
+      globalGroupHint: 'This certificate group is in Global, so its certificates have to be there too.',
+      fixedHint: 'Cannot be changed later; to use another place, delete this binding and add a new one.',
+    },
     confirm: 'SSL Check address',
     confirmHintManagement:
       'Where this service presents its certificate; it is checked before and after a push, and a failed check rolls back. Format: domain, domain:port, domain{\'@\'}IP or domain{\'@\'}IP:port. The default is the target\'s management address {address}; left unchanged or empty, it follows the target\'s settings.',
@@ -1823,14 +1835,18 @@ const en: typeof zhTW = {
     removal: {
       takeBack:
         'As read at {time}, the certificate group still uses this certificate. Once removed, clients of its domains get the default certificate of the group instead and browsers will warn; the other certificates of the group are not affected.',
+      takeBackGroup:
+        'As read at {time}, the certificate group still uses this certificate. The removal first makes the client SSL profile use the certificate group "{group}" again and deletes the group the push created. Clients of the domains of this certificate then get the default certificate of "{group}" and browsers will warn; other domains are not affected.',
       restore:
         'As read at {time}, the bound location still uses this certificate. The removal first puts back "{certificate}", used before the push. The site will use it, and it may have expired: check its expiry on the device first.',
       restoreGroup:
-        'As read at {time}, the bound location still uses this certificate. The removal first makes the client SSL profile use the built-in certificate group "{group}" again and deletes the group the push created. The site will use the certificate "{certificate}": make sure that is acceptable.',
+        'As read at {time}, the bound location still uses this certificate. The removal first makes the client SSL profile use the certificate group "{group}" again and deletes the group the push created. The site will use the certificate that "{group}" has now ("{certificate}" before the push): make sure that is acceptable.',
       unknownRestore:
         'The device has not been read yet, so this cannot be checked beforehand. You can still tick it; the remove job checks on the device. If the certificate is still in use there, "{certificate}", used before the push, is put back first; it may have expired.',
+      group_gone:
+        'As read at {time}, the bound location still uses this certificate, and the certificate group "{group}", used before the push, is no longer on the device, so the client SSL profile cannot use it again. Make the profile use another certificate group on the device first, then read again.',
       group_shared:
-        'As read at {time}, the certificate group the push created holds other certificates too. Making the client SSL profile use "{group}" again would take them from their sites, so this cannot be removed. Move the other members out of the group on the device first, then read again; or delete only the binding.',
+        'As read at {time}, the certificate group the push created holds certificates that "{group}" does not. Making the client SSL profile use "{group}" again would take them from their sites, so this cannot be removed. Remove those certificates first (delete the binding of any that CertRoboX pushed), then read again; or delete only the binding.',
       previous_gone:
         'As read at {time}, the bound location still uses this certificate, and "{certificate}", used before the push, is no longer on the device, so it cannot be put back. Switch the location to another certificate on the device first, then read again.',
       checking: 'Checking whether it can be deleted from the device…',
@@ -1874,7 +1890,7 @@ const en: typeof zhTW = {
       vdoms: 'VDOMs',
       titleServer: 'Virtual servers on the device',
       introServer:
-        'Read from the device: every virtual server with a client SSL profile, and the certificate it uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them. SNI is "Client SNI Required" of the client SSL profile: when enabled, clients must send the host name. Read-only; nothing on the device changes.',
+        'Read from the device: every virtual server with a client SSL profile, and the certificate it uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them; a new binding can give one of them a certificate group of its own. SNI is "Client SNI Required" of the client SSL profile: when enabled, clients must send the host name. Read-only; nothing on the device changes.',
       empty: 'None',
       supported: 'Can be bound',
       bound: 'Bound',
@@ -1906,6 +1922,7 @@ const en: typeof zhTW = {
         built_in: 'Built-in group, cannot be changed',
         global_group: 'Global group, read the device again',
         ocsp_stapling: 'OCSP stapling (not supported)',
+        shared_profile: 'Several virtual servers use one client SSL profile',
       },
     },
     virtualServer: {
@@ -1941,13 +1958,15 @@ const en: typeof zhTW = {
         default: 'Default',
       },
       present: 'Certificates in the group now (they stay)',
+      carried:
+        'Certificates taken over from the group in use (their sites keep working; add a binding for each that CertRoboX should renew)',
       add: 'Add a certificate for another domain (SNI)',
       addHint:
         '(Off: replace the certificate in use. On: keep the certificates there and add one more; the device chooses by the domain the client asks for)',
       onDevice: 'On the device: {name}',
       unread: 'Shown after reading the device',
       willCreate:
-        'This client SSL profile uses the built-in certificate group "{group}" now. The push creates the certificate group above with the new certificate and makes the client SSL profile use it. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push.',
+        'The push creates the certificate group "{own}" on the device and makes the client SSL profile "{profile}" use it instead of "{group}". "{group}" and the other virtual servers that use it are not affected. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push; removing the certificate from the device later does the same.',
       sharedWith:
         '{names} share this one certificate on the device: a push gives them the new one too. Only if none of them presents it afterwards do they all go back to the previous one.',
       sharedAdd:
@@ -1959,10 +1978,14 @@ const en: typeof zhTW = {
         'Cannot be changed later; to use another place, delete this binding and add a new one. {read}',
       bound:
         'This virtual server is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
-      createGroup: 'Create the certificate group with the push',
-      createGroupHint: '(Only needed when the client SSL profile uses a built-in certificate group)',
+      createGroup: 'A certificate group of its own',
+      createGroupHint:
+        '(On: this virtual server gets its own certificate group, so its certificates change without the other virtual servers. Off: the certificate in the group it uses now is replaced, for every virtual server of that group)',
+      createRefused: 'This virtual server cannot get a certificate group of its own: {reason}.',
+      sharedProfile:
+        'This virtual server cannot get a certificate group of its own, because {names} use its client SSL profile "{profile}" too. To separate them, clone the client SSL profile on the FortiADC, let this virtual server use the clone, then read again.',
       builtIn:
-        'This virtual server uses a built-in certificate group, which cannot be changed. Turn on "Create the certificate group with the push"; or create your own local certificate group on the FortiADC (with VDOMs it can be in Global, shared by every VDOM), select it in the client SSL profile, then read again.',
+        'This virtual server uses a built-in certificate group, which cannot be changed. Turn on "A certificate group of its own"; or create your own local certificate group on the FortiADC (with VDOMs it can be in Global, shared by every VDOM), select it in the client SSL profile, then read again.',
       builtInProfile:
         'This virtual server uses a built-in client SSL profile, so neither can its certificate be replaced nor a certificate group be created for it. On the FortiADC (with VDOMs: in the same VDOM), clone the client SSL profile, let the virtual server use the clone, then read again. If the client SSL profile is your own, read again first.',
       globalGroup:
@@ -2490,6 +2513,7 @@ const en: typeof zhTW = {
     binding_confirm_name:
       'The SSL Check address needs a domain of this certificate, as domain{\'@\'}IP:port. The device chooses the certificate by domain: another domain, or an IP alone, would check another certificate',
     binding_adds_entry_unsupported: 'This service has only one certificate; none can be added',
+    binding_shared_store_unsupported: 'There is no choice where the certificate of this place is kept',
     binding_entry_list_unknown:
       'The last read of the device does not have this certificate group. Read the device again first',
     binding_entry_taken:

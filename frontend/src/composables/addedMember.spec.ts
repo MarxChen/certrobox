@@ -50,6 +50,20 @@ describe('a certificate added to a group for another domain (M5 WP-4k)', () => {
     // A group that is still to be created.
     const create = option(at(1), { replaced_group: 'LOCAL_CERT_GROUP' })
     expect(memberToAdd([create], 'www-vs', [])).toBeNull()
+    // It replaces a built-in group: only the certificate of the push goes there.
+    const builtIn = option(at(1, 'LOCAL_CERT_GROUP'), {}, 'built_in')
+    expect(memberToAdd([builtIn, create], 'www-vs', [], true)).toBeNull()
+  })
+
+  it('can be of the group the push creates for the server (M5 WP-4p)', () => {
+    const create = (member: number) =>
+      option(at(member, 'crx-p1_certgrp'), { replaced_group: 'sites' })
+    const added = memberToAdd([first, create(1), create(2)], 'www-vs', [], true)
+    expect(added?.scope).toEqual(at(3, 'crx-p1_certgrp'))
+    expect(placeSteps('www-vs', added as ScopeOption).slice(2)).toEqual([
+      { kind: 'group', name: 'crx-p1_certgrp', note: 'create' },
+      { kind: 'member', name: '3', note: 'add' },
+    ])
   })
 
   it('is used where the group is, without the certificate of the member beside it', () => {

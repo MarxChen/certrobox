@@ -54,6 +54,9 @@ export interface DeviceKind {
   /** Services whose bindings may add a certificate beside those there (SNI, M5 WP-4k), with the
    * scope field that numbers them. */
   adds_entry?: Record<string, string>
+  /** Services whose bindings may keep their certificate where the whole device can use it (M5
+   * WP-4p): the scope field that names places, and the value of the shared one. */
+  shared_places?: Record<string, [string, string]>
 }
 
 /** One scope a binding may take, as the device reported it (M5 WP-2b). */
@@ -122,14 +125,15 @@ export interface ScopeUsage {
 export interface RemovalCheck {
   /** `restore` (M5 WP-4c): the place still uses the certificate; the removal puts back what it
    * used before the push, then deletes the certificate. `take_back` (M5 WP-4k): it deletes the
-   * group member the push added, then the certificate. */
+   * group member the push added, then the certificate; with `restore_group` the group too, which
+   * the push created (M5 WP-4p). */
   mode: 'factory' | 'unused' | 'restore' | 'take_back' | 'unsupported'
   read_at: string | null
   /** For `unused`: null until the device has been read. */
   removable: boolean | null
   reason: 'still_bound' | 'still_used' | 'previous_gone' | 'group_shared' | null
   /** What the removal puts back if the place still uses the certificate: the certificate and,
-   * when the push created the group (FortiADC), the built-in group it replaced. */
+   * when the push created the group (FortiADC), the group it replaced. */
   restore_object: string | null
   restore_group: string | null
   scope_found: boolean | null
@@ -261,6 +265,8 @@ export interface Binding {
   scope: BindingScope
   /** The push added (or will add) this place beside others (M5 WP-4k); it never replaces one. */
   adds_entry?: boolean
+  /** The certificate is kept where the whole device can use it (M5 WP-4p; fixed as well). */
+  shared_store?: boolean
   certificate_id: string
   certificate_name: string
   /** The SSL Check address as entered (`host`, `host:port`, `host@ip:port`); null = empty. */
@@ -295,6 +301,7 @@ export interface BindingCreate {
   service: string
   scope?: Record<string, unknown>
   adds_entry?: boolean
+  shared_store?: boolean
   certificate_id: string
   confirm?: string | null
   /** Instead of `confirm` for the services in `checks_per_server`. */

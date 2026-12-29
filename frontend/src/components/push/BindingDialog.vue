@@ -24,6 +24,10 @@
  * picks it by the domain the client asks for, so every address gets a domain of the certificate.
  * What a binding does, replace or add, is fixed once it is created (K-9).
  *
+ * M5 WP-4p: a virtual server of a shared certificate group gets a group of its own by default
+ * (`VirtualServerPicker`), and with VDOMs the certificate goes to the server's VDOM or to
+ * `global`, which every VDOM can use; that is fixed once created as well (O-7, O-9).
+ *
  * A new binding whose place is picked from a read older than ten minutes reads the device by
  * itself, once per opening (M5 WP-4f): the last list stays usable meanwhile, and after a failure.
  */
@@ -102,6 +106,8 @@ import { usePushLabels } from '@/composables/usePushLabels'
 import {
   BY_VIRTUAL_SERVER,
   bindingAt,
+  certificateHome,
+  keptInGlobal,
   knownCertificate,
   refill,
 } from '@/composables/virtualServers'
@@ -202,9 +208,11 @@ const readText = computed(() => {
 const options = computed(() => inventoryOptions(inventory.value?.inventory, service.value))
 /** FortiADC: add a certificate to the group of the picked virtual server (M5 WP-4k). */
 const adds = ref(false)
+/** ... or of the group the push creates for it (M5 WP-4p). */
+const create = ref(false)
 const toAdd = computed(() =>
   byServer.value && (props.kind?.adds_entry ?? {})[BY_VIRTUAL_SERVER] !== undefined
-    ? memberToAdd(options.value, server.value, props.bindings)
+    ? memberToAdd(options.value, server.value, props.bindings, create.value)
     : null,
 )
 const pickedOption = computed(() =>
@@ -258,6 +266,7 @@ const unusedWarning = computed(() =>
 watch(service, () => {
   picked.value = null
   adds.value = false
+  create.value = false
   gone.value = false
 })
 const pickedKey = computed(() => (pickedOption.value ? scopeKey(pickedOption.value.scope) : null))
@@ -280,6 +289,7 @@ watch(manual, (on) => {
   if (!byServer.value) return
   picked.value = null
   adds.value = false
+  create.value = false
   server.value = null
   gone.value = false
   if (!on) scopeValues.value = initialValues(scopeFields.value)
@@ -313,6 +323,45 @@ watch(
     filledCertificate = next
   },
 )
+
+// --- FortiADC: where the certificate is kept (M5 WP-4p O-7) ------------------------------------
+
+/** The person chose Global; meaningful only where there is a choice. */
+const sharedStore = ref(false)
+const home = computed(() =>
+  certificateHome(
+    existing.value?.scope ??
+      pickedOption.value?.scope ??
+      (manual.value ? (toBody(scopeFields.value, scopeValues.value) as ScopeOption['scope']) : null),
+    options.value,
+    service.value === null ? undefined : props.kind?.shared_places?.[service.value],
+  ),
+)
+/** Fixed for a binding that exists, and for a group of `global`. */
+const homeFixed = computed(() => existing.value !== null || home.value?.vdom === null)
+const homeValue = computed({
+  get: () => {
+    const inGlobal = existing.value ? keptInGlobal(existing.value) : sharedStore.value
+    return inGlobal || home.value?.vdom === null ? 'global' : 'vdom'
+  },
+  set: (value: string) => {
+    sharedStore.value = value === 'global'
+  },
+})
+const homeOptions = computed(() => [
+  ...(home.value?.vdom
+    ? [{ label: t('bindings.home.vdom', { vdom: home.value.vdom }), value: 'vdom' }]
+    : []),
+  { label: t('bindings.home.global'), value: 'global' },
+])
+const homeHint = computed(() => {
+  if (existing.value) return t('bindings.home.fixedHint')
+  if (home.value?.vdom === null) return t('bindings.home.globalGroupHint')
+  return t(`bindings.home.${homeValue.value}Hint`)
+})
+watch([service, server], () => {
+  sharedStore.value = false
+})
 
 // --- the SSL Check address filled in ----------------------------------------------------------
 
@@ -516,6 +565,8 @@ watch(show, (open) => {
   confirmAddress.value = props.binding?.confirm ?? ownAddress.value ?? ''
   picked.value = null
   adds.value = false
+  create.value = false
+  sharedStore.value = false
   server.value = null
   filled.value = ownAddress.value
   manual.value = false
@@ -558,6 +609,7 @@ async function save(): Promise<void> {
             ? { scope: toBody(scopeFields.value, scopeValues.value) }
             : {}),
           ...(adds.value ? { adds_entry: true } : {}),
+          ...(home.value && !homeFixed.value && sharedStore.value ? { shared_store: true } : {}),
           certificate_id: certificateId.value,
           ...checks,
         })
@@ -651,10 +703,10 @@ async function save(): Promise<void> {
           v-model="picked"
           v-model:server="server"
           v-model:adds="adds"
+          v-model:create="create"
           :to-add="toAdd"
           :options="options"
           :certificates="inventory?.certificates ?? []"
-          :bindings="bindings"
           :read="inventory?.inventory != null"
           :read-text="readText"
           :reading="reading"
@@ -725,6 +777,17 @@ async function save(): Promise<void> {
           :options="certificateOptions"
           :loading="loadingCerts"
           filterable
+        />
+      </n-form-item>
+      <n-form-item
+        v-if="home"
+        :label="t('bindings.home.label')"
+        :feedback="homeHint"
+      >
+        <n-select
+          v-model:value="homeValue"
+          :options="homeOptions"
+          :disabled="homeFixed"
         />
       </n-form-item>
       <n-alert

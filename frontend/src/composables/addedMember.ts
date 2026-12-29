@@ -11,8 +11,9 @@ import { BY_VIRTUAL_SERVER } from './virtualServers'
  * another member and every SSL Check address needs a domain of the new certificate.
  */
 
-/** The details that tell where a group is used, not which certificate a member has. */
-const OF_THE_GROUP = ['profile', 'server_profiles', 'addresses', 'client_sni']
+/** The details that tell where a group is used, or that the push creates it (M5 WP-4p), not which
+ * certificate a member has. */
+const OF_THE_GROUP = ['profile', 'server_profiles', 'addresses', 'client_sni', 'replaced_group']
 
 /** `details.added`: the member is not on the device; the push adds it. */
 export const isAdded = (option: ScopeOption) => option.details.added === 'enable'
@@ -39,15 +40,19 @@ export function addedAt(options: readonly ScopeOption[], scope: BindingScope): S
 }
 
 /** The member a push can add for a virtual server, with the lowest number that neither the device
- * nor a binding uses; null when its group cannot be changed. */
+ * nor a binding uses; null when its group cannot be changed. With `create`, of the group the push
+ * creates for the server; not when that replaces a built-in group, whose certificate is never kept
+ * beside another. */
 export function memberToAdd(
   options: readonly ScopeOption[],
   server: string | null,
   bindings: readonly Binding[],
+  create = false,
 ): ScopeOption | null {
   const choice = virtualServers(options).find((c) => c.name === server)
-  const beside = offeredMembers(choice, false).find((m) => m.unsupported === null)
+  const beside = offeredMembers(choice, create).find((m) => m.unsupported === null)
   if (!beside) return null
+  if (create && !choice?.members.some((m) => m.unsupported === null)) return null
   const used = new Set(
     [
       ...groupMembers(options, beside.scope),

@@ -87,8 +87,10 @@ export function vdomsOf(placed: Placed): string[] {
 export interface VirtualServerRow extends ListedServer {
   group: string
   option: ScopeOption
-  /** Its certificate cannot be replaced, but a push can create this group for it. */
+  /** This certificate's place in the group a push can create for the server (M5 WP-4p). */
   create: ScopeOption | null
+  /** Its certificate can only be replaced that way: the group in use is a built-in one. */
+  needsCreate: boolean
 }
 
 /** The virtual servers of a FortiADC read, root's first, then by VDOM and name; one with several
@@ -96,19 +98,26 @@ export interface VirtualServerRow extends ListedServer {
  * those an outdated read could not tell (`readIsOutdated`). */
 export function virtualServerRows(options: readonly ScopeOption[]): VirtualServerRow[] {
   return virtualServers(options.filter((o) => !isOutdated(o)))
-    .flatMap(({ name, members, create }) =>
-      // Only the group to create when the list was cut before the built-in one.
-      (members.length > 0 ? members : create ? [create] : []).map((option) => ({
-        id: name,
-        ...serverName(name),
-        address: serverDetail(name, option, 'addresses'),
-        clientSni: sniOf(name, option),
-        profile: profileOf(name, option),
-        // Of a group still to be created: the one in use now.
-        group: replacedGroup(option) ?? String(option.scope.group ?? ''),
-        option,
-        create: option === create || option.unsupported === 'built_in' ? create : null,
-      })),
+    .flatMap(({ name, members, creates }) =>
+      // Only the group to create when the list was cut before the one in use.
+      (members.length > 0 ? members : creates).map((option) => {
+        const builtIn = option.unsupported === 'built_in'
+        // It takes over each certificate under the same number; of a built-in group the only one.
+        const create =
+          creates.find((c) => builtIn || c.scope.member === option.scope.member) ?? null
+        return {
+          id: name,
+          ...serverName(name),
+          address: serverDetail(name, option, 'addresses'),
+          clientSni: sniOf(name, option),
+          profile: profileOf(name, option),
+          // Of a group still to be created: the one in use now.
+          group: replacedGroup(option) ?? String(option.scope.group ?? ''),
+          option,
+          create,
+          needsCreate: create?.unsupported === null && (builtIn || option === create),
+        }
+      }),
     )
     .sort(compareServers)
 }
@@ -125,6 +134,40 @@ const isOutdated = (option: ScopeOption) => option.unsupported === 'global_group
 export function readIsOutdated(options: readonly ScopeOption[]): boolean {
   return options.some(isOutdated)
 }
+
+/** Where the certificate of a binding is kept on a unit with virtual domains (M5 WP-4p O-7). */
+export interface CertificateHome {
+  /** The place's own VDOM; null for a group of `global`, whose certificates are always there. */
+  vdom: string | null
+}
+
+/** The choice there is for a place; null without virtual domains, or for a service that has none.
+ * `shared`: the scope field that names VDOMs and the value every VDOM can use
+ * (`DeviceKind.shared_places`). */
+export function certificateHome(
+  scope: BindingScope | null | undefined,
+  options: readonly ScopeOption[],
+  shared: readonly [string, string] | undefined,
+): CertificateHome | null {
+  if (!shared || !scope) return null
+  const [key, everywhere] = shared
+  const vdom = scope[key]
+  if (vdom === undefined || vdom === '') return null
+  // On a unit without them every place is `root`, and no virtual server's name has a VDOM.
+  const divided =
+    vdom !== 'root' ||
+    options.some(
+      (o) =>
+        (o.scope[key] ?? 'root') !== 'root' || o.used_by.some((name) => serverName(name).vdom !== null),
+    )
+  if (!divided) return null
+  return { vdom: vdom === everywhere ? null : String(vdom) }
+}
+
+/** The binding's certificate is where every VDOM can use it. */
+export const keptInGlobal = (binding: Pick<Binding, 'service' | 'scope' | 'shared_store'>) =>
+  binding.service === BY_VIRTUAL_SERVER &&
+  (binding.shared_store === true || binding.scope.vdom === 'global')
 
 /** The certificate of the library that a place uses now, or null. */
 export function knownCertificate(

@@ -18,6 +18,7 @@ import {
   inventoryOptions,
   listsOtherAdoms,
   normalizeFingerprint,
+  gainsOwnGroup,
   offeredMembers,
   pickedValues,
   pinExpiryWarning,
@@ -441,7 +442,7 @@ describe('M5 WP-2b what the device offers', () => {
       expect(blockedReason([])).toBeNull()
     })
 
-    it('offers the group a push can create only once switched on (M5 WP-4c)', () => {
+    it('offers the group a push can create instead of the one in use (M5 WP-4c)', () => {
       const shared = member('LOCAL_CERT_GROUP', 1, ['vs-default', 'vs-own'], 'built_in')
       const base = member('crx-own_certgrp', 1, ['vs-own'])
       const created: ScopeOption = {
@@ -450,7 +451,8 @@ describe('M5 WP-2b what the device offers', () => {
       }
       const servers = virtualServers([created, shared, www])
       expect(servers.map((s) => s.members)).toEqual([[www], [www], [shared], [shared]])
-      expect(servers.map((s) => s.create)).toEqual([null, null, null, created])
+      expect(servers.map((s) => s.creates)).toEqual([[], [], [], [created]])
+      expect(servers.map(gainsOwnGroup)).toEqual([false, false, false, true])
       const [, own, onBuiltIn, onOwn] = servers
       expect(blockedReason(offeredMembers(onOwn, false))).toBe('built_in')
       expect(soleMember(offeredMembers(onOwn, true))).toBe(created)
@@ -461,6 +463,28 @@ describe('M5 WP-2b what the device offers', () => {
       expect(replacedGroup(created)).toBe('LOCAL_CERT_GROUP')
       expect(replacedGroup(shared)).toBeNull()
       expect(replacedGroup(null)).toBeNull()
+    })
+
+    it('knows whom a group of its own would free from others (M5 WP-4p)', () => {
+      const create = (number: number): ScopeOption => ({
+        ...member('crx-own_certgrp', number, ['vs']),
+        details: { replaced_group: 'sites' },
+      })
+      const creates = [create(1), create(2)]
+      const choice = (...members: ScopeOption[]) => ({ name: 'vs', members, creates })
+      const alone = member('sites', 1, ['vs'])
+      const everywhere = { ...alone, scope: { ...alone.scope, vdom: 'global' } }
+      // The group already is the server's own.
+      expect(gainsOwnGroup(choice(alone))).toBe(false)
+      expect(gainsOwnGroup(choice(www))).toBe(true)
+      expect(gainsOwnGroup(choice(everywhere))).toBe(true)
+      expect(gainsOwnGroup(choice(builtIn))).toBe(true)
+      // The list was cut before the group in use; nothing to create; nothing picked.
+      expect(gainsOwnGroup(choice())).toBe(true)
+      expect(gainsOwnGroup({ ...choice(www), creates: [] })).toBe(false)
+      expect(gainsOwnGroup(null)).toBe(false)
+      expect(offeredMembers(choice(www), true)).toEqual(creates)
+      expect(offeredMembers(choice(www), false)).toEqual([www])
     })
 
     it('shows the way from the virtual server down to the certificate', () => {
@@ -560,6 +584,10 @@ describe('M5 WP-2b what the device offers', () => {
     // Only the group member the push added goes (M5 WP-4k).
     const added = check({ mode: 'take_back' })
     expect([removalState(added), removalNote(added)]).toEqual(['takeBack', 'takeBack'])
+    // The group too, or what it replaced is gone (M5 WP-4p).
+    const group = { restore_group: 'sites' }
+    expect(removalNote({ ...added, ...group })).toBe('takeBackGroup')
+    expect(removalNote({ ...gone, ...group })).toBe('group_gone')
     expect(removalNote(check({ removable: null, ...before }))).toBe('unknownRestore')
     expect(removalNote(check(before))).toBe('removable')
     expect(removalNote(check({ removable: null }))).toBe('unknown')

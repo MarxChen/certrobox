@@ -251,7 +251,7 @@ function serverStatus(row: VirtualServerRow) {
   if (bindingAt(row.option, props.bindings) ?? bindingAt(row.create, props.bindings)) {
     return h(StatusBadge, { status: 'valid', label: t('bindings.inventory.bound') })
   }
-  return row.create
+  return row.needsCreate
     ? h(StatusBadge, { status: 'valid', label: t('bindings.inventory.canCreate') })
     : status(row.option)
 }
