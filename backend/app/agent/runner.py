@@ -99,6 +99,7 @@ from app.connectors.base import (
     DEVICE_UNREACHABLE,
     INVENTORY_MAX,
     MANAGEMENT_SERVICE,
+    REPLACED_DETAIL,
     ROLLBACK_DETAIL,
     ROLLBACK_REUPLOAD,
     SERVES_DETAIL,
@@ -305,6 +306,8 @@ class _Run:
     # no rollback possible, accepted by the person).
     reupload: bool = False
     rollback_with: CertMaterial | None = None
+    # Read after the push when it changed what the device's places are (``Agent._read_again``).
+    inventory: InventoryRecord | None = None
 
     @property
     def active(self) -> list[_Check]:
@@ -375,6 +378,7 @@ class _Run:
             servers=_server_records(self.checks),
             steps=self.steps,
             warnings=self.warnings,
+            inventory=self.inventory,
             faults=list(self.job.push.faults),
         )
 
@@ -636,7 +640,15 @@ class Agent:
 
             # M5 WP-4k (K-7): before the push there was no entry; the rollback deletes ours.
             added = default.object_name is None
-            if restores and not added and (reader := inventory_of(connector)) is not None:
+            # WP-4p (O-5): the place itself goes away and the one before is used again, with
+            # whatever certificate it has now.
+            undoes = REPLACED_DETAIL in default.details
+            if (
+                restores
+                and not added
+                and not undoes
+                and (reader := inventory_of(connector)) is not None
+            ):
                 # T-7: the previous certificate may have been deleted since.
                 started = deps.clock()
                 try:
@@ -679,13 +691,33 @@ class Agent:
                 except ConnectorError as error:
                     record(Step.VERIFY_BINDING, started, False, error.code)
                 else:
-                    if _same_object(again, default) or (added and again.object_name is None):
+                    back_again = undoes and REPLACED_DETAIL in again.details
+                    if (
+                        back_again
+                        or _same_object(again, default)
+                        or (added and again.object_name is None)
+                    ):
                         verified = BINDING_VERIFIED
                     record(Step.VERIFY_BINDING, started, verified is not None)
 
+            # WP-4p: the place now has the certificate from before the push again. It may be
+            # another version of the binding's own, which is then rightly served.
+            restored: DeviceInventory | None = None
+            if checks and restores and (reader := inventory_of(connector)) is not None:
+                with contextlib.suppress(ConnectorError):
+                    restored = await reader.inventory(target)
+
             async def gone(check: _Check) -> None:
+                place = (
+                    None
+                    if restored is None
+                    else place_of(
+                        restored, remove.service, target.scope, check.server, target.adds_entry
+                    )
+                )
+                rightful = frozenset() if place is None else place.public_keys
                 check.postcheck = await check_until_gone(
-                    check.where, absent, remove.postcheck, deps.tools()
+                    check.where, absent, remove.postcheck, deps.tools(), rightful
                 )
 
             if checks:
@@ -725,6 +757,8 @@ class Agent:
                 # The certificate is off the service; leftover objects are only untidy.
                 record(Step.CLEANUP, started, False, error.code)
                 warnings.append(CLEANUP_FAILED)
+            if undoes:
+                inventory = await self._read_again(connector, target)
             if checks:
                 return result(Outcome.SUCCESS)
             return result(Outcome.WRITTEN_UNCONFIRMED, verified)
@@ -979,8 +1013,9 @@ class Agent:
                 lambda c: (True, None if c.before is Verdict.MISMATCH else c.before.value),
             )
             current = together([c.before for c in run.checks]) is Verdict.MATCH
-            # An entry still to be added cannot be what presents it: ``_check_places`` tells.
-            if current and target.adds_entry is None:
+            # An entry still to be added cannot be what presents it: ``_check_places`` tells. Nor
+            # can a place still to be created (``REPLACED_DETAIL``), which only a scope names.
+            if current and not target.scope:
                 return already_current()
 
         started = deps.clock()
@@ -1009,7 +1044,8 @@ class Agent:
             run.record(Step.READ_BINDING, started, False, ENTRY_TAKEN, there[:DETAIL_MAX])
             return run.result(Outcome.FAILED_UNCHANGED, ENTRY_TAKEN)
         run.record(Step.READ_BINDING, started, True)
-        if current and there is not None:
+        creates = REPLACED_DETAIL in run.previous.details
+        if current and not creates and (there is not None or target.adds_entry is None):
             return already_current()
 
         if run.checks:
@@ -1035,6 +1071,8 @@ class Agent:
         if not run.active:
             # B-2: nothing to measure over TLS; the device's own setting is the next best thing.
             verified = await self._binding_written(run, connector, target, material)
+            if creates:
+                run.inventory = await self._read_again(connector, target)
             return run.result(Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED if verified else None)
 
         # Postcheck.
@@ -1068,7 +1106,21 @@ class Agent:
         silent = [c for c in run.active if c.before is c.after is Verdict.UNREACHABLE]
         if confirmed and silent:
             run.warn(CONFIRM_SERVER_UNREACHABLE)
+        if creates:
+            run.inventory = await self._read_again(connector, target)
         return run.result(decision)
+
+    @staticmethod
+    async def _read_again(connector: Connector, target: TargetInfo) -> InventoryRecord | None:
+        """M5 WP-4p: a push or removal that made or deleted a place changed which servers the
+        device's other places have, so the console's last read is out of date. The job's outcome
+        does not depend on it."""
+        reader = inventory_of(connector)
+        if reader is None:
+            return None
+        with contextlib.suppress(ConnectorError):
+            return _inventory_record(await reader.inventory(target))
+        return None
 
     async def _each(
         self,
@@ -1381,6 +1433,7 @@ def _target_info(spec: TargetSpec, address: IPAddress) -> TargetInfo:
         tls_pins=tuple(spec.tls_pins),
         scope=dict(spec.scope),
         adds_entry=spec.adds_entry,
+        shared_store=spec.shared_store,
     )
 
 
@@ -1456,7 +1509,10 @@ def _devices(records: Sequence[BindingRecord]) -> list[DeviceBinding]:
 
 def _same_object(current: DeviceBinding, keep: DeviceBinding) -> bool:
     """The service uses ``keep``: same object name, or the same certificate when the device
-    names no objects."""
+    names no objects. Never while only one of the two is of the binding's own place: one that
+    does not exist (``REPLACED_DETAIL``) may show the same object (M5 WP-4p)."""
+    if (REPLACED_DETAIL in current.details) != (REPLACED_DETAIL in keep.details):
+        return False
     if current.object_name is not None and keep.object_name is not None:
         return current.object_name == keep.object_name
     return current.fingerprint is not None and current.fingerprint == keep.fingerprint

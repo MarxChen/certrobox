@@ -86,8 +86,16 @@ class DeviceDefinition:
     # (FortiADC: another member of a certificate group, for SNI; M5 WP-4k, approved 2026-12-29;
     # ``TargetInfo.adds_entry``). The removal deletes the entry again: ``remove_restores``.
     adds_entry: Mapping[str, str] = field(default_factory=dict)
+    # Services whose certificate may be kept in a place the whole device can use instead of the
+    # one the scope names (``TargetInfo.shared_store``; M5 WP-4p, approved 2026-12-30): the key of
+    # the scope that names places, and the shared one's name. A binding there has no choice.
+    shared_places: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        for service, (key, _) in self.shared_places.items():
+            model = self.scopes.get(service)
+            if model is None or key not in model.model_fields:
+                raise ValueError(f"{self.kind}: shared_places of {service} needs scope key {key}")
         for service, key in self.adds_entry.items():
             model = self.scopes.get(service)
             if model is None or key not in model.model_fields:

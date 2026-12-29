@@ -92,6 +92,10 @@ class TargetInfo:
     # then reports no object while the entry is missing, ``bind`` adds it, and ``rollback`` to
     # such a binding deletes it again. An entry that is not ours is never changed.
     adds_entry: str | None = None
+    # Keep the binding's certificate where the whole device can use it, instead of in the place
+    # its scope names (``DeviceDefinition.shared_places``; FortiADC: ``global`` instead of the
+    # VDOM; M5 WP-4p, approved 2026-12-30).
+    shared_store: bool = False
 
 
 @dataclass(frozen=True)
@@ -123,9 +127,10 @@ ROLLBACK_REUPLOAD = "reupload"
 # ``cleanup`` that follows (R-d, M4 closing plan approved 2026-12-10). Never any other.
 DEFAULT_FINGERPRINT_DETAIL = "default_fingerprint"
 
-# FortiADC (M5 WP-4b S-8): the built-in certificate group a client SSL profile used when the
+# FortiADC (M5 WP-4b S-8, WP-4p O-5): the certificate group a client SSL profile used when the
 # binding was read, so that ``rollback`` points the profile at it again. In
-# ``ScopeOption.details`` when a push there would create the group.
+# ``ScopeOption.details`` when a push there would create the group. While it is there, the
+# binding's place does not exist yet: whatever is served comes from somewhere else.
 REPLACED_DETAIL = "replaced_group"
 
 # Where the certificate of a scope is served, for the SSL Check address (M5 WP-4e). All in

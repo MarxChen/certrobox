@@ -149,7 +149,8 @@ async def test_remove_keeps_a_group_with_other_members(
     result = await agent().run(job(versions, bare, scope=SCOPE))
     assert result.uploaded is not None
     name = str(result.uploaded.object_name)
-    bare.root.groups[CREATED].members["2"] = member(FACTORY)
+    bare.add_local("by-hand", versions.old, versions.old_key)
+    bare.root.groups[CREATED].members["2"] = member("by-hand", default=False)
     before = len(writes(bare))
     removal = remove_unused_job(bare, versions, [name], scope=SCOPE, before=result.previous)
     result = await agent().run_remove(removal)
@@ -254,7 +255,7 @@ async def test_a_group_left_by_an_interrupted_push(bare: FakeFortiADC, versions:
 
 
 async def test_no_group_is_created_unless_asked_for(bare: FakeFortiADC, versions: Versions) -> None:
-    """T-4, S-7: for any other scope, or for a built-in, unknown or already served profile."""
+    """T-4, S-7: for any other scope, or for a built-in or unknown profile."""
     other = {"group": "crx-other", "member": 1, "vdom": ROOT}
     result = await agent().run(job(versions, bare, scope=other))
     assert result.outcome is Outcome.FAILED_UNCHANGED, result
@@ -267,11 +268,6 @@ async def test_no_group_is_created_unless_asked_for(bare: FakeFortiADC, versions
         with pytest.raises(ConnectorError) as exc:
             await connector().read_binding(target(bare, scope), "cert_group")
         assert exc.value.code == DEVICE_INVALID_PARAMS, scope
-    bare.root.groups["mine"] = Group({"1": member(FACTORY)})
-    bare.root.profiles[PROFILE] = "mine"
-    with pytest.raises(ConnectorError) as exc:
-        await connector().read_binding(target(bare, SCOPE), "cert_group")
-    assert exc.value.code == DEVICE_INVALID_PARAMS
     assert writes(bare) == []
 
 
@@ -304,24 +300,22 @@ async def test_inventory_offers_the_group_to_create(bare: FakeFortiADC) -> None:
 
 
 async def test_a_global_group_is_not_changed_from_a_vdom(adc: FakeFortiADC) -> None:
-    """V-2, V-4: every VDOM sees a group of ``global``, but it is bound as ``global`` (WP-4i,
-    ``test_fortiadc_vdom``); a profile that uses one gets no group of its own either (it may
-    serve more names)."""
+    """V-2: every VDOM sees a group of ``global``, but it is bound as ``global`` (WP-4i,
+    ``test_fortiadc_vdom``), or the VDOM's profile gets a group of its own instead (WP-4p,
+    ``test_fortiadc_own_group``)."""
     adc.enable_vdoms(VDOM)
     adc.views[GLOBAL].groups["shared"] = Group({"1": member(FACTORY)})
     adc.views[VDOM].profiles[PROFILE] = "shared"
-    for group, code in (("shared", DEVICE_UNSUPPORTED), (CREATED, DEVICE_INVALID_PARAMS)):
-        scope = {"group": group, "member": 1, "vdom": VDOM}
-        with pytest.raises(ConnectorError) as exc:
-            await connector().read_binding(target(adc, scope), "cert_group")
-        assert exc.value.code == code
+    scope = {"group": "shared", "member": 1, "vdom": VDOM}
+    with pytest.raises(ConnectorError) as exc:
+        await connector().read_binding(target(adc, scope), "cert_group")
+    assert exc.value.code == DEVICE_UNSUPPORTED
     found = await connector().inventory(target(adc, {}))
     options = {(o.scope["vdom"], o.scope["group"]): o for o in found.scopes["cert_group"]}
     assert {vdom for vdom, group in options if group == "shared"} == {GLOBAL}
     assert options[(GLOBAL, "shared")].unsupported is None
     assert options[(GLOBAL, "shared")].used_by == (f"{VDOM}: {VIRTUAL_SERVER}",)
     assert options[(VDOM, BUILT_IN_GROUP)].unsupported == "built_in"
-    assert (VDOM, CREATED) not in options
     assert writes(adc) == []
 
 
@@ -348,7 +342,8 @@ async def test_no_group_is_created_for_a_global_profile(
 async def test_the_group_is_created_in_the_profiles_vdom(
     adc: FakeFortiADC, versions: Versions
 ) -> None:
-    """V-3; the same profile name in another VDOM is not touched, by the rollback neither."""
+    """V-3; the same profile name in another VDOM is not touched, by the rollback neither. The
+    binding is from before WP-4p: its group's name does not have the VDOM."""
     adc.enable_vdoms(VDOM)
     adc.serve_vdom = VDOM
     adc.views[VDOM].profiles[PROFILE] = BUILT_IN_GROUP
