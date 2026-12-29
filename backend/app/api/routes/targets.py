@@ -402,6 +402,7 @@ def usage_out(usage: Usage | None) -> ScopeUsage | None:
         client_sni=usage.client_sni,
         profiles=usage.profiles,
         is_default=usage.is_default,
+        certificates=usage.certificates,
     )
 
 

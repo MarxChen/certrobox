@@ -187,7 +187,8 @@ class ScopeUsage(BaseModel):
     not tell, empty when it tells for none: ``addresses`` where it listens (``<ip>:<ports>``),
     ``client_sni`` whether its client SSL profile requires clients to send SNI, ``profiles``
     that profile (WP-4m). ``is_default`` (WP-4k): of a group's several certificates, the one for
-    clients that ask for none of their domains."""
+    clients that ask for none of their domains. ``certificates`` (WP-4q): how many the group has
+    on the device, whether or not each has a binding; 1 for a place that holds one."""
 
     used_by: list[str]
     read_at: datetime
@@ -195,6 +196,7 @@ class ScopeUsage(BaseModel):
     client_sni: list[bool | None] = []
     profiles: list[str | None] = []
     is_default: bool = False
+    certificates: int = 1
 
 
 class ServerCheckOut(BaseModel):
