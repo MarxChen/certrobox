@@ -4670,7 +4670,7 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 
 內容：後端 `app/agent/runner.py`（讀取失敗的原因、位址填錯的步驟文字；推送與回滾的判斷不變）、`app/push/inventory.py`、`routes/targets.py`；前端 `DevicePlace.vue`（新，從 `VirtualServerPicker.vue` 移出樹狀圖）、`BindingDialog.vue`、`TargetDetailView.vue`、`PushJobDetailView.vue`、`serverAddresses.ts`、`usePushLabels.ts`、`useInventoryReadError.ts`、文字；`docs/connectors/fortiadc.md`、`status.md`。沒有改資料表、Connector 介面與工作協定。
 
-結果：PR #109（2026-12-29 13:35 合併，main `89dfa4c`）。crx-dev 實測與手動檢查 5 項待執行。
+結果：PR #109（2026-12-29 13:35 合併，main `89dfa4c`）。crx-dev 實測 9 項、手動檢查 5 項通過（2026-12-29 18:12）。
 
 ## M5 WP-4k：在 FortiADC 的憑證群組加一張憑證（SNI）
 
@@ -4700,4 +4700,28 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 
 內容：後端 `app/agent/`（`protocol.py`、`runner.py`、`confirm.py`、`address_guard.py`）、`app/connectors/`（`base.py`、`devices.py`、`fortiadc.py`）、`app/checker/hostname.py`、`app/push/`（`run.py`、`last_read.py`）、`app/api/`、`app/models/target.py`、migration `0024`；前端 `addedMember.ts`（新）、綁定表單、推送與刪除對話框、綁定清單、文字；文件。推送、回滾與移除都有改到，PR 標示需要人工審閱。
 
-限制：只用模擬設備測過，經 CertRoboX 新增成員還沒有實機驗證；7.6.8 還沒有探測依網域選憑證的行為。
+限制：7.6.8 還沒有探測依網域選憑證的行為。
+
+結果：PR #110（2026-12-29 14:16 合併，main `1cc0d61`）。crx-dev 實測 9 項、手動檢查 8 項通過（2026-12-29 18:12，FADC-804，8.0.4），新增成員、推送與移除在這台實機確認。檢查後提出三點意見：拓撲圖由 WP-4q 處理；每個 Virtual Server 自己的憑證群組、憑證放在全域或 VDOM 由 WP-4p 處理（2026-12-30 00:27 核准）。
+
+## M5 WP-4q：拓撲圖一個 Virtual Server 一張卡片，綁定清單縮窄
+
+範圍：專案負責人 2026-12-29 18:12 的意見（拓撲圖 FortiADC 一個 Virtual Server 一張卡片，SNI 要有標示），2026-12-30 00:27 與 WP-4p 的計畫一起核准（T-1～T-3，含 `docs/ui/components/TopologyCanvas.md` 的修改）。00:28 補充：綁定清單每欄盡可能短，服務與 SSL Profile 分兩列。分支 `feat/m5-wp4q-topology-servers`，從 main `1cc0d61` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| T-1 | FortiADC 一個 Virtual Server 一張卡片。共用一個綁定的各有一張；有多張憑證（SNI）的是同一張卡片，連到每張憑證 |
+| T-2 | 卡片列出每張憑證，各有推送結果與 SSL Check 狀態，標示預設憑證；卡片的顏色取最差的一個 |
+| T-3 | 群組有兩張以上的憑證時標示「SNI」；Client SSL Profile 的「Client SNI Required」啟用時另外標示「需要 SNI」 |
+| T-4 | 綁定清單的服務分兩列（`Virtual Server`、`(名稱)`），SSL Profile 分兩列（`Client SSL`、名稱），預設欄寬縮短 |
+
+判讀：
+
+- 群組有幾張憑證由上次讀取設備判斷，沒有綁定的憑證也算，所以只看一張憑證的拓撲圖時也標示得出來。`usage` 多一個欄位 `certificates`。
+- 卡片用這個 Virtual Server 自己的 SSL Check。一次推送有一個 Virtual Server 沒確認到（「部分成功」）時，之後檢查一致的那張卡片先變綠色，不必等另一個。
+- T-4 也用在憑證明細頁、「設備上的 Virtual Server」與拓撲圖的關聯清單。憑證明細頁與關聯清單沒有 VDOM 欄，第二列寫 `名稱 (VDOM)`。
+- 「連不到」的原因原本接在徽章裡，欄位窄時會被切掉，改寫在徽章下面一行。
+- 之後的 Real Server SSL Profile 第一列寫「Server SSL」（取代 WP-4m R-2 的「（Client）」「（Server）」）。
+- 自己調過的欄寬照舊保留；在表頭右緣按兩下會回到新的預設寬度。
+
+內容：前端 `topology.ts`、`useTopologyText.ts`、`TopologyNodeCard.vue`、`TopologyView.vue`、`bindingRows.ts`、`usePushLabels.ts`、`useBindingCheck.ts`、`TargetDetailView.vue`、`CertificateBindingsCard.vue`、`TargetInventoryCard.vue`、文字；後端 `app/push/last_read.py`、`target_schemas.py`、`routes/targets.py`（只加 `certificates`）；`docs/ui/components/TopologyCanvas.md`、`docs/connectors/fortiadc.md`、`status.md`、README。沒有改推送、回滾、資料表、Connector 介面與工作協定。
