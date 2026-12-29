@@ -4655,3 +4655,17 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 - DNS over TLS / HTTPS 與 Real Server SSL Profile 的憑證這次只納入清單的設計，不實作：前者不屬於任何 Virtual Server，會自成一列；後者用「（Server）」標示。
 
 內容：後端 `app/agent/protocol.py`、`decision.py`、`address_guard.py`、`runner.py`、`app/push/run.py`、`check_address.py`、`binding_check.py`、`last_read.py`、`app/models/target.py`、`alembic/versions/0023_binding_check.py`（新）、`routes/targets.py`、`routes/notifications.py`、`target_schemas.py`、`app/connectors/devices.py`（設備定義 `checks_per_server`）、`fortiadc.py`（只登記服務）、`app/egress/client.py`；前端 `bindingRows.ts`、`serverAddresses.ts`（新）、`useBindingCheck.ts`、`TargetDetailView.vue`、`CertificateBindingsCard.vue`、`BindingDialog.vue`、`PushDialog.vue`、`TargetInventoryCard.vue`、`PushJobDetailView.vue`、文字；測試 `test_agent_servers.py`、`test_push_servers.py`（新）與前端掛載測試；`docs/ui/components/TopologyCanvas.md`（部分成功的顏色）、`docs/connectors/fortiadc.md`、`status.md`、README。沒有改 Connector 介面。
+
+結果：PR #108（2026-12-27 00:25 合併，main `5effdfb`）。crx-dev 實測 11 項通過（2026-12-29 12:13），原有的 3 個 SSL Check 位址都已歸到 Virtual Server。FADC-804（8.0.4，兩個 VDOM 共用全域憑證群組）的手動檢查完成（專案負責人 2026-12-29 13:01 回報），並提出下一節的意見；FADC-768 的第 9、10 項待執行。
+
+## M5 WP-4m2：FortiADC 綁定表單以一個 Virtual Server 為主
+
+範圍：專案負責人 2026-12-29 13:01 的手動檢查意見。分支 `feat/m5-wp4m2-read-failure-reason`，從 main `5effdfb` 開。「同一個憑證群組加多張憑證（SNI）」是另一個 PR（WP-4k）。
+
+- M-1 「修改綁定」也顯示「設備上的位置」樹狀圖，內容來自上次讀取設備。讀取結果沒有這個位置時只顯示名稱。
+- M-2 表單只顯示一個 Virtual Server 的樹狀圖與 SSL Check 位址：新增時是選到的，修改時是按「編輯」的那一列。
+- M-3 共用同一張憑證的其他 Virtual Server 只列出名稱，按「顯示 SSL Check 位址」才展開。設備換一次憑證會一起換，所以儲存前一定看得到名稱。收起的位址照常儲存；和設備不同時自動展開。
+- M-4 位址填錯而停止推送時，步驟寫出填的位址與設備上的位址。步驟的 `detail` 由「Virtual Server · 設備位址」改為「Virtual Server · 填的位址 ≠ 設備位址」，之前的紀錄照原樣顯示。
+- M-5 從設備讀取失敗時，畫面寫「設備不接受這張憑證」，但讀取沒有送憑證。`device_rejected` 的文字改為「設備拒絕了這個要求」，並顯示 Connector 寫的原因（被拒絕的是哪一個請求；不含設備回應原文與機密）。API 在有原因時回 502 `{code, reason}`，稽核記在 `device_reason`。
+
+內容：後端 `app/agent/runner.py`（讀取失敗的原因、位址填錯的步驟文字；推送與回滾的判斷不變）、`app/push/inventory.py`、`routes/targets.py`；前端 `DevicePlace.vue`（新，從 `VirtualServerPicker.vue` 移出樹狀圖）、`BindingDialog.vue`、`TargetDetailView.vue`、`PushJobDetailView.vue`、`serverAddresses.ts`、`usePushLabels.ts`、`useInventoryReadError.ts`、文字；`docs/connectors/fortiadc.md`、`status.md`。沒有改資料表、Connector 介面與工作協定。

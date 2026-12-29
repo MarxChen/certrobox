@@ -204,6 +204,7 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 - 每列都有推送、SSL Check、編輯、刪除。SSL Check 只檢查那一個 Virtual Server；推送、換憑證與刪除會影響共用憑證的每一個，對話框會列出來（R-4）。
 - SNI 欄是「Client SNI Required」的設定。停用只代表不強制用戶端送出網域名稱，不代表設備不會依網域選憑證（Q-3）。
 - 使用同一個群組的 Virtual Server 共用設備上的同一張憑證，所以共用一個綁定。新增綁定選到已經綁定的 Virtual Server 時，表單帶出那個綁定的憑證與 SSL Check 位址，儲存時修改它（P-7）。
+- 新增與修改綁定的表單只顯示一個 Virtual Server 的位置與 SSL Check 位址（選到的，或按「編輯」的那一列）。共用同一張憑證的其他 Virtual Server 列出名稱，位址按「顯示 SSL Check 位址」才展開；和設備不同時自動展開（M5 WP-4m2）。
 - 使用中的憑證是 CertRoboX 管理的，就自動選好，並顯示 CertRoboX 的名稱與版本，設備上的名稱放在後面（P-8）。比對用 `details.public_key`；續簽沿用同一把私鑰時，再用設備上名稱的到期日分辨版本。只比對這個組織、使用者有權限讀取，而且這個 Site 能用的憑證；同一把公鑰對到多張憑證時不猜，維持設備上的名稱。
 
 ## SNI
@@ -214,7 +215,16 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 2. Client SSL Profile 選這個群組，Virtual Server 選這個 Profile。「Client SNI Required」開啟後，會要求用戶端一定要送主機名稱。
 3. 在 CertRoboX 每個成員建一個綁定，SSL Check 位址填該成員的網域，例如 `api.example.com@172.16.0.163:443`。
 
-文件沒有寫比對的是 CN 還是 SAN，也沒有寫都不符合時用哪一張，**未實機驗證**。
+現在 CertRoboX 只更換已經存在的成員，新成員要先在 FortiADC 加；由 CertRoboX 新增成員是 WP-4k（**Planned**）。
+
+設備的行為（2026-12-29 寫入探測，8.0.4，「Client SNI Required」停用）：
+
+- 不需要開啟任何 SNI 設定，設備就會依網域選憑證。
+- 沒有 SAN 的憑證比對 CN；有 SAN 的憑證，CN 與 SAN 都比對得到。不分大小寫；萬用字元只涵蓋一層。
+- 沒有相符的網域，或用戶端沒有送主機名稱時，出示預設憑證；群組沒有指定預設時是第一個成員。
+- 兩張憑證有相同的網域時，出示的是編號較小的那一張（只測過一組）。
+- 新成員取最小的空號，也可以指定編號。同一張憑證加兩次會被拒絕（-156），第二個預設憑證也會被拒絕（-155）。
+- 群組沒有指定預設憑證時，新增成員會回 -154，但成員已經加入。
 
 ## VDOM（F-5）
 
