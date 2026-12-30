@@ -4771,3 +4771,24 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 資料：migration `0025` `binding.shared_store`（預設 false，現有的綁定不變）。工作協定的 `TargetSpec` 與 `TargetInfo` 多一個選填欄位 `shared_store`，設備定義多 `shared_places`；沒有增減 Connector 的方法。API 新增錯誤代碼 `binding_shared_store_unsupported`。
 
 限制：從共用群組分出 Virtual Server 的完整推送、回滾與移除只用模擬設備測過，還沒有實機驗證；7.6.8 沒有探測過指定多個成員的編號。
+
+結果：PR #112（2026-12-30 01:38 合併，main `776ce57`）。crx-dev 實測與手動檢查 8 項待執行。
+
+## M5 WP-4q2：拓撲圖的顏色把 SSL Check 算進去，標示改名
+
+範圍：WP-4q 手動檢查時的意見。標示名稱由專案負責人 2026-12-30 01:17 指定；顏色 01:17 在決策卡片選「算進去」，兩項都包含 `docs/ui/components/TopologyCanvas.md` 的修改。分支 `feat/m5-wp4q2-topology-check-level`，從 main `776ce57` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| U-1 | 憑證群組有兩張以上的憑證時標示「Multi-Cert」（取代 WP-4q T-3 的「SNI」） |
+| U-2 | Client SSL Profile 強制用戶端送出網域名稱（「Client SNI Required」啟用）時標示「SNI」（取代 T-3 的「需要 SNI」），與綁定清單的 SNI 欄同一個意思 |
+| U-3 | 服務卡片的顏色取推送結果與 SSL Check 裡較差的一個：不一致是紅色、連不到是橘色、舊版本是黃色。徽章寫出問題，例如「SSL Check 不一致」；裝置卡片與連線跟著變。適用所有設備（修訂 UI v2 W4-Q4） |
+
+判讀：
+
+- 顏色與綁定清單的 SSL Check 相同。沒檢查過、沒有設定位址時不算。
+- 未推送、推送中、已回滾時只看推送結果：這時設備上本來就不是這張憑證，SSL Check 不一致是當然的，用紅色會蓋掉「已回滾」。
+- 卡片裡每張憑證的推送結果與關聯清單的「最近一次推送」欄照舊只表示推送。
+- 裝置卡片多一種「有舊版本」：最差的只是 SSL Check 看到舊版本時使用。
+
+內容：只有前端 `topology.ts`、`useTopologyText.ts`、`TopologyNodeCard.vue`、`TopologyView.vue`、文字與文件；沒有改 API、推送、回滾與資料表。

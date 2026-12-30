@@ -280,7 +280,7 @@ const columns = (): TableColumnDef<ServiceRow>[] => [
     defaultWidth: 200,
     render: (row) => {
       const job = row.binding.last_job
-      const badge = h(StatusBadge, { status: row.level, label: text.lastPush(row) })
+      const badge = h(StatusBadge, { status: row.pushLevel, label: text.lastPush(row) })
       return job
         ? h(RouterLink, { to: { name: 'push-job-detail', params: { id: job.id } } }, () => badge)
         : badge

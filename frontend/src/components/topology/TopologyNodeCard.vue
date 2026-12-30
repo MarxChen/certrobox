@@ -133,7 +133,6 @@ function choose(key: string | number): void {
       <n-tag
         v-for="tag in tags"
         :key="tag"
-        class="tag"
         size="small"
         :bordered="false"
         round
@@ -213,7 +212,12 @@ function choose(key: string | number): void {
   white-space: nowrap;
 }
 
+/* Tags that do not fit behind the name start the next line at its left edge. */
 .name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
   overflow-wrap: anywhere;
 }
 
@@ -221,11 +225,6 @@ function choose(key: string | number): void {
 .extra {
   margin-top: var(--space-1);
   overflow-wrap: anywhere;
-}
-
-.tag {
-  margin-left: var(--space-2);
-  vertical-align: middle;
 }
 
 /* One block per certificate, set off from the next by a hairline (M5 WP-4q). */

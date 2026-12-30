@@ -254,7 +254,7 @@ describe('SSL Check after an unconfirmed push (M5 WP-2f K-3)', () => {
     const partly = { last_job: job({ outcome: 'partly_confirmed' }) }
     const later = { check_state: 'match', checked_at: '2026-12-01T00:05:00Z' } as const
     expect(serviceLevel(binding({ ...partly, ...later }))).toBe('valid')
-    expect(serviceLevel(binding({ ...partly, ...later, check_state: 'mismatch' }))).toBe('urgent')
+    expect(serviceLevel(binding({ ...partly, ...later, check_state: 'mismatch' }))).toBe('critical')
   })
 
   it('applies to those two only', () => {
@@ -266,6 +266,33 @@ describe('SSL Check after an unconfirmed push (M5 WP-2f K-3)', () => {
       })
       expect(confirmedByCheck(b)).toBe(false)
     }
+  })
+})
+
+describe('the SSL Check counts too (M5 WP-4q2)', () => {
+  const level = (outcome: TopologyJob['outcome'], check_state: TopologyBinding['check_state']) =>
+    serviceLevel(binding({ last_job: job({ outcome }), check_state }))
+
+  it('a service is as bad as its SSL Check after a push that wrote the certificate', () => {
+    expect(level('success', 'match')).toBe('valid')
+    expect(level('success', 'older')).toBe('soon')
+    expect(level('already_current', 'unreachable')).toBe('urgent')
+    expect(level('success', 'mismatch')).toBe('critical')
+    expect(targetLevel(target(), [binding({ check_state: 'mismatch' })])).toBe('critical')
+  })
+
+  it('never better than its push, and not changed by a check that measured nothing', () => {
+    expect(level('failed_unchanged', 'match')).toBe('critical')
+    expect(level('unconfirmed', 'older')).toBe('urgent')
+    expect(level('success', 'not_checked')).toBe('valid')
+    expect(level('success', 'not_set')).toBe('valid')
+  })
+
+  it('not while the certificate is not expected on the device', () => {
+    expect(level('rolled_back', 'mismatch')).toBe('expired')
+    expect(serviceLevel(binding({ last_job: null, check_state: 'mismatch' }))).toBe('unknown')
+    const running = job({ status: 'running', outcome: null })
+    expect(serviceLevel(binding({ last_job: running, check_state: 'mismatch' }))).toBe('running')
   })
 })
 
@@ -396,7 +423,7 @@ describe('FortiADC: a card per virtual server (M5 WP-4q)', () => {
     const cards = graph.nodes.filter((n) => n.kind === 'service')
     expect(cards.map((n) => [n.id, n.level, n.rows?.map((r) => r.binding.id)])).toEqual([
       [ROOT, 'valid', ['b1', 'b2']],
-      [VD1, 'urgent', ['b1', 'b2']],
+      [VD1, 'critical', ['b1', 'b2']],
       ['service:b3', 'valid', ['b3']],
     ])
     expect(graph.columns[1]?.count).toBe(3)
@@ -406,14 +433,16 @@ describe('FortiADC: a card per virtual server (M5 WP-4q)', () => {
       ['certificate:c1', ROOT, 'valid'],
       ['certificate:c2', ROOT, 'valid'],
       [ROOT, 'target:tg1', 'valid'],
-      ['certificate:c1', VD1, 'urgent'],
+      ['certificate:c1', VD1, 'critical'],
       ['certificate:c2', VD1, 'valid'],
-      [VD1, 'target:tg1', 'urgent'],
+      [VD1, 'target:tg1', 'critical'],
       ['certificate:c1', 'service:b3', 'valid'],
       ['service:b3', 'target:tg1', 'valid'],
     ])
     expect(new Set(graph.edges.map((e) => e.id)).size).toBe(graph.edges.length)
-    expect(graph.nodes.find((n) => n.kind === 'target')?.level).toBe('urgent')
+    expect(graph.nodes.find((n) => n.kind === 'target')?.level).toBe('critical')
+    // The list below the canvas shows the push by itself: it was only partly confirmed.
+    expect(cards[1]?.rows?.map((r) => r.pushLevel)).toEqual(['urgent', 'valid'])
   })
 
   it('has them after the other services in the device view', () => {

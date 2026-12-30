@@ -91,7 +91,7 @@ describe('the card of a FortiADC virtual server', () => {
       }),
     ])
     expect(all('.device')).toEqual(['FADC-804'])
-    expect(all('.name .n-tag')).toEqual(['SNI', '需要 SNI'])
+    expect(all('.name .n-tag')).toEqual(['Multi-Cert', 'SNI'])
     expect(el.querySelector('.name')?.textContent).toContain('Virtual Server: www-vs (vd1)')
     expect(all('.extra')).toEqual(['憑證群組：sites'])
     const texts = all('.certificate')
@@ -107,7 +107,28 @@ describe('the card of a FortiADC virtual server', () => {
     expect(all('.usage')).toEqual(['12/29 18:12 讀取設備'])
   })
 
-  it('has no SNI tag with one certificate, and its title links to the push', async () => {
+  it('says when the SSL Check is what is wrong, not the push (M5 WP-4q2)', async () => {
+    const both = { usage: usage({ certificates: 2 }), last_job: done('j1', 'success') }
+    await draw([
+      bound('b1', 1, 'www', { ...both, checks: check('match') }),
+      bound('b2', 2, 'api', { ...both, checks: check('unreachable') }),
+    ])
+    expect(all('.crx-status')).toEqual(['SSL Check 連不到'])
+    expect(el.querySelector('.topology-node--urgent')).not.toBeNull()
+    // The certificate's own line still tells how the push went.
+    expect(all('.certificate')[1]).toMatch(/^憑證：api\s?成功 · .* · SSL Check 連不到$/)
+    app?.unmount()
+    const management = {
+      service: 'management',
+      scope: {},
+      check_state: 'mismatch',
+      last_job: done('j1', 'success'),
+    }
+    await draw([bound('b1', 1, 'www', management)])
+    expect(all('.crx-status')).toEqual(['SSL Check 不一致'])
+  })
+
+  it('has no tag with one certificate, and its title links to the push', async () => {
     const one = { usage: usage({ certificates: 1 }), checks: check('match') }
     await draw([bound('b1', 1, 'www', { ...one, last_job: done('j1', 'success') })])
     expect(all('.n-tag')).toEqual([])

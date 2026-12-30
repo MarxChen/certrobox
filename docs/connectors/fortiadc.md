@@ -238,7 +238,7 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 - VDOM 一律是 Virtual Server 所在的 VDOM。內部的 `global` 只在手動填寫群組時才需要輸入，其他地方都不顯示（P-5、P-6）。
 - 綁定清單一個 Virtual Server 一列，服務欄第一行寫 `Virtual Server`、第二行寫 `(名稱)`（M5 WP-4q T-4），後面是 Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、憑證與自己的 SSL Check 狀態；群組有多張憑證（SNI）時每張一列（P-4、M5 WP-4l Q-1～Q-3、M5 WP-4m R-1）。推送目標頁與憑證明細頁相同。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
 - SSL Profile 欄第一行寫 `Client SSL`、第二行寫名稱。之後支援 Real Server SSL Profile 時，第一行寫 `Server SSL` 區分（M5 WP-4q T-4，取代 R-2 的括號）。
-- 拓撲圖一個 Virtual Server 一張卡片，列出它的每張憑證；群組有兩張以上的憑證時標示「SNI」，啟用「Client SNI Required」時另外標示「需要 SNI」（M5 WP-4q T-1～T-3）。
+- 拓撲圖一個 Virtual Server 一張卡片，列出它的每張憑證；群組有兩張以上的憑證時標示「Multi-Cert」，啟用「Client SNI Required」時標示「SNI」（M5 WP-4q T-1～T-3，名稱依 M5 WP-4q2）。
 - 每列都有推送、SSL Check、編輯、刪除。SSL Check 只檢查那一個 Virtual Server；推送、換憑證與刪除會影響共用憑證的每一個，對話框會列出來（R-4）。
 - SNI 欄是「Client SNI Required」的設定。停用只代表不強制用戶端送出網域名稱，不代表設備不會依網域選憑證（Q-3）。
 - 使用同一個群組的 Virtual Server 共用設備上的同一張憑證，所以共用一個綁定；要各自獨立時，為它建立自己的憑證群組（M5 WP-4p）。新增綁定選到已經綁定的 Virtual Server 時，表單帶出那個綁定的憑證與 SSL Check 位址，儲存時修改它（P-7）。
