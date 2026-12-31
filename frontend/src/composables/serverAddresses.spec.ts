@@ -11,6 +11,7 @@ import {
   listeningAt,
   listeningOf,
   otherAddress,
+  refusesWithoutDomain,
   serverAddresses,
   serverConfirms,
 } from './serverAddresses'
@@ -53,6 +54,19 @@ describe('where the virtual servers of a place listen', () => {
   })
 })
 
+describe('refusesWithoutDomain (M5 WP-4r)', () => {
+  it('is known for each virtual server, from the read or from the binding', () => {
+    const read = option('')
+    read.details = { client_sni: 'disable;enable' }
+    expect([A, B].map((s) => refusesWithoutDomain(s, [read]))).toEqual([false, true])
+    expect(refusesWithoutDomain(B, [option('')])).toBe(false)
+    const usage = { used_by: [A, B], read_at: '', client_sni: [null, true] }
+    const bound = binding({ usage })
+    expect([A, B].map((s) => refusesWithoutDomain(s, [], bound))).toEqual([false, true])
+    expect(refusesWithoutDomain('vd1: gone', [read], bound)).toBe(false)
+  })
+})
+
 describe('serverAddresses', () => {
   it('fills in each with its own IP and port', () => {
     const list = serverAddresses(place, null, [])
@@ -60,6 +74,21 @@ describe('serverAddresses', () => {
     expect(serverConfirms(list)).toEqual([
       { server: A, confirm: '10.16.0.64:443' },
       { server: B, confirm: '172.16.0.164:443' },
+    ])
+  })
+
+  it('writes the domain only for a server that needs one', () => {
+    const list = serverAddresses(place, null, [], (server) =>
+      server === B ? 'www.example.com' : null,
+    )
+    expect(texts(list)).toEqual(['10.16.0.64:443', 'www.example.com@172.16.0.164:443'])
+    // The certificate is picked later: only an address filled in by the form follows.
+    const typed = serverAddresses(place, null, []).map((a) =>
+      a.server === A ? { ...a, text: '10.16.0.99:443' } : a,
+    )
+    expect(texts(serverAddresses(place, null, typed, () => 'www.example.com'))).toEqual([
+      '10.16.0.99:443',
+      'www.example.com@172.16.0.164:443',
     ])
   })
 

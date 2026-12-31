@@ -1782,6 +1782,7 @@ const en: typeof zhTW = {
       'Where the virtual server presents its certificate; checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; when every virtual server sharing the certificate has none, the push reads the device settings back instead.',
     confirmOtherServer: 'This address is not "{server}"; on the device it is {address}. That is fine behind NAT or a load balancer. If it is wrong, a push stops before the device is changed.',
     confirmNeedsDomain: 'The device picks this certificate by domain: put one of its domains before the address, or it cannot be checked. Format: domain{\'@\'}IP:port; domains of this certificate: {domains}',
+    confirmSniRequired: 'This virtual server has Client SNI Required on: an IP alone cannot reach it, and a push stops before the device is changed. Put a domain of this certificate before the address. Format: domain{\'@\'}IP:port; domains of this certificate: {domains}',
     confirmBefore: 'The SSL Check address used so far, {address}, belongs to none of these virtual servers. Once saved, the addresses below are used.',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
@@ -2134,6 +2135,7 @@ const en: typeof zhTW = {
       confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service uses now. Check the address, or clear it when no check is needed',
       confirm_name_not_covered: 'The domain of the SSL Check address is not in the certificate to push, so the push stopped before changing the device. The device chooses the certificate by domain: use "domain of the certificate{\'@\'}IP:port"',
       confirm_name_taken: 'Another certificate of the group already has the domain of the SSL Check address and the device would go on using it, so the push stopped before changing the device. To replace that one, delete this binding and add it again with "Add a certificate for another domain (SNI)" off',
+      confirm_needs_name: 'This virtual server has Client SNI Required on and the SSL Check address has no domain, so it cannot be reached; the push stopped before changing the device. Use "domain of the certificate{\'@\'}IP:port", or clear the address when no check is needed',
       entry_taken: 'Another certificate uses this member number of the certificate group by now (perhaps added on the device); nothing was changed. Read the device again, then delete this binding and add it again',
     },
     warnings: {

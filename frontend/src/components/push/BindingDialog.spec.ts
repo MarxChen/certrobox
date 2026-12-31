@@ -510,10 +510,67 @@ describe('M5 WP-4k adding a certificate for another domain (SNI)', () => {
   })
 })
 
+describe('M5 WP-4r a virtual server that refuses clients without a domain', () => {
+  const places = READ.inventory?.scopes.cert_group ?? []
+  const API = 'api-vs (vd1)'
+  const strict = {
+    ...READ,
+    inventory: {
+      truncated: false,
+      scopes: {
+        cert_group: places.map((p) =>
+          p.scope.group === OWN.group
+            ? { ...p, details: { ...p.details, client_sni: 'enable' } }
+            : p,
+        ),
+      },
+    },
+  } as unknown as TargetInventory
+
+  it("gets the certificate's domain before its address", async () => {
+    inventory.mockResolvedValue(strict)
+    await open([])
+    await pick(1, 'vd1: api-vs')
+    await pick(2, 'c-other')
+    expect(address()).toEqual({ [API]: 'other.example.com@172.16.0.165:443' })
+    expect(text()).not.toContain('Client SNI Required，')
+    await save('新增')
+    expect(createBinding.mock.calls[0]?.[1]).toMatchObject({
+      confirms: [{ server: 'vd1: api-vs', confirm: 'other.example.com@172.16.0.165:443' }],
+    })
+  })
+
+  it('warns about an IP alone, and about a wildcard that gives no domain', async () => {
+    inventory.mockResolvedValue(strict)
+    await open([])
+    await pick(1, 'vd1: api-vs')
+    await pick(2, 'c-other')
+    await type(API, '172.16.0.165:443')
+    expect(text()).toContain('這個 Virtual Server 開著 Client SNI Required，只填 IP 會連不到')
+    expect(text()).toContain('這張憑證的網域：other.example.com')
+    // Without an address nothing is checked.
+    await type(API, '')
+    expect(text()).not.toContain('Client SNI Required，')
+    await type(API, '172.16.0.165:443')
+    await pick(2, 'c-wild')
+    expect(text()).toContain('這張憑證的網域：*.example.org')
+    await type(API, 'www.example.org@172.16.0.165:443')
+    expect(text()).not.toContain('Client SNI Required，')
+  })
+
+  it('leaves the other virtual servers with the address alone', async () => {
+    await open([])
+    await pick(1, 'vd1: api-vs')
+    await pick(2, 'c-other')
+    expect(address()).toEqual({ [API]: '172.16.0.165:443' })
+    expect(text()).not.toContain('Client SNI Required，')
+  })
+})
+
 describe('M5 WP-4p a certificate group of its own, and where the certificate is kept', () => {
   const HOMES = { ...KIND, shared_places: { cert_group: ['vdom', 'global'] } } as DeviceKind
   const LABEL = '為這個 Virtual Server 建立自己的憑證群組'
-  const CREATED = 'crx-p2-vd1_certgrp'
+  const CREATED = 'crx-p2_vd1_certgrp'
   const WWW = 'vd1: www-vs'
   const own = (member: number) => ({ group: CREATED, member, vdom: 'vd1' })
   const places = READ.inventory?.scopes.cert_group ?? []

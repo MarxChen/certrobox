@@ -76,6 +76,7 @@ import {
   listeningAt,
   listeningOf,
   otherAddress,
+  refusesWithoutDomain,
   serverAddresses,
   serverConfirms,
   splitAddresses,
@@ -395,7 +396,9 @@ const domains = computed(() => {
   const chosen = certificates.value.find((c) => c.id === certificateId.value)
   return chosen?.current_version ? certificateDomains(chosen.current_version) : null
 })
-const domain = computed(() => (byDomain.value ? firstDomain(domains.value ?? []) : null))
+const domain = computed(() => firstDomain(domains.value ?? []))
+/** The virtual server refuses a check without a domain (M5 WP-4r). */
+const needsDomain = (of: string) => refusesWithoutDomain(of, options.value, props.binding)
 const perServer = computed(
   () => service.value !== null && (props.kind?.checks_per_server ?? []).includes(service.value),
 )
@@ -410,10 +413,12 @@ const servers = computed<Listening | null>(() => {
 const addresses = ref<ServerAddress[]>([])
 function fillAddresses(from: readonly ServerAddress[]): void {
   addresses.value = servers.value
-    ? serverAddresses(servers.value, existing.value, from, domain.value)
+    ? serverAddresses(servers.value, existing.value, from, (of) =>
+        byDomain.value || needsDomain(of) ? domain.value : null,
+      )
     : []
 }
-watch([servers, () => existing.value?.id, domain], ([, id], [, before]) =>
+watch([servers, () => existing.value?.id, domain, byDomain], ([, id], [, before]) =>
   // A binding that exists shows its own addresses.
   fillAddresses(id === before ? addresses.value : []),
 )
@@ -427,9 +432,12 @@ function addressWarning(address: ServerAddress): string | null {
   if (right !== null) {
     return t('bindings.confirmOtherServer', { server: serverText(address.server), address: right })
   }
-  return byDomain.value && domains.value !== null && !asksForDomain(address.text, domains.value)
-    ? t('bindings.confirmNeedsDomain', { domains: domains.value.join(t('common.listSeparator')) })
-    : null
+  const refuses = needsDomain(address.server)
+  if (!byDomain.value && !refuses) return null
+  if (domains.value === null || asksForDomain(address.text, domains.value)) return null
+  return t(`bindings.${refuses ? 'confirmSniRequired' : 'confirmNeedsDomain'}`, {
+    domains: domains.value.join(t('common.listSeparator')),
+  })
 }
 
 // The form is about one virtual server; the others that share its certificate are named, and their

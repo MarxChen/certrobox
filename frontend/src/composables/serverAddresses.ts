@@ -1,6 +1,7 @@
 import type { Binding, ScopeOption, ServerConfirm } from '@/api/targets'
 
 import { firstAddress, listensOn, refilled, segmentsOf } from './sslCheckAddress'
+import { serverDetail } from './targets'
 
 /**
  * The binding form's SSL Check addresses of the virtual servers that share a certificate (M5
@@ -40,14 +41,26 @@ export function listeningOf({ usage, checks }: Binding): Listening {
     : new Map((checks ?? []).map(({ server }) => [server, null]))
 }
 
+/** Whether a virtual server refuses clients that send no domain ("Client SNI Required" of its
+ * client SSL profile, M5 WP-4r): an SSL Check address with an IP alone never reaches it. */
+export function refusesWithoutDomain(
+  server: string,
+  options: readonly ScopeOption[],
+  binding: Binding | null = null,
+): boolean {
+  if (options.some((o) => serverDetail(server, o, 'client_sni') === 'enable')) return true
+  const usage = binding?.usage
+  return usage?.client_sni?.[usage.used_by.indexOf(server)] === true
+}
+
 /** The fields for the servers of a place; `binding` is the one it has, `current` the fields so
- * far, whose typed addresses stay. `domain` (M5 WP-4k) is written before the address of a
- * certificate that the device picks by it. */
+ * far, whose typed addresses stay. `domainFor` tells what is written before the address of a server
+ * that can only be checked with a domain (M5 WP-4k, WP-4r). */
 export function serverAddresses(
   servers: Listening,
   binding: Binding | null,
   current: readonly ServerAddress[],
-  domain: string | null = null,
+  domainFor: (server: string) => string | null = () => null,
 ): ServerAddress[] {
   const stored = new Map((binding?.checks ?? []).map((c) => [c.server, c.confirm]))
   // One address for the whole binding, from before each server had its own.
@@ -55,13 +68,15 @@ export function serverAddresses(
   const takesShared = (listens: string | null) =>
     shared !== null &&
     (servers.size === 1 || (listens !== null && listensOn(listens, shared) === true))
-  const suggested = (listens: string | null) => {
+  const suggested = (server: string, listens: string | null) => {
     const address = firstAddress(listens)
+    const domain = domainFor(server)
     return address !== null && domain !== null ? `${domain}@${address}` : address
   }
   return [...servers].map(([server, listens]) => {
     const own = stored.get(server)
-    const next = own !== undefined ? own : takesShared(listens) ? shared : suggested(listens)
+    const next =
+      own !== undefined ? own : takesShared(listens) ? shared : suggested(server, listens)
     const before = current.find((a) => a.server === server)
     if (before === undefined) return { server, listens, text: next ?? '', filled: next }
     // A new read with the same address: one the person emptied stays empty.
