@@ -5022,6 +5022,19 @@ U-4 適用**所有**多個 Virtual Server 共用的憑證，包括原本就共�
 
 內容：`backend/app/agent/runner.py`（共用的判斷與結果）、`protocol.py`（兩個長度上限）、`backend/app/connectors/base.py`、`fortiadc.py`；前端 `VirtualServerPicker.vue`、`BindingDialog.vue`、`PushDialog.vue`、`PushJobDetailView.vue`、`targets.ts`、`pushJobs.ts`、`usePushLabels.ts`、文字；`docs/connectors/fortiadc.md`、README。沒有 migration，沒有增減 Connector 的方法。**改了推送結果與回滾的判斷，要人工審閱。** Profile 改用新群組再改回去已用寫入探測 7 在 8.0.4 確認；兩個 Virtual Server 共用的完整推送**還沒有實機驗證**。
 
+結果：PR #120（2026-12-31 16:36 合併，main `4756fc3`）。crx-dev 實測 9 項通過（2026-12-31 16:51），手動檢查 4 項進行中。
+
+### 縮短畫面文字（2026-12-31 16:57）
+
+專案負責人在手動檢查時表示說明太長，指定了文字。分支 `feat/m5-wp4u-short-texts`，只改前端，推送的規則不變。
+
+- 新增綁定的開關下面只用清單列出 Virtual Server（超過 5 個時最後一行寫總數），不再說明開啟與關閉的差別。只有一個 Virtual Server 時，開關下面沒有文字。
+- 「設備上的位置」下面的框只寫「推送時建立憑證群組」與群組名稱（取代 WP-4p O-2 的長說明）；改哪一個 Profile 由上面的階梯圖表示。
+- 立即推送只列出共用憑證的 Virtual Server，再寫「強制推送」與「每個 Virtual Server 的 SSL Check 需獨立設定」。
+- SSL Check 位址下面的提示也縮成只列出其他共用的 Virtual Server。
+
+SSL Check 只供參考、失敗時不換回的完整說明在 README 與 `docs/connectors/fortiadc.md`。
+
 ### 下一步（2026-12-31）
 
 - FortiADC 還沒做的手動檢查標註「未實測」，之後再補測，不擋下一階段（專案負責人 14:38）。
