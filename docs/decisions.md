@@ -4726,7 +4726,7 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 
 內容：前端 `topology.ts`、`useTopologyText.ts`、`TopologyNodeCard.vue`、`TopologyView.vue`、`bindingRows.ts`、`usePushLabels.ts`、`useBindingCheck.ts`、`TargetDetailView.vue`、`CertificateBindingsCard.vue`、`TargetInventoryCard.vue`、文字；後端 `app/push/last_read.py`、`target_schemas.py`、`routes/targets.py`（只加 `certificates`）；`docs/ui/components/TopologyCanvas.md`、`docs/connectors/fortiadc.md`、`status.md`、README。沒有改推送、回滾、資料表、Connector 介面與工作協定。
 
-結果：PR #111（2026-12-30 00:51 合併，main `135e462`）。crx-dev 實測 8 項通過（2026-12-30 01:13），手動檢查 7 項進行中。
+結果：PR #111（2026-12-30 00:51 合併，main `135e462`）。crx-dev 實測 8 項通過（2026-12-30 01:13）。手動檢查時對標示與顏色提出意見，由 WP-4q2 處理；其餘項目併入 WP-4r 的手動檢查清單。
 
 ## M5 WP-4p：每個 Virtual Server 自己的憑證群組，憑證位置可選
 
@@ -4772,7 +4772,7 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 
 限制：從共用群組分出 Virtual Server 的完整推送、回滾與移除只用模擬設備測過，還沒有實機驗證；7.6.8 沒有探測過指定多個成員的編號。
 
-結果：PR #112（2026-12-30 01:38 合併，main `776ce57`）。crx-dev 實測與手動檢查 8 項待執行。
+結果：PR #112（2026-12-30 01:38 合併，main `776ce57`）。crx-dev 實測 10 項通過（2026-12-30 16:04）。手動檢查第 3 項沒有測到（FADC-804 的舊設定已清除）；第 4 項憑證放在 Global 的推送已寫入設備，但結果是「無法確認」：SSL Check 位址只有 IP，推送前後都連不到，可能是 Client SNI Required 開著（待重測確認）。其餘項目由 WP-4r 的手動檢查清單取代。
 
 ## M5 WP-4q2：拓撲圖的顏色把 SSL Check 算進去，標示改名
 
@@ -4792,3 +4792,35 @@ J-8～J-10 來自專案負責人 17:41 在 PR #104 合併後的實測。17:46 �
 - 裝置卡片多一種「有舊版本」：最差的只是 SSL Check 看到舊版本時使用。
 
 內容：只有前端 `topology.ts`、`useTopologyText.ts`、`TopologyNodeCard.vue`、`TopologyView.vue`、文字與文件；沒有改 API、推送、回滾與資料表。
+
+結果：PR #113（2026-12-30 08:56 合併，main `d1e3a70`）。crx-dev 實測 7 項通過（2026-12-30 16:04），手動檢查 5 項併入 WP-4r 的清單。
+
+## M5 WP-4r：憑證群組的名稱看得出位置，SSL Check 缺網域時先擋下
+
+範圍：專案負責人 2026-12-30 16:04 的意見。Global 建立的群組開頭加 `g_`，VDOM 建立的群組結尾加 `_<VDOM>_certgrp`、`_<VDOM>_chaincagrp`；並詢問「無法確認」是不是因為 SSL Check 沒有帶網域。計畫 2026-12-30 16:07 核准（「群組留在 VDOM」）。分支 `feat/m5-wp4r-fortiadc-group-names`，從 main `d1e3a70` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| R-1 | VDOM 的憑證群組：`crx-<Profile 名稱>_<VDOM>_certgrp`（原本是 `crx-<Profile 名稱>-<VDOM>_certgrp`，取代 WP-4p O-6 的寫法） |
+| R-2 | VDOM 的中繼群組：`www-20270304_804-vd1_chaincagrp`（原本是 `www-804-vd1-20270304_chaincagrp`） |
+| R-3 | Global 的中繼群組：`g_www-20270304_chaincagrp` |
+| R-4 | 憑證群組一律建在 Virtual Server 所在的 VDOM，憑證放在 Global 時也一樣，所以 CertRoboX 不會在 Global 建立憑證群組 |
+| R-5 | 中繼 CA 跟著中繼群組命名，只差結尾 `_chainca` |
+| R-6 | 憑證本身的名稱不變，因為續簽時靠結尾的到期日分辨版本 |
+| R-7 | 設備上已有的物件不改名；用舊名稱的綁定、清理與移除照常運作 |
+| R-8 | 沒有開 VDOM 的設備名稱不變 |
+| R-9 | 名稱仍照 35 字的上限；放不下時截短 Profile 或憑證的簡稱並加識別碼，`g_` 與 VDOM 保留完整（VDOM 最多 10 字） |
+| R-10 | 選到開著 Client SNI Required 的 Virtual Server 時，表單自動帶入「憑證的網域@IP:埠」 |
+| R-11 | 這種 Virtual Server 的位址沒有網域時，表單提醒 |
+| R-12 | 推送前從設備讀到 Client SNI Required 已開啟、位址沒有網域、而且連不到時，在改動設備之前停止（`confirm_needs_name`）。位址留空照舊，推送後讀回設備的設定 |
+
+R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能放 VDOM 自己的憑證，和「一個 Virtual Server 一個群組」不合。
+
+判讀：
+
+- 35 字是憑證名稱確認過的上限，群組的上限還沒有確認。用 `fadc-write-probe8.py` 確認後，如果群組可以更長，再放寬。
+- R-12 只在連不到時停下。沒有送網域卻連得到，表示設備實際上接受，照常推送並比對。
+- 憑證只有萬用字元網域時不能自動帶入，表單提醒由使用者填寫。
+- 已存的綁定不會自動補上網域：編輯時看到提醒，沒有改就推送會停在改動設備之前。
+
+內容：`backend/app/connectors/fortiadc.py`（名稱、清理）、`backend/app/agent/address_guard.py`、`runner.py`（推送前的檢查）；前端 `serverAddresses.ts`、`BindingDialog.vue`、文字；`docs/connectors/fortiadc.md`、`status.md`、README。沒有 migration，沒有增減 Connector 的方法，沒有改工作協定與 API；回滾的判斷不變，清理多認得新的名稱。

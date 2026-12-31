@@ -339,13 +339,13 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 - 種類 `fortiadc`，一台 FortiADC 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，Global Admin = Yes，信任主機只填中控台），埠 443。
 - **出廠的管理介面憑證每台都一樣**，只釘選它分不出是哪一台；正式環境先換掉它再釘選、交出 Token。
 - 服務：`management`（管理介面）、`cert_group`（範圍 `group` 群組名稱＋`member` 成員編號，選填 `vdom`，全域的群組是 `global`）。內建群組、雙憑證與 OCSP Stapling 的成員不支援；請先建立自己的 Local Certificate Group，並在 Client SSL Profile 選用。
-- 每個 Virtual Server 自己的憑證群組（M5 WP-4b、WP-4c、WP-4p）：Virtual Server 使用內建群組、全域群組或與別人共用的群組時，新增綁定會出現「為這個 Virtual Server 建立自己的憑證群組」開關，預設開啟。推送會建立群組 `crx-<Profile 名稱>-<VDOM>_certgrp`（沒開 VDOM 時不含 VDOM），帶著原本群組的其他憑證，再讓 Client SSL Profile 改用它；失敗時改回原本的群組。內建的 Profile，或多個 Virtual Server 共用的 Profile，要先在設備上複製一份。
+- 每個 Virtual Server 自己的憑證群組（M5 WP-4b、WP-4c、WP-4p）：Virtual Server 使用內建群組、全域群組或與別人共用的群組時，新增綁定會出現「為這個 Virtual Server 建立自己的憑證群組」開關，預設開啟。推送會在 Virtual Server 所在的 VDOM 建立群組 `crx-<Profile 名稱>_<VDOM>_certgrp`（沒開 VDOM 時不含 VDOM，M5 WP-4r），帶著原本群組的其他憑證，再讓 Client SSL Profile 改用它；失敗時改回原本的群組。內建的 Profile，或多個 Virtual Server 共用的 Profile，要先在設備上複製一份。
 - 憑證放在哪裡（M5 WP-4p）：開了 VDOM 時，新增綁定可以選憑證放在這個 VDOM（預設，名稱加上 VDOM，例如 `www-804-vd1-20270304`）或 Global（所有 VDOM 共用一份，包括私鑰）。建立後不能改。
-- 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。中繼跟著憑證命名（`<憑證名稱>_chainca`、`<憑證名稱>_chaincagrp`，最長 35 字，M5 WP-4d）。開了 VDOM 時，全域的群組只匯入一份到全域，使用它的所有 VDOM 一起換（M5 WP-4i）；VDOM 自己的群組依綁定的選擇匯入那個 VDOM 或全域（M5 WP-4p）。使用同一個群組的 Virtual Server 會一起換。
+- 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。中繼跟著憑證命名（`<憑證名稱>_chainca`、`<憑證名稱>_chaincagrp`，最長 35 字，M5 WP-4d）；開了 VDOM 時，VDOM 的群組結尾是 `_<VDOM>_chaincagrp`，全域的開頭是 `g_`（M5 WP-4r）。開了 VDOM 時，全域的群組只匯入一份到全域，使用它的所有 VDOM 一起換（M5 WP-4i）；VDOM 自己的群組依綁定的選擇匯入那個 VDOM 或全域（M5 WP-4p）。使用同一個群組的 Virtual Server 會一起換。
 - 從設備移除時，管理介面換回出廠 `Factory`；`cert_group` 還在使用 CertRoboX 推送的憑證時，先換回推送前的憑證（推送時建立的群組則讓 Profile 改回推送前的群組並刪除該群組），再刪除（M5 WP-4c、WP-4p）。推送前的憑證或群組已不在設備上，或建立的群組裡有推送前的群組沒有的憑證時，不改設備。讀取設備的 API 與 FortiWeb 相同，列出群組成員與使用它的 Virtual Server。
 - 新增綁定（M5 WP-4b）：上次讀取超過 10 分鐘時會自動讀一次設備（M5 WP-4f，FortiWeb 與 FortiGate 也適用），也可以按「從設備讀取」；選 Virtual Server 後，自動帶出 Client SSL Profile、憑證群組與成員，以階梯圖顯示；群組有多張憑證（SNI）時再選要換哪一張。讀不到設備，或群組還沒有 Virtual Server 使用時，可以改成手動填寫，不必選 Virtual Server。
 - FortiADC 的畫面以 Virtual Server 為主（M5 WP-4j）：設備清單、綁定清單、推送紀錄與拓撲圖都寫 Virtual Server 與它的 VDOM。使用同一個憑證群組的 Virtual Server 共用一個綁定，選到已經綁定的會直接打開那個綁定。使用中的憑證是 CertRoboX 管理的，就自動選好並顯示 CertRoboX 的名稱與版本。清單另外列出 Virtual Server 的 IP 與埠，以及 SNI（Client SSL Profile 的「Client SNI Required」）是否啟用（M5 WP-4l）。綁定清單一個 Virtual Server 一列，另有 SSL Profile 欄（M5 WP-4m）。
-- 每個 Virtual Server 各自 SSL Check（M5 WP-4m）：共用一張憑證的 Virtual Server 各有自己的位址與狀態，推送前後逐一確認。至少一個確認換成新憑證就保留，並標示沒有換成功的（「部分成功」）；全部都沒有換成功才回滾。任何一個位址填錯就在改動設備之前停下。
+- 每個 Virtual Server 各自 SSL Check（M5 WP-4m）：共用一張憑證的 Virtual Server 各有自己的位址與狀態，推送前後逐一確認。至少一個確認換成新憑證就保留，並標示沒有換成功的（「部分成功」）；全部都沒有換成功才回滾。任何一個位址填錯就在改動設備之前停下。Virtual Server 開著「Client SNI Required」時，位址要有網域，例如 `www.example.com@172.16.0.164:443`；表單會自動帶入，只填 IP 又連不到時，推送也在改動設備之前停下（M5 WP-4r）。
 - 加一張其他網域的憑證（SNI，M5 WP-4k）：新增綁定時打開開關，推送會在憑證群組新增一個成員，原本的憑證與預設憑證不變。SSL Check 位址要有新憑證的網域；群組裡已有憑證涵蓋這個網域時，推送前就停下。回滾與從設備移除只刪除新增的成員（8.0.4 已實機確認，7.6.8 尚未驗證）。
 - 實驗室測試：`cd backend && uv run pytest -m lab tests/test_fortiadc_lab.py -s`（只在需要時手動執行）。
 
