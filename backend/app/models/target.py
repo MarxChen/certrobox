@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import (
     CHAR,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -101,11 +102,18 @@ class Target(Base):
         ARRAY(CHAR(64)), server_default=text("'{}'"), default=list
     )
     # What each pinned certificate is, keyed by fingerprint (M5 WP-2c, P-a):
-    # {"<fp>": {"subject", "issuer", "not_after" (ISO 8601 or null), "source": fetch|push}}.
+    # {"<fp>": {"subject", "issuer", "not_after" (ISO 8601 or null), "source": fetch|push|auto}}.
     # Written only from the worker's fetch result and from certificate versions, never from
     # the client; holds no more than the current pins and the last fetch's candidates.
     tls_pin_info: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb"), default=dict
+    )
+    # M5 WP-4t: when a job last pinned a new management certificate by itself (T-8, T-11; empty
+    # once a person sets the pins), and that it may not, because the management address changed
+    # since the pins were set: what is there may be another device (T-9).
+    tls_pins_auto_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tls_pins_hold: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), default=False
     )
     # Remembered SSH host key (G-15; used from WP-3, M4-Q13).
     ssh_host_key: Mapped[str | None] = mapped_column(Text)

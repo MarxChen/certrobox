@@ -107,8 +107,9 @@ class PinsIn(BaseModel):
 
 class PinInfoOut(BaseModel):
     """What one pinned certificate is (M5 WP-2c). ``source`` says where the text came from:
-    ``fetch`` (read from the device), ``push`` (the version a push pinned), ``library`` (found
-    in the tenant's certificate library), or null when unknown (added by hand, not read again)."""
+    ``fetch`` (read from the device), ``push`` (the version a push pinned), ``auto`` (a job
+    found and pinned it by itself, WP-4t), ``library`` (found in the tenant's certificate
+    library), or null when unknown (added by hand, not read again)."""
 
     fingerprint: str
     subject: str | None
@@ -117,7 +118,7 @@ class PinInfoOut(BaseModel):
     # The certificate list's rule for the target's tenant (expired / urgent / soon / valid);
     # null without an expiry date.
     expiry_status: Literal["expired", "urgent", "soon", "valid"] | None
-    source: Literal["fetch", "push", "library"] | None
+    source: Literal["fetch", "push", "auto", "library"] | None
 
 
 class TargetOut(BaseModel):
@@ -138,6 +139,10 @@ class TargetOut(BaseModel):
     tls_pins: list[str]
     # One entry per pin, in the order of tls_pins (M5 WP-2c).
     tls_pin_info: list[PinInfoOut]
+    # M5 WP-4t: when a job last pinned a new management certificate by itself, until a person
+    # sets the pins; and that no job may, because the management address changed since.
+    tls_pins_auto_at: datetime | None = None
+    tls_pins_hold: bool = False
     ssh_host_key_set: bool
     locked_at: datetime | None
     lock_code: str | None

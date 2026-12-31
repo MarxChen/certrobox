@@ -4,7 +4,8 @@
 fingerprint, the subject, issuer and expiry the console learned when it saw the certificate:
 
 * ``fetch``: the worker's read of what the management API presents (``POST .../pins/fetch``);
-* ``push``: the certificate version a push pinned (same tenant as the job).
+* ``push``: the certificate version a push pinned (same tenant as the job);
+* ``auto``: a new certificate a job found and pinned by itself (``app.push.auto_pin``, WP-4t).
 
 The client never supplies this text (P-b). The map is bounded: it holds the current pins and,
 after a fetch, that fetch's candidates; every change of the pins drops what is no longer
@@ -29,8 +30,9 @@ from app.models import Certificate, CertVersion, Target, Tenant
 
 SOURCE_FETCH = "fetch"
 SOURCE_PUSH = "push"
+SOURCE_AUTO = "auto"
 SOURCE_LIBRARY = "library"
-_STORED_SOURCES = frozenset({SOURCE_FETCH, SOURCE_PUSH})
+_STORED_SOURCES = frozenset({SOURCE_FETCH, SOURCE_PUSH, SOURCE_AUTO})
 # Names longer than this are cut: the values come from certificates, not from people.
 TEXT_MAX = 1024
 

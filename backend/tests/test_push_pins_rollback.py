@@ -290,7 +290,7 @@ async def test_pins_untouched_for_other_services(
         deps, devices=plain, channel=LocalChannel(make_agent(connector, policy=POLICY))
     )
     s = await setup_binding(make_client, world, device, sessionmaker)
-    pin = "c" * 64
+    pin = device.fingerprints["old-object"]
     await s.admin.put(f"/api/targets/{s.target_id}/pins", json={"pins": [pin]})
     response = await s.admin.post(push_url(s.binding_id), json={})
     assert response.json()["outcome"] == "success"

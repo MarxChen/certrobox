@@ -224,7 +224,8 @@ async def test_fortiweb_policy_and_sni_push_end_to_end(
         target = await db.get(Target, target_id)
         assert await db.get(Binding, management_binding) is None
     assert target is not None
-    assert target.tls_pins == []
+    # M5 WP-4t (T-8): the factory certificate is pinned without a person.
+    assert target.tls_pins == [fw.factory.fingerprint]
 
     for entry in await factory.audit():
         assert PASSWORD not in str(entry.details)

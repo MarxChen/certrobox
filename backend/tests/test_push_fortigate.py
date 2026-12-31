@@ -156,7 +156,8 @@ async def test_fortigate_push_and_remove_end_to_end(
         target = await db.get(Target, target_id)
         assert await db.get(Binding, binding_id) is None
     assert target is not None
-    assert target.tls_pins == []
+    # M5 WP-4t (T-8): the factory certificate is pinned without a person.
+    assert target.tls_pins == [fg.factory.fingerprint]
 
     for entry in await factory.audit():
         assert TOKEN not in str(entry.details)

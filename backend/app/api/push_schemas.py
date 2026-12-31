@@ -25,6 +25,8 @@ class PushIn(BaseModel):
     version_id: uuid.UUID | None = None
     # M4-Q15: push even if the device could not be rolled back (audited).
     accept_no_rollback: bool = False
+    # M5 WP-4t (T-1): the SSL Check neither stops nor rolls back this push (audited).
+    force: bool = False
 
 
 class UnlockIn(BaseModel):
@@ -60,6 +62,7 @@ class PushJobOut(BaseModel):
     retry_of: uuid.UUID | None
     attempt: int
     accept_no_rollback: bool
+    force: bool = False
     pre_fingerprint: str | None
     post_fingerprint: str | None
     next_retry_at: datetime | None

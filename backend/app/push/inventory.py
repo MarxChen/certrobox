@@ -21,12 +21,14 @@ from app.agent.protocol import (
     DiscoverJobMessage,
     DiscoverPayload,
     InventoryRecord,
+    JobType,
     Outcome,
     TargetSpec,
 )
 from app.agent.secrets import Secret
 from app.egress.errors import EGRESS_NOT_ALLOWED, EgressError
 from app.models import Target
+from app.push import auto_pin
 from app.push import service as svc
 from app.push.run import CHANNEL_ERROR, VAULT_UNAVAILABLE, PushDeps, _Secrets, open_credential
 from app.vault import VaultError
@@ -99,6 +101,7 @@ async def run_inventory_read(deps: PushDeps, payload: dict[str, Any]) -> dict[st
                         params=dict(target.params),
                         credential=Secret(credential),
                         tls_pins=list(target.tls_pins),
+                        auto_pin=auto_pin.allowed(target),
                     )
                 ),
             )
@@ -110,6 +113,20 @@ async def run_inventory_read(deps: PushDeps, payload: dict[str, Any]) -> dict[st
         return _answer(Outcome.FAILED_UNCHANGED, CHANNEL_ERROR)
     finally:
         message.wipe()
+    if result.repinned is not None:
+        async with deps.sessionmaker() as db:
+            locked = await db.get(Target, req.target_id, with_for_update=True)
+            if locked is not None:
+                await auto_pin.apply(
+                    db,
+                    locked,
+                    result.repinned,
+                    auto_pin.pins_of(message),
+                    now=deps.clock(),
+                    trace_id=req.trace_id,
+                    trigger=JobType.DISCOVER.value,
+                )
+            await db.commit()
     return InventoryReadResult(
         outcome=result.outcome,
         code=result.code,

@@ -53,6 +53,8 @@ P = Permission
 VERSION_MISSING = "push_version_missing"
 VERSION_NOT_FOUND = "push_version_not_found"
 NOT_LOCKED = "target_not_locked"
+# M5 WP-4t (T-6): no force push to a management interface.
+FORCE_UNSUPPORTED = "push_force_unsupported"
 
 
 def _readable(principal: Principal) -> ColumnElement[bool]:
@@ -191,6 +193,12 @@ async def push_now(
         rec.details["version_id"] = str(version.id)
         if body.accept_no_rollback:
             rec.details["accept_no_rollback"] = True
+        if body.force:
+            rec.details["force"] = True
+            definition = devices.get(target.kind)
+            if definition is not None and definition.management_service == binding.service:
+                # T-6: reading the setting back already needs the new certificate there.
+                raise unprocessable(FORCE_UNSUPPORTED)
         try:
             await svc.check_startable(db, devices, target, binding, version, datetime.now(UTC))
             job = await svc.create_job(
@@ -203,6 +211,7 @@ async def push_now(
                 requested_by=principal.user.id,
                 trace_id=ctx.trace_id,
                 accept_no_rollback=body.accept_no_rollback,
+                force=body.force,
             )
         except svc.PushRefused as refused:
             raise (conflict if refused.conflict else unprocessable)(refused.code) from None

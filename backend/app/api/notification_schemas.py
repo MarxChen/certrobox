@@ -33,11 +33,27 @@ class ExpiryNotices(BaseModel):
     unread: int
 
 
+class PinNotice(BaseModel):
+    """A job pinned a new management certificate of the target by itself (M5 WP-4t, T-11)."""
+
+    target_id: uuid.UUID
+    name: str
+    kind: str
+    changed_at: datetime
+
+
+class PinNotices(BaseModel):
+    items: list[PinNotice]
+    total: int
+    unread: int
+
+
 class Notifications(BaseModel):
     """At most ``limit`` items per group; ``total`` and ``unread`` count them all."""
 
     push: PushNotices
     expiry: ExpiryNotices
+    pins: PinNotices
     seen_at: datetime | None
     limit: int
     push_days: int

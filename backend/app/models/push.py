@@ -138,6 +138,8 @@ class PushJob(Base):
     accept_no_rollback: Mapped[bool] = mapped_column(
         Boolean, server_default=text("false"), default=False
     )
+    # Force push (M5 WP-4t): the SSL Check neither stopped nor rolled back the push.
+    force: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
     # Leaf fingerprints measured before / after.
     pre_fingerprint: Mapped[str | None] = mapped_column(CHAR(64))
     post_fingerprint: Mapped[str | None] = mapped_column(CHAR(64))
