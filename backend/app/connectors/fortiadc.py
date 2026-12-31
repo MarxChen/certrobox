@@ -66,9 +66,12 @@ can use it, private key included. Write probe 7 (8.0.4, 2026-12-30): the group o
 its own and global certificates side by side; a VDOM's profile moves from a global group to one
 of its VDOM and back; a group in use is not deleted (-23).
 
-A certificate in a VDOM is named ``<short name>-<vdom>-<yyyymmdd>`` (O-8), and its intermediates
-and their group after that; one in ``global`` only when the plain name is taken elsewhere. An
-object of ours under either name is used again.
+A certificate in a VDOM is named ``<short name>-<vdom>-<yyyymmdd>`` (O-8); one in ``global`` has
+its place in the name only when the plain name is taken elsewhere. An object of ours under either
+name is used again. The groups tell their place (WP-4r): in a VDOM they end with
+``_<vdom>_certgrp`` and ``_<vdom>_chaincagrp``, in ``global`` they start with ``g_``; the
+intermediates are named like their group. Groups made before keep their names, and are found,
+used and cleaned up under those.
 
 **Not verified on a device**: changing ``https-server-cert`` (from the documentation), a push whose
 group or certificate is in a VDOM (its calls are, by the write probes) and an HA cluster (F-8). The
@@ -174,6 +177,11 @@ GROUP_DETAIL = "intermediate_group"
 # The local certificate group created for a client SSL profile (WP-4b S-6): its name's end, and
 # the number the device gives the only member.
 PROFILE_GROUP_SUFFIX = "_certgrp"
+_PROFILE_ROOM = NAME_MAX - len(GROUP_PREFIX) - len(PROFILE_GROUP_SUFFIX)
+# With virtual domains the name of a group tells its place (WP-4r): what it starts with in
+# ``global``, and how much of a VDOM's name fits at its end.
+GLOBAL_PREFIX = "g_"
+PLACE_MAX = 10
 CREATED_MEMBER = 1
 ROOT_VDOM = "root"
 # The place of the objects every VDOM sees, where the GUI's certificate must be; also the scope's
@@ -239,7 +247,11 @@ _PORTS_RE = re.compile(r"^\d{1,5}(-\d{1,5})?( \d{1,5}(-\d{1,5})?){0,7}$")
 _VDOM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$")
 # What a created group's name takes over from the profile's as it is.
 _PLAIN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_OUR_GROUP_RE = re.compile(rf"^{GROUP_PREFIX}[0-9a-f]{{16}}{GROUP_SUFFIX}$")
+# ``content_group_name``, with and without the marks of its place.
+_OUR_GROUP_RE = re.compile(
+    rf"^({GLOBAL_PREFIX})?{GROUP_PREFIX}([0-9a-f]{{16}}|[0-9a-f]{{8}}_[A-Za-z0-9._-]+)"
+    rf"{GROUP_SUFFIX}$"
+)
 MEMBER_ID_MAX = 1_000_000
 
 
@@ -337,29 +349,44 @@ def vdom_object_name(material: CertMaterial, vdom: str) -> str:
     return f"{short}-{place}-{digest}-{date}"
 
 
-def chain_base(name: str) -> str:
+def _marks(store: str) -> tuple[str, str]:
+    """What the names of a place's groups start and end with (WP-4r): ``g_`` in ``global``,
+    ``_<vdom>`` in a VDOM, nothing while virtual domains are off (``store`` empty)."""
+    if store == GLOBAL:
+        return GLOBAL_PREFIX, ""
+    return "", f"_{store[:PLACE_MAX].rstrip('-._')}" if store else ""
+
+
+def chain_base(name: str, store: str = "") -> str:
     """What the intermediates of certificate object ``name`` and their group are named after
     (WP-4d N-2): the name itself when it fits; else with a two-digit year; else the short name
-    is cut too and gets an identifier, so two certificates never share one."""
-    if len(name) <= BASE_MAX:
-        return name
-    short, date = name[:-9], name[-6:]  # "<short name>-<yyyymmdd>"
-    if len(short) + 1 + len(date) <= BASE_MAX:
-        return f"{short}-{date}"
-    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:4]
-    cut = short[: BASE_MAX - len(digest) - len(date) - 2].rstrip("-._")
-    return f"{cut}-{digest}-{date}"
+    is cut too and gets an identifier, so two certificates never share one.
+
+    ``store``: the VDOM (or ``global``) they are in, empty while virtual domains are off. It
+    marks the name (``_marks``), so the VDOM in the certificate's own name is left out."""
+    before, after = _marks(store)
+    room = BASE_MAX - len(before) - len(after)
+    short, date = name[:-9], name[-8:]  # "<short name>-<yyyymmdd>"
+    if after:
+        short = short.removesuffix(f"-{store}")
+    if store == GLOBAL or len(store) <= PLACE_MAX:
+        for day in (date, date[2:]):
+            if len(short) + 1 + len(day) <= room:
+                return f"{before}{short}-{day}{after}"
+    digest = hashlib.sha256((f"{store}:{name}" if store else name).encode()).hexdigest()[:4]
+    cut = short[: room - len(digest) - len(date[2:]) - 2].rstrip("-._")
+    return f"{before}{cut}-{digest}-{date[2:]}{after}"
 
 
-def ca_names(name: str, count: int) -> list[str]:
+def ca_names(name: str, count: int, store: str = "") -> list[str]:
     """The intermediates of certificate object ``name``, the leaf's issuer first."""
-    ca = chain_base(name) + CA_SUFFIX
+    ca = chain_base(name, store) + CA_SUFFIX
     return [ca] if count == 1 else [f"{ca}{number}" for number in range(1, count + 1)]
 
 
-def group_name(name: str) -> str:
+def group_name(name: str, store: str = "") -> str:
     """The intermediate CA group of certificate object ``name``."""
-    return chain_base(name) + GROUP_SUFFIX
+    return chain_base(name, store) + GROUP_SUFFIX
 
 
 def content_ca_name(cert: x509.Certificate, store: str = "") -> str:
@@ -377,8 +404,9 @@ def content_group_name(chain: Sequence[x509.Certificate], store: str = "") -> st
     content = "".join(_sha256(c) for c in chain)
     if store:
         content = f"{store}:{content}"
-    digest = hashlib.sha256(content.encode()).hexdigest()
-    return f"{GROUP_PREFIX}{digest[:16]}{GROUP_SUFFIX}"
+    before, after = _marks(store)
+    digest = hashlib.sha256(content.encode()).hexdigest()[: 8 if after else 16]
+    return f"{before}{GROUP_PREFIX}{digest}{after}{GROUP_SUFFIX}"
 
 
 def _our_ca(name: str, base: str | None) -> bool:
@@ -395,22 +423,35 @@ def profile_group_name(profile: str, vdom: str = "") -> str:
     with other characters is cut and gets an identifier, so two profiles never share one.
 
     ``vdom`` when virtual domains are enabled (WP-4p O-6): profiles of two VDOMs may have one
-    name, certificate groups may not. Bindings from before have the name without it."""
-    room = NAME_MAX - len(GROUP_PREFIX) - len(PROFILE_GROUP_SUFFIX)
+    name, certificate groups may not. It is at the end (WP-4r), whole unless it is longer than
+    ``PLACE_MAX``. ``_created_names`` has the names of before."""
     if vdom:
-        name = f"{profile}-{vdom}"
-        if len(name) > room or not _PLAIN_RE.fullmatch(name):
+        name = f"{profile}_{vdom}"
+        if len(name) > _PROFILE_ROOM or not _PLAIN_RE.fullmatch(name):
             digest = hashlib.sha256(f"{vdom}:{profile}".encode()).hexdigest()[:4]
-            left = room - len(digest) - 2
-            cut = profile[: max(left // 2, left - len(vdom))].rstrip("-._ ")
-            name = f"{cut}-{vdom[: left - len(cut)].rstrip('-._')}-{digest}"
-            name = re.sub(r"[^A-Za-z0-9_-]", "-", name)
+            _, place = _marks(vdom)
+            cut = profile[: _PROFILE_ROOM - len(digest) - len(place) - 1].rstrip("-._ ")
+            name = _plain(f"{cut}-{digest}{place}")
         return f"{GROUP_PREFIX}{name}{PROFILE_GROUP_SUFFIX}"
-    if len(profile) > room or not _PLAIN_RE.fullmatch(profile):
+    if len(profile) > _PROFILE_ROOM or not _PLAIN_RE.fullmatch(profile):
         digest = hashlib.sha256(profile.encode("utf-8")).hexdigest()[:8]
-        plain = re.sub(r"[^A-Za-z0-9_-]", "-", profile)
-        profile = f"{plain[: room - len(digest) - 1]}-{digest}"
+        profile = f"{_plain(profile)[: _PROFILE_ROOM - len(digest) - 1]}-{digest}"
     return f"{GROUP_PREFIX}{profile}{PROFILE_GROUP_SUFFIX}"
+
+
+def _dashed_group_name(profile: str, vdom: str) -> str:
+    """``profile_group_name`` with a VDOM as WP-4p had it, for the groups made then."""
+    name = f"{profile}-{vdom}"
+    if len(name) > _PROFILE_ROOM or not _PLAIN_RE.fullmatch(name):
+        digest = hashlib.sha256(f"{vdom}:{profile}".encode()).hexdigest()[:4]
+        left = _PROFILE_ROOM - len(digest) - 2
+        cut = profile[: max(left // 2, left - len(vdom))].rstrip("-._ ")
+        name = _plain(f"{cut}-{vdom[: left - len(cut)].rstrip('-._')}-{digest}")
+    return f"{GROUP_PREFIX}{name}{PROFILE_GROUP_SUFFIX}"
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "-", name)
 
 
 def _load(pem: str) -> x509.Certificate | None:
@@ -499,8 +540,11 @@ def _default_member(members: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
 
 
 def _created_names(profile: str, vdom: str | None) -> set[str]:
-    """What the group created for a client SSL profile is called, before WP-4p too."""
-    return {profile_group_name(profile, vdom or ""), profile_group_name(profile)}
+    """What the group created for a client SSL profile is called, before WP-4r and WP-4p too."""
+    names = {profile_group_name(profile)}
+    if vdom:
+        names |= {profile_group_name(profile, vdom), _dashed_group_name(profile, vdom)}
+    return names
 
 
 def _profile_for(
@@ -1287,9 +1331,9 @@ class FortiADCConnector:
             name
             if name not in present or _holds(present[name], cert)
             else content_ca_name(cert, store)
-            for name, cert in zip(ca_names(certificate, len(chain)), chain, strict=True)
+            for name, cert in zip(ca_names(certificate, len(chain), store), chain, strict=True)
         ]
-        group = group_name(certificate)
+        group = group_name(certificate, store)
         if group in _by_key(await self._list(target, _CA_GROUP, vdom)):
             members = await self._members(target, _CA_GROUP, vdom, group)
             if not {_text(m.get("intmed_ca")) for m in members} <= set(names):
@@ -1500,7 +1544,8 @@ class FortiADCConnector:
                 if name in own or name in certificates:
                     continue
                 if chain_length and (
-                    group_name(name) in groups or cas & set(ca_names(name, chain_length))
+                    group_name(name, store) in groups
+                    or cas & set(ca_names(name, chain_length, store))
                 ):
                     continue
                 return name, False
@@ -1600,7 +1645,9 @@ class FortiADCConnector:
         # rollback is unknown, so leave the groups alone.
         unknown = any(k.object_name in ours and GROUP_DETAIL not in k.details for k in keep)
         if deleted and not unknown:
-            await self._drop_groups(target, home, groups, deleted)
+            divided = _enabled(settings.get("vdom-admin"))
+            store = (home or GLOBAL) if divided else ""
+            await self._drop_groups(target, home, store, groups, deleted)
         return deleted
 
     async def _used_by_vdoms(self, target: TargetInfo) -> tuple[set[str], set[str]]:
@@ -1616,14 +1663,24 @@ class FortiADCConnector:
         return certificates, groups
 
     async def _drop_groups(
-        self, target: TargetInfo, vdom: str | None, kept: set[str], deleted: Sequence[str]
+        self,
+        target: TargetInfo,
+        vdom: str | None,
+        store: str,
+        kept: set[str],
+        deleted: Sequence[str],
     ) -> None:
         """Delete our intermediate CA groups that are neither kept nor in use (the device
         refuses those), then their intermediates of ours that no other group holds. Neither has
         a comment to mark it: ours are the groups named after a certificate just ``deleted``,
         when they hold nothing but intermediates of ours (WP-4d N-4), and those named after
         their content."""
-        bases = {group_name(name): chain_base(name) for name in deleted}
+        # As they are named now, and before WP-4r.
+        bases = {
+            group_name(name, place): chain_base(name, place)
+            for name in deleted
+            for place in ("", store)
+        }
         for group in await self._own(target, _CA_GROUP, vdom):
             base = bases.get(group)
             if group in kept or (base is None and not _OUR_GROUP_RE.fullmatch(group)):

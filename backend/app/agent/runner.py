@@ -42,6 +42,7 @@ from app.agent.address_guard import (
     is_management,
     judge_certificate,
     judge_place,
+    name_missing,
     name_taken,
     place_of,
 )
@@ -176,6 +177,9 @@ CONFIRM_WRONG_CERTIFICATE = "confirm_wrong_certificate"
 ENTRY_TAKEN = "entry_taken"
 CONFIRM_NAME_NOT_COVERED = "confirm_name_not_covered"
 CONFIRM_NAME_TAKEN = "confirm_name_taken"
+# M5 WP-4r, refused before any change: the virtual server refuses clients without SNI, and the
+# SSL Check address has no domain to send.
+CONFIRM_NEEDS_NAME = "confirm_needs_name"
 # Warnings: the address presents the right certificate but is not one the device names (K-11);
 # the device could not be asked, so nothing was compared.
 CONFIRM_OTHER_ADDRESS = "confirm_other_address"
@@ -1159,7 +1163,8 @@ class Agent:
         """M5 WP-4e: the code to stop with when an SSL Check address is not the place this push
         changes, else ``None``. Only reads. With an address per server (WP-4m) each must be its
         own server's; a server that left the place is not checked any further. For a certificate
-        added beside others also when one of them already has the address's domain (WP-4k)."""
+        added beside others also when one of them already has the address's domain (WP-4k); for a
+        server that refuses clients without SNI when the address has no domain (WP-4r)."""
         service = run.job.push.service
         previous = run.previous
         if previous is None:
@@ -1195,6 +1200,7 @@ class Agent:
             keys = public_keys(check.leaves)
             adds = target.adds_entry
             own_key: str | None = None
+            unnamed = False
             if previous.fingerprint is not None:
                 judged = judge_certificate(attempt, previous.fingerprint, material.fingerprint)
             else:
@@ -1219,6 +1225,7 @@ class Agent:
                     judged = judge_place(check.where, attempt, keys, place, new_key)
                     listed = place.listed() or None
                     own_key = place.own_key
+                    unnamed = name_missing(check.where, attempt, place)
             if judged is AddressVerdict.ELSEWHERE:
                 run.warn(CONFIRM_OTHER_ADDRESS)
             code = {
@@ -1230,6 +1237,8 @@ class Agent:
             taken = adds is not None and name_taken(check.where, check.leaves, keys, own_key)
             if code is None and told and taken:
                 code, listed = CONFIRM_NAME_TAKEN, check.where.host
+            if code is None and unnamed:
+                code, listed = CONFIRM_NEEDS_NAME, check.address
             if code is not None:
                 about = listed
                 if listed is not None and code == CONFIRM_WRONG_ADDRESS:

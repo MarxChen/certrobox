@@ -673,8 +673,12 @@ class FakeFortiADC:
         def management(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
             sslobj.context = self.gui.context
 
-        def service(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
+        def service(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> int | None:
+            view = self.views[self.serve_vdom]
+            if name is None and view.client_sni.get(view.servers[VIRTUAL_SERVER]) == "enable":
+                return ssl.ALERT_DESCRIPTION_HANDSHAKE_FAILURE
             sslobj.context = self.serving(name).context
+            return None
 
         api, https = self._front(), self._front()
         api.sni_callback = management

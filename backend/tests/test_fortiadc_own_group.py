@@ -18,8 +18,10 @@ from app.agent.protocol import (
     Outcome,
     RemoveJobMessage,
     RemovePayload,
+    ServerConfirm,
     Step,
 )
+from app.agent.runner import CONFIRM_NEEDS_NAME
 from app.connectors.base import (
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
@@ -153,8 +155,8 @@ def users(result_inventory: Any, group: str) -> list[tuple[str, ...]]:
 
 
 def test_the_group_has_the_vdom_in_its_name() -> None:
-    """O-6: two VDOMs may have a profile of the same name."""
-    assert profile_group_name("web", "804-vd1") == "crx-web-804-vd1_certgrp"
+    """O-6: two VDOMs may have a profile of the same name. WP-4r: the VDOM is at the end."""
+    assert profile_group_name("web", "804-vd1") == "crx-web_804-vd1_certgrp"
     cases = [
         ("v804-crx-lab-ssl", "804-vd1"),
         ("v804-crx-lab-ssl-2", "804-vd1"),
@@ -165,7 +167,9 @@ def test_the_group_has_the_vdom_in_its_name() -> None:
     ]
     names = [profile_group_name(profile, vdom) for profile, vdom in cases]
     assert len(set(names)) == len(cases)
-    assert names[0].startswith("crx-v804-crx-l-804-vd1-")
+    # Too long: only the profile's name is cut.
+    assert names[0].startswith("crx-v804-crx-l-")
+    assert names[0].endswith("_804-vd1_certgrp")
     for name in names:
         assert len(name) <= NAME_MAX
         assert name.startswith("crx-")
@@ -190,7 +194,7 @@ async def test_push_splits_a_server_off(shared: FakeFortiADC, versions: Versions
     assert result.uploaded.object_name == name
     view = shared.views[VDOM]
     assert view.groups[OWN].members == {
-        "1": member(name, group_name(name)),
+        "1": member(name, group_name(name, VDOM)),
         "2": member("shop", default=False),
     }
     assert view.profiles == {PROFILE: OWN}
@@ -217,6 +221,67 @@ async def test_push_splits_a_server_off(shared: FakeFortiADC, versions: Versions
     again = await agent().run(job(versions, shared, scope=SCOPE))
     assert again.outcome is Outcome.ALREADY_CURRENT, again
     assert again.inventory is None
+
+
+async def test_a_group_named_before_wp4r(shared: FakeFortiADC, versions: Versions) -> None:
+    """R-7: a binding with the name of then still creates, uses and gives back that group."""
+    former = f"crx-{PROFILE}-{VDOM}_certgrp"
+    scope: Scope = {**SCOPE, "group": former}
+    result = await agent().run(job(versions, shared, scope=scope))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert shared.views[VDOM].profiles == {PROFILE: former}
+    # No other group is offered for a profile that has its own already.
+    assert result.inventory is not None
+    assert users(result.inventory, former) == [(f"{VDOM}: {VIRTUAL_SERVER}",)] * 2
+    assert users(result.inventory, OWN) == []
+    assert (await agent().run(job(versions, shared, scope=scope))).outcome is (
+        Outcome.ALREADY_CURRENT
+    )
+    assert result.uploaded is not None
+    name = str(result.uploaded.object_name)
+    done = await agent().run_remove(removal(shared, versions, [name], result.previous, scope))
+    assert (done.outcome, done.deleted) == (Outcome.SUCCESS, [name]), done
+    assert as_before(shared)
+
+
+async def test_an_address_without_a_domain_where_sni_is_required(
+    shared: FakeFortiADC, versions: Versions
+) -> None:
+    """R-12: the check would never get an answer, so the push stops before any change."""
+    shared.views[VDOM].client_sni[PROFILE] = "enable"
+    server = f"{VDOM}: {VIRTUAL_SERVER}"
+    plain = f"127.0.0.1:{shared.service_port}"
+
+    def message(address: str | None, *, per_server: bool = True) -> JobMessage:
+        made = job(versions, shared, scope=SCOPE)
+        confirms = [ServerConfirm(server=server, address=address)] if address else []
+        changes = {"confirm": None, "confirms": confirms} if per_server else {"confirm": address}
+        return made.model_copy(update={"push": made.push.model_copy(update=changes)})
+
+    for per_server in (True, False):
+        result = await agent().run(message(plain, per_server=per_server))
+        assert (result.outcome, result.code) == (
+            Outcome.FAILED_UNCHANGED,
+            CONFIRM_NEEDS_NAME,
+        ), result
+        assert plain in (result.steps[-1].detail or "")
+    assert writes(shared) == []
+    assert as_before(shared)
+
+    # The same profile without the setting: an address alone is enough.
+    shared.views[VDOM].client_sni.clear()
+    result = await agent().run(message(plain))
+    assert result.outcome is Outcome.SUCCESS, result
+    # With the setting: a domain, or no address at all.
+    shared.views[VDOM].client_sni[PROFILE] = "enable"
+    for address, outcome in (
+        (shared.confirm(), Outcome.SUCCESS),
+        (None, Outcome.WRITTEN_UNCONFIRMED),
+    ):
+        shared.views[VDOM].groups.pop(OWN, None)
+        shared.views[VDOM].profiles[PROFILE] = SHARED
+        result = await agent().run(message(address))
+        assert result.outcome is outcome, result
 
 
 async def test_rollback(shared: FakeFortiADC, versions: Versions) -> None:
@@ -359,7 +424,7 @@ async def test_the_added_certificate_creates_the_group(
     name = str(result.uploaded.object_name)
     view = shared.views[VDOM]
     own = view.groups[OWN]
-    assert own.members == {**held, "3": member(name, group_name(name), default=False)}
+    assert own.members == {**held, "3": member(name, group_name(name, VDOM), default=False)}
     assert shared.views[GLOBAL].groups[SHARED].members == held
 
     before = BindingRecord(service=CERT_GROUP, details={REPLACED_DETAIL: SHARED})
@@ -393,13 +458,15 @@ async def test_the_certificate_in_global(shared: FakeFortiADC, versions: Version
     assert result.outcome is Outcome.SUCCESS, result
     name = object_name(cert_material(versions.material()))
     view, everywhere = shared.views[VDOM], shared.views[GLOBAL]
-    assert view.groups[OWN].members["1"] == member(name, group_name(name))
+    chain = group_name(name, GLOBAL)
+    assert view.groups[OWN].members["1"] == member(name, chain)
     assert (view.local, view.cas, view.ca_groups) == ({}, {}, {})
     assert everywhere.local[name].comments == MARKER
-    assert set(everywhere.ca_groups) == {group_name(name)}
+    assert set(everywhere.ca_groups) == {chain}
+    assert chain.startswith("g_")
 
     # A second place uses the same copy; neither cleanup takes it from the other.
-    everywhere.groups[SHARED].members["1"].update(member(name, group_name(name)))
+    everywhere.groups[SHARED].members["1"].update(member(name, chain))
     c = connector()
     kept = TargetInfo(**{**vars(target(shared, SCOPE)), "shared_store": True})
     view.profiles[PROFILE] = SHARED
@@ -454,7 +521,7 @@ async def test_what_the_read_offers(shared: FakeFortiADC) -> None:
 
     # Two profiles whose groups would have one name: neither is guessed.
     view = shared.views[VDOM]
-    view.profiles[f"{PROFILE}-{VDOM}"] = SHARED
+    view.profiles[f"{PROFILE}_{VDOM}"] = SHARED
     found = await connector().inventory(target(shared, {}))
     assert users(found, OWN) == []
     with pytest.raises(ConnectorError) as exc:
