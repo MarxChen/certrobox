@@ -29,6 +29,7 @@ import {
   POLL_MS,
   canRetryAcceptingNoRollback,
   deletedObjects,
+  deviceCertificate,
   isActive,
   jobLevel,
   seconds,
@@ -78,6 +79,15 @@ const jobWarnings = computed(() => {
 const withoutIt = computed(() =>
   job.value?.outcome === 'partly_confirmed' ? serverNames(serversWithoutIt(job.value)) : null,
 )
+/** M5 WP-4t (T-14): what the device said it uses, before and after. */
+const onDevice = computed(() => {
+  const current = job.value
+  if (!current || current.job_type === 'cleanup') return []
+  return (['previous', 'current'] as const).flatMap((when) => {
+    const certificate = deviceCertificate(current.result, when)
+    return certificate ? [{ when, certificate }] : []
+  })
+})
 const deleted = computed(() => deletedObjects(job.value?.result ?? null))
 const canPush = computed(
   () =>
@@ -271,6 +281,28 @@ onBeforeUnmount(() => {
         <n-descriptions-item :label="t('push.detail.acceptNoRollback')">
           {{ job.accept_no_rollback ? t('common.yes') : t('common.no') }}
         </n-descriptions-item>
+        <n-descriptions-item
+          v-if="job.job_type === 'push'"
+          :label="t('push.dialog.force')"
+        >
+          {{ job.force ? t('common.yes') : t('common.no') }}
+        </n-descriptions-item>
+        <n-descriptions-item
+          v-for="held in onDevice"
+          :key="held.when"
+          :label="t(`push.detail.device.${held.when}`)"
+        >
+          {{ held.certificate.name ?? t('push.detail.device.unused') }}
+          <div
+            v-for="told in held.certificate.values"
+            :key="told.key"
+          >
+            <n-text depth="3">
+              {{ t(`push.detail.device.${told.key}`) }}
+            </n-text>
+            <span class="mono told">{{ told.key === 'public_key' ? told.value : colonHex(told.value) }}</span>
+          </div>
+        </n-descriptions-item>
         <n-descriptions-item :label="t('push.detail.pre')">
           <span class="mono">{{ job.pre_fingerprint ? colonHex(job.pre_fingerprint) : t('common.none') }}</span>
         </n-descriptions-item>
@@ -322,7 +354,7 @@ onBeforeUnmount(() => {
         >
           <div class="step-body">
             <span>{{ step.ok ? t('push.detail.stepOk') : t('push.detail.stepFailed') }}</span>
-            <span v-if="step.code"> · {{ pushLabels.code(step.code) }}</span>
+            <span v-if="step.code"> · {{ pushLabels.stepCode(step.code, job.force) }}</span>
             <span
               v-if="step.detail"
               class="mono detail"
@@ -365,6 +397,10 @@ onBeforeUnmount(() => {
 .mono {
   font-family: var(--font-mono);
   word-break: break-all;
+}
+
+.told {
+  margin-left: var(--space-2);
 }
 
 .alert-text {

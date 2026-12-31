@@ -10,6 +10,7 @@ import {
   canRetryAcceptingNoRollback,
   confirmedBySetting,
   deletedObjects,
+  deviceCertificate,
   isActive,
   jobLevel,
   outcomeKey,
@@ -155,6 +156,40 @@ describe('helpers', () => {
     expect(deletedObjects({ deleted: [] })).toEqual([])
     expect(deletedObjects(null)).toEqual([])
     expect(deletedObjects({ deleted: 'x' })).toEqual([])
+  })
+})
+
+describe('certificate read from the device (M5 WP-4t)', () => {
+  it('lists the values this kind of device gives, before and after', () => {
+    const result = {
+      previous: { object_name: 'old', fingerprint: 'aa', details: { port: 443 } },
+      current: {
+        object_name: 'new',
+        fingerprint: null,
+        details: { serial: '0A', sha1: 'bb', public_key: 'sha256//x' },
+      },
+    }
+    expect(deviceCertificate(result, 'previous')).toEqual({
+      name: 'old',
+      values: [{ key: 'sha256', value: 'aa' }],
+    })
+    expect(deviceCertificate(result, 'current')).toEqual({
+      name: 'new',
+      values: [
+        { key: 'serial', value: '0A' },
+        { key: 'sha1', value: 'bb' },
+        { key: 'public_key', value: 'sha256//x' },
+      ],
+    })
+  })
+
+  it('is absent when nothing was read, and nameless when the service used none', () => {
+    expect(deviceCertificate(null, 'current')).toBeNull()
+    expect(deviceCertificate({ previous: null }, 'previous')).toBeNull()
+    expect(deviceCertificate({ previous: { object_name: null } }, 'previous')).toEqual({
+      name: null,
+      values: [],
+    })
   })
 })
 

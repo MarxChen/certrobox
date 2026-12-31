@@ -89,6 +89,36 @@ it('names the virtual servers without the new certificate, and those it could no
   expect(text).toContain('silent-vs (vd1)：連不到 SSL Check 位址，沒有確認到憑證、設備送出的憑證鏈不完整')
 })
 
+it('shows a forced push, its unpassed SSL Check and what the device said (M5 WP-4t)', async () => {
+  const text = await open({
+    ...JOB,
+    outcome: 'written_unconfirmed',
+    force: true,
+    steps: [
+      {
+        name: 'precheck',
+        started_at: '2026-12-26T12:00:00Z',
+        finished_at: '2026-12-26T12:00:01Z',
+        ok: true,
+        code: 'confirm_wrong_address',
+      },
+    ],
+    result: {
+      warnings: ['forced_check_failed'],
+      previous: { object_name: 'old-cert', fingerprint: 'aa'.repeat(32), details: {} },
+      current: { object_name: 'new-cert', fingerprint: null, details: { serial: '0a1b' } },
+    },
+  })
+  expect(text).toContain('強制推送:是')
+  expect(text).toContain('強制推送，SSL Check 沒有通過')
+  expect(text).toContain('（強制推送，沒有因此停止）')
+  expect(text).toContain('設備上的憑證（推送前）:old-cert SHA-256AA:AA:')
+  expect(text).toContain('設備上的憑證（推送後）:new-cert 序號0A:1B')
+})
+
 it('has no such notice on another result', async () => {
+  expect(await open({ ...JOB, force: false })).toContain('強制推送:否')
+  app?.unmount()
+  el.remove()
   expect(await open({ ...JOB, outcome: 'success' })).not.toContain('有 Virtual Server 沒有換成功')
 })

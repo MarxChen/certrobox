@@ -4,10 +4,11 @@ import type { Notifications } from '@/api/notifications'
 
 import { unreadOf, useNotificationBell } from './notificationBell'
 
-function data(pushUnread: number, expiryUnread: number): Notifications {
+function data(pushUnread: number, expiryUnread: number, pinsUnread = 0): Notifications {
   return {
     push: { items: [], total: pushUnread, unread: pushUnread },
     expiry: { items: [], total: expiryUnread, unread: expiryUnread },
+    pins: { items: [], total: pinsUnread, unread: pinsUnread },
     seen_at: null,
     limit: 10,
     push_days: 7,
@@ -22,9 +23,10 @@ describe('notification bell', () => {
     vi.useRealTimers()
   })
 
-  it('adds the unread counts of both groups', () => {
+  it('adds the unread counts of all groups', () => {
     expect(unreadOf(null)).toBe(0)
     expect(unreadOf(data(2, 3))).toBe(5)
+    expect(unreadOf(data(2, 3, 1))).toBe(6)
   })
 
   it('polls in the background until stopped', async () => {
@@ -47,7 +49,7 @@ describe('notification bell', () => {
   it('opening refreshes (as the person) and marks everything read', async () => {
     const get = vi.fn((background?: boolean) => {
       void background
-      return Promise.resolve(data(2, 1))
+      return Promise.resolve(data(2, 1, 1))
     })
     const markSeen = vi.fn(() => Promise.resolve({ seen_at: '2026-12-14T01:00:00Z' }))
     const bell = useNotificationBell({ get, markSeen })

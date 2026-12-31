@@ -592,6 +592,7 @@ const PUSH_JOB = {
 const NOTIFICATIONS_EMPTY = {
   push: { items: [], total: 0, unread: 0 },
   expiry: { items: [], total: 0, unread: 0 },
+  pins: { items: [], total: 0, unread: 0 },
   seen_at: null,
   limit: 10,
   push_days: 7,
@@ -612,6 +613,11 @@ const NOTIFICATIONS = {
     ],
     total: 1,
     unread: 0,
+  },
+  pins: {
+    items: [{ target_id: 't1', name: 'FADC-804', kind: 'fortiadc', changed_at: NOW }],
+    total: 1,
+    unread: 1,
   },
   seen_at: null,
   limit: 10,
@@ -2289,7 +2295,7 @@ describe('top bar: global search and notification bell (UI v2 WP-5)', () => {
     // The bell's polling is a background request: it does not extend the idle logout.
     expect((first?.[1]?.headers as Record<string, string>)['X-CRX-Background']).toBe('1')
     const bell = el.querySelector<HTMLButtonElement>('button.crx-bell')
-    expect(bell?.getAttribute('aria-label')).toBe('通知（1 則未讀）')
+    expect(bell?.getAttribute('aria-label')).toBe('通知（2 則未讀）')
     expect(el.querySelector('[data-testid="bell-dot"]')).not.toBeNull()
 
     bell?.click()
@@ -2305,7 +2311,15 @@ describe('top bar: global search and notification bell (UI v2 WP-5)', () => {
     expect(panel?.textContent).toContain('還有 2 則')
     expect(panel?.textContent).toContain('剩 3 天')
     const links = [...(panel?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
-    expect(links).toEqual(['/push/jobs/j1', '/push/jobs', '/certificates/c1', '/certificates'])
+    // M5 WP-4t: the management certificate a job pinned by itself, last.
+    expect(panel?.textContent).toContain('管理介面憑證已變更（最近 7 天）指紋已自動更新FADC-804')
+    expect(links).toEqual([
+      '/push/jobs/j1',
+      '/push/jobs',
+      '/certificates/c1',
+      '/certificates',
+      '/push/targets/t1',
+    ])
   })
 
   it('the search shows grouped results and opens the chosen one with the keyboard', async () => {

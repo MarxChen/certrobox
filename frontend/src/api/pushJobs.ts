@@ -50,6 +50,8 @@ export interface PushJob {
   retry_of: string | null
   attempt: number
   accept_no_rollback: boolean
+  /** Force push (M5 WP-4t): the SSL Check neither stopped nor rolled back the push. */
+  force: boolean
   pre_fingerprint: string | null
   post_fingerprint: string | null
   next_retry_at: string | null
@@ -110,6 +112,8 @@ export interface PushRequest {
   version_id?: string | null
   /** M4-Q15: push even if the device could not be rolled back (audited). */
   accept_no_rollback?: boolean
+  /** M5 WP-4t: go on whatever the SSL Check says (audited); not for the management interface. */
+  force?: boolean
 }
 
 export const pushApi = {
