@@ -2,7 +2,8 @@
 /**
  * "Push now" for one binding (M4 WP-4b): choose the version (default: the certificate's
  * current one) and, only when the person decides to, "accept that it cannot be rolled back"
- * (M4-Q15, W4-f; audited). On success the page goes to the new job.
+ * (M4-Q15, W4-f; audited) or "force push": go on whatever the SSL Check says (M5 WP-4t; audited).
+ * On success the page goes to the new job.
  */
 import { NAlert, NButton, NCheckbox, NForm, NFormItem, NModal, NSelect, NSpace, NText } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
@@ -12,7 +13,9 @@ import { useRouter } from 'vue-router'
 import { certificatesApi, type CertVersion } from '@/api/certificates'
 import { pushApi, type PushBinding } from '@/api/pushJobs'
 import ActionButton from '@/components/ActionButton.vue'
+import SwitchField from '@/components/push/SwitchField.vue'
 import { SERVER_SSL } from '@/composables/directServices'
+import { MANAGEMENT_SERVICE } from '@/composables/pushJobs'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
@@ -33,6 +36,11 @@ const pushLabels = usePushLabels()
 const versions = ref<CertVersion[]>([])
 const versionId = ref<string | null>(null)
 const accept = ref(false)
+/** M5 WP-4t: off every time the dialog opens (T-1); not for the management interface (T-6). */
+const force = ref(false)
+const canForce = computed(
+  () => props.binding !== null && props.binding.service !== MANAGEMENT_SERVICE,
+)
 const loading = ref(false)
 const sending = ref(false)
 const error = ref<string | null>(null)
@@ -54,6 +62,7 @@ watch(show, async (open) => {
   if (!open || !props.binding) return
   error.value = null
   accept.value = props.acceptNoRollback === true
+  force.value = false
   versions.value = []
   versionId.value = null
   loading.value = true
@@ -75,6 +84,7 @@ async function send(): Promise<void> {
     const job = await pushApi.push(props.binding.id, {
       version_id: versionId.value,
       accept_no_rollback: accept.value,
+      force: canForce.value && force.value,
     })
     show.value = false
     await router.push({ name: 'push-job-detail', params: { id: job.id } })
@@ -141,6 +151,20 @@ async function send(): Promise<void> {
           :loading="loading"
         />
       </n-form-item>
+      <switch-field
+        v-if="canForce"
+        v-model:value="force"
+        :label="t('push.dialog.force')"
+        :hint="t('push.dialog.forceHint')"
+      />
+      <n-alert
+        v-if="canForce && force"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('push.dialog.forceWarning') }}
+      </n-alert>
       <n-form-item :show-label="false">
         <n-checkbox v-model:checked="accept">
           {{ t('push.dialog.acceptNoRollback') }}

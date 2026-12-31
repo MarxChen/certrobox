@@ -17,6 +17,14 @@ export interface ExpiryNotice {
   since: string
 }
 
+/** A job found a new management certificate and pinned it by itself (M5 WP-4t, T-11). */
+export interface PinNotice {
+  target_id: string
+  name: string
+  kind: string
+  changed_at: string
+}
+
 export interface NoticeGroup<T> {
   items: T[]
   total: number
@@ -27,6 +35,7 @@ export interface NoticeGroup<T> {
 export interface Notifications {
   push: NoticeGroup<PushJob>
   expiry: NoticeGroup<ExpiryNotice>
+  pins: NoticeGroup<PinNotice>
   seen_at: string | null
   limit: number
   push_days: number

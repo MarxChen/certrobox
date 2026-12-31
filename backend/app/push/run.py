@@ -68,7 +68,10 @@ from app.connectors.base import (
     DEVICE_TIMEOUT,
     DEVICE_UNREACHABLE,
     EMPTY_DETAIL,
+    PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
+    SERIAL_DETAIL,
+    SHA1_DETAIL,
     ConnectorRegistry,
 )
 from app.connectors.devices import DeviceDefinition, DeviceRegistry, default_connectors
@@ -90,7 +93,7 @@ from app.models import (
 )
 from app.models.push import CODE_MAX, DETAIL_MAX
 from app.models.target import CHECK_RESULT_MAX, PINS_MAX
-from app.push import pin_info
+from app.push import auto_pin, pin_info
 from app.push import service as svc
 from app.push.check_address import CHECK_OK, check_address, server_checks
 from app.services.system_settings import load_settings
@@ -412,6 +415,7 @@ async def _message(
         params=dict(target.params),
         credential=Secret(credential),
         tls_pins=pins,
+        auto_pin=auto_pin.allowed(target),
         scope=dict(binding.scope),
         adds_entry=binding.adds_entry,
         shared_store=binding.shared_store,
@@ -491,6 +495,7 @@ async def _message(
             faults=list(faults),
             rollback_material=spare,
             accept_no_rollback=job.accept_no_rollback,
+            force=job.force,
             entry_objects=[]
             if binding.adds_entry is None
             else await binding_objects(db, binding.id),
@@ -680,6 +685,20 @@ def _leaf(record: CheckRecord | None) -> str | None:
     return next((a.leaf for a in record.attempts[-1].addresses if a.leaf is not None), None)
 
 
+def device_values(record: BindingRecord) -> dict[str, str | None]:
+    """The certificate a service uses, as the device told (WP-4t, T-14): its object, and the
+    values this kind of device reports. The names must not hold a word the audit masks, such as
+    "key" (``app.audit.log``)."""
+    values: dict[str, str | None] = {"object": record.object_name}
+    told = {
+        "sha256": record.fingerprint,
+        "serial": record.details.get(SERIAL_DETAIL),
+        "sha1": record.details.get(SHA1_DETAIL),
+        "spki_sha256": record.details.get(PUBLIC_KEY_DETAIL),
+    }
+    return values | {name: value for name, value in told.items() if value is not None}
+
+
 async def finish_job(
     db: AsyncSession,
     job: PushJob,
@@ -690,9 +709,11 @@ async def finish_job(
     result: ResultMessage | None,
     trace_id: str | None,
     devices: DeviceRegistry,
+    pins_sent: Sequence[str] = (),
 ) -> None:
     """Close ``job`` (locked by the caller): outcome, steps, binding, pins, lock, retry,
-    audit. The caller commits."""
+    audit. ``pins_sent``: the management certificates the agent was told to trust. The caller
+    commits."""
     job.status = PushStatus.DONE
     job.outcome = outcome
     job.code = None if code is None else code[:CODE_MAX]
@@ -718,6 +739,18 @@ async def finish_job(
     binding = await db.get(Binding, job.binding_id, with_for_update=True)
     if binding is not None and binding.target_id != job.target_id:
         binding = None
+    if result is not None and result.repinned is not None and target is not None:
+        # WP-4t (T-8), before what the job itself did to the pins below.
+        await auto_pin.apply(
+            db,
+            target,
+            result.repinned,
+            pins_sent,
+            now=now,
+            trace_id=trace_id or job.trace_id,
+            trigger=job.job_type.value,
+            job_id=job.id,
+        )
     pins_change: dict[str, list[str]] | None = None
     if job.job_type is PushJobType.PUSH:
         await _update_binding(binding, job, outcome, now)
@@ -789,6 +822,14 @@ async def finish_job(
         details["target_locked"] = True
     if job.accept_no_rollback:
         details["accept_no_rollback"] = True
+    if job.force:
+        details["force"] = True
+    if result is not None and job.job_type is not PushJobType.CLEANUP:
+        # WP-4t (T-14): what the device itself said the service uses.
+        if result.previous is not None:
+            details["device_before"] = device_values(result.previous)
+        if result.current is not None:
+            details["device_after"] = device_values(result.current)
     if pins_change is not None:
         details["tls_pins"] = pins_change
     await append(
@@ -842,6 +883,8 @@ async def _update_pins(
     old = list(target.tls_pins)
     if outcome in SUCCESSFUL:
         pins = [new]
+        # The device at this address presented a pinned certificate, now it has ours (WP-4t).
+        target.tls_pins_hold = False
     elif outcome in PINS_BOTH and new not in old:
         # The newest pins are kept when the list is full.
         pins = [*old, new][-PINS_MAX:]
@@ -871,8 +914,10 @@ async def _update_binding(
         binding.current_version_id = job.version_id
         measured = job.post_fingerprint or job.pre_fingerprint
     elif outcome is Outcome.WRITTEN_UNCONFIRMED:
-        # Written and reloaded, nothing to measure (no SSL Check address).
+        # Written and reloaded: nothing to measure (no SSL Check address), or a forced push whose
+        # SSL Check saw another certificate (WP-4t).
         binding.current_version_id = job.version_id
+        measured = job.post_fingerprint
     elif job.post_fingerprint is not None:
         measured = job.post_fingerprint
     _observe(binding, measured, now)
@@ -924,8 +969,9 @@ async def _unpin_removed(
     outcome: Outcome,
 ) -> dict[str, list[str]] | None:
     """WP-7 (R-d): after the certificate came off the management service, its fingerprints are
-    no longer pinned. The device's own certificate is not pinned automatically: with no pin
-    left the target needs a person to read and compare it again (W4-d)."""
+    no longer pinned: the agent reported the device's own certificate, pinned by now. When it
+    could not see that one, the old pin stays, so the target still counts as pinned and its next
+    job finds the new certificate (M5 WP-4t T-8, in place of W4-d)."""
     if outcome is not Outcome.SUCCESS or target is None or target.id != job.target_id:
         return None
     definition = devices.get(job.target_kind)
@@ -934,7 +980,7 @@ async def _unpin_removed(
     gone = set(await certificate_fingerprints(db, job.tenant_id, job.certificate_id))
     old = list(target.tls_pins)
     pins = [pin for pin in old if pin not in gone]
-    if pins == old:
+    if pins == old or (not pins and auto_pin.allowed(target)):
         return None
     target.tls_pins = pins
     target.tls_pin_info = pin_info.kept(target.tls_pin_info, pins)
@@ -1045,6 +1091,7 @@ async def run_push(
             result=result,
             trace_id=req.trace_id,
             devices=deps.devices,
+            pins_sent=auto_pin.pins_of(message),
         )
         await db.commit()
     return {"status": "done", "outcome": outcome.value}

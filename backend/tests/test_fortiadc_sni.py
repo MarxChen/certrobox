@@ -28,8 +28,15 @@ from app.agent.runner import (
     CONFIRM_NAME_TAKEN,
     CONFIRM_SERVER_UNREACHABLE,
     ENTRY_TAKEN,
+    FORCED_CHECK_FAILED,
 )
-from app.connectors.base import DEVICE_API_ERROR, DEVICE_REJECTED, ConnectorError, TargetInfo
+from app.connectors.base import (
+    DEVICE_API_ERROR,
+    DEVICE_REJECTED,
+    SERIAL_DETAIL,
+    ConnectorError,
+    TargetInfo,
+)
 from app.connectors.devices import DeviceDefinition
 from app.connectors.fortiadc import DEFINITION, GROUP_DETAIL
 from tests import cert_fixtures as cf
@@ -172,6 +179,30 @@ async def test_push_adds_a_member(shop: FakeFortiADC, versions: Versions) -> Non
     assert writes(shop)[-1] == ("POST", MEMBERS)
     # The other domain, and clients that send no name, are served as before.
     assert {shop.serving(n).fingerprint for n in (SHOP, "unknown.example", None)} == {before}
+    no_secrets(result)
+
+
+async def test_forced_past_an_address_the_device_refuses(
+    shop: FakeFortiADC, versions: Versions
+) -> None:
+    """M5 WP-4t (T-2): the virtual server refuses clients without a domain, so the SSL Check
+    cannot pass; the member and its certificate values, read back, decide."""
+    shop.root.client_sni[PROFILE] = "enable"
+    address = f"127.0.0.1:{shop.service_port}"
+    refused = await agent().run(job(versions, shop, confirm=address))
+    assert refused.outcome is Outcome.FAILED_UNCHANGED, refused
+    assert writes(shop) == []
+
+    message = job(versions, shop, confirm=address)
+    forced = message.push.model_copy(update={"force": True})
+    result = await agent().run(message.model_copy(update={"push": forced}))
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert FORCED_CHECK_FAILED in result.warnings
+    assert result.uploaded is not None
+    assert result.current is not None
+    assert result.current.object_name == result.uploaded.object_name
+    assert result.current.details[SERIAL_DETAIL]
+    assert set(shop.root.groups[GROUP].members) == {"1", "2"}
     no_secrets(result)
 
 

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
- * The management certificate fingerprints a target's API connection accepts (M4-Q16, W4-d).
- * Nothing is pinned by itself: "read current" only shows what the device presents now, and the
- * person compares it with the device's own screen before pinning it. Fingerprints can also be
- * pasted. A push updates the pins itself (new on success, old kept on rollback).
+ * The management certificate fingerprints a target's API connection accepts (M4-Q16).
+ * The first one is pinned by a person: "read current" shows what the device presents now, to
+ * compare with the device's own screen. Fingerprints can also be pasted. From then on a job that
+ * finds another certificate pins it by itself (M5 WP-4t): the card says so until a person
+ * confirms, and says when jobs may not, because the management address changed.
+ * A push updates the pins itself (new on success, old kept on rollback).
  * Each pin shows the subject, issuer and expiry the console learned from a read or a push, or
  * found in the certificate library (M5 WP-2c); a pin typed by hand stays blank until read again.
  */
@@ -80,6 +82,12 @@ function expiryCell(row: PinRow): VNodeChild {
   ])
 }
 const locked = computed(() => props.target.locked_at !== null)
+/** What a person should look at (M5 WP-4t); setting the pins, even the same ones, ends it. */
+const notice = computed(() => {
+  if (props.target.tls_pins_hold) return t('targets.pins.onHold')
+  const at = props.target.tls_pins_auto_at
+  return at ? t('targets.pins.autoUpdated', { time: labels.dateTime(at) }) : null
+})
 
 async function save(pins: string[]): Promise<boolean> {
   try {
@@ -251,6 +259,22 @@ const columnsCtl = useTableColumns<PinRow>('target_pins', columns, (e) =>
     >
       {{ t('targets.pins.none') }}
     </n-alert>
+    <n-alert
+      v-else-if="notice"
+      type="warning"
+      :show-icon="false"
+      class="gap"
+    >
+      <p class="notice">
+        {{ notice }}
+      </p>
+      <action-button
+        v-if="canManage"
+        @click="save(target.tls_pins)"
+      >
+        {{ t('targets.pins.confirmCurrent') }}
+      </action-button>
+    </n-alert>
     <div class="crx-table-tools">
       <table-column-settings :controller="columnsCtl" />
     </div>
@@ -417,6 +441,10 @@ const columnsCtl = useTableColumns<PinRow>('target_pins', columns, (e) =>
 
 .gap {
   margin-bottom: var(--space-3);
+}
+
+.notice {
+  margin: 0 0 var(--space-2);
 }
 
 .mono,

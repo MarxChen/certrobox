@@ -604,6 +604,39 @@ async def test_shared_store_migration_round_trip(pg_server: PgServer, database: 
         await engine.dispose()
 
 
+async def test_force_and_auto_pins_migration_round_trip(pg_server: PgServer, database: str) -> None:
+    """0026 (M5 WP-4t): the targets there are keep their pins, may update them automatically and
+    count as set by a person."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = pg_server.url(database)
+    engine = create_async_engine(pg_server.url(database))
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, "0025")
+        async with engine.begin() as conn:
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            await conn.execute(
+                text(
+                    "INSERT INTO target (id, tenant_id, site_id, name, kind, host, port, tls_pins)"
+                    " VALUES (uuidv7(), :i, :i, 'dev', 'fortiadc', 'dev.example', 443,"
+                    " ARRAY[repeat('ab', 32)])"
+                ),
+                {"i": uuid.uuid4()},
+            )
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT tls_pins, tls_pins_auto_at, tls_pins_hold FROM target")
+                )
+            ).one()
+            assert tuple(row) == (["ab" * 32], None, False)
+        await asyncio.to_thread(command.downgrade, cfg, "0025")
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+    finally:
+        await engine.dispose()
+
+
 async def test_migration_matches_models(pg_server: PgServer, database: str) -> None:
     """The migrated schema has no drift from the ORM models (same check as `alembic check`)."""
     engine = create_async_engine(pg_server.url(database))

@@ -132,6 +132,7 @@ async def _retry_one(db: AsyncSession, deps: PushDeps, failed: PushJob) -> PushJ
             retry_of=failed.id,
             attempt=failed.attempt + 1,
             accept_no_rollback=failed.accept_no_rollback,
+            force=failed.force,
         )
     except svc.PushRefused as refused:
         return refused.code

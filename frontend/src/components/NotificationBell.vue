@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * Notification bell in the top bar (UI v2 WP-5, docs/ui/components/NotificationBell.md):
- * push results of the last days that need a look and urgent / expired certificates, from
- * existing data until the M7 notification centre (V2-Q6 A). A red dot shows unread items;
+ * push results of the last days that need a look, urgent / expired certificates and management
+ * certificates a job pinned by itself (M5 WP-4t), from existing data until the M7 notification centre (V2-Q6 A). A red dot shows unread items;
  * opening the panel marks them read (stored as a personal preference, not audited).
  */
 import { Bell } from '@vicons/tabler'
@@ -39,6 +39,11 @@ const pushMore = computed(() => {
 })
 const expiryMore = computed(() => {
   const group = bell.data.value?.expiry
+  return group ? group.total - group.items.length : 0
+})
+
+const pinsMore = computed(() => {
+  const group = bell.data.value?.pins
   return group ? group.total - group.items.length : 0
 })
 
@@ -195,6 +200,40 @@ onBeforeUnmount(() => bell.stop())
               {{ expiryMore > 0 ? `${t('notifications.more', { n: expiryMore })} · ` : ''
               }}{{ t('notifications.toCertificates') }}
             </router-link>
+          </section>
+          <!-- M5 WP-4t (T-11): rare, so the group shows only when there is something. -->
+          <section
+            v-if="bell.data.value.pins.items.length > 0"
+            class="crx-bell__group"
+          >
+            <h3 class="crx-bell__heading">
+              {{ t('notifications.pins', { days }) }}
+            </h3>
+            <router-link
+              v-for="target in bell.data.value.pins.items"
+              :key="target.target_id"
+              :to="{ name: 'target-detail', params: { id: target.target_id } }"
+              class="crx-bell__item"
+              @click="close"
+            >
+              <span class="crx-bell__badge">
+                <status-badge
+                  status="urgent"
+                  :label="t('notifications.pinsBadge')"
+                />
+              </span>
+              <span class="crx-bell__main">
+                <span class="crx-bell__title">{{ target.name }}</span>
+                <span class="crx-bell__sub">{{ when(target.changed_at) }} · {{ pushLabels.kind(target.kind) }}</span>
+              </span>
+            </router-link>
+            <n-text
+              v-if="pinsMore > 0"
+              depth="3"
+              class="crx-bell__note"
+            >
+              {{ t('notifications.more', { n: pinsMore }) }}
+            </n-text>
           </section>
         </template>
       </div>

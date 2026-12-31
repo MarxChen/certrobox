@@ -130,6 +130,41 @@ export function deletedObjects(result: Record<string, unknown> | null): string[]
   return Array.isArray(value) ? value.filter((d): d is string => typeof d === 'string') : []
 }
 
+/** The service whose certificate the management connection itself uses, on every kind of device:
+ * no force push (M5 WP-4t, T-6). */
+export const MANAGEMENT_SERVICE = 'management'
+
+/** What the device itself said about the certificate a service uses (M5 WP-4t, T-14). */
+export interface DeviceCertificate {
+  /** The object's name; null when the service used none. */
+  name: string | null
+  /** The values this kind of device reports, by the key of their label. */
+  values: { key: 'sha256' | 'serial' | 'sha1' | 'public_key'; value: string }[]
+}
+
+/** The certificate read from the device before (`previous`) or after (`current`) a push. */
+export function deviceCertificate(
+  result: Record<string, unknown> | null,
+  when: 'previous' | 'current',
+): DeviceCertificate | null {
+  const record = result?.[when] as
+    | { object_name?: string | null; fingerprint?: string | null; details?: Record<string, unknown> }
+    | null
+    | undefined
+  if (!record) return null
+  const told = {
+    sha256: record.fingerprint,
+    serial: record.details?.serial,
+    sha1: record.details?.sha1,
+    public_key: record.details?.public_key,
+  }
+  const values = (['sha256', 'serial', 'sha1', 'public_key'] as const).flatMap((key) => {
+    const value = told[key]
+    return typeof value === 'string' && value ? [{ key, value }] : []
+  })
+  return { name: record.object_name ?? null, values }
+}
+
 // --- binding version state --------------------------------------------------------------------
 
 export type BindingState = 'current' | 'older' | 'not_pushed'

@@ -26,7 +26,7 @@ export interface NotificationBell {
 }
 
 export function unreadOf(data: Notifications | null): number {
-  return data ? data.push.unread + data.expiry.unread : 0
+  return data ? data.push.unread + data.expiry.unread + data.pins.unread : 0
 }
 
 export function useNotificationBell(
@@ -57,6 +57,7 @@ export function useNotificationBell(
         seen_at,
         push: { ...data.value.push, unread: 0 },
         expiry: { ...data.value.expiry, unread: 0 },
+        pins: { ...data.value.pins, unread: 0 },
       }
     } catch {
       // The dot stays; the next poll tries again.

@@ -34,7 +34,7 @@ from app.connectors.fortiadc import (
     profile_group_name,
 )
 from tests import test_fortiadc_connector as base
-from tests.agent_fixtures import Versions
+from tests.agent_fixtures import Versions, identity
 from tests.fortiadc_fake import (
     BUILT_IN_GROUP,
     FACTORY,
@@ -110,6 +110,7 @@ async def test_push_creates_the_group(bare: FakeFortiADC, versions: Versions) ->
         GROUP_DETAIL: "",
         REPLACED_DETAIL: BUILT_IN_GROUP,
         SERVES_DETAIL: SERVES_LISTED,
+        **identity(bare.factory.leaf),
     }
     assert result.uploaded is not None
     name = result.uploaded.object_name

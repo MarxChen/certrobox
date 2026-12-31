@@ -164,7 +164,7 @@ async def test_proxmox_push_end_to_end(
 
     # The token went only into the Authorization header of the fake node.
     # WP-7: delete the binding and take the certificate off: back to the node's pve-ssl.pem,
-    # the removed certificate unpinned, nothing new pinned (R-d).
+    # which is pinned instead of the removed certificate (M5 WP-4t, T-8).
     assert kinds[0]["removable_services"] == ["management"]
     response = await admin.post(f"/api/bindings/{binding_id}/remove")
     assert response.status_code == 202, response.text
@@ -174,7 +174,7 @@ async def test_proxmox_push_end_to_end(
         target = await db.get(Target, target_id)
         assert await db.get(Binding, binding_id) is None
     assert target is not None
-    assert target.tls_pins == []
+    assert target.tls_pins == [pve.default.fingerprint]
 
     for entry in await factory.audit():
         assert TOKEN_SECRET not in str(entry.details)

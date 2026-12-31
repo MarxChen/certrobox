@@ -124,8 +124,9 @@ async def test_remove_success_deletes_binding_and_unpins(
     assert device.bound == "stranger"
     assert connector.calls[-2:] == ["rollback", "cleanup"]
     assert not await binding_exists(sessionmaker, s.binding_id)
-    # R-d: the removed certificate is no longer pinned, and nothing new is pinned.
-    assert await pins_of(sessionmaker, s.target_id) == []
+    # M5 WP-4t (T-8): the device's own certificate is pinned instead of the removed one.
+    default = device.fingerprints["stranger"]
+    assert await pins_of(sessionmaker, s.target_id) == [default]
 
     job = await job_row(sessionmaker, body["id"])
     assert (job.job_type, job.outcome) == (PushJobType.REMOVE, Outcome.SUCCESS)
@@ -140,7 +141,9 @@ async def test_remove_success_deletes_binding_and_unpins(
     assert complete.result == AuditResult.SUCCESS
     assert complete.details["job_type"] == "remove"
     assert complete.details["binding_deleted"] is True
-    assert complete.details["tls_pins"] == {"old": [ours], "new": []}
+    [pinned] = await factory.audit("target.pins_auto")
+    assert pinned.details["tls_pins"] == {"old": [ours], "new": [default]}
+    assert (pinned.details["trigger"], pinned.details["job_id"]) == ("remove", body["id"])
     [deleted] = await factory.audit("binding.delete")
     assert deleted.result == AuditResult.SUCCESS
     assert deleted.actor_label == SYSTEM_ACTOR

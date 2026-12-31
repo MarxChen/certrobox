@@ -148,8 +148,9 @@ export interface RemovalCheck {
 export type BindingScope = Record<string, string | number | boolean>
 
 /** Where a pin's names came from (M5 WP-2c): read from the device, the version a push pinned,
- * or found in the tenant's certificate library; null when unknown. */
-export type PinSource = 'fetch' | 'push' | 'library'
+ * a new certificate a job pinned by itself (WP-4t), or found in the tenant's certificate
+ * library; null when unknown. */
+export type PinSource = 'fetch' | 'push' | 'auto' | 'library'
 
 /** What one pinned certificate is. The API never takes this text from the client. */
 export interface PinInfo {
@@ -181,6 +182,11 @@ export interface Target {
   tls_pins: string[]
   /** One entry per pin, in the order of tls_pins (M5 WP-2c). */
   tls_pin_info: PinInfo[]
+  /** When a job last pinned a new management certificate by itself (M5 WP-4t), until a person
+   * sets the pins. */
+  tls_pins_auto_at?: string | null
+  /** No job may do so: the management address changed since a person set the pins. */
+  tls_pins_hold?: boolean
   ssh_host_key_set: boolean
   locked_at: string | null
   lock_code: string | null

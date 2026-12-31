@@ -89,6 +89,10 @@ class TargetSpec(_Message):
     # Leaf fingerprints the management API may present (v5 pinning, M4-Q16). During a push to
     # the management service the console adds the new certificate's fingerprint (WP-5a).
     tls_pins: Annotated[list[Fingerprint], Field(max_length=11)] = Field(default_factory=list)
+    # M5 WP-4t (T-8, decided 2026-12-31): when the management API presents a certificate that is
+    # not pinned, trust it for this job, before the credential is sent, and report it
+    # (``ResultMessage.repinned``). Never without a pin (T-9). Messages without it still parse.
+    auto_pin: bool = False
     # The binding's scope (M5 WP-1, W1-a): which of several same services of the device the job
     # is for, for example a FortiGate VDOM. Public values; empty when the service has none.
     # Added in M5 WP-1: messages without it still parse.
@@ -180,6 +184,10 @@ class PushPayload(_Message):
     rollback_material: Material | None = None
     # Push even when no rollback would be possible (the person ticked it; audited).
     accept_no_rollback: bool = False
+    # M5 WP-4t: the SSL Check is made and reported, but neither stops nor rolls back the push; the
+    # certificate values read back from the device decide (T-1..T-7, T-15). Not for the management
+    # service. Messages without it still parse.
+    force: bool = False
     # M5 WP-4k (K-3), with ``target.adds_entry``: the names of the objects earlier pushes of the
     # binding uploaded. An entry there that uses anything else is not the binding's.
     entry_objects: Annotated[list[ShortText], Field(max_length=100)] = Field(default_factory=list)
@@ -332,6 +340,16 @@ class BindingRecord(_Message):
     details: dict[str, ShortText] = Field(default_factory=dict)
 
 
+class PinRecord(_Message):
+    """A management certificate the agent trusted by itself (``TargetSpec.auto_pin``). Public
+    information; the names are missing when the certificate could not be parsed."""
+
+    fingerprint: Fingerprint
+    subject: Annotated[str, Field(max_length=1024)] | None = None
+    issuer: Annotated[str, Field(max_length=1024)] | None = None
+    not_after: datetime | None = None
+
+
 # M5 WP-3c: at most 4 objects for each of 100 other bindings of the target.
 ALSO_KEEP_MAX = 400
 
@@ -383,6 +401,11 @@ class ResultMessage(_Message):
     previous: BindingRecord | None = None
     # The object this push uploaded (cleanup needs it).
     uploaded: BindingRecord | None = None
+    # Push jobs (M5 WP-4t, T-14): what the service uses after the push or its rollback, read from
+    # the device. None when nothing was changed or the read failed.
+    current: BindingRecord | None = None
+    # The management certificate this job trusted by itself; the console pins it (T-8).
+    repinned: PinRecord | None = None
     postcheck: CheckRecord | None = None
     rollback_check: CheckRecord | None = None
     # M5 WP-4m, jobs with ``confirms``: each server's checks. The three records above then hold

@@ -296,6 +296,8 @@ def _target_out(
         credential_public=dict(target.credential_public or {}),
         tls_pins=list(target.tls_pins),
         tls_pin_info=[PinInfoOut(**row) for row in pin_info.pin_rows(target, pins)],
+        tls_pins_auto_at=target.tls_pins_auto_at,
+        tls_pins_hold=target.tls_pins_hold,
         ssh_host_key_set=target.ssh_host_key is not None,
         locked_at=target.locked_at,
         lock_code=target.lock_code,
@@ -750,6 +752,10 @@ async def update_target(
             if old != value:
                 changes[key] = {"old": _audit_value(old), "new": _audit_value(value)}
                 setattr(target, key, value)
+        if target.tls_pins and changes.keys() & {"host", "port", "ip"}:
+            # WP-4t (T-9): another device may answer there, so its certificate is not trusted
+            # until a person sets the pins again.
+            target.tls_pins_hold = True
         rec.details["changes"] = changes
         await db.flush()
         await db.refresh(target)
@@ -888,6 +894,8 @@ async def set_pins(
         target.tls_pins = pins
         # Only what is still pinned keeps its information (P-b); nothing comes from the body.
         target.tls_pin_info = pin_info.kept(target.tls_pin_info, pins)
+        # A person looked at them (WP-4t): the notice goes, later changes are followed again.
+        target.tls_pins_auto_at, target.tls_pins_hold = None, False
         await db.flush()
         await db.refresh(target)
     return await target_out(db, principal, target)

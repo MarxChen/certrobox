@@ -212,6 +212,10 @@ export function usePushLabels() {
     step: (step: string) => lookup(`push.steps.${step}`, step),
     /** A fixed reason code from the console, the agent or a Connector. */
     code: (code: string) => lookup(`push.codes.${code}`, code),
+    /** The same for a step of a forced push (M5 WP-4t), which a wrong SSL Check does not stop. */
+    stepCode(code: string, forced: boolean): string {
+      return forced ? lookup(`push.forcedCodes.${code}`, this.code(code)) : this.code(code)
+    },
     /** What a step is about. For an SSL Check address that is not the service's (M5 WP-4m2):
      * "[<server> · ]<entered> ≠ <on the device>". */
     stepDetail(step: { code?: string | null; detail?: string | null }): string {
