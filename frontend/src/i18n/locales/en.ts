@@ -1931,9 +1931,11 @@ const en: typeof zhTW = {
       titleVdom: 'VDOMs and certificates on the device',
       introVdom: 'Read from the device: pick a VDOM when adding a binding, and see which certificate the SSL VPN and firewall authentication of each VDOM use. Read only; the device is not changed.',
       vdoms: 'VDOMs',
-      titleServer: 'Virtual servers on the device',
+      titleServer: 'Services with a certificate on the device',
+      directServices: 'DNS over TLS/HTTPS and real server SSL',
+      dnsOff: 'Switch it on at the device first',
       introServer:
-        'Read from the device: every virtual server with a client SSL profile, and the certificate it uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them; a new binding can give one of them a certificate group of its own. SNI is "Client SNI Required" of the client SSL profile: when enabled, clients must send the host name. Read-only; nothing on the device changes.',
+        'Read from the device: every virtual server with a client SSL profile, DNS over TLS/HTTPS and your own real server SSL profiles, and the certificate each uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them; a new binding can give one of them a certificate group of its own. SNI is "Client SNI Required" of the client SSL profile: when enabled, clients must send the host name. Read-only; nothing on the device changes.',
       empty: 'None',
       supported: 'Can be bound',
       bound: 'Bound',
@@ -1955,6 +1957,8 @@ const en: typeof zhTW = {
         auth: 'Authentication certificate',
         group: 'Certificate group',
         member: 'Member number',
+        service: 'Service',
+        use: 'In use by',
       },
       unsupported: {
         no_https: 'HTTPS not enabled',

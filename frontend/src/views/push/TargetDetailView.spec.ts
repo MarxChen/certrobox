@@ -368,6 +368,65 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
     })
   })
 
+  it('lists the DNS setting and the real server SSL profiles on the device', async () => {
+    const option = (scope: object, details: object, used_by: string[] = []) => ({
+      scope,
+      details,
+      used_by,
+      unsupported: null,
+    })
+    const read = (dns: object, vdom: string) => ({
+      read_at: READ_AT,
+      certificates: [
+        { object_name: 'dot-1', certificate_id: 'c', certificate_name: 'dot', version_no: 2 },
+      ],
+      inventory: {
+        truncated: false,
+        objects: [],
+        scopes: {
+          cert_group: [],
+          server_ssl: [
+            option({ vdom, profile: 'backend' }, { certificate: 'by-hand' }, [`${vdom}: a-vs`]),
+            option({ vdom, profile: 'spare' }, {}),
+          ],
+          dns_tls: [option({ vdom }, dns)],
+        },
+      },
+    })
+    const key = 'target_inventory_direct'
+    const bound = { ...BOUND, service: 'server_ssl', scope: { vdom: 'vd1', profile: 'backend' } }
+    inventory.mockResolvedValue(read({ certificate: 'dot-1', dot: '853' }, 'vd1'))
+    await open([bound])
+    expect(titles(key)).toEqual(['服務', '使用狀況', 'VDOM', '使用中憑證', '狀態'])
+    expect(cells(key, 0)).toEqual({
+      服務: ['DNS over TLS/HTTPS'],
+      使用狀況: ['DNS over TLS：埠 853', 'DNS over HTTPS：未開啟'],
+      VDOM: ['vd1'],
+      使用中憑證: ['dot（第 2 版）', 'dot-1'],
+      狀態: ['可以綁定'],
+    })
+    expect(cells(key, 1)).toEqual({
+      服務: ['Real Server SSL', 'backend'],
+      使用狀況: ['a-vs (vd1)'],
+      VDOM: ['vd1'],
+      使用中憑證: ['by-hand'],
+      狀態: ['已綁定'],
+    })
+    expect(cells(key, 2)).toMatchObject({
+      使用狀況: ['沒有找到使用它的 Virtual Server'],
+      使用中憑證: ['—'],
+      狀態: ['可以綁定'],
+    })
+
+    // Both services off, on a unit without virtual domains.
+    app?.unmount()
+    el.remove()
+    inventory.mockResolvedValue(read({}, 'root'))
+    await open([])
+    expect(titles(key)).toEqual(['服務', '使用狀況', '使用中憑證', '狀態'])
+    expect(cells(key, 0).狀態).toEqual(['要先在設備開啟'])
+  })
+
   it('says below the badge why nothing answered, where it is not cut (M5 WP-4q)', async () => {
     const [first, second] = BOUND.checks ?? []
     const silent = { ...second, check_state: 'unreachable', check_result: 'some_reason' }

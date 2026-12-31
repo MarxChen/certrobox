@@ -4,7 +4,8 @@
  * certificate each uses, and the SNI entries with the server policies using each SNI
  * configuration (N3). For FortiGate (M5 WP-3) one table of VDOMs with the certificate their
  * SSL VPN and authentication settings use. For FortiADC (M5 WP-4j) one table of virtual servers
- * with the certificate each uses. Read-only; "Read from the device" needs `target.manage` (the
+ * with the certificate each uses, and one of the DNS setting and the real server SSL profiles,
+ * which name their certificate themselves (M5 WP-4n). Read-only; "Read from the device" needs `target.manage` (the
  * agent logs in with the target's credential; the API audits it).
  */
 import { NAlert, NCard, NDataTable, NText, useMessage } from 'naive-ui'
@@ -35,6 +36,14 @@ import {
   vdomRows,
   type VdomRow,
 } from '@/composables/targets'
+import {
+  DNS_TLS,
+  SERVER_SSL,
+  directRows,
+  dnsIsOff,
+  usersOf,
+  type DirectRow,
+} from '@/composables/directServices'
 import { useApiError } from '@/composables/useApiError'
 import { useInventoryReadError } from '@/composables/useInventoryReadError'
 import { useLabels } from '@/composables/useLabels'
@@ -85,6 +94,12 @@ const intro = computed(() => {
 })
 const groups = computed(() => inventoryOptions(data.value?.inventory, BY_VIRTUAL_SERVER))
 const servers = computed(() => virtualServerRows(groups.value))
+const direct = computed(() => directRows(data.value?.inventory))
+const directHasVdoms = computed(
+  () =>
+    servers.value.some((row) => row.vdom !== null) ||
+    direct.value.some(({ option }) => (option.scope.vdom ?? 'root') !== 'root'),
+)
 const policies = computed(() => inventoryOptions(data.value?.inventory, 'server_policy'))
 const snis = computed(() => inventoryOptions(data.value?.inventory, 'sni'))
 const vdoms = computed(() => vdomRows(data.value?.inventory))
@@ -233,9 +248,9 @@ const vdomColumns = (): TableColumnDef<VdomRow>[] => [
   },
 ]
 
-/** The certificate a virtual server uses: under the library's name and version when it is there,
- * with its name on the device below. */
-function serverCertificate({ option }: VirtualServerRow) {
+/** The certificate a place uses: under the library's name and version when it is there, with its
+ * name on the device below. */
+function certificateInUse({ option }: { option: ScopeOption }) {
   const name = option.details.certificate
   if (!name) return none()
   const known = knownCertificate(option, data.value?.certificates)
@@ -325,7 +340,7 @@ const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
     title: t('bindings.inventory.columns.certificate'),
     defaultVisible: true,
     defaultWidth: 280,
-    render: serverCertificate,
+    render: certificateInUse,
   },
   {
     key: 'status',
@@ -335,6 +350,70 @@ const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
     render: serverStatus,
   },
 ]
+
+function directStatus({ service, option }: DirectRow) {
+  if (bindingAt(option, props.bindings, service)) {
+    return h(StatusBadge, { status: 'valid', label: t('bindings.inventory.bound') })
+  }
+  return service === DNS_TLS && dnsIsOff(option)
+    ? h(StatusBadge, { status: 'unknown', label: t('bindings.inventory.dnsOff') })
+    : status(option)
+}
+
+/** What a setting is used by: the ports of the DNS services, or the virtual servers. */
+function directUse({ service, option }: DirectRow) {
+  if (service === DNS_TLS) return cellLines(pushLabels.dnsPortLines(option))
+  const users = usersOf(option)
+  return cellLines(users.length > 0 ? users : [t('bindings.inventory.unusedProfile')])
+}
+
+/** FortiADC: the settings that name one certificate themselves, which the list of virtual servers
+ * cannot show (the owner's wish of 2026-12-31). */
+const directColumns = (): TableColumnDef<DirectRow>[] => [
+  {
+    key: 'service',
+    title: t('bindings.inventory.columns.service'),
+    defaultVisible: true,
+    defaultWidth: 220,
+    pin: 'start',
+    render: ({ service, option }) =>
+      namedLines([
+        pushLabels.service(service),
+        ...(service === SERVER_SSL ? [String(option.scope.profile ?? '')] : []),
+      ]),
+  },
+  {
+    key: 'use',
+    title: t('bindings.inventory.columns.use'),
+    defaultVisible: true,
+    defaultWidth: 260,
+    render: directUse,
+  },
+  {
+    key: 'vdom',
+    title: t('bindings.inventory.columns.vdom'),
+    // A unit without virtual domains has everything in `root`.
+    defaultVisible: directHasVdoms.value,
+    defaultWidth: 100,
+    ellipsis: true,
+    render: ({ option }) => (directHasVdoms.value ? String(option.scope.vdom) : none()),
+  },
+  {
+    key: 'certificate',
+    title: t('bindings.inventory.columns.certificate'),
+    defaultVisible: true,
+    defaultWidth: 280,
+    render: certificateInUse,
+  },
+  {
+    key: 'status',
+    title: t('bindings.inventory.columns.status'),
+    defaultVisible: true,
+    defaultWidth: 200,
+    render: directStatus,
+  },
+]
+const directKey = ({ service, option }: DirectRow) => `${service}/${scopeKey(option.scope)}`
 
 const onSaveError = (e: unknown) =>
   message.error(t('preferences.saveFailed', { error: describe(e) }))
@@ -350,6 +429,7 @@ const serversCtl = useTableColumns<VirtualServerRow>(
   serverColumns,
   onSaveError,
 )
+const directCtl = useTableColumns<DirectRow>('target_inventory_direct', directColumns, onSaveError)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -466,6 +546,27 @@ onMounted(load)
           :scroll-x="serversCtl.scrollX.value"
           table-layout="fixed"
           :data-table-key="serversCtl.tableKey"
+        >
+          <template #empty>
+            {{ t('bindings.inventory.empty') }}
+          </template>
+        </n-data-table>
+        <div class="crx-table-tools">
+          <n-text strong>
+            {{ t('bindings.inventory.directServices') }}
+          </n-text>
+          <table-column-settings :controller="directCtl" />
+        </div>
+        <n-data-table
+          size="small"
+          :single-line="true"
+          :columns="directCtl.tableColumns.value"
+          :data="direct"
+          :loading="loading || reading"
+          :row-key="directKey"
+          :scroll-x="directCtl.scrollX.value"
+          table-layout="fixed"
+          :data-table-key="directCtl.tableKey"
         >
           <template #empty>
             {{ t('bindings.inventory.empty') }}

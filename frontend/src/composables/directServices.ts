@@ -1,7 +1,7 @@
 import type { Certificate } from '@/api/certificates'
-import type { DeviceKind, ScopeOption } from '@/api/targets'
+import type { DeviceKind, InventoryRecord, ScopeOption } from '@/api/targets'
 
-import { serverName, serverText, type PlaceStep } from './targets'
+import { inventoryOptions, serverName, serverText, type PlaceStep } from './targets'
 import type { Placed } from './virtualServers'
 
 /**
@@ -58,6 +58,24 @@ export const dnsPorts = (option: ScopeOption) => ({
   dot: option.details.dot ?? null,
   dohs: option.details.dohs ?? null,
 })
+
+/** With both switched off the device keeps no certificate, so a push stops there. */
+export function dnsIsOff(option: ScopeOption): boolean {
+  const { dot, dohs } = dnsPorts(option)
+  return dot === null && dohs === null
+}
+
+/** One row of the device list below the virtual servers: the setting and the service it is for. */
+export interface DirectRow {
+  service: typeof SERVER_SSL | typeof DNS_TLS
+  option: ScopeOption
+}
+
+/** The settings of a unit that name one certificate themselves, the DNS setting first. */
+export const directRows = (inventory: InventoryRecord | null | undefined): DirectRow[] =>
+  ([DNS_TLS, SERVER_SSL] as const).flatMap((service) =>
+    inventoryOptions(inventory, service).map((option) => ({ service, option })),
+  )
 
 /** Only the servers behind the device see this service's certificate, so it has no SSL Check. */
 export const isUnseen = (
