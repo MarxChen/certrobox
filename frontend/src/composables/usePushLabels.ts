@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import type { KnownCertificate, ScopeOption } from '@/api/targets'
 
 import type { BindingRow } from './bindingRows'
+import { SERVER_SSL, directPlace, isDirect } from './directServices'
 import { outcomeKey } from './pushJobs'
 import { serverText } from './targets'
 import {
@@ -103,15 +104,25 @@ export function usePushLabels() {
           no: known.version_no,
         })
   const placed = (item: Placed) => {
-    const text = item.service === BY_VIRTUAL_SERVER ? place(item) : scope(item.scope)
+    const text = placeText(item)
     return text ? scoped(item.service, text) : service(item.service)
   }
+  function placeText(item: Placed): string {
+    if (isDirect(item.service)) return directPlace(item)
+    return item.service === BY_VIRTUAL_SERVER ? place(item) : scope(item.scope)
+  }
+  const sslProfileLines = (name: string | null): string[] =>
+    name === null
+      ? [i18n.t('common.none')]
+      : [i18n.t('bindings.virtualServer.clientProfile'), name]
 
   return {
     kind: (kind: string) => lookup(`targets.kinds.${kind}`, kind),
     service,
     scope,
     place,
+    /** A binding's place as its service has it; empty when there is nothing to tell. */
+    placeText,
     /** One virtual server, and which member of its certificate group when not the first (SNI). */
     server: (id: string, values: ScopeValues | null | undefined) =>
       withMember(serverText(id), values),
@@ -137,20 +148,27 @@ export function usePushLabels() {
       return names.length > 1 ? names.join(i18n.t('common.listSeparator')) : null
     },
     /** The lines of a narrow list's service cell (M5 WP-4q): the service, then the row's virtual
-     * server with its VDOM; one line for the services without virtual servers. */
-    rowLines: ({ binding, server }: Pick<BindingRow, 'binding' | 'server'>): string[] =>
-      server === null
-        ? [placed(binding)]
-        : [
-            service(binding.service),
-            withMember(serverText(server.id), binding.scope, binding.usage?.is_default),
-          ],
+     * server with its VDOM; one line for the services without virtual servers, except those whose
+     * profile and VDOM get their own (M5 WP-4n). */
+    rowLines: ({ binding, server }: Pick<BindingRow, 'binding' | 'server'>): string[] => {
+      if (server !== null) {
+        return [
+          service(binding.service),
+          withMember(serverText(server.id), binding.scope, binding.usage?.is_default),
+        ]
+      }
+      if (!isDirect(binding.service)) return [placed(binding)]
+      const where = directPlace(binding)
+      return where ? [service(binding.service), where] : [service(binding.service)]
+    },
     /** The lines of an SSL profile cell (M5 WP-4q): the kind of profile, told from the profiles
-     * for the servers behind (M5 WP-4m), then its name. */
-    sslProfileLines: (name: string | null): string[] =>
-      name === null
-        ? [i18n.t('common.none')]
-        : [i18n.t('bindings.virtualServer.clientProfile'), name],
+     * for the servers behind (M5 WP-4n), then its name. */
+    sslProfileLines,
+    /** The same for a row of a binding list. */
+    rowProfile: ({ binding, server }: Pick<BindingRow, 'binding' | 'server'>): string[] =>
+      binding.service === SERVER_SSL
+        ? [i18n.t('bindings.virtualServer.serverProfile'), String(binding.scope.profile ?? '')]
+        : sslProfileLines(server?.profile ?? null),
     /** FortiADC's "Client SNI Required" (M5 WP-4l). */
     clientSni: (required: boolean | null) =>
       required === null

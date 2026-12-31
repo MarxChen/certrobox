@@ -2,20 +2,22 @@
 /**
  * Where on a FortiADC a certificate is, as a stair of steps (M5 WP-4b S-2): virtual server ->
  * client SSL profile -> certificate group -> member -> certificate. Shown when a binding is added
- * and, since M5 WP-4m2, when it is changed.
+ * and, since M5 WP-4m2, when it is changed. A real server SSL profile (M5 WP-4n) is below the
+ * virtual servers and real server pools that use it.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { KnownCertificate, ScopeOption } from '@/api/targets'
+import { profileSteps } from '@/composables/directServices'
 import { placeSteps, replacedGroup } from '@/composables/targets'
 import { usePushLabels } from '@/composables/usePushLabels'
 import { knownCertificate } from '@/composables/virtualServers'
 
 const props = defineProps<{
-  /** The virtual server, as `used_by` names it. */
-  server: string
-  /** The member in the last read. */
+  /** The virtual server, as `used_by` names it; null for a real server SSL profile. */
+  server: string | null
+  /** The member, or the profile, in the last read. */
   option: ScopeOption
   /** The certificates of the read that are in the library. */
   certificates: readonly KnownCertificate[]
@@ -29,7 +31,11 @@ const pushLabels = usePushLabels()
 
 const steps = computed(() => {
   const known = knownCertificate(props.option, props.certificates)
-  return placeSteps(props.server, props.option).map((step) => {
+  const path =
+    props.server === null
+      ? profileSteps(props.option, t('common.listSeparator'))
+      : placeSteps(props.server, props.option)
+  return path.map((step) => {
     const inLibrary = step.kind === 'certificate' && known !== null
     return {
       kind: step.kind,

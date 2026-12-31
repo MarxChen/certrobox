@@ -1619,6 +1619,8 @@ const en: typeof zhTW = {
       sslvpn: 'SSL VPN',
       auth: 'Firewall authentication',
       cert_group: 'Virtual server',
+      server_ssl: 'Real server SSL',
+      dns_tls: 'DNS over TLS/HTTPS',
     },
     fields: {
       node: 'Node name',
@@ -1635,6 +1637,7 @@ const en: typeof zhTW = {
       adoms: 'ADOMs to read',
       group: 'Certificate group name',
       member: 'Member number',
+      profile: 'Real server SSL profile name',
     },
     fieldHints: {
       node: 'The node name under "Datacenter" in the PVE web UI, same case, e.g. PVE249.',
@@ -1651,6 +1654,7 @@ const en: typeof zhTW = {
       adoms: 'With ADOMs enabled, the ADOMs to read, comma-separated, at most 16 besides root. The default is root, which is always read first. The FortiWeb API does not list ADOMs, so type them. Keep root without ADOMs.',
       group: 'The name under "System → Manage Certificates → Local Certificate Group" in FortiADC, same case. Built-in groups cannot be changed: create your own and select it in the client SSL profile.',
       member: 'The number of the group member whose certificate is replaced, from 1. The other members are not touched.',
+      profile: 'The name of the real server SSL profile in FortiADC, same case. Built-in profiles cannot be changed: clone one on the device and make the real server pool use the clone.',
     },
     problems: {
       required: 'Required',
@@ -1777,6 +1781,37 @@ const en: typeof zhTW = {
       sslvpn: 'SSL VPN listens on the port set in "VPN → SSL-VPN Settings", for example vpn.example.com:10443.',
       auth: 'The firewall authentication page (port 1003) only answers while an authentication prompt is up; leave this empty: the push reads the device settings back instead.',
       cert_group: 'Picking a virtual server fills in its IP and port; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate.',
+      dns_tls: 'For DNS over TLS enter domain{\'@\'}IP:853, for DNS over HTTPS domain{\'@\'}IP:443 (or the ports set on the device). The IP is that of the interface where the FortiADC answers DNS. When it is empty, the push reads the device settings back instead.',
+    },
+    direct: {
+      place: {
+        server_ssl: 'Real server SSL profile',
+        dns_tls: 'Place of the DNS setting',
+      },
+      placeholder: {
+        server_ssl: 'Real server SSL profile whose certificate to replace',
+        dns_tls: 'Pick a DNS setting',
+      },
+      required: {
+        server_ssl: 'Pick a real server SSL profile, or enter the place by hand.',
+        dns_tls: 'Pick the place of the DNS setting, or enter it by hand.',
+      },
+      ownOnly: 'Only profiles of your own are listed; built-in ones cannot be changed.',
+      none: {
+        server_ssl: 'This device has no real server SSL profile of your own, and built-in ones cannot be changed. Clone one in FortiADC, make the real server pool use the clone, then read the device again.',
+        dns_tls: 'At the last read this device had no certificate setting for DNS over TLS or DNS over HTTPS. Old versions do not support it; after an update of CertRoboX, read the device again first.',
+      },
+      portOn: '{name}: port {port}',
+      portOff: '{name}: off',
+      dnsOff: 'DNS over TLS and DNS over HTTPS are both off on the device, which then keeps no certificate: a push stops and changes nothing. On the device, first choose a certificate (such as Factory) and switch one of them on; CertRoboX does not do that.',
+      bound: 'This place is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
+      manual: 'Enter the place by hand',
+      manualHint: '(only needed when the device cannot be read)',
+      notForClients: 'This certificate is not meant for client authentication. FortiADC proves its identity to the servers behind it with it; a server that checks the purpose refuses the connection and the site goes down. Make sure they do not check, or use a certificate with that purpose.',
+      chainBehind: 'This setting of the device takes a single certificate, without intermediates. The servers behind it need the intermediates of this certificate themselves, or they may refuse the connection.',
+      chainNotSent: 'This setting of the device takes a single certificate; intermediates are not pushed. DNS clients without them may fail to verify the certificate, and the SSL Check warns of an incomplete chain.',
+      unseen: 'Only the servers behind the device see this certificate, so there is no SSL Check address. After a push the device settings are read back.',
+      notApplicable: 'Not applicable',
     },
     confirmServersHint:
       'Where the virtual server presents its certificate; checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; when every virtual server sharing the certificate has none, the push reads the device settings back instead.',
@@ -1844,6 +1879,10 @@ const en: typeof zhTW = {
         'As read at {time}, the bound location still uses this certificate. The removal first makes the client SSL profile use the certificate group "{group}" again and deletes the group the push created. The site will use the certificate that "{group}" has now ("{certificate}" before the push): make sure that is acceptable.',
       unknownRestore:
         'The device has not been read yet, so this cannot be checked beforehand. You can still tick it; the remove job checks on the device. If the certificate is still in use there, "{certificate}", used before the push, is put back first; it may have expired.',
+      restoreEmpty:
+        'As read at {time}, the bound location still uses this certificate. It had none before the push, so the removal first leaves it without one, then deletes the certificate. Connections that need it will fail: make sure that is acceptable.',
+      unknownEmpty:
+        'The device has not been read yet, so this cannot be checked beforehand. You can still tick it; the remove job checks on the device. If the certificate is still in use there, the location is first left without one, as before the push.',
       group_gone:
         'As read at {time}, the bound location still uses this certificate, and the certificate group "{group}", used before the push, is no longer on the device, so the client SSL profile cannot use it again. Make the profile use another certificate group on the device first, then read again.',
       group_shared:
@@ -1883,6 +1922,9 @@ const en: typeof zhTW = {
       unusedGroup: 'No virtual server uses it',
       unusedGroupWarning:
         'No virtual server uses this certificate group: a certificate pushed here is not served.',
+      unusedProfile: 'No virtual server found that uses it',
+      unusedProfileWarning:
+        'No virtual server was found that uses this profile through its real server pool: a push here may have no effect. Pools named only by content routing are not listed.',
       truncated: 'The device has too many entries; only the first part is listed.',
       policies: 'Server policies',
       snis: 'SNI',
@@ -1931,6 +1973,7 @@ const en: typeof zhTW = {
       address: 'Virtual server IP',
       sslProfile: 'SSL profile',
       clientProfile: 'Client SSL',
+      serverProfile: 'Server SSL',
       sni: 'SNI',
       clientSni: {
         enabled: 'Enabled',
@@ -1951,6 +1994,8 @@ const en: typeof zhTW = {
         profile: 'Client SSL profile',
         group: 'Certificate group',
         member: 'Member',
+        pool: 'Real server pool',
+        serverProfile: 'Real server SSL profile',
         certificate: 'Certificate in use',
       },
       notes: {
@@ -2158,6 +2203,8 @@ const en: typeof zhTW = {
         '{names} use the same certificate group and all have this certificate after the push; the others of the group stay. If at least one presents it, it stays and those that did not are named; only if none does, the device goes back to how it was before the push.',
       shared:
         '{names} share one certificate on the device and all get the new one. If at least one presents it after the push, it stays and the others are named; only if none does, the previous certificate is restored.',
+      serverProfile:
+        'FortiADC proves its identity to the servers behind it with this certificate. If they refuse the new one, the site goes down and CertRoboX cannot see it. Make sure they trust it first, and test the site right after the push.',
       versionLabel: 'Version',
       version:'Version {no} (expires {date})',
       versionCurrent: 'Version {no} · current (expires {date})',
@@ -2296,6 +2343,8 @@ const en: typeof zhTW = {
       usedBy: 'Server Policy: {names}',
       unused: 'No server policy uses it',
       unusedGroup: 'No virtual server uses it',
+      usedByServers: 'Virtual server: {names}',
+      unusedProfile: 'No virtual server found that uses it',
       group: 'Certificate group: {name}',
       boundCertificate: 'Certificate: {name}',
       vdom: 'VDOM: {name}',
@@ -2513,6 +2562,7 @@ const en: typeof zhTW = {
       'This certificate belongs to another organization, or is not shared with this site',
     binding_service_unsupported: 'This kind of device has no such service',
     binding_service_taken: 'This service already has a certificate bound',
+    binding_confirm_unseen: 'Only the servers behind the device see this certificate; it takes no SSL Check address',
     binding_confirms_invalid: 'This service does not take an SSL Check address per virtual server',
     binding_confirm_name:
       'The SSL Check address needs a domain of this certificate, as domain{\'@\'}IP:port. The device chooses the certificate by domain: another domain, or an IP alone, would check another certificate',

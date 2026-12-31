@@ -1,0 +1,82 @@
+import type { Certificate } from '@/api/certificates'
+import type { DeviceKind, ScopeOption } from '@/api/targets'
+
+import { serverName, serverText, type PlaceStep } from './targets'
+import type { Placed } from './virtualServers'
+
+/**
+ * FortiADC settings that name one certificate themselves, without a certificate group (M5 WP-4n):
+ * a real server SSL profile, whose certificate the device shows to the servers behind it, and the
+ * certificate that DNS over TLS and DNS over HTTPS share.
+ */
+
+export const SERVER_SSL = 'server_ssl'
+export const DNS_TLS = 'dns_tls'
+
+export const isDirect = (service: string | null | undefined): boolean =>
+  service === SERVER_SSL || service === DNS_TLS
+
+/** The binding's place: its real server SSL profile and its VDOM; '' for the DNS setting of a
+ * unit without virtual domains. There every place is in `root`, which is therefore named only when
+ * the last read shows that the unit has VDOMs. */
+export function directPlace({ scope, usage }: Placed): string {
+  const profile = scope?.profile === undefined ? '' : String(scope.profile)
+  const vdom = String(scope?.vdom ?? 'root')
+  const divided = vdom !== 'root' || (usage?.used_by ?? []).some((n) => serverName(n).vdom !== null)
+  if (!divided) return profile
+  return profile ? `${profile} (${vdom})` : vdom
+}
+
+/** The pick list of a unit's places: the VDOM is named as soon as one is not `root`. */
+export function optionPlace(option: ScopeOption, options: readonly ScopeOption[]): string {
+  const divided = options.some((o) => (o.scope.vdom ?? 'root') !== 'root')
+  const profile = option.scope.profile === undefined ? '' : String(option.scope.profile)
+  if (!divided) return profile
+  return profile ? `${profile} (${option.scope.vdom})` : String(option.scope.vdom)
+}
+
+/** The virtual servers that reach a place through their real server pool. */
+export const usersOf = (option: ScopeOption): string[] => option.used_by.map(serverText)
+
+/** From the virtual servers to the certificate of a real server SSL profile, for the form's tree. */
+export function profileSteps(option: ScopeOption, separator: string): PlaceStep[] {
+  const step = (kind: PlaceStep['kind'], name: string | undefined): PlaceStep => ({
+    kind,
+    name: name || null,
+    note: null,
+  })
+  return [
+    step('server', usersOf(option).join(separator)),
+    step('pool', option.details.pools),
+    step('serverProfile', String(option.scope.profile ?? '')),
+    step('certificate', option.details.certificate),
+  ]
+}
+
+/** The ports DNS over TLS and DNS over HTTPS answer on; null = switched off. */
+export const dnsPorts = (option: ScopeOption) => ({
+  dot: option.details.dot ?? null,
+  dohs: option.details.dohs ?? null,
+})
+
+/** Only the servers behind the device see this service's certificate, so it has no SSL Check. */
+export const isUnseen = (
+  kind: Pick<DeviceKind, 'unseen'> | null | undefined,
+  service: string | null,
+): boolean => service !== null && (kind?.unseen ?? []).includes(service)
+
+/** What to know about a certificate before it goes to such a setting (N-11, N-13), as text keys
+ * under `bindings.direct`. */
+export function certificateNotes(
+  service: string | null,
+  certificate: Pick<Certificate, 'current_version'> | null | undefined,
+): ('notForClients' | 'chainBehind' | 'chainNotSent')[] {
+  const version = certificate?.current_version
+  if (!isDirect(service) || !version) return []
+  const chain = version.chain_length > 0
+  if (service === DNS_TLS) return chain ? ['chainNotSent'] : []
+  return [
+    ...(version.client_auth === false ? (['notForClients'] as const) : []),
+    ...(chain ? (['chainBehind'] as const) : []),
+  ]
+}

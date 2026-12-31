@@ -100,7 +100,7 @@ const columns = (): TableColumnDef<BindingRow>[] => [
     title: t('bindings.virtualServer.sslProfile'),
     defaultVisible: hasServers.value,
     defaultWidth: 220,
-    render: ({ server }) => cellLines(pushLabels.sslProfileLines(server?.profile ?? null)),
+    render: (row) => cellLines(pushLabels.rowProfile(row)),
   },
   {
     key: 'version',

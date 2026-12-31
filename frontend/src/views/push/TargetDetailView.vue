@@ -61,6 +61,8 @@ import {
   removalNote,
   removalState,
   removalUsers,
+  servedThrough,
+  serverName,
   serviceAvailable,
   shownParams,
   targetGaps,
@@ -348,7 +350,9 @@ function removeBinding(binding: Binding): void {
   const takesBack = () => binding.adds_entry === true && !check.value?.restore_group
   /** M5 WP-4c: the removal may put back what was there before the push. */
   const putsBack = () =>
-    check.value?.restore_object != null || check.value?.restore_group != null
+    check.value?.restore_object != null ||
+    check.value?.restore_group != null ||
+    check.value?.restore_empty === true
   const restores = () => putsBack() && state.value !== 'removable'
   const checkboxText = () => {
     if (!unused) return t('bindings.removeFromDevice')
@@ -462,7 +466,7 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
     title: t('bindings.virtualServer.sslProfile'),
     defaultVisible: true,
     defaultWidth: 220,
-    render: ({ server }) => cellLines(pushLabels.sslProfileLines(server?.profile ?? null)),
+    render: (row) => cellLines(pushLabels.rowProfile(row)),
   },
   {
     key: 'client_sni',
@@ -495,18 +499,21 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
 
 /** The service, and below it the row's virtual server (its VDOM has a column); when none is known,
  * the certificate group and why: no virtual server uses it, or the last read does not tell. A line
- * each keeps the column narrow (the owner's wish of 2026-12-30, M5 WP-4q). */
+ * each keeps the column narrow (the owner's wish of 2026-12-30, M5 WP-4q). A real server SSL
+ * profile has one row, with the virtual servers that use it below each other (M5 WP-4n). */
 function serverCell({ binding, server }: BindingRow) {
   const service = pushLabels.service(binding.service)
   if (server !== null) return cellLines([service, `(${server.name})`])
-  if (binding.service !== BY_VIRTUAL_SERVER) return service
+  const through = servedThrough(binding.service)
+  if (through === null) return service
+  const byGroup = binding.service === BY_VIRTUAL_SERVER
+  const users = byGroup ? [] : (binding.usage?.used_by ?? []).map((n) => `(${serverName(n).name})`)
+  const first = cellLines([service, ...(byGroup ? [`(${pushLabels.place(binding)})`] : users)])
+  if (users.length > 0) return first
   const [type, why] = binding.usage
-    ? (['warning', t('bindings.inventory.unusedGroup')] as const)
+    ? (['warning', t(`bindings.inventory.${through.unused}`)] as const)
     : (['default', t('bindings.virtualServer.unread')] as const)
-  return [
-    cellLines([service, `(${pushLabels.place(binding)})`]),
-    h(NText, { type, depth: binding.usage ? undefined : 3 }, () => cellLines([why])),
-  ]
+  return [first, h(NText, { type, depth: binding.usage ? undefined : 3 }, () => cellLines([why]))]
 }
 
 function groupText(binding: Binding): string {

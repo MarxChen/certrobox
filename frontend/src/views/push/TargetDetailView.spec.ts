@@ -315,6 +315,36 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
     })
   })
 
+  it('has one row for a real server SSL profile and for the DNS setting (M5 WP-4n)', async () => {
+    const plain = { ...BOUND, checks: [], check_state: 'not_set', usage: null } as Binding
+    const scope = { vdom: 'vd1', profile: 'backend' }
+    const usage = { used_by: ['vd1: a-vs', 'vd1: b-vs'], read_at: READ_AT }
+    const used: Binding = { ...plain, service: 'server_ssl', scope, usage }
+    const unused: Binding = { ...used, id: 'b2', usage: { used_by: [], read_at: READ_AT } }
+    const unread: Binding = { ...used, id: 'b3', usage: null }
+    const dns: Binding = { ...plain, id: 'b4', service: 'dns_tls', scope: { vdom: 'vd1' } }
+    await open([used, unused, unread, dns])
+    expect(cells('target_bindings', 0)).toMatchObject({
+      服務: ['Real Server SSL', '(a-vs)', '(b-vs)'],
+      'SSL Profile': ['Server SSL', 'backend'],
+      VDOM: ['vd1'],
+      憑證群組: ['—'],
+      'SSL Check 狀態': ['不適用'],
+      'SSL Check 位址': ['—'],
+    })
+    expect(cells('target_bindings', 1).服務).toEqual([
+      'Real Server SSL',
+      '沒有找到使用它的 Virtual Server',
+    ])
+    expect(cells('target_bindings', 2).服務).toEqual(['Real Server SSL', '讀取設備後顯示'])
+    expect(cells('target_bindings', 3)).toMatchObject({
+      服務: ['DNS over TLS/HTTPS'],
+      'SSL Profile': ['—'],
+      VDOM: ['vd1'],
+      'SSL Check 狀態': ['未設定'],
+    })
+  })
+
   it('lists the virtual servers on the device with their address and SNI setting', async () => {
     await open([BOUND])
     const key = 'target_inventory_servers'

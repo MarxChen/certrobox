@@ -8,6 +8,7 @@ import type { TableColumnDef } from '@/components/table-columns/useTableColumns'
 import { CHECK_LEVEL, replaceBinding } from '@/composables/bindingCheck'
 import { bindingRows, type BindingRow, type RowCheck } from '@/composables/bindingRows'
 import { colonHex, shortHex } from '@/composables/certificateList'
+import { SERVER_SSL } from '@/composables/directServices'
 import { otherAddress } from '@/composables/serverAddresses'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
@@ -36,17 +37,22 @@ export function useBindingCheck(bindings: Ref<Binding[]>) {
     return undefined
   }
 
-  function addressText({ check }: BindingRow): string {
+  function addressText({ binding, check }: BindingRow): string {
+    // Only the servers behind the device see it (M5 WP-4n).
+    if (binding.service === SERVER_SSL) return t('common.none')
     if (check.confirm) return check.confirm
     return check.check_address
       ? t('bindings.checkAddressDefault', { address: check.check_address })
       : t('bindings.checkAddressNotSet')
   }
 
-  const stateBadge = ({ check }: BindingRow) =>
+  const stateBadge = ({ binding, check }: BindingRow) =>
     h(StatusBadge, {
       status: CHECK_LEVEL[check.check_state],
-      label: t(`bindings.checkStates.${check.check_state}`),
+      label:
+        binding.service === SERVER_SSL
+          ? t('bindings.direct.notApplicable')
+          : t(`bindings.checkStates.${check.check_state}`),
       title: check.checked_at ? labels.dateTime(check.checked_at) : undefined,
     })
 

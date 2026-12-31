@@ -58,6 +58,8 @@ vi.mock('@/api/certificates', () => ({
             current_version: {
               subject_dn: 'CN=other.example.com',
               san: [{ type: 'dns', value: 'other.example.com' }],
+              client_auth: false,
+              chain_length: 1,
             },
           },
           {
@@ -768,5 +770,154 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     await adding()
     await pick(1, 'www-vs')
     expect(text()).not.toContain('憑證放在')
+  })
+})
+
+describe('M5 WP-4n settings that name a certificate themselves', () => {
+  const vdom = { type: 'string', title: 'VDOM', default: 'root' }
+  const DIRECT = {
+    ...KIND,
+    services: ['cert_group', 'server_ssl', 'dns_tls'],
+    unseen: ['server_ssl'],
+    shared_places: { server_ssl: ['vdom', 'global'], dns_tls: ['vdom', 'global'] },
+    scopes: {
+      ...KIND.scopes,
+      server_ssl: {
+        type: 'object',
+        properties: { profile: { type: 'string', title: 'Profile' }, vdom },
+        required: ['profile'],
+      },
+      dns_tls: { type: 'object', properties: { vdom } },
+    },
+  } as unknown as DeviceKind
+  const BACKEND = { profile: 'backend', vdom: 'vd1' }
+  const profile = {
+    scope: BACKEND,
+    details: { certificate: 'www-20270202', pools: 'pool-1' },
+    used_by: ['vd1: www-vs'],
+    unsupported: null,
+  }
+  const spare = {
+    scope: { profile: 'spare', vdom: 'root' },
+    details: {},
+    used_by: [],
+    unsupported: null,
+  }
+  const setting = (place: string, details: Record<string, string> = {}) => ({
+    scope: { vdom: place },
+    details,
+    used_by: [],
+    unsupported: null,
+  })
+  const reads = (scopes: Record<string, unknown[]>) =>
+    inventory.mockResolvedValue({ ...READ, inventory: { truncated: false, scopes } })
+  /** A scope as the select has it. */
+  const key = (scope: Record<string, string>) =>
+    JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)))
+  async function adding(service: string, bindings: Binding[] = []): Promise<void> {
+    await open(bindings, null, null, DIRECT)
+    await pick(0, service)
+  }
+
+  it('picks a profile with what uses it, and asks for no SSL Check address', async () => {
+    reads({ server_ssl: [profile, spare] })
+    await adding('server_ssl')
+    expect(optionsOf(1)).toEqual([
+      'backend (vd1) · 被 www-vs (vd1) 使用',
+      'spare (root) · 沒有找到使用它的 Virtual Server',
+    ])
+    expect(text()).toContain('只列出自己建立的 Profile')
+    // Nothing picked yet: `root` is not taken for granted.
+    await pick(2, 'c-other')
+    await save('新增')
+    // The old hint fades out first.
+    await vi.waitFor(() => expect(text()).toContain('請先選擇 Real Server SSL Profile'))
+    expect(createBinding).not.toHaveBeenCalled()
+
+    await pick(1, key(BACKEND))
+    for (const step of ['pool-1', 'www-vs (vd1)', 'www.example.com（第 3 版）']) {
+      expect(text()).toContain(step)
+    }
+    expect(el.querySelector('input[placeholder*="@"]')).toBeNull()
+    expect(text()).toContain('這張憑證只有後端伺服器看得到')
+    expect(text()).toContain('沒有「用戶端驗證」用途')
+    expect(text()).toContain('後端伺服器要自己裝有這張憑證的中繼憑證')
+    await pick(3, 'global')
+    await save('新增')
+    expect(createBinding).toHaveBeenCalledWith('t1', {
+      service: 'server_ssl',
+      scope: BACKEND,
+      shared_store: true,
+      certificate_id: 'c-other',
+    })
+  })
+
+  it('warns of a profile nothing uses', async () => {
+    reads({ server_ssl: [profile, spare] })
+    await adding('server_ssl')
+    await pick(1, key(spare.scope))
+    expect(text()).toContain('推上去可能沒有作用')
+  })
+
+  it('opens the binding a profile already has', async () => {
+    const bound = { ...BOUND, service: 'server_ssl', scope: BACKEND, checks: [] } as Binding
+    reads({ server_ssl: [profile] })
+    await adding('server_ssl', [bound])
+    await pick(1, key(BACKEND))
+    expect(text()).toContain('這個位置已經綁定憑證「www.example.com」')
+    await pick(2, 'c-other')
+    await save('儲存')
+    expect(updateBinding).toHaveBeenCalledWith('b1', { certificate_id: 'c-other' })
+  })
+
+  it('shows the profile of a binding being changed', async () => {
+    const bound = { ...BOUND, service: 'server_ssl', scope: BACKEND, checks: [] } as Binding
+    reads({ server_ssl: [profile] })
+    await open([bound], bound, null, DIRECT)
+    expect(text()).toContain('backend (vd1)')
+    expect(text()).toContain('pool-1')
+    expect(text()).toContain('沒有 SSL Check 位址')
+  })
+
+  it('says what to do when there is no profile to bind, or no DNS setting', async () => {
+    reads({ server_ssl: [], dns_tls: [] })
+    await adding('server_ssl')
+    expect(text()).toContain('請先在 FortiADC 複製一份')
+    await pick(0, 'dns_tls')
+    expect(text()).toContain('沒有 DNS over TLS 或 DNS over HTTPS 的憑證設定')
+  })
+
+  it('picks the only DNS setting by itself, with an optional SSL Check address', async () => {
+    reads({ dns_tls: [setting('root', { dot: '8853' })] })
+    await adding('dns_tls')
+    expect(optionsOf(1)).toEqual([
+      'DNS over TLS/HTTPS · DNS over TLS：埠 8853 · DNS over HTTPS：未開啟',
+    ])
+    expect(text()).not.toContain('可以先放好憑證')
+    expect(text()).toContain('DNS over TLS 填 網域@IP:853')
+    expect(text()).not.toContain('憑證放在')
+    await pick(2, 'c-other')
+    expect(text()).toContain('推送時不會附上中繼憑證')
+    expect(text()).not.toContain('用戶端驗證')
+    await save('新增')
+    expect(createBinding).toHaveBeenCalledWith('t1', {
+      service: 'dns_tls',
+      scope: { vdom: 'root' },
+      certificate_id: 'c-other',
+      confirm: null,
+    })
+  })
+
+  it('asks for the VDOM of the DNS setting, and says when nothing is switched on', async () => {
+    reads({ dns_tls: [setting('root'), setting('vd1')] })
+    await adding('dns_tls')
+    await pick(2, 'c-other')
+    await save('新增')
+    await vi.waitFor(() => expect(text()).toContain('請先選擇 DNS 設定的位置'))
+    expect(createBinding).not.toHaveBeenCalled()
+    await pick(1, key({ vdom: 'vd1' }))
+    expect(text()).toContain('推送會停止，設備不變更')
+    await save('新增')
+    expect(createBinding.mock.calls[0]?.[1]).toMatchObject({ scope: { vdom: 'vd1' } })
   })
 })

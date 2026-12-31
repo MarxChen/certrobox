@@ -166,8 +166,8 @@ export function certificateHome(
 
 /** The binding's certificate is where every VDOM can use it. */
 export const keptInGlobal = (binding: Pick<Binding, 'service' | 'scope' | 'shared_store'>) =>
-  binding.service === BY_VIRTUAL_SERVER &&
-  (binding.shared_store === true || binding.scope.vdom === 'global')
+  binding.shared_store === true ||
+  (binding.service === BY_VIRTUAL_SERVER && binding.scope.vdom === 'global')
 
 /** The certificate of the library that a place uses now, or null. */
 export function knownCertificate(
@@ -194,11 +194,8 @@ export function refill<T>(
 export function bindingAt(
   option: ScopeOption | null | undefined,
   bindings: readonly Binding[],
+  service: string = BY_VIRTUAL_SERVER,
 ): Binding | null {
   if (!option) return null
-  return (
-    bindings.find(
-      (b) => b.service === BY_VIRTUAL_SERVER && sameScope(b.scope, option.scope),
-    ) ?? null
-  )
+  return bindings.find((b) => b.service === service && sameScope(b.scope, option.scope)) ?? null
 }

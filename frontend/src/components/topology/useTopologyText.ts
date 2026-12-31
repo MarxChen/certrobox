@@ -1,6 +1,7 @@
 import { useI18n } from 'vue-i18n'
 
 import type { StatusLevel } from '@/components/status'
+import { SERVER_SSL, directPlace, isDirect } from '@/composables/directServices'
 import { servedThrough, serverText } from '@/composables/targets'
 import { confirmedByCheck, type ServiceRow, type TopologyNode } from '@/composables/topology'
 import { useLabels } from '@/composables/useLabels'
@@ -52,7 +53,9 @@ export function serviceUsage(
     return { text: t('topology.node.lastRead', { time }), warn: false }
   }
   const text = names.length
-    ? t(`topology.node.${through.usedBy}`, { names: names.join(', ') })
+    ? t(`topology.node.${through.usedBy}`, {
+        names: (isDirect(b.service) ? names.map(serverText) : names).join(', '),
+      })
     : t(`topology.node.${through.unused}`)
   return { text: t('topology.node.readAt', { text, time }), warn: names.length === 0 }
 }
@@ -113,7 +116,10 @@ export function useTopologyText() {
     return versionState ? t(`impact.states.${versionState}`) : t('common.none')
   }
 
-  const checkText = ({ check }: ServiceRow) => t(`bindings.checkStates.${check.check_state}`)
+  const checkText = ({ binding, check }: ServiceRow) =>
+    binding.service === SERVER_SSL
+      ? t('bindings.direct.notApplicable')
+      : t(`bindings.checkStates.${check.check_state}`)
 
   /** Which version the device has, and the SSL Check. */
   const stateText = (row: ServiceRow) =>
@@ -132,6 +138,10 @@ export function useTopologyText() {
       const row = node.rows?.[0]
       if (!row) return ''
       const { service, scope } = row.binding
+      if (isDirect(service)) {
+        const where = directPlace(row.binding)
+        return where ? `${push.service(service)}: ${where}` : push.service(service)
+      }
       if (!byServer(node)) return push.scopedShort(service, scope)
       // FortiADC: its virtual server, or the service alone when none is known.
       return row.server
