@@ -9,11 +9,18 @@ from pathlib import Path
 
 import pytest
 
-from app.agent.address_guard import AddressVerdict, Place, judge_place, place_of
+from app.agent.address_guard import (
+    AddressVerdict,
+    Place,
+    judge_place,
+    name_missing,
+    place_of,
+)
 from app.agent.protocol import AddressCheck, CheckAttempt, Outcome, Step, Verdict
 from app.agent.runner import CONFIRM_WRONG_CERTIFICATE
 from app.connectors.base import (
     ADDRESSES_DETAIL,
+    CLIENT_SNI_DETAIL,
     FACTORY_KEY_DETAIL,
     PUBLIC_KEY_DETAIL,
     SERVES_DETAIL,
@@ -162,6 +169,27 @@ def test_the_certificates_of_the_same_virtual_servers_belong_together() -> None:
     assert added is not None
     assert (added.public_keys, added.own_key) == ({OURS, OTHER}, None)
     assert place_of(found, "cert_group", {**scope, "group": "h"}, adds_entry="member") is None
+
+
+def test_a_server_that_refuses_clients_without_a_name() -> None:
+    """M5 WP-4r: known for each virtual server, and only told where every one asked does."""
+    used_by = ("a", "b", "c")
+    option = ScopeOption({"group": "g"}, {CLIENT_SNI_DETAIL: "enable;disable;..."}, used_by)
+    found = DeviceInventory(scopes={"cert_group": [option]})
+
+    def needs(server: str | None) -> bool:
+        place = place_of(found, "cert_group", {"group": "g"}, server)
+        assert place is not None
+        return place.needs_name
+
+    assert [needs(s) for s in ("a", "b", "c", None)] == [True, False, False, False]
+    place = Place(needs_name=True)
+    alone = Target("172.16.0.63", 443)
+    assert name_missing(alone, attempt(None), place)
+    assert not name_missing(alone, attempt(None), Place())
+    # It answered all the same, or a name was sent.
+    assert not name_missing(alone, attempt(OURS), place)
+    assert not name_missing(confirm("172.16.0.63"), attempt(None), place)
 
 
 # --- devices that tell the certificate's fingerprint (K-1, K-3, K-4) -------------------------

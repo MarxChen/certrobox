@@ -1,6 +1,6 @@
 # FortiADC Connector
 
-程式：`backend/app/connectors/fortiadc.py`（M5 WP-4 到 WP-4p）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）、「M5 WP-4d」（N-1～N-10）、「M5 WP-4g」（G-1～G-7）、「M5 WP-4i」（J-1～J-7）、「M5 WP-4k」（K-1～K-9）與「M5 WP-4p」（O-1～O-9）。
+程式：`backend/app/connectors/fortiadc.py`（M5 WP-4 到 WP-4r）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）、「M5 WP-4d」（N-1～N-10）、「M5 WP-4g」（G-1～G-7）、「M5 WP-4i」（J-1～J-7）、「M5 WP-4k」（K-1～K-9）、「M5 WP-4p」（O-1～O-9）與「M5 WP-4r」（R-1～R-12）。
 
 > **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 的完整流程已在 7.6.8 由專案負責人手動確認（2026-12-26）：換群組成員、自動建立群組、SSL Check 不符時回滾、從設備移除並換回推送前的設定。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。VDOM 的 API 行為在 8.0.4 以兩次寫入探測確認（2026-12-26，見「VDOM」）。推送到全域的憑證群組已在 8.0.4 確認（2026-12-29，專案負責人的手動檢查）。**未實機驗證**：換管理介面憑證、憑證與群組放在 VDOM 的完整推送（M5 WP-4p）、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
 
@@ -51,7 +51,7 @@
 
 推送時依序：
 
-1. 建立群組 `crx-<Profile 名稱>_certgrp`；開了 VDOM 時是 `crx-<Profile 名稱>-<VDOM>_certgrp`，建在 Virtual Server 所在的 VDOM（O-6）。名稱超過 35 字或含其他字元時，截短並加識別碼。WP-4p 之前建立的群組不改名，照常使用。
+1. 建立群組 `crx-<Profile 名稱>_certgrp`；開了 VDOM 時是 `crx-<Profile 名稱>_<VDOM>_certgrp`，一律建在 Virtual Server 所在的 VDOM，憑證放在 Global 時也一樣（O-6、M5 WP-4r R-1）。名稱超過 63 字（沒開 VDOM 時 35 字）或含其他字元時，截短 Profile 名稱並加識別碼，`_<VDOM>_certgrp` 一定完整。WP-4r 之前建立的群組（`crx-<Profile 名稱>-<VDOM>_certgrp` 或不含 VDOM）不改名，照常使用。
 2. 放入成員。原本是內建群組時只有新憑證（成員 1，設為預設）。原本是其他群組時帶著同樣的成員、編號與預設憑證，只把選到的那個成員換成新憑證，其他網域不會失去憑證（O-3）。
 3. 把 Profile 的 `local_certificate_group` 改成這個群組。只改這一個欄位；到這一步之前，對外的憑證都不變。原本的群組與使用它的其他 Virtual Server 不受影響。
 
@@ -80,7 +80,8 @@
 | 設備上的名稱 | `www-804-vd1-20270304` | `www-20270304`；名稱已被使用時是 `www-global-20270304` |
 | 清理與移除 | 只看這個 VDOM | 先確認每個 VDOM 都沒有使用 |
 
-- 中繼 CA 與中繼群組跟著憑證放在同一個地方。
+- 中繼 CA 與中繼群組跟著憑證放在同一個地方，名稱看得出位置：VDOM 的結尾是 `_<VDOM>_chaincagrp`，Global 的開頭是 `g_`（M5 WP-4r）。
+- 憑證群組不跟著憑證：一律在 Virtual Server 所在的 VDOM，只有這個 VDOM 看得到；它可以放 Global 的憑證。所以選 Global 時，在 Global 看不到憑證群組（專案負責人 2026-12-30 選定）。
 - 沿用 `global` 的共用群組時固定是 Global，因為全域群組只能放全域的憑證；沒有開 VDOM 時不顯示。
 - 存在綁定的 `shared_store`（migration `0025`），建立後不能改；要換位置請刪除綁定再新增（O-9）。
 - 設備上已有的物件不改名。同一張憑證以舊名稱存在時沿用它，下次推送新版本才用新名稱。
@@ -163,7 +164,15 @@
   2. 較長：年份改兩位數，例如 `crx-renewal-certs-270110_chaincagrp`。
   3. 仍放不下：截短簡稱並加 4 碼識別碼，例如 `wp5-aia-crx-e408-270202_chaincagrp`。
 
-  同一張中繼會以不同名稱出現多次。名稱已被別的內容使用時（鏈換過，或有人手動建立），不覆蓋，改用依內容命名的舊格式。WP-4d 之前建立的物件不改名，綁定仍可使用；再推送時改用新名稱。
+  開了 VDOM 時，名稱標出位置（M5 WP-4r），群組最長 63 字，一般不必截短：
+
+  | 憑證放在 | 中繼群組 | 中繼 CA |
+  | --- | --- | --- |
+  | VDOM `804-vd1` | `www-20270304_804-vd1_chaincagrp` | `www-20270304_804-vd1_chainca` |
+  | Global | `g_www-20270304_chaincagrp` | `g_www-20270304_chainca` |
+
+  同一張中繼會以不同名稱出現多次。名稱已被別的內容使用時（鏈換過，或有人手動建立），不覆蓋，改用依內容命名的舊格式。WP-4d 與 WP-4r 之前建立的物件不改名，綁定仍可使用；再推送時改用新名稱，清理時新舊名稱都認得。
+- **群組名稱最長 63 字**：憑證群組與中繼群組、Global 與 VDOM 都一樣，超過的部分設備直接切掉，不回錯誤（寫入探測 8，2026-12-31，8.0.4）。中繼 CA 的上限沒有探測，仍照憑證名稱的 35 字，所以長名稱的中繼 CA 會比它的群組短，例如群組 `wp4-crx-dev-test-20270304_804-vd1_chaincagrp`、中繼 `wp4-…-270304_804-vd1_chainca`；VDOM 在中繼 CA 最多 10 字。
 - 換管理介面憑證後，HTTPS 服務可能重啟。做法同 FortiWeb：先等 10 秒，再每 2 秒讀一次設定，連續兩次讀得到才往下，最多再等 90 秒，逾時回 `device_timeout`；連不上而什麼都還沒送出時，同樣在 90 秒內重試。
 
 ## 憑證身分的判斷
@@ -190,6 +199,7 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 - 沒有 Virtual Server 使用這個群組，或有 Virtual Server 沒有回報位址時，只比對憑證（不符時 `confirm_wrong_certificate`）。
 - 讀不到清單時照常推送，加註 `confirm_not_compared`；推送後的確認與回滾不變。
 - 開啟 VDOM 時，這一步會讀每個 VDOM 的清單，只讀取。
+- **缺網域**（M5 WP-4r）：位址只有 IP 時，檢查不會送出 SNI。Virtual Server 開著「Client SNI Required」又連不到這個位址時停下，不改設備，代碼 `confirm_needs_name`，步驟列出位址。連得到就照常推送；位址清空也照舊，推送後讀回設備的設定。新增與修改綁定的表單會自動帶入 `憑證的網域@IP:埠`；位址沒有網域時提醒。
 
 ## 每個 Virtual Server 各自 SSL Check（M5 WP-4m）
 
@@ -300,7 +310,7 @@ CertRoboX 的做法：
 - 綁定填了一般 VDOM、群組卻是全域的（手動填寫，或舊的綁定）時回 `device_unsupported`，說明改用 `global`；`global` 配上某個 VDOM 自己的群組時回 `device_invalid_params`。兩種都不改設備。
 - 綁定的 VDOM 不在設備的 VDOM 清單裡時回 `device_invalid_params`，說明裡有填的名稱，不改設備（J-10）。
 - VDOM 自己的群組使用 VDOM 自己的物件：不沿用全域的憑證，清理與移除也只動綁定所在的地方（G-2）。
-- 放在 VDOM 的憑證一律命名為 `<憑證簡稱>-<VDOM>-<到期日>`，例如 `www-804-vd1-20270325`，`root` 也一樣（O-8，取代 G-3 的「重複才加」）。放在全域的（包括管理介面）不加；憑證或它的中繼會用到的名稱已被別處使用時才是 `www-global-20270325`。超過 35 字時截短並加 4 碼識別碼。中繼與中繼群組跟著憑證名稱。
+- 放在 VDOM 的憑證一律命名為 `<憑證簡稱>-<VDOM>-<到期日>`，例如 `www-804-vd1-20270325`，`root` 也一樣（O-8，取代 G-3 的「重複才加」）。放在全域的（包括管理介面）不加；憑證或它的中繼會用到的名稱已被別處使用時才是 `www-global-20270325`。超過 35 字時截短並加 4 碼識別碼。憑證的名稱以到期日結尾，才能分辨續簽的版本，所以 VDOM 在日期前面；群組的 VDOM 在結尾、Global 的開頭是 `g_`（M5 WP-4r，見「中繼的名稱」）。
 - 名稱在寫入前先讀每個 VDOM 確認；仍被使用就停下，設備不變更（G-4）。
 - 清理全域的憑證前，先確認沒有 VDOM 的群組使用它（G-6）。
 - 新增綁定時，Virtual Server 選單顯示「名稱 (VDOM)」，選了就自動帶入 VDOM（V-1）。會一起換憑證的其他 Virtual Server 在儲存前列出（J-3）。

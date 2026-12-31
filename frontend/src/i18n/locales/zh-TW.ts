@@ -1746,6 +1746,7 @@ export default {
     confirmServersHint: 'Virtual Server 對外出示憑證的位址，推送前後會連線比對。格式：網域{\'@\'}IP:埠。已帶入設備上的 IP 與埠，請在前面補上網域，例如 www.example.com{\'@\'}172.16.0.163:443；群組裡有多張憑證時，網域要對應這個成員的憑證。清空就不檢查；共用憑證的 Virtual Server 全部清空時，改在推送後讀回設備的設定確認。',
     confirmOtherServer: '這個位址不是「{server}」，設備上的位址是 {address}。經過 NAT 或負載平衡時可以照填；如果填錯，推送會在改動設備之前停止。',
     confirmNeedsDomain: '設備依網域選用這張憑證，位址前面要有它的網域，否則無法確認。格式：網域{\'@\'}IP:埠；這張憑證的網域：{domains}',
+    confirmSniRequired: '這個 Virtual Server 開著 Client SNI Required，只填 IP 會連不到，推送會在改動設備之前停止。位址前面要有這張憑證的網域，格式：網域{\'@\'}IP:埠；這張憑證的網域：{domains}',
     confirmBefore: '原本的 SSL Check 位址 {address} 沒有對應到這些 Virtual Server。儲存後會改用下面的位址。',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check 狀態',
@@ -2055,6 +2056,7 @@ export default {
       confirm_wrong_certificate: 'SSL Check 位址出示的不是這個服務目前使用的憑證。請檢查位址；不需要確認時可以清空',
       confirm_name_not_covered: 'SSL Check 位址的網域不在這次要推送的憑證裡，所以在改動設備之前就停止推送。設備依網域選用憑證，請把位址改成「憑證裡的網域{\'@\'}IP:埠」',
       confirm_name_taken: '憑證群組裡已經有另一張憑證包含 SSL Check 位址的網域，設備會繼續使用那一張，所以在改動設備之前就停止推送。要更換那一張，請刪除這個綁定，重新新增時不要打開「加一張其他網域的憑證（SNI）」',
+      confirm_needs_name: '這個 Virtual Server 開著 Client SNI Required，SSL Check 位址沒有網域就連不到，所以在改動設備之前就停止推送。請把位址改成「憑證裡的網域{\'@\'}IP:埠」；不需要確認時可以清空',
       entry_taken: '憑證群組的這個成員編號已經被其他憑證使用（可能有人在設備上新增），沒有改動設備。請從設備重新讀取，再刪除這個綁定重新新增',
     },
     warnings: {

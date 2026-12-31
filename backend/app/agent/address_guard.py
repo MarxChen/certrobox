@@ -16,6 +16,9 @@ one's of the same certificate.
 A certificate added beside others (SNI, M5 WP-4k) is picked by name: no other one of the place may
 be for the address's name (``name_taken``).
 
+A virtual server that refuses clients without SNI cannot be checked at an address without a domain
+(``name_missing``, M5 WP-4r): that push would only end unconfirmed.
+
 What cannot be judged (no answer, or the device does not tell) is left to the check after the
 push, as before. Pure functions: the runner does the reading.
 """
@@ -32,6 +35,7 @@ from app.checker.hostname import named_for
 from app.connectors.base import (
     ADDRESSES_CUT,
     ADDRESSES_DETAIL,
+    CLIENT_SNI_DETAIL,
     FACTORY_KEY_DETAIL,
     PUBLIC_KEY_DETAIL,
     USED_BY_MAX,
@@ -70,6 +74,8 @@ class Place:
     others: tuple[str, ...] = ()
     # ``PUBLIC_KEY_DETAIL`` of the scope's own certificate; None while there is none.
     own_key: str | None = None
+    # ``CLIENT_SNI_DETAIL``: every virtual server here refuses clients that send no name.
+    needs_name: bool = False
 
     def listed(self) -> str:
         return ", ".join(self.addresses)
@@ -108,12 +114,14 @@ def place_of(
 
     details = [o.details for o in options if together(o) and o.details.get(PUBLIC_KEY_DETAIL)]
     segments = mine.details.get(ADDRESSES_DETAIL, "").split(";")
+    sni = mine.details.get(CLIENT_SNI_DETAIL, "").split(";")
     others: list[str] = []
     if server is not None:
         # One segment per name in ``used_by``; none for those that did not fit.
         of = dict(zip(mine.used_by, segments, strict=False))
         segments = [of.pop(server, "")]
         others = [s for s in of.values() if s and s != ADDRESSES_CUT]
+        sni = [dict(zip(mine.used_by, sni, strict=False)).get(server, "")]
     return Place(
         public_keys=frozenset(d[PUBLIC_KEY_DETAIL] for d in details),
         factory_keys=frozenset(d[PUBLIC_KEY_DETAIL] for d in details if FACTORY_KEY_DETAIL in d),
@@ -121,6 +129,7 @@ def place_of(
         incomplete=any(s in ("", ADDRESSES_CUT) for s in segments),
         others=tuple(others),
         own_key=mine.details.get(PUBLIC_KEY_DETAIL) if dict(mine.scope) == dict(scope) else None,
+        needs_name=all(value == "enable" for value in sni),
     )
 
 
@@ -177,6 +186,12 @@ def judge_place(
     if not presented or not place.public_keys or ours or new_key in place.public_keys:
         return AddressVerdict.OK
     return AddressVerdict.WRONG_CERTIFICATE
+
+
+def name_missing(confirm: Target, attempt: CheckAttempt, place: Place) -> bool:
+    """M5 WP-4r: the address has no domain, so the check sends no name (SNI), and the virtual
+    server refuses clients without one: it did not answer, nor will it after the push."""
+    return place.needs_name and confirm.sni is None and attempt.verdict is Verdict.UNREACHABLE
 
 
 def name_taken(
