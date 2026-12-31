@@ -128,7 +128,9 @@ class VersionOut(BaseModel):
     san: list[dict[str, Any]]
     # Intermediates stored with the version (the root is never stored).
     chain_length: int
-    # Its Extended Key Usage lets it authenticate a TLS client (M5 WP-4n); null when unreadable.
+    # Its Extended Key Usage lets it authenticate a TLS server (M5 WP-4n3); null when unreadable.
+    server_auth: bool | None
+    # ... or a TLS client (M5 WP-4n).
     client_auth: bool | None
     source: str
     key_reused: bool
