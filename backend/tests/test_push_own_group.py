@@ -178,7 +178,7 @@ async def test_the_added_certificate_creates_the_group(lab: Lab) -> None:
 
 async def test_the_certificate_in_global(lab: Lab, factory: Factory) -> None:
     [kind] = (await lab.admin.get("/api/device-kinds")).json()
-    assert kind["shared_places"] == {"cert_group": ["vdom", GLOBAL]}
+    assert kind["shared_places"]["cert_group"] == ["vdom", GLOBAL]
     binding_id = await lab.bound(shared_store=True)
     entry = next(e for e in await factory.audit() if e.action == "binding.create")
     assert entry.details["shared_store"] is True

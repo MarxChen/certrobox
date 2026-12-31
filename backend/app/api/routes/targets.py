@@ -55,7 +55,7 @@ from app.auth.principal import Principal
 from app.auth.rbac import Permission
 from app.certs.scope import read_filter
 from app.checker.hostname import named_for
-from app.connectors.base import REPLACED_DETAIL, USED_BY_MAX, find_option
+from app.connectors.base import EMPTY_DETAIL, REPLACED_DETAIL, USED_BY_MAX, find_option
 from app.connectors.devices import (
     DefinitionError,
     DeviceDefinition,
@@ -240,6 +240,18 @@ def _confirm(text: str) -> str:
     except TargetError:
         raise unprocessable("binding_confirm_invalid") from None
     return text
+
+
+def _binding_confirm(
+    definition: DeviceDefinition | None, service: str, text: str | None
+) -> str | None:
+    """A binding's own SSL Check address, checked. None for a certificate no client sees (M5
+    WP-4n): the check would compare another one and undo a push that worked."""
+    if text is None:
+        return None
+    if definition is not None and service in definition.unseen:
+        raise unprocessable("binding_confirm_unseen")
+    return _confirm(text)
 
 
 async def _name_taken(
@@ -603,6 +615,7 @@ async def list_device_kinds(principal: CurrentPrincipal, devices: Devices) -> li
             checks_per_server=list(d.checks_per_server),
             adds_entry=dict(d.adds_entry),
             shared_places=dict(d.shared_places),
+            unseen=list(d.unseen),
             inventory=d.inventory,
         )
         for d in (devices.get(k) for k in sorted(devices.kinds()))
@@ -1043,12 +1056,14 @@ async def get_removal_check(
     before = await setting_before(db, definition, binding, objects)
     restore_object = None if before is None else before.object_name
     restore_group = None if before is None else before.details.get(REPLACED_DETAIL)
+    restore_empty = before is not None and EMPTY_DETAIL in before.details
     row = await _inventory_row(db, target)
     if row is None:
         return RemovalCheckOut(
             mode="unused",
             restore_object=restore_object,
             restore_group=restore_group,
+            restore_empty=restore_empty,
             objects=[RemovalObjectOut(name=n, present=False) for n in objects],
         )
     ok, reason, scope_found, out = _removal_check(binding, row.data, objects)
@@ -1059,6 +1074,9 @@ async def get_removal_check(
         mode, ok, reason = "take_back", True, None
         if restore_group is not None and _group_has_others(binding, row.data, restore_group):
             restore_group = None
+    elif reason == "still_bound" and restore_empty:
+        # WP-4n: the setting names no certificate again, as before the push.
+        mode, ok, reason = "restore", True, None
     elif reason == "still_bound" and restore_object is not None:
         # WP-4c: the place gets back what it used before; other uses keep the certificate.
         mode = "restore"
@@ -1079,6 +1097,7 @@ async def get_removal_check(
         reason=reason,
         restore_object=restore_object,
         restore_group=restore_group,
+        restore_empty=restore_empty,
         scope_found=scope_found,
         objects=out,
     )
@@ -1172,7 +1191,7 @@ async def create_binding(
             if place is None or scope.get(place[0]) == place[1]:
                 raise unprocessable("binding_shared_store_unsupported")
         cert = await _certificate_for(db, principal, target, body.certificate_id)
-        confirm = None if body.confirm is None else _confirm(body.confirm)
+        confirm = _binding_confirm(definition, body.service, body.confirm)
         if confirm is not None and body.confirms:
             raise unprocessable(CONFIRMS_INVALID)
         confirms = await _server_confirms(
@@ -1245,7 +1264,7 @@ async def update_binding(
             # The current version was one of the previous certificate's versions.
             binding.current_version_id = None
         if "confirm" in body.model_fields_set:
-            confirm = None if body.confirm is None else _confirm(body.confirm)
+            confirm = _binding_confirm(devices.get(target.kind), binding.service, body.confirm)
             if confirm is not None and body.confirms:
                 raise unprocessable(CONFIRMS_INVALID)
             if confirm != binding.confirm:

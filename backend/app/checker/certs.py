@@ -83,15 +83,22 @@ def certificate_findings(
 
 def allows_server_auth(cert: x509.Certificate) -> bool:
     """No EKU, or an EKU listing serverAuth or anyExtendedKeyUsage."""
+    return _allows(cert, ExtendedKeyUsageOID.SERVER_AUTH)
+
+
+def allows_client_auth(cert: x509.Certificate) -> bool:
+    """No EKU, or an EKU listing clientAuth or anyExtendedKeyUsage."""
+    return _allows(cert, ExtendedKeyUsageOID.CLIENT_AUTH)
+
+
+def _allows(cert: x509.Certificate, usage: x509.ObjectIdentifier) -> bool:
     try:
         eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
     except x509.ExtensionNotFound:
         return True
     except ValueError:
         return False
-    return (
-        ExtendedKeyUsageOID.SERVER_AUTH in eku or ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE in eku
-    )
+    return usage in eku or ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE in eku
 
 
 def describe_key(cert: x509.Certificate) -> str:
