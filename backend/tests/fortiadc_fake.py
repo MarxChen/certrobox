@@ -20,6 +20,12 @@ token 401, an unknown path 404, and no answer carries a PEM or a reference count
   ..._child_group_member?pkey=[&mkey=]``
 - ``GET/PUT load_balance_client_ssl_profile`` (``local_certificate_group``,
   ``client_sni_required``), ``GET load_balance_virtual_server``
+- ``GET/PUT load_balance_real_server_ssl_profile`` (``local_cert``, may be empty; write probe 9 of
+  2026-12-31), ``GET load_balance_pool`` and its ``_child_pool_member?pkey=`` (``rs_profile``)
+- ``GET/PUT global_dns_server_general``, on 8.0.4 (``dns_path``) ``global_dns_server_security``
+  for the DNS over TLS / HTTPS settings. ``PUT ...?mkey=-1`` (write probe 10 of 2026-12-31): 0
+  but nothing kept while neither protocol is enabled; with one enabled an empty certificate is
+  refused (-56). A certificate the field names while both are off can be deleted
 
 With virtual domains (``enable_vdoms``; write probes 4 and 5 on 8.0.4, 2026-12-26):
 
@@ -73,6 +79,9 @@ MARKER = "Managed by CertRoboX"
 GROUP = "crx-lab-group"
 PROFILE = "crx-lab-ssl"
 VIRTUAL_SERVER = "crx-lab-vs"
+BUILT_IN_SERVER_PROFILE = "LB_RS_SSL_PROF_MEDIUM"
+DNS_GENERAL = "global_dns_server_general"
+DNS_SECURITY = "global_dns_server_security"
 ROOT = "root"
 GLOBAL = "global"
 
@@ -163,6 +172,13 @@ class View:
     listens: dict[str, dict[str, str]] = field(default_factory=dict)
     # Client SSL profile -> ``client_sni_required`` when it is not ``disable`` (WP-4l).
     client_sni: dict[str, str] = field(default_factory=dict)
+    # WP-4n. Real server SSL profile -> its certificate, or empty; real server pool -> the
+    # profile of the pool and of each member; virtual server -> its pool.
+    server_profiles: dict[str, str] = field(default_factory=dict)
+    pools: dict[str, list[str]] = field(default_factory=dict)
+    pool_of: dict[str, str] = field(default_factory=dict)
+    # The DNS service's certificate, and its fields that are not as at first.
+    dns: dict[str, str] = field(default_factory=lambda: {"certificate": ""})
 
 
 @dataclass
@@ -182,6 +198,12 @@ class FakeFortiADC:
     vdom_admin: bool = False
     # The VDOM whose virtual server the HTTPS service stands for.
     serve_vdom: str = ROOT
+    # Where this version keeps the DNS certificate; ``None``: nowhere.
+    dns_path: str | None = DNS_GENERAL
+    # The HTTPS service stands for the DNS service's DNS over TLS instead of the virtual server.
+    serve_dns: bool = False
+    # What a change of a WP-4n setting stores instead of the certificate it names.
+    stores_instead: str | None = None
     requests: list[tuple[str, str, str, bool]] = field(default_factory=list)
     imported: list[dict[str, Any]] = field(default_factory=list)
     port: int = 0
@@ -306,8 +328,12 @@ class FakeFortiADC:
                 yield from group.members.values()
 
     def _local_used(self, name: str) -> bool:
-        return self.settings["https-server-cert"] == name or any(
-            name in (m["local_cert"], m["extra_local_cert"]) for m in self._members()
+        views = self.views.values()
+        return (
+            self.settings["https-server-cert"] == name
+            or any(name in (m["local_cert"], m["extra_local_cert"]) for m in self._members())
+            or any(name in v.server_profiles.values() for v in views)
+            or any(name == v.dns["certificate"] for v in views if self._dns_on(v))
         )
 
     def _ca_group_used(self, name: str) -> bool:
@@ -433,6 +459,30 @@ class FakeFortiADC:
         if not self.bind_noop:
             view.profiles[name] = group
         return 0
+
+    def _set_direct(
+        self, holder: dict[str, str], key: str, field_name: str, vdom: str, body: Any
+    ) -> int:
+        """A setting that names one certificate, or none."""
+        certificate = body[field_name]
+        if certificate and not any(certificate in v.local for v in self._seen(vdom)):
+            return REFUSED
+        if not self.bind_noop:
+            holder[key] = certificate if self.stores_instead is None else self.stores_instead
+            self.stores_instead = None
+        return 0
+
+    def _dns(self, view: View) -> dict[str, str]:
+        return {
+            "dot_status": "disable",
+            "dot_port": "853",
+            "dohs_status": "disable",
+            "dohs_port": "443",
+            **view.dns,
+        }
+
+    def _dns_on(self, view: View) -> bool:
+        return "enable" in (self._dns(view)["dot_status"], self._dns(view)["dohs_status"])
 
     def _set_member(self, view: View, vdom: str, query: dict[str, str], body: Any) -> int:
         group = view.groups.get(query.get("pkey", ""))
@@ -593,11 +643,51 @@ class FakeFortiADC:
                         "address": "127.0.0.1",
                         "address6": "::",
                         "port": f"{self.service_port} ",
+                        "pool": v.pool_of.get(n, ""),
                         **v.listens.get(n, {}),
                     }
                     for v in seen
                     for n, p in v.servers.items()
                 ]
+            case "GET", "load_balance_real_server_ssl_profile":
+                # Only the VDOMs have any (8.0.4), each its own built-in ones too.
+                own = [] if vdom == GLOBAL else [*view.server_profiles.items()]
+                built_in = [] if vdom == GLOBAL else [(BUILT_IN_SERVER_PROFILE, "")]
+                answer = [
+                    {"mkey": n, "ssl": "enable", "local_cert": c, "_noneditable": int(i == 0)}
+                    for i, group in enumerate((built_in, own))
+                    for n, c in group
+                ]
+            case "PUT", "load_balance_real_server_ssl_profile":
+                answer = REFUSED
+                if name in view.server_profiles:
+                    answer = self._set_direct(view.server_profiles, name, "local_cert", vdom, body)
+                if answer == 0 and self.drop_on_bind:
+                    return -1, None
+            case "GET", "load_balance_pool":
+                answer = [{"mkey": n, "rs_profile": p[0]} for n, p in view.pools.items()]
+            case "GET", "load_balance_pool_child_pool_member":
+                answer = [
+                    {"mkey": str(i), "ssl": "disable", "rs_profile": p}
+                    for i, p in enumerate(view.pools.get(parent, [])[1:], 1)
+                ]
+            case "GET", p if p in (DNS_GENERAL, DNS_SECURITY):
+                if vdom == GLOBAL:
+                    return 200, REFUSED
+                if p == self.dns_path:
+                    answer = self._dns(view)
+                elif p == DNS_GENERAL:
+                    answer = {"gds_status": "disable", "doh_status": "disable"}
+                else:
+                    return 404, None
+            case "PUT", p if p == self.dns_path:
+                if name != "-1":
+                    return 400, "Query string should contain ?mkey="
+                if not self._dns_on(view):
+                    return 200, 0  # and keeps nothing
+                if not body["certificate"]:
+                    return 200, EMPTY
+                answer = self._set_direct(view.dns, "certificate", "certificate", vdom, body)
             case _:
                 return 404, None
         return 200, answer
@@ -675,6 +765,11 @@ class FakeFortiADC:
 
         def service(sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> int | None:
             view = self.views[self.serve_vdom]
+            if self.serve_dns:
+                if not view.dns["certificate"]:
+                    return ssl.ALERT_DESCRIPTION_HANDSHAKE_FAILURE
+                sslobj.context = self._find(self.serve_vdom, view.dns["certificate"]).context
+                return None
             if name is None and view.client_sni.get(view.servers[VIRTUAL_SERVER]) == "enable":
                 return ssl.ALERT_DESCRIPTION_HANDSHAKE_FAILURE
             sslobj.context = self.serving(name).context

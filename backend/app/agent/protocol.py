@@ -35,6 +35,7 @@ from pydantic import (
 )
 
 from app.agent.secrets import Secret
+from app.connectors.base import EMPTY_DETAIL
 from app.probe.target import TargetError, parse_target
 
 PROTOCOL_VERSION: Literal[1] = 1
@@ -452,7 +453,9 @@ class RemovePayload(_Message):
     before the console's push. It is bound again only while the service uses one of
     ``objects``; when someone gave the service another certificate since, the job goes on as
     without ``default``. A ``default`` without a name (M5 WP-4k, ``target.adds_entry``): there
-    was nothing before, so the Connector's ``rollback`` deletes the entry the push added."""
+    was nothing before, so the Connector's ``rollback`` deletes the entry the push added; with
+    ``EMPTY_DETAIL`` (M5 WP-4n) the setting was there without a certificate, so ``rollback``
+    empties it."""
 
     target: TargetSpec
     service: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
@@ -485,7 +488,8 @@ class RemovePayload(_Message):
     def _default(self) -> Self:
         if self.default is None or self.default.object_name:
             return self
-        if self.target.adds_entry is None or not self.objects:
+        nothing = self.target.adds_entry is not None or EMPTY_DETAIL in self.default.details
+        if not nothing or not self.objects:
             raise ValueError("the default object needs a name")
         return self
 

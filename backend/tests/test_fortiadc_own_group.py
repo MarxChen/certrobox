@@ -487,7 +487,8 @@ async def test_the_certificate_in_global(shared: FakeFortiADC, versions: Version
 
 
 def test_where_a_certificate_may_be_kept() -> None:
-    assert dict(DEFINITION.shared_places) == {CERT_GROUP: ("vdom", GLOBAL)}
+    services = (CERT_GROUP, "server_ssl", "dns_tls")
+    assert dict(DEFINITION.shared_places) == dict.fromkeys(services, ("vdom", GLOBAL))
     values = {name: getattr(DEFINITION, name) for name in DEFINITION.__dataclass_fields__}
     for wrong in ({CERT_GROUP: ("place", GLOBAL)}, {"management": ("vdom", GLOBAL)}):
         with pytest.raises(ValueError, match="shared_places"):
