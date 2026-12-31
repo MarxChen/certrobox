@@ -1,6 +1,7 @@
 import type { Certificate } from '@/api/certificates'
-import type { DeviceKind, InventoryRecord, ScopeOption } from '@/api/targets'
+import type { DeviceKind, InventoryRecord, ScopeOption, Target } from '@/api/targets'
 
+import { isIp } from './addedMember'
 import { inventoryOptions, serverName, serverText, type PlaceStep } from './targets'
 import type { Placed } from './virtualServers'
 
@@ -65,6 +66,23 @@ export function dnsIsOff(option: ScopeOption): boolean {
   return dot === null && dohs === null
 }
 
+/** The SSL Check address to start from for the DNS setting (M5 WP-4n3): the certificate's domain,
+ * the target's own IP and the port of DNS over TLS, or of DNS over HTTPS when only that is on. The
+ * read does not tell which interface answers DNS. Null when the target's IP cannot be it or is not
+ * known: another VDOM has interfaces of its own, and on the management port the GUI answers. */
+export function dnsCheckAddress(
+  target: Pick<Target, 'host' | 'ip' | 'port'>,
+  vdom: string,
+  option: ScopeOption | null,
+  domain: string | null,
+): string | null {
+  const ip = target.ip ?? (isIp(target.host) ? target.host : null)
+  const { dot, dohs } = option ? dnsPorts(option) : { dot: null, dohs: null }
+  const port = dot ?? dohs ?? '853'
+  if (ip === null || vdom !== 'root' || port === String(target.port)) return null
+  return `${domain === null ? '' : `${domain}@`}${ip.includes(':') ? `[${ip}]` : ip}:${port}`
+}
+
 /** One row of the device list below the virtual servers: the setting and the service it is for. */
 export interface DirectRow {
   service: typeof SERVER_SSL | typeof DNS_TLS
@@ -82,6 +100,21 @@ export const isUnseen = (
   kind: Pick<DeviceKind, 'unseen'> | null | undefined,
   service: string | null,
 ): boolean => service !== null && (kind?.unseen ?? []).includes(service)
+
+/** Why DNS over TLS and DNS over HTTPS cannot work with a certificate (M5 WP-4n3), as text keys
+ * under `bindings.direct`; what is not known stops nothing. */
+export function certificateProblems(
+  service: string | null,
+  certificate: Pick<Certificate, 'current_version'> | null | undefined,
+  now: number = Date.now(),
+): ('notForServers' | 'expired')[] {
+  const version = certificate?.current_version
+  if (service !== DNS_TLS || !version) return []
+  return [
+    ...(version.server_auth === false ? (['notForServers'] as const) : []),
+    ...(Date.parse(version.not_after) < now ? (['expired'] as const) : []),
+  ]
+}
 
 /** What to know about a certificate before it goes to such a setting (N-11, N-13), as text keys
  * under `bindings.direct`. */

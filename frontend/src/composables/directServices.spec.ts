@@ -7,7 +7,9 @@ import {
   DNS_TLS,
   SERVER_SSL,
   certificateNotes,
+  certificateProblems,
   directPlace,
+  dnsCheckAddress,
   dnsPorts,
   isDirect,
   isUnseen,
@@ -74,6 +76,35 @@ describe('M5 WP-4n FortiADC settings that name a certificate themselves', () => 
 
   it('tells which DNS services are on', () => {
     expect(dnsPorts(option({}, { dot: '853' }))).toEqual({ dot: '853', dohs: null })
+  })
+
+  it('starts the SSL Check address of DNS from what the device answers on (WP-4n3)', () => {
+    const target = { host: '10.16.0.163', ip: null, port: 443 }
+    const dot = option({}, { dot: '853', dohs: '8443' })
+    const at = (over: object, vdom = 'root', of: ScopeOption | null = dot, name = 'a.example') =>
+      dnsCheckAddress({ ...target, ...over }, vdom, of, name || null)
+    expect(at({})).toBe('a.example@10.16.0.163:853')
+    expect(at({ host: 'adc.example', ip: '2001:db8::1' })).toBe('a.example@[2001:db8::1]:853')
+    expect(at({}, 'root', option({}, { dohs: '8443' }))).toBe('a.example@10.16.0.163:8443')
+    // Never read; a certificate without a domain to ask for.
+    expect(at({}, 'root', null, '')).toBe('10.16.0.163:853')
+    // The GUI answers there; another VDOM's interfaces; no IP known.
+    expect(at({}, 'root', option({}, { dohs: '443' }))).toBeNull()
+    expect(at({}, 'vd1')).toBeNull()
+    expect(at({ host: 'adc.example' })).toBeNull()
+  })
+
+  it('refuses a certificate that DNS over TLS cannot use (WP-4n3)', () => {
+    const now = Date.parse('2026-12-31T00:00:00Z')
+    const certificate = (server_auth: boolean | null, not_after: string) =>
+      ({ current_version: { server_auth, not_after } }) as unknown as Certificate
+    const good = '2027-02-02T00:00:00Z'
+    expect(certificateProblems(DNS_TLS, certificate(true, good), now)).toEqual([])
+    expect(certificateProblems(DNS_TLS, certificate(null, good), now)).toEqual([])
+    expect(certificateProblems(DNS_TLS, null, now)).toEqual([])
+    const bad = certificate(false, '2026-12-30T00:00:00Z')
+    expect(certificateProblems(DNS_TLS, bad, now)).toEqual(['notForServers', 'expired'])
+    expect(certificateProblems(SERVER_SSL, bad, now)).toEqual([])
   })
 
   it('warns of what the setting or the servers behind cannot do with a certificate', () => {

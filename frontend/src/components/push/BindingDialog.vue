@@ -31,7 +31,9 @@
  * M5 WP-4n: FortiADC's settings that name a certificate themselves are picked from the read as well
  * (`DirectPlacePicker`). A real server SSL profile's certificate is only seen by the servers behind
  * the device, so it has no SSL Check address; what else to know about the certificate is said
- * below it (N-11, N-13).
+ * below it (N-11, N-13). DNS over TLS and DNS over HTTPS (M5 WP-4n3) take no new binding while
+ * both are off on the device, nor a certificate that cannot serve them, and get a first SSL Check
+ * address by themselves.
  *
  * A new binding whose place is picked from a read older than ten minutes reads the device by
  * itself, once per opening (M5 WP-4f): the last list stays usable meanwhile, and after a failure.
@@ -75,7 +77,16 @@ import {
   memberToAdd,
 } from '@/composables/addedMember'
 import { storedAddress, targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
-import { SERVER_SSL, certificateNotes, isDirect, isUnseen } from '@/composables/directServices'
+import {
+  DNS_TLS,
+  SERVER_SSL,
+  certificateNotes,
+  certificateProblems,
+  dnsCheckAddress,
+  dnsIsOff,
+  isDirect,
+  isUnseen,
+} from '@/composables/directServices'
 import {
   addressLeftOut,
   confirmsChanged,
@@ -392,10 +403,6 @@ const ownAddress = computed(() =>
     ? targetCheckAddress(props.target)
     : null,
 )
-watch(ownAddress, (next) => {
-  confirmAddress.value = refilled(confirmAddress.value, filled.value, next)
-  filled.value = next
-})
 
 // FortiADC: one address per virtual server that has the certificate (M5 WP-4e, WP-4m).
 /** The place in the last read: the bound one when editing, else the picked or typed one. */
@@ -418,6 +425,36 @@ const domains = computed(() => {
 const notes = computed(() => certificateNotes(service.value, chosen.value))
 const unseen = computed(() => isUnseen(props.kind, service.value))
 const domain = computed(() => firstDomain(domains.value ?? []))
+/** What to fill in for a service with one address: the target's own for the management service,
+ * where DNS probably answers for a new binding of the DNS setting (M5 WP-4n3), else nothing. A
+ * binding of the DNS setting that exists shows the address it has. */
+const suggested = computed(() => {
+  if (ownAddress.value !== null) return ownAddress.value
+  if (service.value !== DNS_TLS) return null
+  if (existing.value) return existing.value.confirm ?? null
+  if (directMissing.value) return null
+  const vdom = String(pickedOption.value?.scope.vdom ?? scopeValues.value.vdom ?? 'root')
+  return dnsCheckAddress(props.target, vdom, place.value, domain.value)
+})
+watch(suggested, (next) => {
+  confirmAddress.value = refilled(confirmAddress.value, filled.value, next)
+  filled.value = next
+})
+/** DNS over TLS and DNS over HTTPS: why a new binding, or another certificate, cannot work (M5
+ * WP-4n3). With both switched off the device keeps no certificate, whichever it is. */
+const dnsOff = computed(
+  () =>
+    service.value === DNS_TLS &&
+    existing.value === null &&
+    pickedOption.value !== null &&
+    dnsIsOff(pickedOption.value),
+)
+const certProblems = computed(() =>
+  certificateId.value === existing.value?.certificate_id
+    ? []
+    : certificateProblems(service.value, chosen.value),
+)
+const blocked = computed(() => dnsOff.value || certProblems.value.length > 0)
 /** The virtual server refuses a check without a domain (M5 WP-4r). */
 const needsDomain = (of: string) => refusesWithoutDomain(of, options.value, props.binding)
 const perServer = computed(
@@ -599,25 +636,27 @@ watch(show, (open) => {
     null
   certificateId.value = props.binding?.certificate_id ?? null
   filledCertificate = null
-  confirmAddress.value = props.binding?.confirm ?? ownAddress.value ?? ''
   picked.value = null
   adds.value = false
   create.value = false
   sharedStore.value = false
   server.value = null
-  filled.value = ownAddress.value
   manual.value = false
   gone.value = false
   showOthers.value = false
+  filled.value = suggested.value
+  confirmAddress.value = props.binding?.confirm ?? suggested.value ?? ''
   fillAddresses([])
   void loadCertificates()
   void loadLast()
 })
 
-const ready = computed(() => service.value !== null && certificateId.value !== null)
+const ready = computed(
+  () => service.value !== null && certificateId.value !== null && !blocked.value,
+)
 
 async function save(): Promise<void> {
-  if (service.value === null || certificateId.value === null) return
+  if (service.value === null || certificateId.value === null || blocked.value) return
   tried.value = true
   serverFields.value = []
   if (directMissing.value) return
@@ -834,6 +873,15 @@ async function save(): Promise<void> {
           filterable
         />
       </n-form-item>
+      <n-alert
+        v-for="problem in certProblems"
+        :key="problem"
+        type="error"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t(`bindings.direct.${problem}`) }}
+      </n-alert>
       <n-alert
         v-for="note in notes"
         :key="note"

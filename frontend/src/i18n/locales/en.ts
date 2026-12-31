@@ -1781,7 +1781,7 @@ const en: typeof zhTW = {
       sslvpn: 'SSL VPN listens on the port set in "VPN → SSL-VPN Settings", for example vpn.example.com:10443.',
       auth: 'The firewall authentication page (port 1003) only answers while an authentication prompt is up; leave this empty: the push reads the device settings back instead.',
       cert_group: 'Picking a virtual server fills in its IP and port; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate.',
-      dns_tls: 'For DNS over TLS enter domain{\'@\'}IP:853, for DNS over HTTPS domain{\'@\'}IP:443 (or the ports set on the device). The IP is that of the interface where the FortiADC answers DNS. When it is empty, the push reads the device settings back instead.',
+      dns_tls: 'For DNS over TLS enter domain{\'@\'}IP:853, for DNS over HTTPS domain{\'@\'}IP:443 (or the ports set on the device). The IP is that of the interface where the FortiADC answers DNS; a new binding starts with the management address, so change it when DNS is on another interface. When it is empty, the push reads the device settings back instead.',
     },
     direct: {
       place: {
@@ -1803,7 +1803,9 @@ const en: typeof zhTW = {
       },
       portOn: '{name}: port {port}',
       portOff: '{name}: off',
-      dnsOff: 'DNS over TLS and DNS over HTTPS are both off on the device, which then keeps no certificate: a push stops and changes nothing. On the device, first choose a certificate (such as Factory) and switch one of them on; CertRoboX does not do that.',
+      dnsOff: 'DNS over TLS and DNS over HTTPS are both off on the device, which then keeps no certificate, whichever you choose: no binding can be added, and a push stops. On the device, first choose a certificate (such as Factory) and switch one of them on, then read the device again; CertRoboX does not do that.',
+      notForServers: 'This certificate is not meant for server authentication: clients of DNS over TLS and DNS over HTTPS refuse it. Choose one with that purpose.',
+      expired: 'This certificate has expired: clients of DNS over TLS and DNS over HTTPS refuse it. Choose a valid one.',
       bound: 'This place is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
       manual: 'Enter the place by hand',
       manualHint: 'Only needed when the device cannot be read.',
