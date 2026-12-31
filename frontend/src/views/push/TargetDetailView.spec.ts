@@ -264,7 +264,7 @@ describe('M5 WP-4m the lists of a FortiADC target', () => {
     button(0, '立即推送').click()
     await settle()
     expect(document.body.textContent).toContain(
-      'root-vs (root)、vd1-vs (vd1) 共用設備上的同一張憑證，會一起換成新憑證',
+      '共用憑證的 Virtual Server：root-vs (root)vd1-vs (vd1)',
     )
   })
 

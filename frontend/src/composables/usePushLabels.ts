@@ -16,8 +16,8 @@ import {
 
 export type ScopeValues = Record<string, string | number | boolean>
 
-/** At most this many virtual servers are named inside a sentence (M5 WP-4u). */
-const SERVERS_NAMED = 5
+/** At most this many virtual servers are named in the binding form (M5 WP-4u). */
+export const SERVERS_NAMED = 5
 
 /** Scope keys that say where on the device (FortiWeb ADOM, FortiGate VDOM), not what. */
 const LOCATION_KEYS = new Set(['adom', 'vdom'])

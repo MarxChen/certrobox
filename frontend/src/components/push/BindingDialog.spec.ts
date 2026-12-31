@@ -263,7 +263,7 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     expect(text()).toContain('www.example.com（第 3 版）')
     expect(text()).toContain('設備上的名稱：www-20270202')
     // The other virtual server of the group is named before saving.
-    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
+    expect(text()).toContain('共用憑證的 Virtual Server：www-vs (root)')
     // Each of the two has its own address (M5 WP-4m); the other's on request (WP-4m2).
     expect(address()).toEqual({ 'www-vs (vd1)': '172.16.0.164:443' })
     await showOthers()
@@ -320,7 +320,7 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     await open([BOUND])
     await pick(1, 'vd1: www-vs')
     expect(text()).toContain('這個 Virtual Server 已經綁定憑證「www.example.com」')
-    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
+    expect(text()).toContain('共用憑證的 Virtual Server：www-vs (root)')
     expect(certificate()).toBe('c-www')
     // What is stored, also that one is not checked.
     await showOthers()
@@ -341,7 +341,7 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
     await pick(1, 'vd1: api-vs')
     expect(certificate()).toBeNull()
     expect(address()).toEqual({ 'api-vs (vd1)': '172.16.0.165:443' })
-    expect(text()).not.toContain('共用設備上的同一張憑證')
+    expect(text()).not.toContain('共用憑證的 Virtual Server')
     await pick(2, 'c-other')
     await save('新增')
     expect(createBinding).toHaveBeenCalledTimes(1)
@@ -351,7 +351,7 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
   it('names the virtual servers of a binding being changed, never `global`', async () => {
     const usage = { used_by: ['root: www-vs', 'vd1: www-vs'], read_at: READ.read_at ?? '' }
     await open([BOUND], { ...BOUND, usage }, 'vd1: www-vs')
-    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
+    expect(text()).toContain('共用憑證的 Virtual Server：www-vs (root)')
     expect(text()).not.toMatch(/global|全域/)
     // The edited row's own, with its place on the device (M5 WP-4m2).
     expect(address()).toEqual({ 'www-vs (vd1)': '' })
@@ -454,7 +454,7 @@ describe('M5 WP-4k adding a certificate for another domain (SNI)', () => {
     await toggle()
     expect(text()).toContain('成員2推送時新增')
     expect(text()).toContain('群組裡現有的憑證（不會變動）www.example.com（第 3 版） · 成員 1')
-    expect(text()).toContain('www-vs (root) 使用同一個憑證群組')
+    expect(text()).toContain('也會多這張憑證的 Virtual Server：www-vs (root)')
     await pick(2, 'c-other')
     expect(address()).toEqual({ 'www-vs (vd1)': 'other.example.com@172.16.0.164:443' })
     expect(text()).not.toContain('設備依網域選用這張憑證，位址前面要有它的網域')
@@ -615,6 +615,9 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     switches()[at]?.click()
     await settle()
   }
+  /** The virtual servers under the switch. */
+  const listed = () =>
+    [...el.querySelectorAll('.switch-field li')].map((item) => item.textContent?.trim())
   const sent = () => createBinding.mock.calls[0]?.[1] as Record<string, unknown>
 
   it('is what a virtual server of a shared group gets, also when that group is bound', async () => {
@@ -624,13 +627,11 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     await pick(1, WWW)
     expect(switches()[0]?.getAttribute('aria-checked')).toBe('true')
     expect(text()).toContain(LABEL)
-    expect(text()).toContain(
-      `推送時會在設備上建立憑證群組「${CREATED}」，再讓 Client SSL Profile「p2」從「sites」改用它`,
-    )
+    expect(text()).toContain(`推送時建立憑證群組\n「${CREATED}」`)
     expect(text()).toContain(`憑證群組${CREATED}推送時建立`)
     // A binding of its own; the other virtual server is not in it.
     expect(text()).not.toContain('已經綁定憑證')
-    expect(text()).not.toContain('共用設備上的同一張憑證')
+    expect(text()).not.toContain('共用憑證的 Virtual Server')
     expect(address()).toEqual({ 'www-vs (vd1)': '172.16.0.164:443' })
     await save('新增')
     expect(createBinding).toHaveBeenCalledWith('t1', {
@@ -648,8 +649,8 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     await pick(1, WWW)
     await toggle(0)
     expect(text()).toContain('這個 Virtual Server 已經綁定憑證「www.example.com」')
-    expect(text()).toContain('www-vs (root) 共用設備上的同一張憑證')
-    expect(text()).not.toContain('推送時會在設備上建立')
+    expect(text()).toContain('共用憑證的 Virtual Server：www-vs (root)')
+    expect(text()).not.toContain('推送時建立憑證群組')
     // Its group is its own already.
     await pick(1, 'vd1: api-vs')
     expect(text()).not.toContain(LABEL)
@@ -690,7 +691,7 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     await toggle(1)
     expect(text()).toContain(`憑證群組${CREATED}推送時建立`)
     expect(text()).toContain('成員3推送時新增')
-    expect(text()).toContain('從「sites」改用它')
+    expect(text()).toContain(`推送時建立憑證群組\n「${CREATED}」`)
     await pick(2, 'c-other')
     await save('新增')
     expect(sent()).toEqual({
@@ -716,10 +717,8 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     await adding()
     await pick(1, WWW)
     expect(text()).toContain('為共用 Client SSL Profile 的 2 個 Virtual Server 建立憑證群組')
-    expect(text()).toContain('開啟：www-vs (vd1)、www-vs-166 (vd1) 使用同一個 Client SSL Profile')
-    expect(text()).toContain('使用這個 Client SSL Profile 的 2 個 Virtual Server 一起生效')
-    expect(text()).toContain('www-vs-166 (vd1) 共用設備上的同一張憑證')
-    expect(text()).toContain('SSL Check 只供參考')
+    expect(listed()).toEqual(['www-vs (vd1)', 'www-vs-166 (vd1)'])
+    expect(text()).toContain('共用憑證的 Virtual Server：www-vs-166 (vd1)')
     await save('新增')
     expect(sent()).toMatchObject({
       scope: own(1),
@@ -735,7 +734,13 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     inventory.mockResolvedValue(read({ ...one, used_by: [WWW, ...many] }))
     await adding()
     await pick(1, WWW)
-    expect(text()).toContain('site-3 (vd1) 等 8 個 使用同一個 Client SSL Profile')
+    expect(listed()).toEqual([
+      'www-vs (vd1)',
+      ...[0, 1, 2, 3].map((i) => `site-${i} (vd1)`),
+      '等 8 個',
+    ])
+    expect(text()).toContain('共用憑證的 Virtual Server：site-0 (vd1)')
+    expect(text()).toContain('site-4 (vd1) 等 7 個')
   })
 
   it('is refused for too many virtual servers, and by a read from before WP-4u', async () => {
