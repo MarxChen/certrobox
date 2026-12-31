@@ -16,13 +16,14 @@
  * M5 WP-4k (K-1): another switch, off at first, adds a certificate for another domain to the
  * group instead of replacing one; the form gives the member it will get (`toAdd`).
  */
-import { NAlert, NFormItem, NSelect, NSwitch, NText } from 'naive-ui'
+import { NAlert, NFormItem, NSelect } from 'naive-ui'
 import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { KnownCertificate, ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DevicePlace from '@/components/push/DevicePlace.vue'
+import SwitchField from '@/components/push/SwitchField.vue'
 import {
   blockedReason,
   gainsOwnGroup,
@@ -191,17 +192,12 @@ const feedback = computed(() => {
       </action-button>
     </div>
   </n-form-item>
-  <n-form-item
+  <switch-field
     v-if="offersCreate"
+    v-model:value="create"
     :label="t('bindings.virtualServer.createGroup')"
-  >
-    <div class="switch-row">
-      <n-switch v-model:value="create" />
-      <n-text depth="3">
-        {{ t('bindings.virtualServer.createGroupHint') }}
-      </n-text>
-    </div>
-  </n-form-item>
+    :hint="t('bindings.virtualServer.createGroupHint')"
+  />
   <n-alert
     v-if="refusedText"
     type="warning"
@@ -218,17 +214,12 @@ const feedback = computed(() => {
   >
     {{ blockedText }}
   </n-alert>
-  <n-form-item
+  <switch-field
     v-if="toAdd !== null"
+    v-model:value="adds"
     :label="t('bindings.virtualServer.add')"
-  >
-    <div class="switch-row">
-      <n-switch v-model:value="adds" />
-      <n-text depth="3">
-        {{ t('bindings.virtualServer.addHint') }}
-      </n-text>
-    </div>
-  </n-form-item>
+    :hint="t('bindings.virtualServer.addHint')"
+  />
   <n-form-item
     v-if="blocked === null && !adds && members.length > 1"
     :label="t('bindings.virtualServer.certificate')"
@@ -272,11 +263,5 @@ const feedback = computed(() => {
 .pick-select {
   flex: 1;
   min-width: 0;
-}
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 </style>

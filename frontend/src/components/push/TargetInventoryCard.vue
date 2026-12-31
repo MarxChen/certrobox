@@ -20,7 +20,7 @@ import {
 } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import CardHeader from '@/components/CardHeader.vue'
-import { cellLines } from '@/components/cellLines'
+import { boldLines, cellLines, namedLines } from '@/components/cellLines'
 import StatusBadge from '@/components/StatusBadge.vue'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
 import {
@@ -267,8 +267,7 @@ const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
     defaultVisible: true,
     defaultWidth: 220,
     pin: 'start',
-    ellipsis: true,
-    render: (row) => row.name,
+    render: (row) => boldLines([row.name]),
   },
   {
     key: 'address',
@@ -283,7 +282,7 @@ const serverColumns = (): TableColumnDef<VirtualServerRow>[] => [
     title: t('bindings.virtualServer.sslProfile'),
     defaultVisible: true,
     defaultWidth: 220,
-    render: (row) => cellLines(pushLabels.sslProfileLines(row.profile)),
+    render: (row) => namedLines(pushLabels.sslProfileLines(row.profile)),
   },
   {
     key: 'client_sni',

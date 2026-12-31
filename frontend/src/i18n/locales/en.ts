@@ -1768,7 +1768,7 @@ const en: typeof zhTW = {
       vdomHint:
         'The certificate and its intermediates go into this VDOM only; their names on the device include the VDOM. Cannot be changed once the binding is created.',
       globalHint:
-        'The certificate and its intermediates go into Global, where every VDOM can use the same copy; their names on the device do not include a VDOM. Cannot be changed once the binding is created.',
+        'The certificate and its intermediates go into Global, where every VDOM can use the same copy; their names on the device start with g_. Cannot be changed once the binding is created.',
       globalGroupHint: 'This certificate group is in Global, so its certificates have to be there too.',
       fixedHint: 'Cannot be changed later; to use another place, delete this binding and add a new one.',
     },
@@ -1806,7 +1806,7 @@ const en: typeof zhTW = {
       dnsOff: 'DNS over TLS and DNS over HTTPS are both off on the device, which then keeps no certificate: a push stops and changes nothing. On the device, first choose a certificate (such as Factory) and switch one of them on; CertRoboX does not do that.',
       bound: 'This place is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
       manual: 'Enter the place by hand',
-      manualHint: '(only needed when the device cannot be read)',
+      manualHint: 'Only needed when the device cannot be read.',
       notForClients: 'This certificate is not meant for client authentication. FortiADC proves its identity to the servers behind it with it; a server that checks the purpose refuses the connection and the site goes down. Make sure they do not check, or use a certificate with that purpose.',
       chainBehind: 'This setting of the device takes a single certificate, without intermediates. The servers behind it need the intermediates of this certificate themselves, or they may refuse the connection.',
       chainNotSent: 'This setting of the device takes a single certificate; intermediates are not pushed. DNS clients without them may fail to verify the certificate, and the SSL Check warns of an incomplete chain.',
@@ -2006,9 +2006,9 @@ const en: typeof zhTW = {
       present: 'Certificates in the group now (they stay)',
       carried:
         'Certificates taken over from the group in use (their sites keep working; add a binding for each that CertRoboX should renew)',
-      add: 'Add a certificate for another domain (SNI)',
+      add: 'SNI - add a certificate for another domain',
       addHint:
-        '(Off: replace the certificate in use. On: keep the certificates there and add one more; the device chooses by the domain the client asks for)',
+        'Off: replace the certificate in use. On: keep the certificates there and add one more; the device chooses by the domain the client asks for.',
       onDevice: 'On the device: {name}',
       unread: 'Shown after reading the device',
       willCreate:
@@ -2026,7 +2026,7 @@ const en: typeof zhTW = {
         'This virtual server is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
       createGroup: 'A certificate group of its own',
       createGroupHint:
-        '(On: this virtual server gets its own certificate group, so its certificates change without the other virtual servers. Off: the certificate in the group it uses now is replaced, for every virtual server of that group)',
+        'On: this virtual server gets its own certificate group, so its certificates change without the other virtual servers. Off: the certificate in the group it uses now is replaced, for every virtual server of that group.',
       createRefused: 'This virtual server cannot get a certificate group of its own: {reason}.',
       sharedProfile:
         'This virtual server cannot get a certificate group of its own, because {names} use its client SSL profile "{profile}" too. To separate them, clone the client SSL profile on the FortiADC, let this virtual server use the clone, then read again.',
@@ -2038,7 +2038,7 @@ const en: typeof zhTW = {
         'This virtual server uses a global certificate group. This list was read before global certificate groups were supported: read the device again, then pick it.',
       manual: 'Enter the group and member number by hand',
       manualHint:
-        '(Only needed when the device cannot be read, or no virtual server uses the group yet)',
+        'Only needed when the device cannot be read, or no virtual server uses the group yet.',
     },
     certificateIntro:
       'Devices this certificate is bound to, and what each device was last seen presenting. Bindings are added and changed on the push target\'s page.',
@@ -2128,6 +2128,7 @@ const en: typeof zhTW = {
       remove_already_default: 'The device already uses its own certificate; nothing to remove',
       remove_still_served: 'The device still presents this certificate after the removal',
       remove_not_confirmed: 'SSL Check address unreachable after the removal; not confirmed',
+      remove_refused: 'The device refuses TLS connections for this domain after the removal',
       remove_still_bound: 'The bound location still uses the certificate; nothing deleted',
       remove_still_used: 'Something else on the device still uses the certificate; nothing deleted',
       remove_not_deleted: 'The device did not delete every object of the certificate',
@@ -2179,7 +2180,7 @@ const en: typeof zhTW = {
       confirm_wrong_address: 'The SSL Check address is wrong: it is not where the device serves this service, so the push stopped before the device was changed. The steps name the right address. Behind NAT, the address has to present the certificate this service uses now (a factory certificate is the same on every device and proves nothing). Clear it when no check is needed',
       confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service uses now. Check the address, or clear it when no check is needed',
       confirm_name_not_covered: 'The domain of the SSL Check address is not in the certificate to push, so the push stopped before changing the device. The device chooses the certificate by domain: use "domain of the certificate{\'@\'}IP:port"',
-      confirm_name_taken: 'Another certificate of the group already has the domain of the SSL Check address and the device would go on using it, so the push stopped before changing the device. To replace that one, delete this binding and add it again with "Add a certificate for another domain (SNI)" off',
+      confirm_name_taken: 'Another certificate of the group already has the domain of the SSL Check address and the device would go on using it, so the push stopped before changing the device. To replace that one, delete this binding and add it again with "SNI - add a certificate for another domain" off',
       confirm_needs_name: 'This virtual server has Client SNI Required on and the SSL Check address has no domain, so it cannot be reached; the push stopped before changing the device. Use "domain of the certificate{\'@\'}IP:port", or clear the address when no check is needed',
       entry_taken: 'Another certificate uses this member number of the certificate group by now (perhaps added on the device); nothing was changed. Read the device again, then delete this binding and add it again',
     },
