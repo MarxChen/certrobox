@@ -9,7 +9,7 @@
  *
  * M5 WP-4p (O-1): a server that uses a built-in or a shared group gets a group of its own, unless
  * the person switches that off. The binding then names the group the push creates, which is the
- * person's consent; the text below tells what changes on the device (O-2). It takes over the
+ * person's consent; the text below names it, and the steps show where it goes (O-2). It takes over the
  * other certificates of the group in use (O-3). A client SSL profile that several servers use
  * gets one group for all of them (M5 WP-4u, which replaced O-4): the switch says how many, and the
  * texts name them. The profile is not split.
@@ -24,19 +24,19 @@ import { useI18n } from 'vue-i18n'
 import type { KnownCertificate, ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DevicePlace from '@/components/push/DevicePlace.vue'
+import ServerList from '@/components/push/ServerList.vue'
 import SwitchField from '@/components/push/SwitchField.vue'
 import {
   blockedReason,
   gainsOwnGroup,
   offeredMembers,
-  profileOf,
   replacedGroup,
   scopeKey,
   serverText,
   soleMember,
   virtualServers,
 } from '@/composables/targets'
-import { usePushLabels } from '@/composables/usePushLabels'
+import { SERVERS_NAMED, usePushLabels } from '@/composables/usePushLabels'
 
 const props = defineProps<{
   options: readonly ScopeOption[]
@@ -130,13 +130,6 @@ const createLabel = computed(() =>
     ? t('bindings.virtualServer.createGroupShared', { count: together.value.length })
     : t('bindings.virtualServer.createGroup'),
 )
-const createHint = computed(() =>
-  together.value.length > 1
-    ? t('bindings.virtualServer.createGroupSharedHint', {
-        names: pushLabels.servers(together.value),
-      })
-    : t('bindings.virtualServer.createGroupHint'),
-)
 
 /** Nothing of this server's group can be replaced. */
 const blocked = computed(() => blockedReason(members.value))
@@ -154,18 +147,12 @@ const blockedText = computed(() => {
 
 /** The picked place, on the device or still to be made. */
 const place = computed(() => (adds.value ? props.toAdd : member.value))
-/** What the push does to create the group. */
-const willCreate = computed(() => {
-  const group = replacedGroup(place.value)
-  if (group === null || !place.value || server.value === null) return null
-  const shared = together.value.length > 1
-  return t(`bindings.virtualServer.${shared ? 'willCreateShared' : 'willCreate'}`, {
-    group,
-    count: together.value.length,
-    own: String(place.value.scope.group),
-    profile: profileOf(server.value, place.value) ?? t('common.none'),
-  })
-})
+/** The group the push creates; the steps above show where. */
+const willCreate = computed(() =>
+  replacedGroup(place.value) === null || !place.value || server.value === null
+    ? null
+    : t('bindings.virtualServer.willCreate', { own: String(place.value.scope.group) }),
+)
 /** The certificates it takes over besides the picked one. */
 const carried = computed(() =>
   willCreate.value === null || adds.value ? [] : members.value.filter((m) => m !== member.value),
@@ -207,8 +194,13 @@ const feedback = computed(() => {
     v-if="offersCreate"
     v-model:value="create"
     :label="createLabel"
-    :hint="createHint"
-  />
+  >
+    <server-list
+      v-if="together.length > 1"
+      :servers="together"
+      :max="SERVERS_NAMED"
+    />
+  </switch-field>
   <n-alert
     v-if="refusedText"
     type="warning"
@@ -254,7 +246,7 @@ const feedback = computed(() => {
     v-if="willCreate"
     type="info"
     :show-icon="false"
-    class="gap"
+    class="gap lines"
   >
     {{ willCreate }}
   </n-alert>
@@ -263,6 +255,11 @@ const feedback = computed(() => {
 <style scoped>
 .gap {
   margin-bottom: var(--space-3);
+}
+
+.lines {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .pick-row {

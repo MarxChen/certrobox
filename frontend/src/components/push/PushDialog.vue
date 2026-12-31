@@ -13,12 +13,14 @@ import { useRouter } from 'vue-router'
 import { certificatesApi, type CertVersion } from '@/api/certificates'
 import { pushApi, type PushBinding } from '@/api/pushJobs'
 import ActionButton from '@/components/ActionButton.vue'
+import ServerList from '@/components/push/ServerList.vue'
 import SwitchField from '@/components/push/SwitchField.vue'
 import { SERVER_SSL } from '@/composables/directServices'
 import { MANAGEMENT_SERVICE } from '@/composables/pushJobs'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
+import { serversOf } from '@/composables/virtualServers'
 
 const props = defineProps<{
   binding: PushBinding | null
@@ -37,7 +39,10 @@ const versions = ref<CertVersion[]>([])
 const versionId = ref<string | null>(null)
 const accept = ref(false)
 /** FortiADC (M5 WP-4m): the virtual servers this push changes together. */
-const sharing = computed(() => (props.binding ? pushLabels.sharing(props.binding) : null))
+const sharing = computed(() => {
+  const servers = props.binding ? serversOf(props.binding).map((s) => s.id) : []
+  return servers.length > 1 ? servers : null
+})
 /** M5 WP-4t: off every time the dialog opens (T-1); not for the management interface (T-6), nor
  * for a shared certificate, whose SSL Check never stops the push (M5 WP-4u). */
 const force = ref(false)
@@ -126,7 +131,16 @@ async function send(): Promise<void> {
         :show-icon="false"
         class="gap"
       >
-        {{ t(`push.dialog.${binding?.adds_entry ? 'sharedAdd' : 'shared'}`, { names: sharing }) }}
+        <div class="sharing">
+          <div>
+            <div>{{ t(`push.dialog.${binding?.adds_entry ? 'sharedAdd' : 'shared'}`) }}</div>
+            <server-list :servers="sharing" />
+          </div>
+          <div>
+            <div>{{ t('push.dialog.sharedForce') }}</div>
+            <div>{{ t('push.dialog.sharedCheck') }}</div>
+          </div>
+        </div>
       </n-alert>
       <n-alert
         v-if="binding?.service === SERVER_SSL"
@@ -209,6 +223,12 @@ async function send(): Promise<void> {
 .intro {
   display: block;
   margin-bottom: var(--space-3);
+}
+
+.sharing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 .gap {

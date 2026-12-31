@@ -2026,15 +2026,11 @@ const en: typeof zhTW = {
         'Off: replace the certificate in use. On: keep the certificates there and add one more; the device chooses by the domain the client asks for.',
       onDevice: 'On the device: {name}',
       unread: 'Shown after reading the device',
-      willCreate:
-        'The push creates the certificate group "{own}" on the device and makes the client SSL profile "{profile}" use it instead of "{group}". "{group}" and the other virtual servers that use it are not affected. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push; removing the certificate from the device later does the same.',
-      willCreateShared:
-        'The push creates the certificate group "{own}" on the device and makes the client SSL profile "{profile}" use it instead of "{group}", for all {count} virtual servers with this profile at once. "{group}" and the virtual servers with other client SSL profiles are not affected. Removing the certificate from the device later puts them all back to "{group}".',
+      willCreate: 'The push creates the certificate group\n"{own}"',
       andMore: '{names} and others ({count} in all)',
-      sharedWith:
-        '{names} share this one certificate on the device: a push gives them the new one too. The settings read back from the device tell whether it succeeded; the SSL Check is for reference only and neither stops the push nor brings the previous certificate back.',
-      sharedAdd:
-        '{names} use the same certificate group: a push adds the new certificate there too, and the ones they have stay. The settings read back from the device tell whether it succeeded; the SSL Check is for reference only and neither stops the push nor takes the added member out again.',
+      inAll: '{count} in all',
+      sharedWith: 'Virtual servers that share the certificate: {names}',
+      sharedAdd: 'Virtual servers that get this certificate too: {names}',
       showOthers: 'Show SSL Check addresses',
       hideOthers: 'Hide',
       otherAddress: 'SSL Check address of {server}',
@@ -2043,11 +2039,7 @@ const en: typeof zhTW = {
       bound:
         'This virtual server is already bound to the certificate "{certificate}". Saving changes that binding; it does not add another.',
       createGroup: 'A certificate group of its own',
-      createGroupHint:
-        'On: this virtual server gets its own certificate group, so its certificates change without the other virtual servers. Off: the certificate in the group it uses now is replaced, for every virtual server of that group.',
       createGroupShared: 'A certificate group for the {count} virtual servers of this client SSL profile',
-      createGroupSharedHint:
-        'On: {names} use one client SSL profile and get the new certificate group together; later certificates change for all of them, without the virtual servers of other client SSL profiles. Off: the certificate in the group they use now is replaced, for every virtual server of that group. To give one of them another certificate, clone the client SSL profile on the FortiADC for it, then read again.',
       createRefused: 'No certificate group can be created for this virtual server: {reason}.',
       sharedProfile:
         'Other virtual servers use its client SSL profile too. This list was read before they could get a certificate group together: read the device again, then pick it.',
@@ -2233,10 +2225,10 @@ const en: typeof zhTW = {
       title: 'Push now',
       intro:
         'Push certificate "{certificate}" to "{service}" on "{target}". The site is checked before and after the push, and the previous certificate is restored on failure.',
-      sharedAdd:
-        '{names} use the same certificate group and all have this certificate after the push; the others of the group stay. The settings read back from the device tell whether it succeeded. The SSL Check is still made and shown, for reference only: it neither stops the push nor undoes it.',
-      shared:
-        '{names} share one certificate on the device and all get the new one. The settings read back from the device tell whether it succeeded. The SSL Check is still made and shown, for reference only: it neither stops the push nor undoes it.',
+      sharedAdd: 'Virtual servers that get this certificate too:',
+      shared: 'Virtual servers that share the certificate:',
+      sharedForce: '"Force push"',
+      sharedCheck: 'The SSL Check of each virtual server is set on its own',
       serverProfile:
         'FortiADC proves its identity to the servers behind it with this certificate. If they refuse the new one, the site goes down and CertRoboX cannot see it. Make sure they trust it first, and test the site right after the push.',
       versionLabel: 'Version',

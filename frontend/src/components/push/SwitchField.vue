@@ -3,7 +3,7 @@
  * (the owner's order of 2026-12-31, M5 WP-4s). */
 import { NFormItem, NSwitch, NText } from 'naive-ui'
 
-defineProps<{ label: string; hint: string }>()
+defineProps<{ label: string; hint?: string }>()
 const value = defineModel<boolean>('value', { required: true })
 </script>
 
@@ -17,9 +17,13 @@ const value = defineModel<boolean>('value', { required: true })
         />
         <span>{{ label }}</span>
       </div>
-      <n-text depth="3">
+      <n-text
+        v-if="hint"
+        depth="3"
+      >
         {{ hint }}
       </n-text>
+      <slot />
     </div>
   </n-form-item>
 </template>

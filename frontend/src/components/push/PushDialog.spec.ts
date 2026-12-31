@@ -115,8 +115,12 @@ it('is off unless a person turns it on, and off again the next time', async () =
 
 it('is not needed for a certificate several virtual servers share (M5 WP-4u)', async () => {
   await open('cert_group', ['vd1: www-vs', 'vd1: www-vs-166'])
-  expect(el.textContent).toContain('www-vs (vd1)、www-vs-166 (vd1) 共用設備上的同一張憑證')
-  expect(el.textContent).toContain('不會擋下推送')
+  expect(el.textContent).toContain('共用憑證的 Virtual Server：')
+  expect([...el.querySelectorAll('li')].map((item) => item.textContent?.trim())).toEqual([
+    'www-vs (vd1)',
+    'www-vs-166 (vd1)',
+  ])
+  expect(el.textContent).toContain('「強制推送」每個 Virtual Server 的 SSL Check 需獨立設定')
   expect(forceSwitch()).toBeNull()
   await submit()
   expect(push).toHaveBeenLastCalledWith('b1', expect.objectContaining({ force: false }))
