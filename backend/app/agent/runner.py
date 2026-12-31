@@ -80,6 +80,7 @@ from app.agent.protocol import (
     JobType,
     Material,
     Outcome,
+    PinRecord,
     PostcheckPlan,
     RemoveJobMessage,
     ResultMessage,
@@ -91,6 +92,7 @@ from app.agent.protocol import (
     TargetSpec,
     Verdict,
 )
+from app.agent.readback import uses
 from app.certs.parse import fingerprint, public_key_pin
 from app.checker.certs import is_self_signed
 from app.checker.hostname import named_for
@@ -169,6 +171,8 @@ REMOVE_PREVIOUS_GONE = "remove_previous_gone"
 # says it names something else (not rolled back: the bind call succeeded).
 BINDING_VERIFIED = "binding_verified"
 BINDING_NOT_NEW = "binding_not_new"
+# M5 WP-4t: after the rollback of a forced push the setting is not the one from before.
+BINDING_NOT_RESTORED = "binding_not_restored"
 # M5 WP-4e: refused before any change, the SSL Check address is not the place being changed
 # (K-12: neither one of its addresses nor presenting its certificate; K-1: another certificate).
 CONFIRM_WRONG_ADDRESS = "confirm_wrong_address"
@@ -191,6 +195,20 @@ CONFIRM_NOT_COMPARED = "confirm_not_compared"
 # checked after the push); a server that did not answer before did not after either.
 CONFIRM_SERVER_GONE = "confirm_server_gone"
 CONFIRM_SERVER_UNREACHABLE = "confirm_server_unreachable"
+# M5 WP-4t, forced pushes: refused for the management service (T-6); the device does not tell the
+# values of the certificate it uses, so nothing is proven (T-15); warning, the SSL Check did not
+# pass and was not counted (T-4).
+FORCE_UNSUPPORTED = "force_unsupported"
+BINDING_UNPROVEN = "binding_unproven"
+FORCED_CHECK_FAILED = "forced_check_failed"
+# M5 WP-4t (T-8), warning: the management API presented a certificate that was not pinned; the
+# agent trusted it for this job and reports it.
+PINS_UPDATED = "pins_updated"
+
+# Outcomes of a forced push whose SSL Check passed, for at least one server (T-4).
+_CHECK_PASSED = frozenset(
+    {Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE, Outcome.PARTLY_CONFIRMED}
+)
 
 Clock = Callable[[], datetime]
 
@@ -315,6 +333,9 @@ class _Run:
     rollback_with: CertMaterial | None = None
     # Read after the push when it changed what the device's places are (``Agent._read_again``).
     inventory: InventoryRecord | None = None
+    # What the service uses at the end, read from the device (WP-4t, T-14).
+    current: DeviceBinding | None = None
+    repinned: PinRecord | None = None
 
     @property
     def active(self) -> list[_Check]:
@@ -354,16 +375,6 @@ class _Run:
         )
 
     def result(self, outcome: Outcome, code: str | None = None) -> ResultMessage:
-        def binding(b: DeviceBinding | None) -> BindingRecord | None:
-            if b is None:
-                return None
-            return BindingRecord(
-                service=b.service,
-                object_name=b.object_name,
-                fingerprint=b.fingerprint,
-                details=dict(b.details),
-            )
-
         return ResultMessage(
             job_id=self.job.job_id,
             outcome=outcome,
@@ -371,7 +382,9 @@ class _Run:
             started_at=self.started_at,
             finished_at=self.deps.clock(),
             precheck=_joined(self.checks, [c.precheck for c in self.checks]),
-            previous=binding(self.previous),
+            previous=_binding_record(self.previous),
+            current=_binding_record(self.current),
+            repinned=self.repinned,
             uploaded=None
             if self.uploaded is None
             else BindingRecord(
@@ -469,6 +482,8 @@ class Agent:
         checks: list[_Check] = []
         deleted: list[str] = []
         inventory: InventoryRecord | None = None
+        repinned: PinRecord | None = None
+        now_used: DeviceBinding | None = None
         touched = False
         absent = set(remove.fingerprints)
 
@@ -498,14 +513,9 @@ class Agent:
                 started_at=started_at,
                 finished_at=deps.clock(),
                 precheck=_joined(checks, [c.precheck for c in checks]),
-                previous=None
-                if current is None
-                else BindingRecord(
-                    service=current.service,
-                    object_name=current.object_name,
-                    fingerprint=current.fingerprint,
-                    details=dict(current.details),
-                ),
+                previous=_binding_record(current),
+                current=_binding_record(now_used),
+                repinned=repinned,
                 postcheck=_joined(checks, [c.postcheck for c in checks]),
                 servers=_server_records(checks),
                 steps=steps,
@@ -537,7 +547,11 @@ class Agent:
             record(Step.POLICY, started, True)
             if deps.clock() >= job.deadline:
                 return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
-            target = _target_info(remove.target, address)
+            target, repinned = await self._with_current_pin(
+                remove.target, _target_info(remove.target, address)
+            )
+            if repinned is not None:
+                warnings.append(PINS_UPDATED)
 
             objects = set(remove.objects)
             # WP-4c (T-5, T-6): what the service used before the push is bound again only while
@@ -694,14 +708,31 @@ class Agent:
             # The management API may present the factory certificate from now on (R-d).
             after = _with_default_pin(target, current)
 
+            async def follow() -> None:
+                """M5 WP-4t (T-8): our own change made the management API present the device's
+                default certificate; trust and report that one too, whatever it is."""
+                nonlocal after, repinned
+                if remove.service != MANAGEMENT_SERVICE:
+                    return
+                # Against the pins before ``_with_default_pin``: the console has to learn that one.
+                _, seen = await self._with_current_pin(remove.target, target)
+                if seen is not None:
+                    after = replace(after, tls_pins=(*after.tls_pins, seen.fingerprint))
+                    repinned = seen
+                    if PINS_UPDATED not in warnings:
+                        warnings.append(PINS_UPDATED)
+
             async def put_back() -> bool:
                 """The device's setting is the one from before the push (or the default)."""
+                nonlocal now_used
+                await follow()
                 started = deps.clock()
                 try:
                     again = await connector.read_binding(after, remove.service)
                 except ConnectorError as error:
                     record(Step.VERIFY_BINDING, started, False, error.code)
                     return False
+                now_used = again
                 back = (
                     (undoes and REPLACED_DETAIL in again.details)
                     or _same_object(again, default)
@@ -769,6 +800,8 @@ class Agent:
                 if left or silent:
                     warnings.append(CONFIRM_SERVER_UNREACHABLE)
 
+            if verified is None:
+                await follow()
             started = deps.clock()
             try:
                 deleted = list(
@@ -806,6 +839,7 @@ class Agent:
         steps: list[StepRecord] = []
         current: DeviceBinding | None = None
         deleted: list[str] = []
+        repinned: PinRecord | None = None
 
         def record(step: Step, started: datetime, ok: bool, code: str | None = None) -> None:
             steps.append(
@@ -821,15 +855,10 @@ class Agent:
                 code=code,
                 started_at=started_at,
                 finished_at=deps.clock(),
-                previous=None
-                if current is None
-                else BindingRecord(
-                    service=current.service,
-                    object_name=current.object_name,
-                    fingerprint=current.fingerprint,
-                    details=dict(current.details),
-                ),
+                previous=_binding_record(current),
+                repinned=repinned,
                 steps=steps,
+                warnings=[] if repinned is None else [PINS_UPDATED],
                 deleted=deleted[:100],
             )
 
@@ -852,7 +881,9 @@ class Agent:
             record(Step.POLICY, started, True)
             if deps.clock() >= job.deadline:
                 return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
-            target = _target_info(cleanup.target, address)
+            target, repinned = await self._with_current_pin(
+                cleanup.target, _target_info(cleanup.target, address)
+            )
             keep = [
                 DeviceBinding(
                     service=k.service,
@@ -899,6 +930,7 @@ class Agent:
         started_at = deps.clock()
         steps: list[StepRecord] = []
         inventory: InventoryRecord | None = None
+        repinned: PinRecord | None = None
 
         def record(
             step: Step,
@@ -926,6 +958,8 @@ class Agent:
                 started_at=started_at,
                 finished_at=deps.clock(),
                 steps=steps,
+                warnings=[] if repinned is None else [PINS_UPDATED],
+                repinned=repinned,
                 inventory=inventory,
             )
 
@@ -952,7 +986,8 @@ class Agent:
                 return result(Outcome.FAILED_UNCHANGED, JOB_DEADLINE)
             started = deps.clock()
             try:
-                found = await reader.inventory(_target_info(spec, address))
+                target, repinned = await self._with_current_pin(spec, _target_info(spec, address))
+                found = await reader.inventory(target)
             except ConnectorError as error:
                 record(Step.INVENTORY, started, False, error.code, error.detail)
                 return result(Outcome.FAILED_UNCHANGED, error.code)
@@ -995,6 +1030,9 @@ class Agent:
         if connector is None:
             run.record(Step.POLICY, started, False, CONNECTOR_UNKNOWN)
             raise _Rejected(CONNECTOR_UNKNOWN)
+        if push.force and push.service == MANAGEMENT_SERVICE:
+            run.record(Step.POLICY, started, False, FORCE_UNSUPPORTED)
+            raise _Rejected(FORCE_UNSUPPORTED)
         try:
             address = await self._management_address(
                 push.target.host, push.target.port, push.target.ip
@@ -1014,7 +1052,11 @@ class Agent:
         target = _target_info(push.target, address)
         material = _cert_material(push.material)
         new = {material.fingerprint}
-        if target.adds_entry is not None and self._names_not_covered(run, material):
+        if (
+            target.adds_entry is not None
+            and not push.force
+            and self._names_not_covered(run, material)
+        ):
             return run.result(Outcome.FAILED_UNCHANGED, CONFIRM_NAME_NOT_COVERED)
 
         # Precheck: TLS, then the binding.
@@ -1041,9 +1083,12 @@ class Agent:
             current = together([c.before for c in run.checks]) is Verdict.MATCH
             # An entry still to be added cannot be what presents it: ``_check_places`` tells. Nor
             # can a place still to be created (``REPLACED_DETAIL``), which only a scope names.
-            if current and not target.scope:
+            if current and not target.scope and not push.force:
                 return already_current()
 
+        target, run.repinned = await self._with_current_pin(push.target, target)
+        if run.repinned is not None:
+            run.warn(PINS_UPDATED)
         started = deps.clock()
         try:
             if push.service not in await connector.services(target):
@@ -1071,12 +1116,18 @@ class Agent:
             return run.result(Outcome.FAILED_UNCHANGED, ENTRY_TAKEN)
         run.record(Step.READ_BINDING, started, True)
         creates = REPLACED_DETAIL in run.previous.details
+        leaf = x509.load_pem_x509_certificate(material.leaf_pem.encode())
+        if push.force:
+            # Only the device's own values say so, never the address (T-15).
+            current = uses(run.previous, leaf) is True
         if current and not creates and (there is not None or target.adds_entry is None):
+            run.current = run.previous
             return already_current()
 
+        wrong: str | None = None
         if run.checks:
             wrong = await self._check_places(run, connector, target, material)
-            if wrong is not None:
+            if wrong is not None and not push.force:
                 return run.result(Outcome.FAILED_UNCHANGED, wrong)
 
         if deps.clock() >= run.job.deadline:
@@ -1089,14 +1140,21 @@ class Agent:
             unchanged = False
             if failed_step in (Step.UPLOAD, Step.BIND):
                 unchanged = await self._binding_unchanged(run, connector, target)
+            if push.force and not unchanged:
+                return await self._rollback_by_setting(run, connector, target, change_error.code)
             decision = after_error(run.reached, unchanged)
             if decision is Next.ROLLBACK:
                 return await self._rollback(run, connector, target, change_error.code)
             return run.result(decision, change_error.code)
 
+        if push.force:
+            stopped = await self._forced(run, connector, target, leaf)
+            if stopped is not None:
+                return stopped
+
         if not run.active:
             # B-2: nothing to measure over TLS; the device's own setting is the next best thing.
-            verified = await self._binding_written(run, connector, target, material)
+            verified = push.force or await self._binding_written(run, connector, target, leaf)
             if creates:
                 run.inventory = await self._read_again(connector, target)
             return run.result(Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED if verified else None)
@@ -1106,10 +1164,11 @@ class Agent:
 
         async def after(check: _Check) -> None:
             plan = push.postcheck
-            if check.before is Verdict.UNREACHABLE:
+            if check.before is Verdict.UNREACHABLE or wrong is not None:
                 # M5 WP-3b (B-5): the address did not answer before the change either (a
                 # captive portal that is not open): one try after the first wait, so the device
-                # is not held for minutes of retries.
+                # is not held for minutes of retries. Nor, in a forced push, for an address that
+                # is not this place's (WP-4t).
                 plan = PostcheckPlan(first_wait=plan.first_wait, intervals=[])
             check.postcheck = await check_until_match(check.where, new, plan, deps.tools())
 
@@ -1127,6 +1186,12 @@ class Agent:
         if not all(chain_complete(record, _intermediates(material)) for record in confirmed):
             run.warn(CHAIN_INCOMPLETE)
         decision = after_push_servers([(c.before, seen(c)) for c in run.active])
+        code: str | None = None
+        if push.force and decision not in _CHECK_PASSED:
+            # T-2, T-4: the setting read back holds the new certificate; the SSL Check is only
+            # reported.
+            run.warn(FORCED_CHECK_FAILED)
+            decision, code = Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED
         if decision is Next.ROLLBACK:
             return await self._rollback(run, connector, target, None)
         silent = [c for c in run.active if c.before is c.after is Verdict.UNREACHABLE]
@@ -1134,7 +1199,56 @@ class Agent:
             run.warn(CONFIRM_SERVER_UNREACHABLE)
         if creates:
             run.inventory = await self._read_again(connector, target)
-        return run.result(decision)
+        if not push.force:
+            await self._read_current(run, connector, target)
+        return run.result(decision, code)
+
+    async def _read_current(self, run: _Run, connector: Connector, target: TargetInfo) -> None:
+        """T-14: what the service uses at the end, for the record. Neither a step nor part of
+        the outcome."""
+        run.current = None
+        with contextlib.suppress(ConnectorError):
+            run.current = await connector.read_binding(target, run.job.push.service)
+
+    async def _forced(
+        self, run: _Run, connector: Connector, target: TargetInfo, leaf: x509.Certificate
+    ) -> ResultMessage | None:
+        """M5 WP-4t (T-15): after a forced push the certificate values read back from the device
+        decide. ``None`` when the service uses the new certificate; otherwise the job's result:
+        rolled back when it uses another one, unconfirmed when the device does not tell."""
+        started = self._deps.clock()
+        try:
+            run.current = await connector.read_binding(target, run.job.push.service)
+        except ConnectorError as error:
+            run.record(Step.VERIFY_BINDING, started, False, error.code, error.detail)
+            return run.result(Outcome.UNCONFIRMED, error.code)
+        uploaded = None if run.uploaded is None else run.uploaded.object_name
+        same = uses(run.current, leaf)
+        if same and run.current.object_name == uploaded:
+            run.record(Step.VERIFY_BINDING, started, True)
+            return None
+        if same is None and run.current.object_name == uploaded:
+            run.record(Step.VERIFY_BINDING, started, False, BINDING_UNPROVEN)
+            return run.result(Outcome.UNCONFIRMED, BINDING_UNPROVEN)
+        run.record(Step.VERIFY_BINDING, started, False, BINDING_NOT_NEW)
+        return await self._rollback_by_setting(run, connector, target, BINDING_NOT_NEW)
+
+    async def _rollback_by_setting(
+        self, run: _Run, connector: Connector, target: TargetInfo, code: str
+    ) -> ResultMessage:
+        """Roll back a forced push. Its SSL Check does not count, so the setting read back tells
+        whether the previous certificate is in use again (WP-4t, T-2, T-15)."""
+        await self._put_back(run, connector, target)
+        started = self._deps.clock()
+        try:
+            run.current = await connector.read_binding(target, run.job.push.service)
+        except ConnectorError as error:
+            run.current = None
+            run.record(Step.VERIFY_BINDING, started, False, error.code, error.detail)
+            return run.result(Outcome.ROLLBACK_FAILED, code)
+        back = run.current == run.previous
+        run.record(Step.VERIFY_BINDING, started, back, None if back else BINDING_NOT_RESTORED)
+        return run.result(Outcome.ROLLED_BACK if back else Outcome.ROLLBACK_FAILED, code)
 
     @staticmethod
     async def _read_again(connector: Connector, target: TargetInfo) -> InventoryRecord | None:
@@ -1301,18 +1415,19 @@ class Agent:
         return None
 
     async def _binding_written(
-        self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
+        self, run: _Run, connector: Connector, target: TargetInfo, leaf: x509.Certificate
     ) -> bool:
         """B-2: read the setting back after a push without an SSL Check address. It must name
-        the uploaded object and, when the device reports a fingerprint, the new certificate's."""
+        the uploaded object and, when the device tells its values, the new certificate's."""
         started = self._deps.clock()
         try:
             now = await connector.read_binding(target, run.job.push.service)
         except ConnectorError as error:
             run.record(Step.VERIFY_BINDING, started, False, error.code, error.detail)
             return False
+        run.current = now
         uploaded = None if run.uploaded is None else run.uploaded.object_name
-        written = now.object_name == uploaded and now.fingerprint in (None, material.fingerprint)
+        written = now.object_name == uploaded and uses(now, leaf) is not False
         run.record(Step.VERIFY_BINDING, started, written, None if written else BINDING_NOT_NEW)
         if not written:
             run.warnings.append(BINDING_NOT_NEW)
@@ -1329,6 +1444,7 @@ class Agent:
         run.record(
             Step.VERIFY_BINDING, started, unchanged, None if unchanged else "binding_changed"
         )
+        run.current = now
         return unchanged
 
     async def _rollback(
@@ -1344,17 +1460,7 @@ class Agent:
         if run.previous is None or not checks:
             # Unreachable: decision only rolls back after a precheck that saw the service.
             return run.result(Outcome.UNCONFIRMED, code)
-        started = self._deps.clock()
-        if Fault.SKIP_ROLLBACK in push.faults:
-            run.record(Step.ROLLBACK, started, False, FAULT_SKIP_ROLLBACK)
-        elif run.reupload:
-            await self._reupload(run, connector, target, started)
-        else:
-            try:
-                await connector.rollback(target, push.service, run.previous)
-                run.record(Step.ROLLBACK, started, True)
-            except ConnectorError as error:
-                run.record(Step.ROLLBACK, started, False, error.code, error.detail)
+        await self._put_back(run, connector, target)
 
         async def back(check: _Check) -> None:
             check.rollback_check = await check_until_match(
@@ -1368,7 +1474,23 @@ class Agent:
         await self._each(run, Step.ROLLBACK_CHECK, checks, back, lambda c: _judged(verdict(c)))
         # Every server has to present its old certificate again.
         failed = next((v for v in map(verdict, checks) if v is not Verdict.MATCH), None)
+        await self._read_current(run, connector, target)
         return run.result(after_rollback(failed or Verdict.MATCH), code)
+
+    async def _put_back(self, run: _Run, connector: Connector, target: TargetInfo) -> None:
+        """Bind what the service used before the push again, as one step."""
+        push = run.job.push
+        started = self._deps.clock()
+        if Fault.SKIP_ROLLBACK in push.faults:
+            run.record(Step.ROLLBACK, started, False, FAULT_SKIP_ROLLBACK)
+        elif run.reupload:
+            await self._reupload(run, connector, target, started)
+        elif run.previous is not None:
+            try:
+                await connector.rollback(target, push.service, run.previous)
+                run.record(Step.ROLLBACK, started, True)
+            except ConnectorError as error:
+                run.record(Step.ROLLBACK, started, False, error.code, error.detail)
 
     async def _reupload(
         self, run: _Run, connector: Connector, target: TargetInfo, started: datetime
@@ -1409,6 +1531,27 @@ class Agent:
         if not all(policy.allows(a) for a in addresses):
             raise _Rejected(ADDRESS_NOT_ALLOWED)
         return normalize(addresses[0])
+
+    async def _with_current_pin(
+        self, spec: TargetSpec, target: TargetInfo
+    ) -> tuple[TargetInfo, PinRecord | None]:
+        """M5 WP-4t (T-8, decided 2026-12-31): a pinned target whose management API presents a
+        certificate that is not pinned is trusted for this job, and the certificate is reported
+        for the console to pin. Asked for once, before the Connector sends the credential, so a
+        change during the job still stops it (T-12). The connection without a pin carries
+        nothing: a TLS handshake through ``app.probe``."""
+        if not spec.auto_pin or not target.tls_pins:
+            return target, None
+        where = Target(host=target.host, port=target.port, ip=ipaddress.ip_address(target.address))
+        attempt, leaves = await check_with_leaves(where, (), self._deps.tools())
+        # The first certificate sent is the one the Connectors compare.
+        presented = next(
+            (a.chain[0] for a in attempt.addresses if a.result == OK and a.chain), None
+        )
+        if presented is None or presented in target.tls_pins:
+            return target, None  # Not reachable: the Connector says so.
+        pinned = replace(target, tls_pins=(*target.tls_pins, presented))
+        return pinned, _pin_record(presented, leaves.get(presented))
 
     async def _check_confirm_addresses(self, check: _Check) -> None:
         """Refuse before touching the device if the confirmation address is not allowed (the
@@ -1465,6 +1608,33 @@ def _target_info(spec: TargetSpec, address: IPAddress) -> TargetInfo:
         scope=dict(spec.scope),
         adds_entry=spec.adds_entry,
         shared_store=spec.shared_store,
+    )
+
+
+def _binding_record(binding: DeviceBinding | None) -> BindingRecord | None:
+    if binding is None:
+        return None
+    return BindingRecord(
+        service=binding.service,
+        object_name=binding.object_name,
+        fingerprint=binding.fingerprint,
+        details=dict(binding.details),
+    )
+
+
+def _pin_record(sha256: str, cert: x509.Certificate | None) -> PinRecord:
+    """The certificate the agent trusted, with the names a person recognises it by."""
+    if cert is None:
+        return PinRecord(fingerprint=sha256)
+    try:
+        subject, issuer = cert.subject.rfc4514_string(), cert.issuer.rfc4514_string()
+    except ValueError:
+        return PinRecord(fingerprint=sha256)
+    return PinRecord(
+        fingerprint=sha256,
+        subject=subject[:1024],
+        issuer=issuer[:1024],
+        not_after=cert.not_valid_after_utc,
     )
 
 

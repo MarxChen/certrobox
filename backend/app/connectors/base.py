@@ -153,6 +153,12 @@ SERVER_PROFILES_DETAIL = "server_profiles"
 CLIENT_SNI_DETAIL = "client_sni"
 # SHA-256 of the public key of the certificate in use, base64 (devices without its SHA-256).
 PUBLIC_KEY_DETAIL = "public_key"
+# Its serial number (hex without leading zeros) and SHA-1 (lowercase hex), in
+# ``DeviceBinding.details`` with ``PUBLIC_KEY_DETAIL``: they identify the certificate on devices
+# that do not tell its SHA-256 (M5 WP-4t, T-14, T-15). FortiADC tells all three, FortiWeb 7.6
+# only the serial number.
+SERIAL_DETAIL = "serial"
+SHA1_DETAIL = "sha1"
 # Set ("1") when that certificate is one every device of the kind has (FortiADC's ``Factory``):
 # presenting it does not tell which device or place answered (M5 WP-4h).
 FACTORY_KEY_DETAIL = "factory_key"

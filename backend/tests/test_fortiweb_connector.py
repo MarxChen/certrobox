@@ -32,6 +32,7 @@ from app.agent.protocol import (
     TargetSpec,
 )
 from app.agent.runner import (
+    BINDING_VERIFIED,
     REMOVE_KEPT_FOR_OTHERS,
     REMOVE_NOT_OURS,
     REMOVE_NOTHING_LEFT,
@@ -51,6 +52,7 @@ from app.connectors.base import (
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
+    SERIAL_DETAIL,
     SERVES_DETAIL,
     SERVES_ELSEWHERE,
     CertMaterial,
@@ -356,6 +358,20 @@ async def test_read_binding_without_pem(fw76: FakeFortiWeb, versions: Versions) 
     binding = await connector().read_binding(target(fw76), "server_policy")
     # 7.6.11 reports no PEM: the agent's TLS check tells which certificate is served.
     assert (binding.object_name, binding.fingerprint) == ("www-old", None)
+    # M5 WP-4t: the serial number is what identifies it in the records and in a forced push.
+    leaf = fw76.local["www-old"].leaf
+    assert binding.details[SERIAL_DETAIL] == f"{leaf.serial_number:x}"
+
+
+async def test_forced_push_without_pem(fw76: FakeFortiWeb, versions: Versions) -> None:
+    """M5 WP-4t (T-15): the serial number read back decides, not the SSL Check."""
+    install_old(fw76, versions)
+    message = job(versions, fw76, faults=(Fault.POSTCHECK_MISMATCH,))
+    forced = message.push.model_copy(update={"force": True})
+    result = await agent().run(message.model_copy(update={"push": forced}))
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert result.current is not None
+    assert result.current.details[SERIAL_DETAIL] == f"{versions.new.serial_number:x}"
 
 
 async def test_scope_must_exist_and_be_supported(fw: FakeFortiWeb, versions: Versions) -> None:

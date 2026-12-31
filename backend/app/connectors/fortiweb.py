@@ -132,6 +132,7 @@ from app.connectors.base import (
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
     INVENTORY_MAX,
+    SERIAL_DETAIL,
     SERVES_DETAIL,
     SERVES_ELSEWHERE,
     USED_BY_MAX,
@@ -1059,6 +1060,10 @@ class FortiWebConnector:
             certificate, group = await self._bound(target, service)
             info = (await self._infos(target, service)).get(certificate) if certificate else None
             fingerprint = None if info is None else _fingerprint_pem(info.get("certificate"))
+            serial = None if info is None else _serial(info.get("serialNumber"))
+            if fingerprint is None and serial is not None:
+                # 7.6.11 returns no PEM: the serial number is all it tells (M5 WP-4t, T-14).
+                details[SERIAL_DETAIL] = f"{serial:x}"
             if service == SNI:
                 # A domain new to the entry is served with the policy's certificate until now.
                 details[SERVES_DETAIL] = SERVES_ELSEWHERE

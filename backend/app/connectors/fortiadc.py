@@ -146,9 +146,11 @@ from app.connectors.base import (
     INVENTORY_MAX,
     PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
+    SERIAL_DETAIL,
     SERVER_PROFILES_DETAIL,
     SERVES_DETAIL,
     SERVES_LISTED,
+    SHA1_DETAIL,
     USED_BY_MAX,
     CertMaterial,
     ConnectorError,
@@ -603,20 +605,29 @@ def _sha256(cert: x509.Certificate) -> str:
     return cert.fingerprint(hashes.SHA256()).hex()
 
 
+def _identity(entry: Mapping[str, Any]) -> dict[str, str]:
+    """The values of the entry's certificate the device reports (WP-4t, T-14): serial number,
+    SHA-1 and public key. Empty unless all three are there."""
+    try:
+        serial = f"{int(_text(entry.get('sn')).replace(':', ''), 16):x}"
+    except ValueError:
+        return {}
+    sha1 = _text(entry.get("fingerprint")).replace(":", "").lower()
+    key = _text(entry.get("pin-sha256"))
+    if not re.fullmatch(r"[0-9a-f]{40}", sha1) or not key:
+        return {}
+    return {SERIAL_DETAIL: serial, SHA1_DETAIL: sha1, PUBLIC_KEY_DETAIL: key[:DETAIL_VALUE_MAX]}
+
+
 def _holds(entry: Mapping[str, Any], cert: x509.Certificate) -> bool:
     """The device's entry holds ``cert``: the same serial number, SHA-1 and public key. The
     device reports no SHA-256; SHA-1 only identifies an object here, together with the
     SHA-256 of the key, and the agent's TLS check compares the full SHA-256 after a push."""
-    try:
-        serial = int(_text(entry.get("sn")).replace(":", ""), 16)
-    except ValueError:
-        return False
-    sha1 = _text(entry.get("fingerprint")).replace(":", "").lower()
-    return (
-        serial == cert.serial_number
-        and sha1 == cert.fingerprint(hashes.SHA1()).hex()  # noqa: S303
-        and _text(entry.get("pin-sha256")) == public_key_pin(cert)
-    )
+    return _identity(entry) == {
+        SERIAL_DETAIL: f"{cert.serial_number:x}",
+        SHA1_DETAIL: cert.fingerprint(hashes.SHA1()).hex(),  # noqa: S303
+        PUBLIC_KEY_DETAIL: public_key_pin(cert),
+    }
 
 
 def _same_chain(entries: Sequence[Mapping[str, Any]], chain: Sequence[x509.Certificate]) -> bool:
@@ -1789,6 +1800,10 @@ class FortiADCConnector:
                 details[REPLACED_DETAIL] = place.replaces
             details[SERVES_DETAIL] = SERVES_LISTED
         details[GROUP_DETAIL] = group
+        if certificate and service != MANAGEMENT:
+            # The values, not only the name: the agent judges by them (WP-4t, T-15).
+            local = _by_key(await self._list(target, _LOCAL, vdom))
+            details |= _identity(local.get(certificate, {}))
         return DeviceBinding(
             service=service,
             object_name=certificate or None,

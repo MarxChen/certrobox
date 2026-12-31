@@ -95,7 +95,7 @@ from app.connectors.fortiadc import (
     group_name,
     object_name,
 )
-from tests.agent_fixtures import Versions, allow_all, no_sleep, resolve_local
+from tests.agent_fixtures import Versions, allow_all, identity, no_sleep, resolve_local
 from tests.fortiadc_fake import (
     BUILT_IN_GROUP,
     FACTORY,
@@ -423,12 +423,16 @@ def test_the_chain_is_named_after_the_certificate() -> None:
 async def test_read_binding(adc: FakeFortiADC, versions: Versions) -> None:
     c = connector()
     install_old(adc, versions)
-    # The device reports no SHA-256: the agent's TLS check tells which certificate is served.
+    # The device reports no SHA-256, but values that identify the certificate (M5 WP-4t, T-14).
     assert await c.read_binding(target(adc), "cert_group") == DeviceBinding(
         service="cert_group",
         object_name="www-old",
         fingerprint=None,
-        details={GROUP_DETAIL: "old-group", SERVES_DETAIL: SERVES_LISTED},
+        details={
+            GROUP_DETAIL: "old-group",
+            SERVES_DETAIL: SERVES_LISTED,
+            **identity(versions.old),
+        },
     )
     assert await c.services(target(adc)) == list(DEFINITION.services)
     assert all(authorized for _, _, _, authorized in adc.requests)
@@ -749,7 +753,10 @@ async def test_success(adc: FakeFortiADC, versions: Versions) -> None:
     assert result.previous.details == {
         GROUP_DETAIL: "old-group",
         SERVES_DETAIL: SERVES_LISTED,
+        **identity(versions.old),
     }
+    assert result.current is not None
+    assert result.current.details.items() >= identity(versions.new).items()
     no_secrets(result)
 
 

@@ -57,7 +57,7 @@ from app.connectors.fortiadc import (
 from app.models import Binding
 from tests import test_fortiadc_connector as base
 from tests import test_push_fortiadc as console
-from tests.agent_fixtures import Versions
+from tests.agent_fixtures import Versions, identity
 from tests.cert_api_helpers import bundle, create
 from tests.checker_fixtures import CLIENT_AUTH, SERVER_AUTH, issue
 from tests.conftest import ClientFactory
@@ -232,7 +232,7 @@ async def test_set_and_put_back(lab: FakeFortiADC, versions: Versions, service: 
     c, t = connector(), target(lab, scope_of(service))
     serves = {SERVES_DETAIL: SERVES_LISTED} if service == DNS_TLS else {}
     former = FORMER[service]
-    empty = {} if former else {EMPTY_DETAIL: "1"}
+    empty = identity(lab.factory.leaf) if former else {EMPTY_DETAIL: "1"}
     before = await c.read_binding(t, service)
     assert before == DeviceBinding(
         service, former or None, None, {**empty, GROUP_DETAIL: "", **serves}
@@ -247,7 +247,11 @@ async def test_set_and_put_back(lab: FakeFortiADC, versions: Versions, service: 
     await c.bind(t, service, obj)
     assert held(lab, service) == obj.object_name
     now = await c.read_binding(t, service)
-    assert (now.object_name, now.details) == (obj.object_name, {GROUP_DETAIL: "", **serves})
+    values = identity(versions.new)
+    assert (now.object_name, now.details) == (
+        obj.object_name,
+        {GROUP_DETAIL: "", **serves, **values},
+    )
     # In use: kept.
     assert await c.cleanup(t, service, []) == []
     await c.rollback(t, service, before)

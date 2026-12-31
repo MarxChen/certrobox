@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.agent.confirm import CheckTools
@@ -25,11 +25,14 @@ from app.agent.policy import AgentPolicy, IPAddress
 from app.agent.protocol import Fault, JobMessage, Material, PostcheckPlan, PushPayload, TargetSpec
 from app.agent.runner import Agent, AgentDeps
 from app.agent.secrets import Secret
-from app.certs.parse import fingerprint
+from app.certs.parse import fingerprint, public_key_pin
 from app.connectors.base import (
     DEVICE_UNSUPPORTED,
+    PUBLIC_KEY_DETAIL,
     ROLLBACK_DETAIL,
     ROLLBACK_REUPLOAD,
+    SERIAL_DETAIL,
+    SHA1_DETAIL,
     CertMaterial,
     ConnectorError,
     ConnectorRegistry,
@@ -54,6 +57,15 @@ def _key_der(key: ec.EllipticCurvePrivateKey) -> bytes:
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
+
+
+def identity(cert: x509.Certificate) -> dict[str, str]:
+    """The values a device without SHA-256 tells of ``cert`` (FortiADC; M5 WP-4t)."""
+    return {
+        SERIAL_DETAIL: f"{cert.serial_number:x}",
+        SHA1_DETAIL: cert.fingerprint(hashes.SHA1()).hex(),  # noqa: S303
+        PUBLIC_KEY_DETAIL: public_key_pin(cert),
+    }
 
 
 @dataclass
@@ -106,7 +118,8 @@ class Device:
     def __init__(self, tmp: Path, versions: Versions) -> None:
         self._tmp = tmp
         self.objects: dict[str, ssl.SSLContext] = {}
-        # Leaf fingerprint of each object.
+        # Leaf, and its fingerprint, of each object.
+        self.leaves: dict[str, x509.Certificate] = {}
         self.fingerprints: dict[str, str] = {}
         self.add("old-object", [versions.old, versions.pki.inter], versions.old_key)
         self.add("stranger", [versions.other, versions.pki.inter], versions.other_key)
@@ -134,9 +147,8 @@ class Device:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(cert_file, key_file)
         self.objects[name] = ctx
-        self.fingerprints[name] = fingerprint(
-            x509.load_pem_x509_certificates(chain_pem.encode("ascii"))[0]
-        )
+        self.leaves[name] = x509.load_pem_x509_certificates(chain_pem.encode("ascii"))[0]
+        self.fingerprints[name] = fingerprint(self.leaves[name])
 
     def _select(self, sslobj: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> int | None:
         if not self.up:
@@ -207,6 +219,11 @@ class FakeConnector:
     read_count: int = 0
     # Like Proxmox VE: one certificate, overwritten; ``rollback`` cannot bind the old one.
     single_slot: bool = False
+    # What ``read_binding`` tells of the certificate in use besides its object (M5 WP-4t):
+    # "sha256" (FortiGate, FortiWeb), "values" (FortiADC: serial, SHA-1, public key) or nothing.
+    tells: str | None = None
+    # ``read_binding`` tells the values of this object instead of the one bound.
+    tells_other: str | None = None
     seen_pins: list[tuple[str, ...]] = field(default_factory=list)
     # ``TargetInfo.scope`` of each job (M5 WP-1).
     seen_scopes: list[dict[str, object]] = field(default_factory=list)
@@ -236,7 +253,13 @@ class FakeConnector:
                 fingerprint=self.device.fingerprints[self.device.bound],
                 details={ROLLBACK_DETAIL: ROLLBACK_REUPLOAD},
             )
-        return DeviceBinding(service=service, object_name=self.device.bound)
+        held = self.tells_other or self.device.bound
+        return DeviceBinding(
+            service=service,
+            object_name=self.device.bound,
+            fingerprint=self.device.fingerprints[held] if self.tells == "sha256" else None,
+            details=identity(self.device.leaves[held]) if self.tells == "values" else {},
+        )
 
     async def upload(
         self, target: TargetInfo, service: str, material: CertMaterial
@@ -320,6 +343,10 @@ def make_job(
     rollback_material: Material | None = None,
     accept_no_rollback: bool = False,
     tls_pins: Sequence[str] = (),
+    auto_pin: bool = False,
+    force: bool = False,
+    service: str = SERVICE,
+    port: int = 443,
 ) -> JobMessage:
     now = datetime.now(UTC)
     if confirm == "auto":
@@ -333,12 +360,14 @@ def make_job(
             target=TargetSpec(
                 kind=kind,
                 host="device.example",
-                port=443,
+                port=port,
                 ip=ip,
                 credential=Secret(CREDENTIAL_CANARY),
                 tls_pins=list(tls_pins),
+                auto_pin=auto_pin,
             ),
-            service=SERVICE,
+            service=service,
+            force=force,
             confirm=confirm,
             material=material or versions.material(),
             postcheck=PostcheckPlan(first_wait=0, intervals=[0, 0]),

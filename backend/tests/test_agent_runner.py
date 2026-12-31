@@ -76,7 +76,17 @@ async def test_success(device: Device, versions: Versions) -> None:
     assert result.uploaded is not None
     assert result.uploaded.object_name == f"www-example-{versions.new.not_valid_after_utc:%Y%m%d}"
     assert result.warnings == []
-    assert connector.calls == ["services", "read_binding", "upload", "bind", "commit"]
+    # Read once more at the end, for the record only (M5 WP-4t, T-14).
+    assert connector.calls == [
+        "services",
+        "read_binding",
+        "upload",
+        "bind",
+        "commit",
+        "verify_binding",
+    ]
+    assert result.current is not None
+    assert result.current.object_name == result.uploaded.object_name
     assert [s for s, _ in steps(result)] == [
         "policy",
         "precheck",
