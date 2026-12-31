@@ -30,13 +30,14 @@ vi.mock('@/api/certificates', () => ({
 
 const { default: PushDialog } = await import('./PushDialog.vue')
 
-const binding = (service: string): PushBinding =>
+const binding = (service: string, servers: string[]): PushBinding =>
   ({
     id: 'b1',
     target_name: 'FADC-804',
     target_kind: 'fortiadc',
     service,
     scope: {},
+    usage: { used_by: servers },
     certificate_id: 'c1',
     certificate_name: 'www.example.com',
   }) as unknown as PushBinding
@@ -52,7 +53,7 @@ async function settle(): Promise<void> {
   }
 }
 
-async function open(service: string): Promise<void> {
+async function open(service: string, servers: string[] = []): Promise<void> {
   const page = { render: () => null }
   const router = createRouter({
     history: createMemoryHistory(),
@@ -66,7 +67,7 @@ async function open(service: string): Promise<void> {
   app = createApp({
     render: () =>
       h(PushDialog, {
-        binding: binding(service),
+        binding: binding(service, servers),
         show: show.value,
         'onUpdate:show': (value: boolean) => (show.value = value),
       }),
@@ -110,6 +111,20 @@ it('is off unless a person turns it on, and off again the next time', async () =
   show.value = true
   await settle()
   expect(forceSwitch()?.getAttribute('aria-checked')).toBe('false')
+})
+
+it('is not needed for a certificate several virtual servers share (M5 WP-4u)', async () => {
+  await open('cert_group', ['vd1: www-vs', 'vd1: www-vs-166'])
+  expect(el.textContent).toContain('www-vs (vd1)、www-vs-166 (vd1) 共用設備上的同一張憑證')
+  expect(el.textContent).toContain('不會擋下推送')
+  expect(forceSwitch()).toBeNull()
+  await submit()
+  expect(push).toHaveBeenLastCalledWith('b1', expect.objectContaining({ force: false }))
+})
+
+it('is offered for a certificate of one virtual server', async () => {
+  await open('cert_group', ['vd1: www-vs'])
+  expect(forceSwitch()).not.toBeNull()
 })
 
 it('is not offered for the management interface', async () => {

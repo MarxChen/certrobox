@@ -33,6 +33,10 @@ the new certificate off all of them, so it happens only when none has it (decide
 |                                                                   | server was            |
 | some have it, the others did not answer before or after either    | success               |
 | some have it, another answered before or after, but not with it   | partly_confirmed      |
+
+Since M5 WP-4u the agent asks this table only what the SSL Checks say: while several servers use
+the place, the setting read back from the device decides, as in a forced push (WP-4t). Anything
+but a success is then ``written_unconfirmed`` with ``binding_verified``.
 """
 
 from collections.abc import Sequence

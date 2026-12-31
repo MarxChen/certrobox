@@ -8,13 +8,15 @@ one push takes effect on every virtual server whose profile uses the group.
 
 Creating the group (WP-4b S-6, WP-4p O-1..O-6): the scope names a group that does not exist yet,
 ``profile_group_name(profile, vdom)``: ``bind`` creates it for that client SSL profile and points
-the profile at it, so from then on a push concerns that profile's virtual server only. The
-profile may use a built-in group, which has no member this Connector may change, or any other
-one, for example a group that several virtual servers or every VDOM share: the new group then
-takes over its members, with their numbers, and only the scope's member gets the new certificate.
+the profile at it, so from then on a push concerns that profile's virtual servers only: all of
+them, when several use it (WP-4u, which replaced O-4). The profile may use a built-in group,
+which has no member this Connector may change, or any other one, for example a group that several
+profiles or every VDOM share: the new group then takes over its members, with their numbers, and
+only the scope's member gets the new certificate.
 Such a scope is the person's consent (the binding form offers it behind a switch); no group is
-created for any other. Refused when several virtual servers use the profile (O-4). A built-in
-profile, or one of ``global``, is never changed or copied (S-7).
+created for any other. Refused when more virtual servers use the profile than ``used_by`` can
+name, since the person could not see them all. A built-in profile, or one of ``global``, is never
+changed, and no profile is copied (S-7).
 
 Another certificate in the same group (SNI, WP-4k): with ``TargetInfo.adds_entry`` the scope's
 member is one the push adds, with that number, beside those that are there. The device then picks
@@ -146,6 +148,7 @@ from app.connectors.base import (
     INVENTORY_MAX,
     PUBLIC_KEY_DETAIL,
     REPLACED_DETAIL,
+    SEGMENTS_MAX,
     SERIAL_DETAIL,
     SERVER_PROFILES_DETAIL,
     SERVES_DETAIL,
@@ -212,7 +215,6 @@ GLOBAL = "global"
 DETAIL_VALUE_MAX = 64
 USED_BY_NAME_MAX = 130
 PROFILES_MAX = 200
-ADDRESSES_MAX = 200
 # How ``used_by`` names the GUI setting: its label in the GUI.
 GUI_SETTING = "HTTPS Server Cert"
 # How it names the settings of WP-4n.
@@ -223,8 +225,9 @@ DNS_OFF = "enable DNS over TLS or DNS over HTTPS on the device first: it keeps n
 UNSUPPORTED_BUILT_IN = "built_in"
 UNSUPPORTED_MULTIPLE = "multiple_certificates"
 UNSUPPORTED_OCSP = "ocsp_stapling"
-# Only of a group to create (O-4): several virtual servers use the client SSL profile.
-UNSUPPORTED_SHARED_PROFILE = "shared_profile"
+# Only of a group to create (WP-4u): more virtual servers use the client SSL profile than
+# ``used_by`` can name. Reads from before WP-4u may have ``shared_profile``: more than one.
+UNSUPPORTED_TOO_MANY = "too_many_servers"
 _GLOBAL_GROUP_DETAIL = (
     "the certificate group belongs to every VDOM: bind it with the VDOM name global instead"
 )
@@ -733,11 +736,11 @@ def _segments(segments: Sequence[str]) -> str:
     """One segment per virtual server (``ADDRESSES_DETAIL``, ``SERVER_PROFILES_DETAIL``,
     ``CLIENT_SNI_DETAIL``): as many as fit, then ``ADDRESSES_CUT``."""
     text = ";".join(segments)
-    if len(text) <= ADDRESSES_MAX:
+    if len(text) <= SEGMENTS_MAX:
         return text
     kept: list[str] = []
     for segment in segments:
-        if len(";".join([*kept, segment, ADDRESSES_CUT])) > ADDRESSES_MAX:
+        if len(";".join([*kept, segment, ADDRESSES_CUT])) > SEGMENTS_MAX:
             break
         kept.append(segment)
     return ";".join([*kept, ADDRESSES_CUT])
@@ -1271,11 +1274,11 @@ class FortiADCConnector:
                 "the client SSL profile belongs to every VDOM and is changed in global only",
             )
         servers = (await self._profile_users(target, vdom, profiles)).get(profile, {})
-        if len(servers) > 1:
+        if len(servers) > USED_BY_MAX:
             raise ConnectorError(
                 DEVICE_UNSUPPORTED,
-                "these virtual servers use one client SSL profile, give each its own copy of it"
-                f" on the device first: {', '.join(servers)}",
+                f"{len(servers)} virtual servers use the client SSL profile, a certificate group"
+                f" is created for {USED_BY_MAX} at most",
             )
         members = _by_key(await self._group_members(target, vdom, now, shared))
         if _built_in(groups[now]):
@@ -2157,8 +2160,8 @@ class FortiADCConnector:
                     # Nothing to take over: the created group has the new certificate only.
                     members, reasons = {str(CREATED_MEMBER): _default_member(held)}, []
                 unsupported = next((r for r in reasons if r is not None), None)
-                if len(servers[profile]) > 1:
-                    unsupported = UNSUPPORTED_SHARED_PROFILE
+                if len(servers[profile]) > USED_BY_MAX:
+                    unsupported = UNSUPPORTED_TOO_MANY
                 for number, member in members.items():
                     if not number.isdigit():
                         continue

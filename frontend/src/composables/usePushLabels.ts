@@ -16,6 +16,9 @@ import {
 
 export type ScopeValues = Record<string, string | number | boolean>
 
+/** At most this many virtual servers are named inside a sentence (M5 WP-4u). */
+const SERVERS_NAMED = 5
+
 /** Scope keys that say where on the device (FortiWeb ADOM, FortiGate VDOM), not what. */
 const LOCATION_KEYS = new Set(['adom', 'vdom'])
 
@@ -147,6 +150,14 @@ export function usePushLabels() {
       const names = serversOf(item).map((s) => serverText(s.id))
       return names.length > 1 ? names.join(i18n.t('common.listSeparator')) : null
     },
+    /** Virtual servers inside a sentence; of a long list the first ones and how many there are
+     * (M5 WP-4u). */
+    servers(ids: readonly string[]): string {
+      const names = ids.slice(0, SERVERS_NAMED).map(serverText).join(i18n.t('common.listSeparator'))
+      return ids.length <= SERVERS_NAMED
+        ? names
+        : i18n.t('bindings.virtualServer.andMore', { names, count: ids.length })
+    },
     /** The lines of a narrow list's service cell (M5 WP-4q): the service, then the row's virtual
      * server with its VDOM; one line for the services without virtual servers, except those whose
      * profile and VDOM get their own (M5 WP-4n). */
@@ -212,9 +223,10 @@ export function usePushLabels() {
     step: (step: string) => lookup(`push.steps.${step}`, step),
     /** A fixed reason code from the console, the agent or a Connector. */
     code: (code: string) => lookup(`push.codes.${code}`, code),
-    /** The same for a step of a forced push (M5 WP-4t), which a wrong SSL Check does not stop. */
-    stepCode(code: string, forced: boolean): string {
-      return forced ? lookup(`push.forcedCodes.${code}`, this.code(code)) : this.code(code)
+    /** The same for a step of a push that went on whatever the SSL Check said: a forced one (M5
+     * WP-4t), or one for a certificate several virtual servers share (WP-4u). */
+    stepCode(code: string, wentOn: boolean): string {
+      return wentOn ? lookup(`push.forcedCodes.${code}`, this.code(code)) : this.code(code)
     },
     /** What a step is about. For an SSL Check address that is not the service's (M5 WP-4m2):
      * "[<server> · ]<entered> ≠ <on the device>". */

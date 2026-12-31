@@ -4936,7 +4936,9 @@ R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能�
 - 從位置開啟既有的 DNS 綁定時，表單顯示它原本的 SSL Check 位址；之前是空白，儲存會清掉。
 - API 的憑證版本多一個唯讀欄位 `server_auth`（和 `client_auth` 相同的做法，由憑證內容即時判斷，讀不到時是 null）。沒有 migration；檢查在表單，API 的新增綁定沒有另外擋。
 
-結果：PR #118（2026-12-31）。
+結果：PR #118（2026-12-31 14:20 合併，main `48179d1`）。crx-dev 實測 10 項通過（2026-12-31 14:27）。
+
+手動檢查（2026-12-31 14:38，7.6.8）：憑證已上傳並套用到設備，但 SSL Check 連不到，結果「無法確認」。專案負責人決定 **DNS over TLS／HTTPS 標註「未實測」，之後再補測，不擋下一階段**；PR #117 與 #118 其餘的手動檢查一併延後。
 
 ## M5 WP-4t：強制推送、管理介面指紋自動更新
 
@@ -4986,3 +4988,41 @@ R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能�
 - FortiADC 不回報 SHA-256，改用序號、SHA-1 與公鑰 SHA-256，三項都要相同。FortiWeb 7.6 的 Server Policy 與 SNI 只回報序號，所以只比對序號（與匯入時的確認相同）。
 
 內容：migration `0026`（`push_job.force`、`target.tls_pins_auto_at`、`target.tls_pins_hold`）；工作協定加選填欄位（`auto_pin`、`force`、`current`、`repinned`）；`backend/app/agent/`（`runner.py`、`readback.py`）、`backend/app/push/`（`auto_pin.py`、`run.py`）、FortiADC 的 `read_binding`；API `POST …/push` 的 `force`、推送工作與目標的新欄位、通知的 `pins`；前端推送對話框、工作明細、指紋卡片、通知鈴；`docs/ui/components/NotificationBell.md` 加第三組。沒有增減 Connector 的方法。**改了回滾的判斷與帳密送出前的指紋檢查，要人工審閱。** 未實機驗證。
+
+結果：PR #119（2026-12-31 14:40 合併，main `03019fc`）。crx-dev 實測 11 項通過（2026-12-31 14:50），手動檢查 6 項待執行。
+
+## M5 WP-4u：共用 Client SSL Profile 的 Virtual Server 一起換憑證
+
+範圍：專案負責人 2026-12-31 15:28 發現兩個 Virtual Server 共用一個 Client SSL Profile、又使用內建群組時，沒有任何辦法新增綁定；15:32 表示多個網站共用一張萬用字元憑證的環境很多，要現在就做。計畫是外部檔案 `WP-4u-Plan.md`，2026-12-31 15:43 核准（「一起換」），同時決定 SSL Check 在這種情況只供參考。分支 `feat/m5-wp4u-fortiadc-shared-profile`，從 main `03019fc` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| U-1 | 一個 Client SSL Profile 建立一個憑證群組，使用它的 Virtual Server 一起改用。不複製 Profile，不改 Virtual Server |
+| U-2 | 開關寫明有幾個 Virtual Server，下面列出名稱；超過 5 個時列前 5 個與總數，推送對話框列出全部 |
+| U-3 | 開關只在有差別時出現：目前的群組是內建的、全域的，或使用其他 Profile 的 Virtual Server 也在使用 |
+| U-4 | **SSL Check 只供參考**：能不能推送看設備連線，有沒有完成看推送後從設備讀回的憑證值，和強制推送相同。位址填錯、缺網域、網域不符、推送後看不到新憑證，都只記錄與警告 |
+| U-5 | 回滾與從設備移除時，Profile 改回推送前的群組，共用的 Virtual Server 一起回去，再刪除建立的群組 |
+| U-6 | 推送對話框列出會一起換的 Virtual Server。共用時不顯示「強制推送」，因為規則已經相同 |
+| U-7 | 一個位置列出的 Virtual Server 從 20 個提高到 100 個，位址欄位從 200 字提高到 8000 字。超過 100 個使用同一個 Profile 時不建立群組並說明原因 |
+
+U-4 適用**所有**多個 Virtual Server 共用的憑證，包括原本就共用的群組與加一張憑證（SNI）。理由：共用的越多，越可能有一個 SSL Check 因為停用、防火牆或位址填錯而失敗，不應該擋住其他的更新。
+
+**代價**：新憑證本身有問題時（例如網域不對），CertRoboX 不會因為 SSL Check 失敗而換回，要看警告並自己測試網站。
+
+修訂先前的決定：
+- WP-4p O-4（共用 Profile 時不建立群組）由 U-1 取代。當時是選擇不做，不是設備做不到。
+- WP-4m 的「至少一個確認成功就保留，全部失敗才回滾」與結果「部分成功」，由 U-4 取代；舊的推送紀錄照原樣顯示。
+- WP-4e、WP-4k K-5、K-6 與 WP-4r 的「改動設備之前就停下」，共用時改成只記錄。只有一個 Virtual Server 使用時不變，要忽略就用強制推送（WP-4t）。儲存綁定時，SNI 位址要有新憑證的網域這項檢查不變。
+
+判讀：
+- 是不是共用，以設備當下的清單為準，不是以綁定存了幾個位址；讀不到清單時才看綁定。
+- 設備沒有提供憑證值時是「無法確認」，不回滾（同 WP-4t）。
+- SSL Check 沒通過的結果是「已寫入，設備設定已確認」，不列在通知鈴（同強制推送）；綁定清單上每個 Virtual Server 仍顯示自己的狀態。
+- 從設備移除的判斷不變（WP-4s）。
+
+內容：`backend/app/agent/runner.py`（共用的判斷與結果）、`protocol.py`（兩個長度上限）、`backend/app/connectors/base.py`、`fortiadc.py`；前端 `VirtualServerPicker.vue`、`BindingDialog.vue`、`PushDialog.vue`、`PushJobDetailView.vue`、`targets.ts`、`pushJobs.ts`、`usePushLabels.ts`、文字；`docs/connectors/fortiadc.md`、README。沒有 migration，沒有增減 Connector 的方法。**改了推送結果與回滾的判斷，要人工審閱。** Profile 改用新群組再改回去已用寫入探測 7 在 8.0.4 確認；兩個 Virtual Server 共用的完整推送**還沒有實機驗證**。
+
+### 下一步（2026-12-31）
+
+- FortiADC 還沒做的手動檢查標註「未實測」，之後再補測，不擋下一階段（專案負責人 14:38）。
+- 專案負責人 14:41 決定先回頭完成 FortiGate VDOM：程式在 WP-3（PR #89）與 WP-3d（PR #94）已完成，剩 FortiGate 40F（VDOM `root` 與 `vd1`）的實際推送。

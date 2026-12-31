@@ -235,8 +235,10 @@ class Connector(Protocol):
 # At most this many options per service, and objects, are returned; the rest is cut and
 # ``DeviceInventory.truncated`` set.
 INVENTORY_MAX = 500
-# Names listed in ``used_by``, at most.
-USED_BY_MAX = 20
+# Names listed in ``used_by``, at most (M5 WP-4u: 20 before).
+USED_BY_MAX = 100
+# How long a detail with one segment per name in ``used_by`` may be (``ADDRESSES_DETAIL``).
+SEGMENTS_MAX = 8000
 
 
 @dataclass(frozen=True)

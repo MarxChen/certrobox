@@ -156,7 +156,7 @@ class ServerConfirm(_Message):
 
 
 # Same limit as ``app.connectors.base.USED_BY_MAX``.
-SERVERS_MAX = 20
+SERVERS_MAX = 100
 ServerConfirms = Annotated[list[ServerConfirm], Field(max_length=SERVERS_MAX)]
 
 
@@ -354,16 +354,19 @@ class PinRecord(_Message):
 ALSO_KEEP_MAX = 400
 
 ServiceName = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
-# Same limits as ``app.connectors.base.INVENTORY_MAX`` / ``USED_BY_MAX``.
+# Same limits as ``app.connectors.base.INVENTORY_MAX`` / ``USED_BY_MAX`` / ``SEGMENTS_MAX``.
 INVENTORY_MAX = 500
-USED_BY_MAX = 20
+USED_BY_MAX = 100
+DetailText = Annotated[str, Field(max_length=8000)]
 
 
 class ScopeOptionRecord(_Message):
     """One scope a binding may take, as the device reported it (M5 WP-2b)."""
 
     scope: Annotated[dict[ScopeKey, ScopeValue], Field(min_length=1, max_length=8)]
-    details: Annotated[dict[ScopeKey, ShortText], Field(max_length=8)] = Field(default_factory=dict)
+    details: Annotated[dict[ScopeKey, DetailText], Field(max_length=8)] = Field(
+        default_factory=dict
+    )
     used_by: Annotated[list[ShortText], Field(max_length=USED_BY_MAX)] = Field(default_factory=list)
     unsupported: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,32}$")] | None = None
 

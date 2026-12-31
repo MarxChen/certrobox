@@ -1822,10 +1822,12 @@ const en: typeof zhTW = {
       notApplicable: 'Not applicable',
     },
     confirmServersHint:
-      'Where the virtual server presents its certificate; checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; when every virtual server sharing the certificate has none, the push reads the device settings back instead.',
+      'Where the virtual server presents its certificate; checked before and after a push. Format: domain{\'@\'}IP:port. The IP and port on the device are filled in; put the domain in front, for example www.example.com{\'@\'}172.16.0.163:443. With several certificates in the group, the domain must be one of this member\'s certificate. An empty one is not checked; the push reads the device settings back instead.',
     confirmOtherServer: 'This address is not "{server}"; on the device it is {address}. That is fine behind NAT or a load balancer. If it is wrong, a push stops before the device is changed.',
     confirmNeedsDomain: 'The device picks this certificate by domain: put one of its domains before the address, or it cannot be checked. Format: domain{\'@\'}IP:port; domains of this certificate: {domains}',
     confirmSniRequired: 'This virtual server has Client SNI Required on: an IP alone cannot reach it, and a push stops before the device is changed. Put a domain of this certificate before the address. Format: domain{\'@\'}IP:port; domains of this certificate: {domains}',
+    confirmOtherServerShared: 'This address is not "{server}"; on the device it is {address}. That is fine behind NAT or a load balancer. If it is wrong, the push still goes on, only the SSL Check cannot confirm it.',
+    confirmSniRequiredShared: 'This virtual server has Client SNI Required on: an IP alone cannot reach it, so the SSL Check cannot confirm the new certificate (the push still goes on). Put a domain of this certificate before the address. Format: domain{\'@\'}IP:port; domains of this certificate: {domains}',
     confirmBefore: 'The SSL Check address used so far, {address}, belongs to none of these virtual servers. Once saved, the addresses below are used.',
     confirmPlaceholder: 'pve249.example{\'@\'}10.16.0.249:8006',
     checkState: 'SSL Check status',
@@ -1943,7 +1945,7 @@ const en: typeof zhTW = {
       directServices: 'DNS over TLS/HTTPS and real server SSL',
       dnsOff: 'Switch it on at the device first',
       introServer:
-        'Read from the device: every virtual server with a client SSL profile, DNS over TLS/HTTPS and your own real server SSL profiles, and the certificate each uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them; a new binding can give one of them a certificate group of its own. SNI is "Client SNI Required" of the client SSL profile: when enabled, clients must send the host name. Read-only; nothing on the device changes.',
+        'Read from the device: every virtual server with a client SSL profile, DNS over TLS/HTTPS and your own real server SSL profiles, and the certificate each uses now. Virtual servers of one certificate group share its certificates: a new one takes effect on all of them; a new binding can create a separate certificate group (for all with the same client SSL profile). SNI is "Client SNI Required" of the client SSL profile: when enabled, clients must send the host name. Read-only; nothing on the device changes.',
       empty: 'None',
       supported: 'Can be bound',
       bound: 'Bound',
@@ -1977,7 +1979,8 @@ const en: typeof zhTW = {
         built_in: 'Built-in group, cannot be changed',
         global_group: 'Global group, read the device again',
         ocsp_stapling: 'OCSP stapling (not supported)',
-        shared_profile: 'Several virtual servers use one client SSL profile',
+        shared_profile: 'Several virtual servers use one client SSL profile, read the device again',
+        too_many_servers: 'More than 100 virtual servers use one client SSL profile',
       },
     },
     virtualServer: {
@@ -2025,10 +2028,13 @@ const en: typeof zhTW = {
       unread: 'Shown after reading the device',
       willCreate:
         'The push creates the certificate group "{own}" on the device and makes the client SSL profile "{profile}" use it instead of "{group}". "{group}" and the other virtual servers that use it are not affected. With an SSL Check address, the profile goes back to "{group}" if clients do not get the new certificate after the push; removing the certificate from the device later does the same.',
+      willCreateShared:
+        'The push creates the certificate group "{own}" on the device and makes the client SSL profile "{profile}" use it instead of "{group}", for all {count} virtual servers with this profile at once. "{group}" and the virtual servers with other client SSL profiles are not affected. Removing the certificate from the device later puts them all back to "{group}".',
+      andMore: '{names} and others ({count} in all)',
       sharedWith:
-        '{names} share this one certificate on the device: a push gives them the new one too. Only if none of them presents it afterwards do they all go back to the previous one.',
+        '{names} share this one certificate on the device: a push gives them the new one too. The settings read back from the device tell whether it succeeded; the SSL Check is for reference only and neither stops the push nor brings the previous certificate back.',
       sharedAdd:
-        '{names} use the same certificate group: a push adds the new certificate there too, and the ones they have stay. Only if none of them presents it afterwards is the added member taken out again.',
+        '{names} use the same certificate group: a push adds the new certificate there too, and the ones they have stay. The settings read back from the device tell whether it succeeded; the SSL Check is for reference only and neither stops the push nor takes the added member out again.',
       showOthers: 'Show SSL Check addresses',
       hideOthers: 'Hide',
       otherAddress: 'SSL Check address of {server}',
@@ -2039,11 +2045,14 @@ const en: typeof zhTW = {
       createGroup: 'A certificate group of its own',
       createGroupHint:
         'On: this virtual server gets its own certificate group, so its certificates change without the other virtual servers. Off: the certificate in the group it uses now is replaced, for every virtual server of that group.',
-      createRefused: 'This virtual server cannot get a certificate group of its own: {reason}.',
+      createGroupShared: 'A certificate group for the {count} virtual servers of this client SSL profile',
+      createGroupSharedHint:
+        'On: {names} use one client SSL profile and get the new certificate group together; later certificates change for all of them, without the virtual servers of other client SSL profiles. Off: the certificate in the group they use now is replaced, for every virtual server of that group. To give one of them another certificate, clone the client SSL profile on the FortiADC for it, then read again.',
+      createRefused: 'No certificate group can be created for this virtual server: {reason}.',
       sharedProfile:
-        'This virtual server cannot get a certificate group of its own, because {names} use its client SSL profile "{profile}" too. To separate them, clone the client SSL profile on the FortiADC, let this virtual server use the clone, then read again.',
+        'Other virtual servers use its client SSL profile too. This list was read before they could get a certificate group together: read the device again, then pick it.',
       builtIn:
-        'This virtual server uses a built-in certificate group, which cannot be changed. Turn on "A certificate group of its own"; or create your own local certificate group on the FortiADC (with VDOMs it can be in Global, shared by every VDOM), select it in the client SSL profile, then read again.',
+        'This virtual server uses a built-in certificate group, which cannot be changed. Turn on "{create}"; or create your own local certificate group on the FortiADC (with VDOMs it can be in Global, shared by every VDOM), select it in the client SSL profile, then read again.',
       builtInProfile:
         'This virtual server uses a built-in client SSL profile, so neither can its certificate be replaced nor a certificate group be created for it. On the FortiADC (with VDOMs: in the same VDOM), clone the client SSL profile, let the virtual server use the clone, then read again. If the client SSL profile is your own, read again first.',
       globalGroup:
@@ -2200,12 +2209,13 @@ const en: typeof zhTW = {
       entry_taken: 'Another certificate uses this member number of the certificate group by now (perhaps added on the device); nothing was changed. Read the device again, then delete this binding and add it again',
     },
     forcedCodes: {
-      confirm_wrong_address: 'The SSL Check address is not where the device serves this service (forced push, not stopped)',
-      confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service used (forced push, not stopped)',
-      confirm_name_taken: 'Another certificate of the group has the domain of the SSL Check address, and the device may go on using that one (forced push, not stopped)',
-      confirm_needs_name: 'This virtual server has Client SNI Required on, so an SSL Check address without a domain cannot be reached (forced push, not stopped)',
+      confirm_wrong_address: 'The SSL Check address is not where the device serves this service (the push was not stopped)',
+      confirm_wrong_certificate: 'The SSL Check address does not present the certificate this service used (the push was not stopped)',
+      confirm_name_taken: 'Another certificate of the group has the domain of the SSL Check address, and the device may go on using that one (the push was not stopped)',
+      confirm_needs_name: 'This virtual server has Client SNI Required on, so an SSL Check address without a domain cannot be reached (the push was not stopped)',
     },
     warnings: {
+      shared_check_failed: 'The SSL Check did not find the new certificate. The device settings already use it, so nothing was rolled back; please test the site',
       forced_check_failed: 'Forced push; the SSL Check did not pass',
       pins_updated: 'The management interface had a new certificate; the pinned fingerprint was updated',
       binding_not_new:'Read back after the push, the device settings use another certificate (someone may have changed them meanwhile)',
@@ -2224,9 +2234,9 @@ const en: typeof zhTW = {
       intro:
         'Push certificate "{certificate}" to "{service}" on "{target}". The site is checked before and after the push, and the previous certificate is restored on failure.',
       sharedAdd:
-        '{names} use the same certificate group and all have this certificate after the push; the others of the group stay. If at least one presents it, it stays and those that did not are named; only if none does, the device goes back to how it was before the push.',
+        '{names} use the same certificate group and all have this certificate after the push; the others of the group stay. The settings read back from the device tell whether it succeeded. The SSL Check is still made and shown, for reference only: it neither stops the push nor undoes it.',
       shared:
-        '{names} share one certificate on the device and all get the new one. If at least one presents it after the push, it stays and the others are named; only if none does, the previous certificate is restored.',
+        '{names} share one certificate on the device and all get the new one. The settings read back from the device tell whether it succeeded. The SSL Check is still made and shown, for reference only: it neither stops the push nor undoes it.',
       serverProfile:
         'FortiADC proves its identity to the servers behind it with this certificate. If they refuse the new one, the site goes down and CertRoboX cannot see it. Make sure they trust it first, and test the site right after the push.',
       versionLabel: 'Version',

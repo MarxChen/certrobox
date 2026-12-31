@@ -220,12 +220,13 @@ async def test_check_one_server(lab: Lab, factory: Factory) -> None:
 
 
 async def test_one_server_without_the_new_certificate(lab: Lab, factory: Factory) -> None:
-    """S-7 (2026-12-26 23:36): the new certificate stays and the result names the server."""
+    """WP-4u (2026-12-31 15:43): the device's setting decides, so the new certificate stays, and
+    the result names the server whose SSL Check did not see it."""
     binding_id = await lab.bound()
     before = lab.adc.member()["local_cert"]
     response = await lab.admin.post(push_url(binding_id), json={})
     job = response.json()
-    assert job["outcome"] == "partly_confirmed", response.text
+    assert (job["outcome"], job["code"]) == ("written_unconfirmed", "binding_verified")
     assert lab.adc.member()["local_cert"] != before
     assert await lab.states() == {VIRTUAL_SERVER: "match", SECOND: "mismatch"}
     shown = await lab.binding()
@@ -239,15 +240,18 @@ async def test_one_server_without_the_new_certificate(lab: Lab, factory: Factory
     servers = {s["server"]: s for s in detail["result"]["servers"]}
     assert servers[VIRTUAL_SERVER]["postcheck"]["verdict"] == "match"
     assert servers[SECOND]["postcheck"]["verdict"] == "mismatch"
+    assert "shared_check_failed" in detail["result"]["warnings"]
     entry = [e for e in await factory.audit() if e.action == "push.complete"][-1]
-    assert (entry.result, entry.reason) == (AuditResult.FAILURE, "partly_confirmed")
+    assert entry.details["outcome"] == "written_unconfirmed"
+    assert "shared_check_failed" in entry.details["warnings"]
     assert entry.details["servers"] == [
         {"server": VIRTUAL_SERVER, "result": "match"},
         {"server": SECOND, "result": "mismatch"},
     ]
-    # Among the pushes that need a person.
+    # The device has it: like a forced push, not among those that need a person. The binding shows
+    # what the SSL Check saw.
     notes = await lab.admin.get("/api/notifications")
-    assert "partly_confirmed" in notes.text
+    assert notes.json()["push"]["total"] == 0
 
     # The binding keeps what it has when the certificate is taken off.
     response = await lab.admin.post(f"/api/bindings/{binding_id}/remove")
@@ -269,8 +273,8 @@ async def test_a_silent_server_does_not_stop_the_push(lab: Lab) -> None:
     assert await lab.states() == {VIRTUAL_SERVER: "match", SECOND: "unreachable"}
 
 
-async def test_the_address_of_another_server_stops_the_push(lab: Lab) -> None:
-    """S-4."""
+async def test_the_address_of_another_server_is_told(lab: Lab) -> None:
+    """S-4; since WP-4u it does not hold the other server back."""
     address = lab.adc.confirm()
     response = await lab.bind(
         confirms=[
@@ -281,10 +285,11 @@ async def test_the_address_of_another_server_stops_the_push(lab: Lab) -> None:
     before = lab.adc.member()["local_cert"]
     response = await lab.admin.post(push_url(response.json()["id"]), json={})
     job = response.json()
-    assert (job["outcome"], job["code"]) == ("failed_unchanged", "confirm_wrong_address")
-    assert lab.adc.member()["local_cert"] == before
+    assert (job["outcome"], job["code"]) == ("success", None)
+    assert lab.adc.member()["local_cert"] != before
     detail = (await lab.admin.get(f"/api/push-jobs/{job['id']}")).json()
-    assert detail["result"]["steps"][-1]["detail"].startswith(f"{SECOND} · ")
+    [found] = [s for s in detail["result"]["steps"] if s["code"] == "confirm_wrong_address"]
+    assert found["detail"].startswith(f"{SECOND} · ")
 
 
 async def test_one_address_for_the_binding_still_works(lab: Lab) -> None:
