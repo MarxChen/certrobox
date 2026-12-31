@@ -94,8 +94,8 @@ describe('M5 WP-4j FortiADC by virtual server', () => {
       create: null,
       needsCreate: false,
     })
-    // Several virtual servers use the profile: a push cannot create it.
-    const refused = { ...create, unsupported: 'shared_profile' }
+    // Too many virtual servers use the profile: a push cannot create it (M5 WP-4u).
+    const refused = { ...create, unsupported: 'too_many_servers' }
     const rows = virtualServerRows([refused, builtIn('root', ['own-vs'], 'own')])
     expect(rows[0]?.needsCreate).toBe(false)
   })

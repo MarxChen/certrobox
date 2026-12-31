@@ -106,21 +106,29 @@ function silent(job: ServersJob, server: ServerResult): boolean {
   return !server.gone && made.length > 0 && made.every((c) => c.verdict === 'unreachable')
 }
 
+/** Checked after the push and without the new certificate. One that was silent before the push too
+ * is told by its own warning. */
+function withoutNew(job: ServersJob, server: ServerResult): boolean {
+  return !server.gone && server.postcheck?.verdict !== 'match' && !silent(job, server)
+}
+
 /** The virtual servers a warning of the result is about; empty for one about the job. */
 export function warnedServers(job: ServersJob, code: string): string[] {
   const about: Record<string, (s: ServerResult) => boolean> = {
     confirm_server_gone: (s) => s.gone === true,
     confirm_server_unreachable: (s) => silent(job, s),
+    // M5 WP-4u: the SSL Check of a shared certificate is told, it does not decide.
+    shared_check_failed: (s) => withoutNew(job, s),
   }
   const applies = about[code]
   return applies ? serverResults(job.result).filter(applies).map((s) => s.server) : []
 }
 
-/** Of a `partly_confirmed` push: the virtual servers without the new certificate. One that was
- * silent before the push too is told by its warning. */
+/** Of a `partly_confirmed` push (before M5 WP-4u): the virtual servers without the new
+ * certificate. */
 export function serversWithoutIt(job: ServersJob): string[] {
   return serverResults(job.result)
-    .filter((s) => !s.gone && s.postcheck?.verdict !== 'match' && !silent(job, s))
+    .filter((s) => withoutNew(job, s))
     .map((s) => s.server)
 }
 

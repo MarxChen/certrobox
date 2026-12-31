@@ -89,6 +89,11 @@ const onDevice = computed(() => {
   })
 })
 const deleted = computed(() => deletedObjects(job.value?.result ?? null))
+/** The SSL Check did not stop it: a forced push (M5 WP-4t), or a shared certificate (WP-4u), which
+ * the job tells only by having gone on to change the device. */
+const wentOn = computed(
+  () => job.value?.force === true || (job.value?.steps ?? []).some((s) => s.step === 'upload'),
+)
 const canPush = computed(
   () =>
     job.value !== null &&
@@ -354,7 +359,7 @@ onBeforeUnmount(() => {
         >
           <div class="step-body">
             <span>{{ step.ok ? t('push.detail.stepOk') : t('push.detail.stepFailed') }}</span>
-            <span v-if="step.code"> · {{ pushLabels.stepCode(step.code, job.force) }}</span>
+            <span v-if="step.code"> · {{ pushLabels.stepCode(step.code, wentOn) }}</span>
             <span
               v-if="step.detail"
               class="mono detail"

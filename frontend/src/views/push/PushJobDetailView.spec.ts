@@ -111,9 +111,35 @@ it('shows a forced push, its unpassed SSL Check and what the device said (M5 WP-
   })
   expect(text).toContain('強制推送:是')
   expect(text).toContain('強制推送，SSL Check 沒有通過')
-  expect(text).toContain('（強制推送，沒有因此停止）')
+  expect(text).toContain('（沒有因此停止推送）')
   expect(text).toContain('設備上的憑證（推送前）:old-cert SHA-256AA:AA:')
   expect(text).toContain('設備上的憑證（推送後）:new-cert 序號0A:1B')
+})
+
+it('shows a shared certificate the SSL Check did not decide on (M5 WP-4u)', async () => {
+  const wrong = {
+    step: 'precheck',
+    started_at: '2026-12-26T12:00:00Z',
+    finished_at: '2026-12-26T12:00:01Z',
+    ok: false,
+    code: 'confirm_wrong_address',
+  }
+  const shared = {
+    ...JOB,
+    outcome: 'written_unconfirmed',
+    force: false,
+    result: { ...JOB.result, warnings: ['shared_check_failed'] },
+  }
+  const text = await open({
+    ...shared,
+    steps: [wrong, { ...wrong, step: 'upload', ok: true, code: null }],
+  })
+  expect(text).toContain('stuck-vs (vd1)：SSL Check 沒有確認到新憑證')
+  expect(text).toContain('不是這個服務在設備上的位址（沒有因此停止推送）')
+  app?.unmount()
+  el.remove()
+  // One that ended there was stopped by it.
+  expect(await open({ ...shared, steps: [wrong] })).not.toContain('沒有因此停止推送')
 })
 
 it('has no such notice on another result', async () => {

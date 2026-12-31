@@ -356,7 +356,8 @@ export function unusedOption(
 export interface VirtualServerChoice {
   name: string
   members: ScopeOption[]
-  /** The group a push can create for it alone (M5 WP-4c, WP-4p), with a member for each
+  /** The group a push can create for its client SSL profile (M5 WP-4c, WP-4p), so for it and any
+   * others with that profile (WP-4u; `used_by` names them), with a member for each
    * certificate it takes over from the group its client SSL profile uses now; empty when there is
    * nothing to create. */
   creates: ScopeOption[]
@@ -388,15 +389,21 @@ export function replacedGroup(option: ScopeOption | null | undefined): string | 
 }
 
 /** Whether a certificate group of its own would free a virtual server from something: the one it
- * uses is built in, is shared by all VDOMs or serves other virtual servers too (M5 WP-4p O-1). */
+ * uses is built in, is shared by all VDOMs or serves other virtual servers too (M5 WP-4p O-1).
+ * Those with the same client SSL profile get the new group with it, so they do not count
+ * (M5 WP-4u U-3). */
 export function gainsOwnGroup(choice: VirtualServerChoice | null | undefined): boolean {
   if (!choice || choice.creates.length === 0) return false
   const { members } = choice
+  const together = new Set(choice.creates.flatMap((m) => m.used_by))
   return (
     // The list was cut before the group in use.
     members.length === 0 ||
     members.some(
-      (m) => m.unsupported === 'built_in' || m.used_by.length > 1 || isGlobalGroup(m.scope),
+      (m) =>
+        m.unsupported === 'built_in' ||
+        isGlobalGroup(m.scope) ||
+        m.used_by.some((name) => name !== choice.name && !together.has(name)),
     )
   )
 }

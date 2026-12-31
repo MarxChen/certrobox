@@ -36,17 +36,20 @@ const pushLabels = usePushLabels()
 const versions = ref<CertVersion[]>([])
 const versionId = ref<string | null>(null)
 const accept = ref(false)
-/** M5 WP-4t: off every time the dialog opens (T-1); not for the management interface (T-6). */
+/** FortiADC (M5 WP-4m): the virtual servers this push changes together. */
+const sharing = computed(() => (props.binding ? pushLabels.sharing(props.binding) : null))
+/** M5 WP-4t: off every time the dialog opens (T-1); not for the management interface (T-6), nor
+ * for a shared certificate, whose SSL Check never stops the push (M5 WP-4u). */
 const force = ref(false)
 const canForce = computed(
-  () => props.binding !== null && props.binding.service !== MANAGEMENT_SERVICE,
+  () =>
+    props.binding !== null &&
+    props.binding.service !== MANAGEMENT_SERVICE &&
+    sharing.value === null,
 )
 const loading = ref(false)
 const sending = ref(false)
 const error = ref<string | null>(null)
-
-/** FortiADC (M5 WP-4m): the virtual servers this push changes together. */
-const sharing = computed(() => (props.binding ? pushLabels.sharing(props.binding) : null))
 
 const versionOptions = computed(() =>
   versions.value.map((v) => ({

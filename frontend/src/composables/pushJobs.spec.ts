@@ -141,6 +141,8 @@ describe('helpers', () => {
     expect(warnedServers(push, 'confirm_server_unreachable')).toEqual(['vd1: silent'])
     expect(warnedServers(push, 'confirm_server_gone')).toEqual(['vd1: left'])
     expect(warnedServers(push, 'chain_incomplete')).toEqual([])
+    // M5 WP-4u: the same servers, now that the SSL Check no longer decides.
+    expect(warnedServers(push, 'shared_check_failed')).toEqual(['root: stuck', 'vd1: lost'])
     // Already current: nothing was checked after.
     const current = { servers: [seen('a', 'match', null), seen('b', 'unreachable', null)] }
     expect(warnedServers({ ...push, result: current }, 'confirm_server_unreachable')).toEqual(['b'])

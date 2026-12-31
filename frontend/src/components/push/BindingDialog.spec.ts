@@ -702,15 +702,52 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     })
   })
 
-  it('is not offered when other virtual servers use the profile, and says which', async () => {
-    const both = { ...one, used_by: [WWW, 'vd1: api-vs'], unsupported: 'shared_profile' }
+  it('is one for all virtual servers of the profile, and says which (M5 WP-4u)', async () => {
+    const both = {
+      ...one,
+      details: {
+        ...one.details,
+        server_profiles: 'p2;p2',
+        addresses: '172.16.0.164:443;172.16.0.166:443',
+      },
+      used_by: [WWW, 'vd1: www-vs-166'],
+    }
     inventory.mockResolvedValue(read(both))
     await adding()
     await pick(1, WWW)
-    expect(text()).toContain(
-      '不能為這個 Virtual Server 建立自己的憑證群組，因為 api-vs (vd1) 也使用它的 Client SSL Profile「p2」',
-    )
-    expect(text()).not.toContain('開啟：這個 Virtual Server 改用自己的憑證群組')
+    expect(text()).toContain('為共用 Client SSL Profile 的 2 個 Virtual Server 建立憑證群組')
+    expect(text()).toContain('開啟：www-vs (vd1)、www-vs-166 (vd1) 使用同一個 Client SSL Profile')
+    expect(text()).toContain('使用這個 Client SSL Profile 的 2 個 Virtual Server 一起生效')
+    expect(text()).toContain('www-vs-166 (vd1) 共用設備上的同一張憑證')
+    expect(text()).toContain('SSL Check 只供參考')
+    await save('新增')
+    expect(sent()).toMatchObject({
+      scope: own(1),
+      confirms: [
+        { server: WWW, confirm: '172.16.0.164:443' },
+        { server: 'vd1: www-vs-166', confirm: '172.16.0.166:443' },
+      ],
+    })
+  })
+
+  it('names the first ones of many virtual servers', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => `vd1: site-${i}`)
+    inventory.mockResolvedValue(read({ ...one, used_by: [WWW, ...many] }))
+    await adding()
+    await pick(1, WWW)
+    expect(text()).toContain('site-3 (vd1) 等 8 個 使用同一個 Client SSL Profile')
+  })
+
+  it('is refused for too many virtual servers, and by a read from before WP-4u', async () => {
+    const both = { ...one, used_by: [WWW, 'vd1: www-vs-166'] }
+    inventory.mockResolvedValue(read({ ...both, unsupported: 'too_many_servers' }))
+    await adding()
+    await pick(1, WWW)
+    expect(text()).toContain('超過 100 個 Virtual Server 使用同一個 Client SSL Profile')
+    expect(text()).not.toContain('為共用 Client SSL Profile 的')
+    inventory.mockResolvedValue(read({ ...both, unsupported: 'shared_profile' }))
+    await press('從設備讀取')
+    expect(text()).toContain('請按「從設備讀取」重新讀取後再選')
     // The shared group can still be changed.
     await save('新增')
     expect(sent()).toMatchObject({ scope: SHARED })

@@ -488,14 +488,19 @@ const asksAddress = computed(
 )
 const leftOut = computed(() => addressLeftOut(existing.value, addresses.value))
 function addressWarning(address: ServerAddress): string | null {
+  // Of a certificate several virtual servers share, an address does not stop the push (WP-4u).
+  const shared = addresses.value.length > 1 ? 'Shared' : ''
   const right = otherAddress(address)
   if (right !== null) {
-    return t('bindings.confirmOtherServer', { server: serverText(address.server), address: right })
+    return t(`bindings.confirmOtherServer${shared}`, {
+      server: serverText(address.server),
+      address: right,
+    })
   }
   const refuses = needsDomain(address.server)
   if (!byDomain.value && !refuses) return null
   if (domains.value === null || asksForDomain(address.text, domains.value)) return null
-  return t(`bindings.${refuses ? 'confirmSniRequired' : 'confirmNeedsDomain'}`, {
+  return t(`bindings.${refuses ? `confirmSniRequired${shared}` : 'confirmNeedsDomain'}`, {
     domains: domains.value.join(t('common.listSeparator')),
   })
 }
@@ -513,7 +518,7 @@ const othersText = computed(() =>
   shown.value.others.length === 0
     ? null
     : t(`bindings.virtualServer.${byDomain.value ? 'sharedAdd' : 'sharedWith'}`, {
-        names: shown.value.others.map((a) => serverText(a.server)).join(t('common.listSeparator')),
+        names: pushLabels.servers(shown.value.others.map((a) => a.server)),
       }),
 )
 const showOthers = ref(false)

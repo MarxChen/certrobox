@@ -10,8 +10,9 @@
  * M5 WP-4p (O-1): a server that uses a built-in or a shared group gets a group of its own, unless
  * the person switches that off. The binding then names the group the push creates, which is the
  * person's consent; the text below tells what changes on the device (O-2). It takes over the
- * other certificates of the group in use (O-3). A client SSL profile that several servers use is
- * not split: the person is told which ones, and what to do (O-4).
+ * other certificates of the group in use (O-3). A client SSL profile that several servers use
+ * gets one group for all of them (M5 WP-4u, which replaced O-4): the switch says how many, and the
+ * texts name them. The profile is not split.
  *
  * M5 WP-4k (K-1): another switch, off at first, adds a certificate for another domain to the
  * group instead of replacing one; the form gives the member it will get (`toAdd`).
@@ -64,7 +65,8 @@ const pushLabels = usePushLabels()
 const server = defineModel<string | null>('server', { default: null })
 /** The push adds a certificate to the group; asked again for each server. */
 const adds = defineModel<boolean>('adds', { default: false })
-/** The push creates a certificate group for the server alone; asked again for each server. */
+/** The push creates a certificate group for the server's client SSL profile; asked again for each
+ * server. */
 const create = defineModel<boolean>('create', { default: false })
 const choices = computed(() => virtualServers(props.options))
 const choice = computed(() => choices.value.find((c) => c.name === server.value) ?? null)
@@ -113,21 +115,28 @@ const memberOptions = computed(() =>
   })),
 )
 
-const names = (servers: readonly string[]) =>
-  servers.map(serverText).join(t('common.listSeparator'))
-
 /** Why the server cannot get a group of its own, with what to do about it. */
 const refusedText = computed(() => {
-  const [first] = choice.value?.creates ?? []
-  if (refused.value === null || !first || server.value === null) return null
-  if (refused.value !== 'shared_profile') {
-    return t('bindings.virtualServer.createRefused', { reason: reason(refused.value) })
-  }
-  return t('bindings.virtualServer.sharedProfile', {
-    profile: profileOf(server.value, first) ?? t('common.none'),
-    names: names(first.used_by.filter((name) => name !== server.value)),
-  })
+  if (refused.value === null) return null
+  // A read from before WP-4u.
+  if (refused.value === 'shared_profile') return t('bindings.virtualServer.sharedProfile')
+  return t('bindings.virtualServer.createRefused', { reason: reason(refused.value) })
 })
+
+/** The servers of the client SSL profile the group is created for, the picked one included. */
+const together = computed(() => choice.value?.creates[0]?.used_by ?? [])
+const createLabel = computed(() =>
+  together.value.length > 1
+    ? t('bindings.virtualServer.createGroupShared', { count: together.value.length })
+    : t('bindings.virtualServer.createGroup'),
+)
+const createHint = computed(() =>
+  together.value.length > 1
+    ? t('bindings.virtualServer.createGroupSharedHint', {
+        names: pushLabels.servers(together.value),
+      })
+    : t('bindings.virtualServer.createGroupHint'),
+)
 
 /** Nothing of this server's group can be replaced. */
 const blocked = computed(() => blockedReason(members.value))
@@ -139,7 +148,7 @@ const blockedText = computed(() => {
   if (code !== 'built_in') return reason(code)
   if (refused.value !== null) return null
   return offersCreate.value
-    ? t('bindings.virtualServer.builtIn')
+    ? t('bindings.virtualServer.builtIn', { create: createLabel.value })
     : t('bindings.virtualServer.builtInProfile')
 })
 
@@ -149,8 +158,10 @@ const place = computed(() => (adds.value ? props.toAdd : member.value))
 const willCreate = computed(() => {
   const group = replacedGroup(place.value)
   if (group === null || !place.value || server.value === null) return null
-  return t('bindings.virtualServer.willCreate', {
+  const shared = together.value.length > 1
+  return t(`bindings.virtualServer.${shared ? 'willCreateShared' : 'willCreate'}`, {
     group,
+    count: together.value.length,
     own: String(place.value.scope.group),
     profile: profileOf(server.value, place.value) ?? t('common.none'),
   })
@@ -195,8 +206,8 @@ const feedback = computed(() => {
   <switch-field
     v-if="offersCreate"
     v-model:value="create"
-    :label="t('bindings.virtualServer.createGroup')"
-    :hint="t('bindings.virtualServer.createGroupHint')"
+    :label="createLabel"
+    :hint="createHint"
   />
   <n-alert
     v-if="refusedText"

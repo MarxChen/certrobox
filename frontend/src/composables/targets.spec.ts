@@ -479,6 +479,14 @@ describe('M5 WP-2b what the device offers', () => {
       expect(gainsOwnGroup(choice(www))).toBe(true)
       expect(gainsOwnGroup(choice(everywhere))).toBe(true)
       expect(gainsOwnGroup(choice(builtIn))).toBe(true)
+      // M5 WP-4u: those with the same client SSL profile get the new group too, so it only makes
+      // a difference to others.
+      const both = [{ ...create(1), used_by: ['vs', 'vs-b'] }]
+      const withProfile = member('own', 1, ['vs', 'vs-b'])
+      const withOthers = member('own', 1, ['vs', 'vs-b', 'vs-c'])
+      expect(gainsOwnGroup({ ...choice(withProfile), creates: both })).toBe(false)
+      expect(gainsOwnGroup({ ...choice(withOthers), creates: both })).toBe(true)
+      expect(gainsOwnGroup({ ...choice(builtIn), creates: both })).toBe(true)
       // The list was cut before the group in use; nothing to create; nothing picked.
       expect(gainsOwnGroup(choice())).toBe(true)
       expect(gainsOwnGroup({ ...choice(www), creates: [] })).toBe(false)
