@@ -4869,7 +4869,13 @@ R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能�
 
 內容：`backend/app/connectors/`（`fortiadc.py`、`base.py`、`devices.py`）、`agent/protocol.py`、`push/run.py`、`push/check_address.py`、`checker/certs.py`、綁定與憑證的 API（憑證版本多 `client_auth`）；前端 `directServices.ts`、`DirectPlacePicker.vue`、綁定表單與清單、推送對話框、拓撲圖、文字；`docs/connectors/fortiadc.md`、`status.md`、README。沒有 migration，沒有增減 Connector 的方法；**回滾多了「改回空白」**。不含 SAML、Health Check、Global Load Balance（WP-4o）。
 
-結果：PR #115（2026-12-31 12:00 合併，main `a29c1c3`）。crx-dev 實測 10 項通過（2026-12-31 12:08）；手動檢查 10 項待執行。
+結果：PR #115（2026-12-31 12:00 合併，main `a29c1c3`）。crx-dev 實測 10 項通過（2026-12-31 12:08）。
+
+手動檢查：
+
+- 第 5 項通過（2026-12-31 12:36，FADC-768，推送停在上傳憑證，設備未變更）。
+- Real Server SSL 的項目（第 1～4、10 項，以及第 8、9 項中 Real Server SSL 的部分）延後：後端是 Ubuntu 與 AlmaLinux，等 Linux Server 的憑證推送完成後再測（專案負責人 2026-12-31 12:26）。
+- 第 6、7 項與第 8、9 項其餘部分待執行。
 
 ## M5 WP-4s：從設備移除的確認、FortiADC 的物件名稱、SNI 開關
 
@@ -4906,3 +4912,14 @@ R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能�
 - 同名的中繼群組裡已經是同一組中繼時直接沿用，所以 WP-4s 之前的中繼不會重複匯入。
 
 內容：`backend/app/agent/`（`runner.py`、`confirm.py`）、`backend/app/connectors/fortiadc.py`（名稱、中繼群組、清理）、`backend/app/push/last_read.py`（從名稱認出到期日）；前端 `SwitchField.vue`、`cellLines.ts`、綁定表單與清單、文字；`docs/connectors/fortiadc.md`、`status.md`、README。沒有 migration，沒有增減 Connector 的方法，沒有改工作協定；**改了從設備移除的判斷與清理的範圍**。
+
+結果：PR #116（2026-12-31 12:37 合併，main `837d886`）。crx-dev 實測與手動檢查 6 項待執行。
+
+## M5 WP-4n2：設備的清單列出 DNS over TLS／HTTPS 與 Real Server SSL
+
+範圍：專案負責人 2026-12-31 12:36 的意見（FortiADC 的「從設備讀取」不能只有 Virtual Server，還要考慮 DNS over TLS）。分支 `feat/m5-wp4n2-device-list-services`，從 main `837d886` 開。
+
+- 卡片「設備上的 Virtual Server」改名「設備上使用憑證的服務」，原本的表下面加一張「DNS over TLS/HTTPS 與 Real Server SSL」。
+- 欄位：服務（Real Server SSL 的第二行是 Profile 名稱）、使用狀況（DNS 是兩個服務的埠號或未開啟；Real Server SSL 是使用它的 Virtual Server）、VDOM（設備有 VDOM 時預設顯示）、使用中憑證、狀態。
+- DNS over TLS 與 DNS over HTTPS 都沒開時，狀態是「要先在設備開啟」，因為這時設備不保留憑證，推送會停止（WP-4n）。
+- 資料在 WP-4n 已經讀到，這次只有前端：`TargetInventoryCard.vue`、`directServices.ts`、`usePushLabels.ts`、`DirectPlacePicker.vue`、文字。後端、API、migration 都沒有改。

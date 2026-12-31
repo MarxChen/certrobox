@@ -13,7 +13,7 @@ import { useI18n } from 'vue-i18n'
 import type { KnownCertificate, ScopeOption } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import DevicePlace from '@/components/push/DevicePlace.vue'
-import { DNS_TLS, SERVER_SSL, dnsPorts, optionPlace, usersOf } from '@/composables/directServices'
+import { DNS_TLS, SERVER_SSL, dnsIsOff, optionPlace, usersOf } from '@/composables/directServices'
 import { scopeKey } from '@/composables/targets'
 import { usePushLabels } from '@/composables/usePushLabels'
 
@@ -39,21 +39,9 @@ const option = computed(
   () => props.options.find((o) => scopeKey(o.scope) === picked.value) ?? null,
 )
 
-function port(name: string, value: string | null): string {
-  return value === null
-    ? t('bindings.direct.portOff', { name })
-    : t('bindings.direct.portOn', { name, port: value })
-}
-/** Which of the two DNS services are on. */
-function dnsText(of: ScopeOption): string {
-  const { dot, dohs } = dnsPorts(of)
-  return [port('DNS over TLS', dot), port('DNS over HTTPS', dohs)].join(' · ')
-}
-const dnsOff = computed(() => {
-  if (props.service !== DNS_TLS || option.value === null) return false
-  const { dot, dohs } = dnsPorts(option.value)
-  return dot === null && dohs === null
-})
+const dnsOff = computed(
+  () => props.service === DNS_TLS && option.value !== null && dnsIsOff(option.value),
+)
 
 function label(of: ScopeOption): string {
   const users = usersOf(of)
@@ -65,7 +53,7 @@ function label(of: ScopeOption): string {
     ...(props.service === SERVER_SSL && users.length === 0
       ? [t('bindings.inventory.unusedProfile')]
       : []),
-    ...(props.service === DNS_TLS ? [dnsText(of)] : []),
+    ...(props.service === DNS_TLS ? pushLabels.dnsPortLines(of) : []),
   ].join(' · ')
 }
 const choices = computed(() =>

@@ -255,7 +255,8 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 ### 畫面以 Virtual Server 為主（M5 WP-4j）
 
 - 服務 `cert_group` 在畫面上的名稱是「Virtual Server」。綁定存的仍是群組與成員，因為設備換憑證的地方就是那裡。
-- 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3、Q-4）。
+- 推送目標頁的「設備上使用憑證的服務」有兩張表。下面一張列出 DNS over TLS/HTTPS 的設定（兩個服務有沒有開、埠號）與自己建立的 Real Server SSL Profile（經由哪些 Virtual Server 使用），各自的使用中憑證與狀態（M5 WP-4n2）。DNS over TLS 與 DNS over HTTPS 都沒開時，狀態是「要先在設備開啟」。
+- 上面一張一個 Virtual Server 一列，欄位是 Virtual Server、Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3、Q-4）。
 - VDOM 一律是 Virtual Server 所在的 VDOM。內部的 `global` 只在手動填寫群組時才需要輸入，其他地方都不顯示（P-5、P-6）。
 - 綁定清單一個 Virtual Server 一列，服務欄第一行寫 `Virtual Server`、第二行寫 `(名稱)`（M5 WP-4q T-4），後面是 Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、憑證與自己的 SSL Check 狀態；群組有多張憑證（SNI）時每張一列（P-4、M5 WP-4l Q-1～Q-3、M5 WP-4m R-1）。推送目標頁與憑證明細頁相同。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
 - SSL Profile 欄第一行寫 `Client SSL`、第二行寫名稱（M5 WP-4q T-4，取代 R-2 的括號）；Real Server SSL Profile 的第一行寫 `Server SSL`（M5 WP-4n N-7）。

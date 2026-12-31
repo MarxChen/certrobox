@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import type { KnownCertificate, ScopeOption } from '@/api/targets'
 
 import type { BindingRow } from './bindingRows'
-import { SERVER_SSL, directPlace, isDirect } from './directServices'
+import { SERVER_SSL, directPlace, dnsPorts, isDirect } from './directServices'
 import { outcomeKey } from './pushJobs'
 import { serverText } from './targets'
 import {
@@ -174,6 +174,14 @@ export function usePushLabels() {
       required === null
         ? i18n.t('common.none')
         : i18n.t(`bindings.virtualServer.clientSni.${required ? 'enabled' : 'disabled'}`),
+    /** FortiADC's DNS setting: which of the two services are on, and their ports (M5 WP-4n). */
+    dnsPortLines(option: ScopeOption): string[] {
+      const { dot, dohs } = dnsPorts(option)
+      return [
+        { name: 'DNS over TLS', port: dot },
+        { name: 'DNS over HTTPS', port: dohs },
+      ].map((one) => i18n.t(`bindings.direct.${one.port === null ? 'portOff' : 'portOn'}`, one))
+    },
     /** A certificate on the device as the library knows it: "www.example.com (version 3)". */
     knownCertificate: certificateText,
     /** A member of a certificate group: its certificate, under the library's name when it is
