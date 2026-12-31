@@ -45,7 +45,6 @@ import {
   NModal,
   NSelect,
   NSpace,
-  NSwitch,
   NText,
 } from 'naive-ui'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -64,6 +63,7 @@ import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import DevicePlace from '@/components/push/DevicePlace.vue'
 import DirectPlacePicker from '@/components/push/DirectPlacePicker.vue'
+import SwitchField from '@/components/push/SwitchField.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
 import {
   addedAt,
@@ -779,14 +779,11 @@ async function save(): Promise<void> {
         >
           {{ boundText }}
         </n-alert>
-        <n-form-item :label="t(`bindings.${direct ? 'direct' : 'virtualServer'}.manual`)">
-          <div class="switch-row">
-            <n-switch v-model:value="manual" />
-            <n-text depth="3">
-              {{ t(`bindings.${direct ? 'direct' : 'virtualServer'}.manualHint`) }}
-            </n-text>
-          </div>
-        </n-form-item>
+        <switch-field
+          v-model:value="manual"
+          :label="t(`bindings.${direct ? 'direct' : 'virtualServer'}.manual`)"
+          :hint="t(`bindings.${direct ? 'direct' : 'virtualServer'}.manualHint`)"
+        />
       </template>
       <n-form-item
         v-else-if="offersInventory"
@@ -983,12 +980,6 @@ async function save(): Promise<void> {
 .pick-select {
   flex: 1;
   min-width: 0;
-}
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .others {

@@ -35,11 +35,13 @@ from app.agent.protocol import (
     Verdict,
 )
 from app.agent.runner import (
+    BINDING_VERIFIED,
     CONFIRM_NOT_COMPARED,
     CONFIRM_SERVER_GONE,
     CONFIRM_SERVER_UNREACHABLE,
     CONFIRM_WRONG_ADDRESS,
     REMOVE_NOT_CONFIRMED,
+    REMOVE_REFUSED,
     REMOVE_STILL_SERVED,
 )
 from app.agent.secrets import REVEAL, Secret
@@ -445,6 +447,10 @@ async def remove(shared: SharedConnector, gone: x509.Certificate) -> ResultMessa
     return await make_agent(shared, policy=policy).run_remove(message)
 
 
+def attempts(result: ResultMessage) -> list[int]:
+    return [0 if s.postcheck is None else len(s.postcheck.attempts) for s in result.servers]
+
+
 async def test_removal_is_checked_on_every_server(
     shared: SharedConnector, versions: Versions
 ) -> None:
@@ -471,8 +477,56 @@ async def test_removal_with_silent_servers(shared: SharedConnector, versions: Ve
     result = await remove(shared, versions.new)
     assert result.outcome is Outcome.SUCCESS, result
     assert result.warnings == [CONFIRM_SERVER_UNREACHABLE]
-    shared.servers[A].up = shared.servers[B].up = True
+
+
+async def test_removal_with_every_handshake_refused(
+    shared: SharedConnector, versions: Versions
+) -> None:
+    """WP-4s S-1: no certificate for the domain any more, so the device refuses the handshake;
+    the setting read back decides and the cleanup goes on. A management interface is tried until
+    the end of the plan: it may be restarting (S-2 is in ``test_fortiadc_sni``)."""
     assert (await push(versions, shared)).outcome is Outcome.SUCCESS
-    shared.servers[A].up = shared.servers[B].up = False
+    shared.drops = {A, B}
+    result = await remove(shared, versions.new)
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert steps(result, Step.POSTCHECK) == [(False, REMOVE_REFUSED, A), (False, REMOVE_REFUSED, B)]
+    assert steps(result, Step.VERIFY_BINDING) == [(True, None, None)]
+    assert attempts(result) == [2, 2]
+    assert result.warnings == [CONFIRM_SERVER_UNREACHABLE]
+    assert shared.calls[-1] == "cleanup"
+
+
+async def test_removal_confirmed_by_one_server_and_the_setting(
+    shared: SharedConnector, versions: Versions
+) -> None:
+    assert (await push(versions, shared)).outcome is Outcome.SUCCESS
+    shared.drops = {A}
+    result = await remove(shared, versions.new)
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert steps(result, Step.POSTCHECK) == [(False, REMOVE_REFUSED, A), (True, None, B)]
+
+
+async def test_removal_with_nobody_listening(shared: SharedConnector, versions: Versions) -> None:
+    """An address that does not answer at all is tried until the end of the plan."""
+    assert (await push(versions, shared)).outcome is Outcome.SUCCESS
+    for server in shared.servers.values():
+        server.port = 1
+    result = await remove(shared, versions.new)
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert steps(result, Step.POSTCHECK) == [
+        (False, REMOVE_NOT_CONFIRMED, A),
+        (False, REMOVE_NOT_CONFIRMED, B),
+    ]
+    assert attempts(result) == [2, 2]
+
+
+async def test_removal_whose_setting_was_not_put_back(
+    shared: SharedConnector, versions: Versions
+) -> None:
+    """S-3: nothing is deleted while the device still names the certificate."""
+    assert (await push(versions, shared)).outcome is Outcome.SUCCESS
+    shared.drops, shared.rollback_noop = {A, B}, True
     result = await remove(shared, versions.new)
     assert (result.outcome, result.code) == (Outcome.UNCONFIRMED, REMOVE_NOT_CONFIRMED), result
+    assert steps(result, Step.VERIFY_BINDING) == [(False, None, None)]
+    assert "cleanup" not in shared.calls

@@ -496,7 +496,7 @@ async def test_in_a_vdom(adc: FakeFortiADC, versions: Versions, service: str, sh
     result = await agent().run(message)
     assert result.outcome is Outcome.WRITTEN_UNCONFIRMED, result
     material = cert_material(versions.material())
-    name = object_name(material) if shared else vdom_object_name(material, VDOM)
+    name = vdom_object_name(material, GLOBAL if shared else VDOM)
     assert held(adc, service, VDOM) == name
     assert held(adc, service) == FORMER[service]
     assert name in adc.views[GLOBAL if shared else VDOM].local

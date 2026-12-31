@@ -26,7 +26,7 @@ from app.agent.protocol import AddressCheck, CheckAttempt, CheckRecord, Postchec
 from app.certs.parse import public_key_pin
 from app.checker.order import pick_leaf
 from app.probe import AddressResult, Target, probe
-from app.probe.result import OK
+from app.probe.result import HANDSHAKE_FAILED, OK
 
 # One check: the probe's own deadline (the default 60 s is meant for inspections).
 CHECK_DEADLINE_SECONDS = 30.0
@@ -85,6 +85,11 @@ def verdict_gone(addresses: Sequence[AddressCheck], absent: Collection[str]) -> 
     if all(a.leaf not in absent for a in answered):
         return Verdict.MATCH
     return Verdict.MISMATCH
+
+
+def refused(attempt: CheckAttempt) -> bool:
+    """Every address checked was reached and refused the TLS handshake."""
+    return bool(attempt.addresses) and all(a.result == HANDSHAKE_FAILED for a in attempt.addresses)
 
 
 async def check_once(
@@ -152,10 +157,13 @@ async def check_until_gone(
     plan: PostcheckPlan,
     tools: CheckTools,
     rightful: Collection[str] = (),
+    *,
+    until_refused: bool = False,
 ) -> CheckRecord:
     """After a removal: repeat with back-off until no address serves any of ``absent``.
     ``rightful`` (M5 WP-4p): public keys of the certificates the device now uses there; one of
-    ``absent`` with such a key is the certificate from before, not one left behind."""
+    ``absent`` with such a key is the certificate from before, not one left behind.
+    ``until_refused`` (M5 WP-4s): stop as well once the device refuses the handshake."""
     attempts: list[CheckAttempt] = []
     for wait in [plan.first_wait, *plan.intervals]:
         if wait > 0:
@@ -166,7 +174,7 @@ async def check_until_gone(
             judged = verdict_gone(attempt.addresses, set(absent) - back)
             attempt = attempt.model_copy(update={"verdict": judged})
         attempts.append(attempt)
-        if attempt.verdict is Verdict.MATCH:
+        if attempt.verdict is Verdict.MATCH or (until_refused and refused(attempt)):
             break
     return CheckRecord(
         expected=[], verdict=attempts[-1].verdict, attempts=attempts, absent=sorted(absent)

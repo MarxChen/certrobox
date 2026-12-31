@@ -35,8 +35,9 @@ from app.connectors.base import (
 )
 from app.models import Certificate, CertificateSite, CertVersion, Target, TargetInventory
 
-# The names CertRoboX gives on a device end in the certificate's expiry date.
-_EXPIRY_SUFFIX = re.compile(r"-(\d{8})$")
+# The names CertRoboX gives on a device end in the certificate's expiry date; after ``_`` those in a
+# VDOM of FortiADC (M5 WP-4s).
+_EXPIRY_SUFFIX = re.compile(r"[-_](\d{8})$")
 
 
 @dataclass(frozen=True)

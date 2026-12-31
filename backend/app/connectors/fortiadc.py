@@ -76,22 +76,23 @@ can use it, private key included. Write probe 7 (8.0.4, 2026-12-30): the group o
 its own and global certificates side by side; a VDOM's profile moves from a global group to one
 of its VDOM and back; a group in use is not deleted (-23).
 
-A certificate in a VDOM is named ``<short name>-<vdom>-<yyyymmdd>`` (O-8); one in ``global`` has
-its place in the name only when the plain name is taken elsewhere. An object of ours under either
-name is used again. The groups tell their place (WP-4r): in a VDOM they end with
-``_<vdom>_certgrp`` and ``_<vdom>_chaincagrp``, in ``global`` they start with ``g_``, and may have
-63 characters; the intermediates are named like their group, within 35. Groups made before keep
-their names, and are found, used and cleaned up under those.
+With virtual domains every name tells the place, in up to 63 characters: a certificate in a VDOM
+is ``<short name>_<vdom>_<yyyymmdd>``, one in ``global`` ``g_<short name>-<yyyymmdd>`` (WP-4s); in
+a VDOM groups end with ``_<vdom>_certgrp`` and ``_<vdom>_chaincagrp``, in ``global`` they start with
+``g_`` (WP-4r), and intermediates are named like them. The intermediates are where the certificate
+is, their group where the certificate group is: a VDOM's holds global intermediates too (WP-4s,
+write probe 11 on 8.0.4, 2026-12-31). Objects made before keep their names, and are found, used
+and cleaned up under those.
 
-**Not verified on a device**: changing ``https-server-cert`` (from the documentation), a push whose
-group or certificate is in a VDOM (its calls are, by the write probes) and an HA cluster (F-8). The
+**Not verified on a device**: changing ``https-server-cert`` (its call is, by write probe 10), a
+push under the names of WP-4s (its calls are, by the write probes) and an HA cluster (F-8). The
 virtual server's field that names its client SSL profile is found by its value (confirmed in the
 console on 7.6.8, 2026-12-26; its name was not recorded).
 
-Objects on the device: the certificate ``<short name>-<yyyymmdd>`` with the marker in
+Objects without virtual domains: the certificate ``<short name>-<yyyymmdd>`` with the marker in
 ``comments`` (F-9); its intermediates ``<certificate>_chainca`` (``_chainca1``, ... when there
 are several) and their group ``<certificate>_chaincagrp`` (M5 WP-4d; within 35
-characters, the only limit documented, see ``chain_base``). Before WP-4d, and still when such a
+characters, the handbook's limit, see ``chain_base``). Before WP-4d, and still when such a
 name is taken by something else, they are named after their content: ``crx-ca-<SHA-256>`` and
 ``crx-<SHA-256 of the chain>_chaincagrp``. An existing object is used again only when it is
 ours and holds the same certificate, and is never overwritten.
@@ -116,7 +117,7 @@ import ipaddress
 import json
 import re
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -180,7 +181,7 @@ FACTORY_SPKI = "AMt/qoVnNCLH+mCwpeuVgivU6fG+G5AD1seQIac+Ov4="
 FACTORY_SHA256 = "c4c76487fb786710b11aa502ef98cd753e315b92ab53842738648e9027eb3c62"
 # Written in ``comments`` of every certificate this Connector imports (F-9).
 MARKER = "Managed by CertRoboX"
-# The longest certificate name FortiADC accepts (handbook; confirmed by the probe).
+# The longest certificate name of the handbook; ``VDOM_NAME_MAX`` with virtual domains.
 NAME_MAX = 35
 CA_PREFIX = "crx-ca-"
 GROUP_PREFIX = "crx-"
@@ -192,13 +193,13 @@ GROUP_DETAIL = "intermediate_group"
 # the number the device gives the only member.
 PROFILE_GROUP_SUFFIX = "_certgrp"
 _PROFILE_ROOM = NAME_MAX - len(GROUP_PREFIX) - len(PROFILE_GROUP_SUFFIX)
-# With virtual domains the name of a group tells its place (WP-4r): what it starts with in
-# ``global``. Such a name may be longer than a certificate's: both kinds of group keep 63
-# characters, in ``global`` and in a VDOM, and are cut without an error beyond (8.0.4, write
-# probe 8 of 2026-12-31). Without virtual domains names stay as they were. An intermediate's limit
-# was not probed: within ``NAME_MAX``, with this much of a VDOM's name.
+# With virtual domains every name tells its object's place (WP-4r, WP-4s): what it starts with in
+# ``global``. Such names may be longer than the handbook says: both kinds of group keep 63
+# characters and are cut without an error beyond, certificates and intermediates keep at least 64
+# (8.0.4, write probes 8 and 11 of 2026-12-31). Without virtual domains names stay as they were.
 GLOBAL_PREFIX = "g_"
-GROUP_NAME_MAX = 63
+VDOM_NAME_MAX = 63
+# How much of a VDOM's name an intermediate's had before WP-4s.
 PLACE_MAX = 10
 CREATED_MEMBER = 1
 ROOT_VDOM = "root"
@@ -274,7 +275,7 @@ _WRITABLE_HA_STATES = frozenset({"standalone", "primary", "master"})
 
 # The token goes into an HTTP header: printable, no spaces. FortiADC documents no format.
 _TOKEN_RE = re.compile(r"^[!-~]{8,512}$")
-_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,34}$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 _OBJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9 _.()-]{0,62}$")
 # A virtual server's ``port``: up to eight ports or ranges.
 _PORTS_RE = re.compile(r"^\d{1,5}(-\d{1,5})?( \d{1,5}(-\d{1,5})?){0,7}$")
@@ -407,11 +408,22 @@ def object_name(material: CertMaterial) -> str:
     return short + suffix
 
 
-def vdom_object_name(material: CertMaterial, vdom: str) -> str:
-    """``object_name`` with the VDOM: of every certificate in a VDOM (WP-4p O-8), and with
-    ``global`` when the plain name is taken elsewhere on the device (WP-4g). When it does not
-    fit, both names are cut and an identifier is added, so two certificates or VDOMs never share
-    one."""
+def vdom_object_name(material: CertMaterial, store: str) -> str:
+    """The certificate object with virtual domains enabled (WP-4s): ``g_<short name>-<yyyymmdd>``
+    in ``global``, ``<short name>_<vdom>_<yyyymmdd>`` in a VDOM. A short name that does not fit is
+    cut and gets an identifier, so two certificates never share one."""
+    date = f"{material.not_after:%Y%m%d}"
+    before, after = (GLOBAL_PREFIX, f"-{date}") if store == GLOBAL else ("", f"_{store}_{date}")
+    short, room = material.short_name, VDOM_NAME_MAX - len(before) - len(after)
+    if len(short) > room:
+        digest = hashlib.sha256(f"{short}{after}".encode()).hexdigest()[:4]
+        short = f"{short[: room - len(digest) - 1].rstrip('-._')}-{digest}"
+    return f"{before}{short}{after}"
+
+
+def _dashed_object_name(material: CertMaterial, vdom: str) -> str:
+    """``vdom_object_name`` before WP-4s, for the certificates imported then: of every one in a
+    VDOM, and with ``global`` when the plain name was taken elsewhere on the device."""
     date = f"{material.not_after:%Y%m%d}"
     name = f"{material.short_name}-{vdom}-{date}"
     if len(name) <= NAME_MAX:
@@ -423,33 +435,73 @@ def vdom_object_name(material: CertMaterial, vdom: str) -> str:
     return f"{short}-{place}-{digest}-{date}"
 
 
-def _marks(store: str, longest: int = NAME_MAX) -> tuple[str, str]:
+def _marks(store: str) -> tuple[str, str]:
     """What the names of a place's groups start and end with (WP-4r): ``g_`` in ``global``,
-    ``_<vdom>`` in a VDOM, nothing while virtual domains are off (``store`` empty). ``longest``:
-    how long such a name may be; a VDOM's is cut only within ``NAME_MAX``."""
+    ``_<vdom>`` in a VDOM, nothing while virtual domains are off (``store`` empty)."""
     if store == GLOBAL:
         return GLOBAL_PREFIX, ""
-    place = store if longest > NAME_MAX else store[:PLACE_MAX].rstrip("-._")
-    return "", f"_{place}" if place else ""
+    return "", f"_{store}" if store else ""
 
 
-def chain_base(name: str, store: str = "", longest: int = NAME_MAX) -> str:
+def _undashed(short: str, vdom: str) -> str:
+    """The short name of an object ``_dashed_object_name`` named, with its identifier."""
+    return re.sub(rf"-{re.escape(vdom)}(-[0-9a-f]{{4}})?$", r"\1", short)
+
+
+def _short_of(name: str, store: str) -> str:
+    """The short name in certificate object ``name``, without the mark of its place: the VDOM
+    ``store`` (now, or before WP-4s) or ``global``."""
+    short = name[:-9]  # Without "-<yyyymmdd>" or "_<yyyymmdd>".
+    if store and (marked := short.removesuffix(f"_{store}")) != short:
+        return marked
+    if store and (marked := short.removeprefix(GLOBAL_PREFIX)) != short:
+        return marked
+    return short if store in ("", GLOBAL) else _undashed(short, store)
+
+
+def chain_base(name: str, store: str = "") -> str:
     """What the intermediates of certificate object ``name`` and their group are named after
     (WP-4d N-2): the name itself when it fits; else with a two-digit year; else the short name
     is cut too and gets an identifier, so two certificates never share one.
 
     ``store``: the VDOM (or ``global``) they are in, empty while virtual domains are off. It
-    marks the name (``_marks``), so the VDOM in the certificate's own name is left out."""
-    before, after = _marks(store, longest)
+    marks the name (``_marks``), so the place in the certificate's own name is left out. The
+    group of a VDOM may belong to a certificate in ``global`` (WP-4s S-6)."""
+    before, after = _marks(store)
+    longest = VDOM_NAME_MAX if store else NAME_MAX
     room = longest - len(GROUP_SUFFIX) - len(before) - len(after)
-    short, date = name[:-9], name[-8:]  # "<short name>-<yyyymmdd>"
-    if after:
-        # As ``vdom_object_name`` writes it: an identifier may follow.
-        short = re.sub(rf"-{re.escape(store)}(-[0-9a-f]{{4}})?$", r"\1", short)
-    if after in ("", f"_{store}"):
+    short, date = _short_of(name, store), name[-8:]
+    for day in (date, date[2:]):
+        if len(short) + 1 + len(day) <= room:
+            return f"{before}{short}-{day}{after}"
+    return _cut_base(name, store, short, date, room)
+
+
+def _former_ca_base(name: str, store: str) -> str:
+    """``chain_base`` of the intermediates imported before WP-4s: within ``NAME_MAX``, with only
+    the start of a long VDOM name."""
+    short, date = name[:-9], name[-8:]
+    if store != GLOBAL:
+        short = _undashed(short, store)
+    before, after = _marks(store if store == GLOBAL else store[:PLACE_MAX].rstrip("-._"))
+    room = NAME_MAX - len(GROUP_SUFFIX) - len(before) - len(after)
+    if store == GLOBAL or after == f"_{store}":
         for day in (date, date[2:]):
             if len(short) + 1 + len(day) <= room:
                 return f"{before}{short}-{day}{after}"
+    return _cut_base(name, store, short, date, room, marks=(before, after))
+
+
+def _cut_base(
+    name: str,
+    store: str,
+    short: str,
+    date: str,
+    room: int,
+    *,
+    marks: tuple[str, str] | None = None,
+) -> str:
+    before, after = marks or _marks(store)
     digest = hashlib.sha256((f"{store}:{name}" if store else name).encode()).hexdigest()[:4]
     cut = short[: room - len(digest) - len(date[2:]) - 2].rstrip("-._")
     return f"{before}{cut}-{digest}-{date[2:]}{after}"
@@ -462,9 +514,17 @@ def ca_names(name: str, count: int, store: str = "") -> list[str]:
 
 
 def group_name(name: str, store: str = "") -> str:
-    """The intermediate CA group of certificate object ``name``; longer than its intermediates'
-    names may be when it tells its place."""
-    return chain_base(name, store, GROUP_NAME_MAX if store else NAME_MAX) + GROUP_SUFFIX
+    """The intermediate CA group, in ``store``, of certificate object ``name``."""
+    return chain_base(name, store) + GROUP_SUFFIX
+
+
+def _ca_bases(name: str, store: str) -> set[str]:
+    """What the intermediates of certificate object ``name`` may be named after, now or before
+    WP-4s, when their group is in ``store``: they may be in ``global`` (S-6)."""
+    places = {store, GLOBAL} if store else set()
+    return {chain_base(name)} | {
+        base(name, place) for place in places for base in (chain_base, _former_ca_base)
+    }
 
 
 def content_ca_name(cert: x509.Certificate, store: str = "") -> str:
@@ -482,17 +542,17 @@ def content_group_name(chain: Sequence[x509.Certificate], store: str = "") -> st
     content = "".join(_sha256(c) for c in chain)
     if store:
         content = f"{store}:{content}"
-    before, after = _marks(store, GROUP_NAME_MAX)
+    before, after = _marks(store)
     digest = hashlib.sha256(content.encode()).hexdigest()
     return f"{before}{GROUP_PREFIX}{digest[:16]}{after}{GROUP_SUFFIX}"
 
 
-def _our_ca(name: str, base: str | None) -> bool:
-    """An intermediate this Connector imported, by its name: after its content, or after the
-    certificate whose names start with ``base``."""
+def _our_ca(name: str, bases: Collection[str]) -> bool:
+    """An intermediate this Connector imported, by its name: after its content, or after a
+    certificate whose names start with one of ``bases``."""
     if name.startswith(CA_PREFIX):
         return True
-    return base is not None and re.fullmatch(rf"{re.escape(base + CA_SUFFIX)}\d*", name) is not None
+    return any(re.fullmatch(rf"{re.escape(base + CA_SUFFIX)}\d*", name) for base in bases)
 
 
 def profile_group_name(profile: str, vdom: str = "") -> str:
@@ -502,10 +562,10 @@ def profile_group_name(profile: str, vdom: str = "") -> str:
 
     ``vdom`` when virtual domains are enabled (WP-4p O-6): profiles of two VDOMs may have one
     name, certificate groups may not. It is at the end (WP-4r), always whole, and the name may be
-    longer (``GROUP_NAME_MAX``). ``_created_names`` has the names of before."""
+    longer (``VDOM_NAME_MAX``). ``_created_names`` has the names of before."""
     if vdom:
         name = f"{profile}_{vdom}"
-        room = GROUP_NAME_MAX - NAME_MAX + _PROFILE_ROOM
+        room = VDOM_NAME_MAX - NAME_MAX + _PROFILE_ROOM
         if len(name) > room or not _PLAIN_RE.fullmatch(name):
             digest = hashlib.sha256(f"{vdom}:{profile}".encode()).hexdigest()[:4]
             cut = profile[: room - len(digest) - len(vdom) - 2].rstrip("-._ ")
@@ -557,6 +617,11 @@ def _holds(entry: Mapping[str, Any], cert: x509.Certificate) -> bool:
         and sha1 == cert.fingerprint(hashes.SHA1()).hex()  # noqa: S303
         and _text(entry.get("pin-sha256")) == public_key_pin(cert)
     )
+
+
+def _same_chain(entries: Sequence[Mapping[str, Any]], chain: Sequence[x509.Certificate]) -> bool:
+    """The device's intermediates are those of ``chain``, no more and no less."""
+    return len(entries) == len(chain) and all(any(_holds(e, c) for e in entries) for c in chain)
 
 
 def _is_self_signed(cert: x509.Certificate) -> bool:
@@ -1524,29 +1589,49 @@ class FortiADCConnector:
     async def _chain(
         self,
         target: TargetInfo,
-        vdom: str | None,
+        home: str | None,
         store: str,
+        view: str | None,
+        place: str,
         certificate: str,
         chain: Sequence[x509.Certificate],
     ) -> str:
         """The intermediates of the certificate object and their group on the device; returns
-        the group. A name taken by something else (the chain was replaced since, or an object
-        made by hand) is left alone: the content's name is used instead. ``store``: the VDOM
-        (or ``global``) that gets them, empty while virtual domains are off."""
-        present = _by_key(await self._list(target, _CA, vdom))
+        the group. A group of that name with the same intermediates is used as it is, whatever
+        they are called. A name taken by something else (the chain was replaced since, or an
+        object made by hand) is left alone: the content's name is used instead.
+
+        ``home`` and ``store``: the view and the VDOM (or ``global``) of the certificate, which
+        get the intermediates; ``view`` and ``place``: those of the group, which a VDOM fills
+        with global intermediates too (WP-4s S-6, write probe 11). ``store`` and ``place`` are
+        empty while virtual domains are off."""
+        seen = _by_key(await self._list(target, _CA, view))
+        groups = _by_key(await self._list(target, _CA_GROUP, view))
+        group, by_content = group_name(certificate, place), content_group_name(chain, place)
+        held: dict[str, set[str]] = {}
+        for name in (group, by_content):
+            if name in groups:
+                members = await self._members(target, _CA_GROUP, view, name)
+                held[name] = {_text(m.get("intmed_ca")) for m in members}
+                if _same_chain([seen.get(m, {}) for m in held[name]], chain):
+                    return name
+        present = _by_key(await self._list(target, _CA, home))
+        taken = await self._elsewhere(target, _CA, home) if store else set()
+
+        def free(name: str, cert: x509.Certificate) -> bool:
+            return _holds(present[name], cert) if name in present else name not in taken
+
         names = [
-            name
-            if name not in present or _holds(present[name], cert)
-            else content_ca_name(cert, store)
+            name if free(name, cert) else content_ca_name(cert, store)
             for name, cert in zip(ca_names(certificate, len(chain), store), chain, strict=True)
         ]
-        group = group_name(certificate, store)
-        if group in _by_key(await self._list(target, _CA_GROUP, vdom)):
-            members = await self._members(target, _CA_GROUP, vdom, group)
-            if not {_text(m.get("intmed_ca")) for m in members} <= set(names):
-                group = content_group_name(chain, store)
-        await self._intermediates(target, vdom, store, dict(zip(names, chain, strict=True)))
-        await self._ensure_group(target, vdom, group, names)
+        if group in groups:
+            if not held[group] <= set(names):
+                group = by_content
+        elif place and group in await self._elsewhere(target, _CA_GROUP, view):
+            group = by_content
+        await self._intermediates(target, home, store, dict(zip(names, chain, strict=True)))
+        await self._ensure_group(target, view, group, names)
         return group
 
     async def _intermediates(
@@ -1729,42 +1814,23 @@ class FortiADCConnector:
         store: str,
         material: CertMaterial,
         leaf: x509.Certificate,
-        chain_length: int,
     ) -> tuple[str, bool]:
         """(the certificate object's name, whether it is there already: ours, with the same
-        certificate). With virtual domains a certificate in a VDOM has the VDOM's name in its own
-        (WP-4p O-8). One in ``global`` only when another place uses the plain name, for the
-        certificate or its chain (WP-4g). Refused before anything is written when no name is
-        left."""
-        names = [object_name(material)]
-        if store:
-            names.append(vdom_object_name(material, store))
-        if not all(_NAME_RE.fullmatch(name) for name in names):
+        certificate). With virtual domains the name tells the place (WP-4s S-4, S-5). Refused
+        before anything is written when the name is taken, anywhere on the device."""
+        name = vdom_object_name(material, store) if store else object_name(material)
+        if not _NAME_RE.fullmatch(name):
             raise ConnectorError(DEVICE_REJECTED, "certificate name not accepted by FortiADC")
         own = await self._own(target, _LOCAL, vdom)
-        # Under the plain name too: a VDOM's from before WP-4p stays as it is.
-        for name in names:
-            entry = own.get(name, {})
+        # Under its names of before too: what is on the device is not renamed (S-8).
+        former = [object_name(material), _dashed_object_name(material, store)] if store else []
+        for known in (name, *former):
+            entry = own.get(known, {})
             if _text(entry.get("comments")) == MARKER and _holds(entry, leaf):
-                return name, True
-        if store not in ("", GLOBAL):
-            del names[0]
-        if store and names[0] not in own:
-            certificates = await self._elsewhere(target, _LOCAL, vdom)
-            cas = await self._elsewhere(target, _CA, vdom)
-            groups = await self._elsewhere(target, _CA_GROUP, vdom)
-            for name in names:
-                if name in own or name in certificates:
-                    continue
-                if chain_length and (
-                    group_name(name, store) in groups
-                    or cas & set(ca_names(name, chain_length, store))
-                ):
-                    continue
-                return name, False
-        elif names[0] not in own:
-            return names[0], False
-        raise ConnectorError(DEVICE_REJECTED, "an object with this name already exists")
+                return known, True
+        if name in own or (store and name in await self._elsewhere(target, _LOCAL, vdom)):
+            raise ConnectorError(DEVICE_REJECTED, "an object with this name already exists")
+        return name, False
 
     async def upload(
         self, target: TargetInfo, service: str, material: CertMaterial
@@ -1795,8 +1861,10 @@ class FortiADCConnector:
             # Neither setting can name intermediates (N-13): the group field of the profile is
             # for C3D only, and is not kept without it (8.0.4, write probe 9).
             chain = []
-        name, existing = await self._name(target, home, store, material, leaf, len(chain))
-        group = await self._chain(target, home, store, name, chain) if chain else ""
+        name, existing = await self._name(target, home, store, material, leaf)
+        # S-6: the intermediates are where the certificate is, their group where it is used.
+        place = (vdom or GLOBAL) if store else ""
+        group = await self._chain(target, home, store, vdom, place, name, chain) if chain else ""
         if not existing:
             try:
                 await self._import(target, home, store, name, leaf, material)
@@ -1869,9 +1937,14 @@ class FortiADCConnector:
         # rollback is unknown, so leave the groups alone.
         unknown = any(k.object_name in ours and GROUP_DETAIL not in k.details for k in keep)
         if deleted and not unknown:
+            # WP-4s S-6: a global certificate's groups may be in any VDOM that used it.
             divided = _enabled(settings.get("vdom-admin"))
-            store = (home or GLOBAL) if divided else ""
-            await self._drop_groups(target, home, store, groups, deleted)
+            others = await self._vdoms(target) if divided and home is None else []
+            for place in dict.fromkeys((home, vdom, *others)):
+                store = (place or GLOBAL) if divided else ""
+                await self._drop_groups(
+                    target, place, store, groups, deleted, by_content=place in (home, vdom)
+                )
         return deleted
 
     async def _used_by_vdoms(self, target: TargetInfo) -> tuple[set[str], set[str]]:
@@ -1898,33 +1971,37 @@ class FortiADCConnector:
         store: str,
         kept: set[str],
         deleted: Sequence[str],
+        *,
+        by_content: bool,
     ) -> None:
-        """Delete our intermediate CA groups that are neither kept nor in use (the device
-        refuses those), then their intermediates of ours that no other group holds. Neither has
-        a comment to mark it: ours are the groups named after a certificate just ``deleted``,
-        when they hold nothing but intermediates of ours (WP-4d N-4), and those named after
-        their content."""
-        # As they are named now, and before WP-4r.
-        bases = {
-            group_name(name, place): chain_base(name, place)
-            for name in deleted
-            for place in ("", store)
-        }
+        """Delete our intermediate CA groups of a place that are neither kept nor in use (the
+        device refuses those), then their intermediates of ours that no other group holds.
+        Neither has a comment to mark it: ours are the groups named after a certificate just
+        ``deleted``, when they hold nothing but intermediates of ours (WP-4d N-4), and, with
+        ``by_content``, those named after their content."""
+        # As they are named now, and before WP-4r and WP-4s.
+        bases: dict[str, set[str]] = {}
+        for name in deleted:
+            for place in ("", store):
+                bases.setdefault(group_name(name, place), set()).update(_ca_bases(name, store))
         for group in await self._own(target, _CA_GROUP, vdom):
-            base = bases.get(group)
-            if group in kept or (base is None and not _OUR_GROUP_RE.fullmatch(group)):
+            named = bases.get(group)
+            if group in kept or (
+                named is None and not (by_content and _OUR_GROUP_RE.fullmatch(group))
+            ):
                 continue
             members = [
                 _text(m.get("intmed_ca"))
                 for m in await self._members(target, _CA_GROUP, vdom, group)
             ]
-            ours = [n for n in members if _our_ca(n, base)]
-            if base is not None and ours != members:
+            ours = [n for n in members if _our_ca(n, named or ())]
+            if named is not None and ours != members:
                 continue
             if not await self._delete(target, _CA_GROUP, vdom, group):
                 continue
+            own = await self._own(target, _CA, vdom)
             for name in ours:
-                await self._delete(target, _CA, vdom, name)
+                await self._delete(target, _CA, vdom if name in own else None, name)
 
     # --- what the device offers (F-6) -----------------------------------------------------------
 

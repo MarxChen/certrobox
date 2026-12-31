@@ -14,7 +14,7 @@ import type { CertVersion } from '@/api/certificates'
 import { targetsApi, type Binding } from '@/api/targets'
 import ActionButton from '@/components/ActionButton.vue'
 import CardHeader from '@/components/CardHeader.vue'
-import { cellLines } from '@/components/cellLines'
+import { namedLines } from '@/components/cellLines'
 import PushDialog from '@/components/push/PushDialog.vue'
 import { useBindingCheck } from '@/components/push/useBindingCheck'
 import TableColumnSettings from '@/components/table-columns/TableColumnSettings.vue'
@@ -93,14 +93,14 @@ const columns = (): TableColumnDef<BindingRow>[] => [
     defaultVisible: true,
     // Room for a virtual server's name with its VDOM.
     defaultWidth: hasServers.value ? 220 : 120,
-    render: (row) => cellLines(pushLabels.rowLines(row)),
+    render: (row) => namedLines(pushLabels.rowLines(row)),
   },
   {
     key: 'ssl_profile',
     title: t('bindings.virtualServer.sslProfile'),
     defaultVisible: hasServers.value,
     defaultWidth: 220,
-    render: (row) => cellLines(pushLabels.rowProfile(row)),
+    render: (row) => namedLines(pushLabels.rowProfile(row)),
   },
   {
     key: 'version',

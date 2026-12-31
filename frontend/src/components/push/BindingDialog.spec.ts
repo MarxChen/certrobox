@@ -416,8 +416,8 @@ describe('M5 WP-4j adding a FortiADC binding by virtual server', () => {
 })
 
 describe('M5 WP-4k adding a certificate for another domain (SNI)', () => {
-  const ADD = '加一張其他網域的憑證（SNI）'
-  /** The switch after its label (the hint names it too, elsewhere). */
+  const ADD = 'SNI-加一張其他網域憑證'
+  /** The first switch of the form: the one of `ADD`, unless a group can be created. */
   async function toggle(): Promise<void> {
     const [first] = el.querySelectorAll<HTMLElement>('[role="switch"]')
     first?.click()
@@ -428,7 +428,15 @@ describe('M5 WP-4k adding a certificate for another domain (SNI)', () => {
     await open([BOUND])
     expect(text()).not.toContain(ADD)
     await pick(1, 'vd1: www-vs')
-    expect(text()).toContain(ADD)
+    // WP-4s S-9: the switch, its text after it, what it means below.
+    const [field] = el.querySelectorAll('.switch-field')
+    expect([...(field?.children ?? [])].map((c) => c.textContent)).toEqual([
+      ADD,
+      expect.stringMatching(/^關閉：更換使用中的憑證。開啟：/),
+    ])
+    expect(field?.querySelector('.switch-line')?.firstElementChild?.getAttribute('role')).toBe(
+      'switch',
+    )
     expect(text()).toContain('這個 Virtual Server 已經綁定憑證')
     await toggle()
     // Another binding, not a change of the one there.
@@ -701,7 +709,7 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     expect(text()).toContain(
       '不能為這個 Virtual Server 建立自己的憑證群組，因為 api-vs (vd1) 也使用它的 Client SSL Profile「p2」',
     )
-    expect(text()).not.toContain('（開啟：這個 Virtual Server 改用自己的憑證群組')
+    expect(text()).not.toContain('開啟：這個 Virtual Server 改用自己的憑證群組')
     // The shared group can still be changed.
     await save('新增')
     expect(sent()).toMatchObject({ scope: SHARED })
@@ -727,7 +735,7 @@ describe('M5 WP-4p a certificate group of its own, and where the certificate is 
     expect(selects()[3]?.dataset.value).toBe('vdom')
     expect(text()).toContain('設備上的名稱會加上 VDOM')
     await pick(3, 'global')
-    expect(text()).toContain('設備上的名稱不加 VDOM')
+    expect(text()).toContain('設備上的名稱以 g_ 開頭')
     await save('新增')
     expect(sent()).toMatchObject({ scope: own(1), shared_store: true })
   })

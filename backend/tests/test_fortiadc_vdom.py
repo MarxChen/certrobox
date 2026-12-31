@@ -4,6 +4,7 @@ against the in-process fake, which follows write probes 4 and 5 (8.0.4, 2026-12-
 Names are unique on the whole device, and the objects of ``global`` are seen by every VDOM.
 """
 
+import re
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 
@@ -23,9 +24,10 @@ from app.connectors.base import (
 )
 from app.connectors.fortiadc import (
     GROUP_DETAIL,
-    GROUP_NAME_MAX,
-    NAME_MAX,
+    VDOM_NAME_MAX,
     ca_names,
+    content_ca_name,
+    content_group_name,
     group_name,
     object_name,
     profile_group_name,
@@ -94,49 +96,48 @@ NOTHING: tuple[set[str], set[str], set[str]] = (set(), set(), set())
 
 
 def test_the_name_with_the_vdom(versions: Versions) -> None:
+    """WP-4s S-4, S-5, S-7."""
     material = replace(
         cert_material(versions.material()),
         short_name="www",
         not_after=datetime(2027, 3, 25, tzinfo=UTC),
     )
-    assert vdom_object_name(material, "804-vd1") == "www-804-vd1-20270325"
-    assert vdom_object_name(material, GLOBAL) == "www-global-20270325"
-    # Too long: both names are cut, with an identifier, so none is shared.
+    assert vdom_object_name(material, "804-vd1") == "www_804-vd1_20270325"
+    assert vdom_object_name(material, GLOBAL) == "g_www-20270325"
+    # Longer than the handbook's 35 characters.
+    test = replace(material, short_name="wp5-aia-crx-dev-test-6e1990")
+    assert vdom_object_name(test, "804-vd1") == "wp5-aia-crx-dev-test-6e1990_804-vd1_20270325"
+    # Longer than 63: only the certificate's name is cut, with an identifier, so none is shared.
     long = [
-        replace(material, short_name=short)
-        for short in ("wp5-aia-crx-dev-test-6e1990", "wp5-aia-crx-dev-test-6e1991")
+        replace(material, short_name="wp5-aia-crx-dev-test-" + "x" * 40 + end) for end in ("1", "2")
     ]
     places = ("804-vd1", "customer-with-a-long-name-aaaaa", "customer-with-a-long-name-aaaab")
-    names = [vdom_object_name(m, vdom) for m in long for vdom in places]
-    assert len(set(names)) == 6
-    assert names[0].startswith("wp5-aia-crx-d-804-vd1-")
+    names = [vdom_object_name(m, vdom) for m in long for vdom in (*places, GLOBAL)]
+    assert len(set(names)) == 8
+    assert re.fullmatch(r"wp5-aia-crx-dev-test-x+-[0-9a-f]{4}_804-vd1_20270325", names[0])
+    assert re.fullmatch(r"g_wp5-aia-crx-dev-test-x+-[0-9a-f]{4}-20270325", names[3])
     for name in names:
-        assert len(name) <= NAME_MAX
-        assert name.endswith("-20270325")
+        assert len(name) <= VDOM_NAME_MAX
 
 
 def test_the_groups_tell_their_place() -> None:
     """WP-4r: ``_<vdom>`` at the end in a VDOM, ``g_`` in front in ``global``; the certificate's
-    own name, which has the VDOM before the date, does not repeat it."""
-    name = "www-804-vd1-20270304"
-    assert group_name(name, "804-vd1") == "www-20270304_804-vd1_chaincagrp"
-    assert ca_names(name, 1, "804-vd1") == ["www-20270304_804-vd1_chainca"]
-    assert group_name("www-20270304", GLOBAL) == "g_www-20270304_chaincagrp"
-    assert ca_names("www-20270304", 2, GLOBAL) == [
-        "g_www-20270304_chainca1",
-        "g_www-20270304_chainca2",
-    ]
+    own name, which tells its place too, does not repeat it."""
+    # As a certificate is named now, before WP-4s, and cut for its VDOM then.
+    for name, start in (
+        ("www_804-vd1_20270304", "www"),
+        ("www-804-vd1-20270304", "www"),
+        ("wp4-crx-dev-804-vd1-8f3a-20270304", "wp4-crx-dev-8f3a"),
+    ):
+        assert group_name(name, "804-vd1") == f"{start}-20270304_804-vd1_chaincagrp"
+        assert ca_names(name, 1, "804-vd1") == [f"{start}-20270304_804-vd1_chainca"]
+    for name in ("g_www-20270304", "www-20270304"):
+        assert group_name(name, GLOBAL) == "g_www-20270304_chaincagrp"
+        assert ca_names(name, 2, GLOBAL) == ["g_www-20270304_chainca1", "g_www-20270304_chainca2"]
+        # WP-4s S-6: a certificate in ``global``, its group in the VDOM.
+        assert group_name(name, "804-vd1") == "www-20270304_804-vd1_chaincagrp"
     # Without virtual domains as before.
     assert group_name("www-20270304") == "www-20270304_chaincagrp"
-    # The name of a certificate cut for its VDOM: its identifier stays.
-    assert group_name("wp4-crx-dev-804-vd1-8f3a-20270304", "804-vd1") == (
-        "wp4-crx-dev-8f3a-20270304_804-vd1_chaincagrp"
-    )
-    # A group may have 63 characters (probe 8), an intermediate 35: there a two-digit year, then
-    # the short name is cut and gets an identifier, and up to ten characters of the place stay.
-    shop = "shop-main-804-vd1-20270304"
-    assert group_name(shop, "804-vd1") == "shop-main-20270304_804-vd1_chaincagrp"
-    assert ca_names(shop, 1, "804-vd1") == ["shop-main-270304_804-vd1_chainca"]
     cases = [
         (f"wp4-crx-dev-test-{end}-20270304", place)
         for end in ("02dd56", "02dd57")
@@ -146,13 +147,14 @@ def test_the_groups_tell_their_place() -> None:
     assert len(set(groups)) == len(cases)
     assert groups[0] == "wp4-crx-dev-test-02dd56-20270304_804-vd1_chaincagrp"
     assert groups[1] == "g_wp4-crx-dev-test-02dd56-20270304_chaincagrp"
+    # Too long: a two-digit year, then the short name is cut and gets an identifier.
     assert groups[2].endswith("-270304_customer-with-a-long-name-aaaaa_chaincagrp")
     intermediates = [ca_names(certificate, 12, place) for certificate, place in cases]
     assert len({ca for names in intermediates for ca in names}) == 12 * len(cases)
-    assert intermediates[2][0].endswith("-270304_customer-w_chainca1")
     for group, names in zip(groups, intermediates, strict=True):
-        assert len(group) <= GROUP_NAME_MAX
-        assert all(len(ca) <= NAME_MAX for ca in names)
+        assert names[0] == group.removesuffix("grp") + "1"
+        assert len(group) <= VDOM_NAME_MAX
+        assert all(len(ca) <= VDOM_NAME_MAX for ca in names)
 
 
 # --- one certificate in several places ------------------------------------------------------------
@@ -173,7 +175,7 @@ async def test_each_place_has_its_own_objects(
     result = await agent().run(job(versions, adc, "management"))
     assert result.outcome is Outcome.SUCCESS, result
     third = adc.settings["https-server-cert"]
-    assert third == object_name(material)
+    assert third == vdom_object_name(material, GLOBAL)
     # Only the uploads name ``global``; the marker and the group are written without a VDOM.
     assert views_written(adc) == {GLOBAL, None}
     assert {q for m, _, q, _ in adc.requests if m == "GET" and f"vdom={GLOBAL}" in q} == set()
@@ -206,14 +208,15 @@ async def test_a_vdom_does_not_use_the_global_certificate(
     adc.enable_vdoms(VDOM)
     material = cert_material(versions.material())
     assert (await agent().run(job(versions, adc, "management"))).outcome is Outcome.SUCCESS
-    assert adc.settings["https-server-cert"] == object_name(material)
+    assert adc.settings["https-server-cert"] == vdom_object_name(material, GLOBAL)
     name = await push(adc, versions, VDOM)
     assert name == vdom_object_name(material, VDOM)
     assert owned(adc, VDOM) == chain_of(name, VDOM)
 
 
 async def test_a_second_push_uses_what_is_there(adc: FakeFortiADC, versions: Versions) -> None:
-    """No second copy; nor of one from before WP-4p, whose name does not have the VDOM (O-8)."""
+    """No second copy; nor of one from before WP-4p, whose name does not have the VDOM (O-8), or
+    before WP-4s, whose name and whose intermediate's had other marks (S-8)."""
     adc.enable_vdoms(VDOM)
     name = await push(adc, versions, VDOM)
     adc.member(VDOM).update(member(FACTORY))
@@ -221,44 +224,62 @@ async def test_a_second_push_uses_what_is_there(adc: FakeFortiADC, versions: Ver
     assert owned(adc, VDOM) == chain_of(name, VDOM)
     assert len(adc.imported) == 1
     view = adc.views[VDOM]
-    older = object_name(cert_material(versions.material()))
-    view.local[older] = view.local.pop(name)
-    adc.member(VDOM).update(member(FACTORY))
-    assert await push(adc, versions, VDOM) == older
+    plain = object_name(cert_material(versions.material()))
+    [ca], [group] = view.cas, view.ca_groups
+    view.cas = {"older_vd-a_chainca": view.cas[ca]}
+    view.ca_groups = {group: {"1": "older_vd-a_chainca"}}
+    for older in (plain, f"{plain[:-9]}-{VDOM}{plain[-9:]}"):
+        view.local = {older: view.local.popitem()[1]}
+        adc.member(VDOM).update(member(FACTORY))
+        assert await push(adc, versions, VDOM) == older
+        assert adc.member(VDOM) == member(older, group)
+        assert owned(adc, VDOM) == ({older}, {"older_vd-a_chainca"}, {group})
     assert len(adc.imported) == 1
 
 
-@pytest.mark.parametrize("kind", ["local", "cas", "ca_groups"])
-async def test_a_name_taken_elsewhere(adc: FakeFortiADC, versions: Versions, kind: str) -> None:
-    """The certificate's own name, or one its chain would get. In ``global`` there is another
-    name left, in a VDOM there is none."""
+async def test_cleanup_knows_the_names_of_before(adc: FakeFortiADC, versions: Versions) -> None:
+    """S-8: a certificate, an intermediate and a group named before WP-4s are deleted. The names
+    were taken from the code of then."""
+    adc.enable_vdoms(VDOM)
+    old = "shop-main-vd-a-20270304"
+    group, ca = "shop-main-20270304_vd-a_chaincagrp", "shop-main-20270304_vd-a_chainca"
+    long = "wp5-aia-crx-dev-t-vd-a-9f3a-20270304"
+    long_ca = "wp5-aia-05ae-270304_vd-a_chainca"
+    assert group_name(long, VDOM) == "wp5-aia-crx-dev-t-9f3a-20270304_vd-a_chaincagrp"
+    view = adc.views[VDOM]
+    adc.add_local(old, versions.old, versions.old_key, comments=MARKER, vdom=VDOM)
+    adc.add_local(long, versions.new, versions.new_key, comments=MARKER, vdom=VDOM)
+    view.cas = {ca: versions.pki.inter, long_ca: versions.pki.inter}
+    view.ca_groups = {group: {"1": ca}, group_name(long, VDOM): {"1": long_ca}}
+    deleted = await connector().cleanup(target(adc, scope_of(VDOM)), "cert_group", [])
+    assert deleted == [old, long]
+    assert owned(adc, VDOM) == NOTHING
+
+
+@pytest.mark.parametrize("place", [GLOBAL, VDOM])
+async def test_a_name_taken_elsewhere(adc: FakeFortiADC, versions: Versions, place: str) -> None:
+    """Names are unique on the device. G-4: the certificate's own name taken in another VDOM is
+    refused before anything is written; its chain is then named after its content."""
     adc.enable_vdoms(VDOM, OTHER)
+    share_group(adc, OTHER)
     material = cert_material(versions.material())
-    plain = object_name(material)
-
-    def take(vdom: str, name: str, place: str) -> None:
-        """In ``vdom``: what the certificate ``name`` would need in ``place``."""
-        if kind == "local":
-            adc.add_local(name, versions.old, versions.old_key, vdom=vdom)
-        elif kind == "cas":
-            adc.views[vdom].cas[ca_names(name, 1, place)[0]] = versions.pki.root
-        else:
-            adc.views[vdom].ca_groups[group_name(name, place)] = {}
-
-    take(OTHER, plain, GLOBAL)
-    share_group(adc, VDOM)
-    obj = await connector().upload(target(adc, SHARED_SCOPE), "cert_group", material)
-    name = vdom_object_name(material, GLOBAL)
-    assert (obj.object_name, obj.details) == (name, {GROUP_DETAIL: group_name(name, GLOBAL)})
-
-    # G-4: refused before anything is written.
-    t = target(adc, scope_of(VDOM))
-    take(ROOT, vdom_object_name(material, VDOM), VDOM)
+    name = vdom_object_name(material, place)
+    t = target(adc, SHARED_SCOPE if place == GLOBAL else scope_of(VDOM))
+    adc.add_local(name, versions.old, versions.old_key, vdom=OTHER)
     adc.requests.clear()
     with pytest.raises(ConnectorError) as exc:
         await connector().upload(t, "cert_group", material)
     assert exc.value.code == DEVICE_REJECTED
     assert writes(adc) == []
+
+    del adc.views[OTHER].local[name]
+    adc.views[OTHER].cas[ca_names(name, 1, place)[0]] = versions.pki.root
+    adc.views[OTHER].ca_groups[group_name(name, place)] = {}
+    obj = await connector().upload(t, "cert_group", material)
+    inter = versions.pki.inter
+    group = content_group_name([inter], place)
+    assert (obj.object_name, obj.details) == (name, {GROUP_DETAIL: group})
+    assert adc.views[place].ca_groups == {group: {"1": content_ca_name(inter, place)}}
 
 
 async def test_replaced_chains_in_two_vdoms(adc: FakeFortiADC, versions: Versions) -> None:
@@ -312,7 +333,7 @@ async def test_a_global_group_changes_every_vdom_at_once(
 
     adc.imported.clear()
     name = await pushed(adc, versions, SHARED_SCOPE)
-    assert name == object_name(cert_material(versions.material()))
+    assert name == vdom_object_name(cert_material(versions.material()), GLOBAL)
     assert (entry["local_cert"], entry["intermediate_cag"]) == (name, group_name(name, GLOBAL))
     assert owned(adc, GLOBAL) == chain_of(name, GLOBAL)
     # Whichever VDOM's virtual server is asked.

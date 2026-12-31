@@ -54,6 +54,7 @@ from app.agent.confirm import (
     check_until_match,
     check_with_leaves,
     public_keys,
+    refused,
 )
 from app.agent.decision import (
     Next,
@@ -145,6 +146,8 @@ REMOVE_ALREADY_DEFAULT = "remove_already_default"
 REMOVE_NOT_OURS = "remove_not_ours"
 REMOVE_STILL_SERVED = "remove_still_served"
 REMOVE_NOT_CONFIRMED = "remove_not_confirmed"
+# M5 WP-4s: the address answers and refuses the TLS handshake after the removal.
+REMOVE_REFUSED = "remove_refused"
 REMOVE_UNVERIFIED_BEFORE = "remove_unverified_before"
 CLEANUP_FAILED = "cleanup_failed"
 # M5 WP-2b: the Connector has no ``inventory()``.
@@ -454,7 +457,9 @@ class Agent:
         Refused before any change when the device shows a certificate that is not one of the
         job's (``remove_not_ours``). Nothing is rolled back: putting the certificate back would
         undo what the person asked for, so a removal that cannot be confirmed is ``unconfirmed``
-        for a person to look at (R-c). A cleanup failure is only a warning."""
+        for a person to look at (R-c). When the address does not answer after the change, the
+        setting read back decides (M5 WP-4s): put back is ``written_unconfirmed`` with
+        ``binding_verified``, and the cleanup goes on. A cleanup failure is only a warning."""
         deps = self._deps
         remove = job.remove
         started_at = deps.clock()
@@ -686,23 +691,29 @@ class Agent:
                 )
             record(Step.REMOVE, started, True)
 
-            verified: str | None = None
-            if restores and not checks:
-                # As a push without an SSL Check address (WP-3b B-2): read the setting back.
+            # The management API may present the factory certificate from now on (R-d).
+            after = _with_default_pin(target, current)
+
+            async def put_back() -> bool:
+                """The device's setting is the one from before the push (or the default)."""
                 started = deps.clock()
                 try:
-                    again = await connector.read_binding(target, remove.service)
+                    again = await connector.read_binding(after, remove.service)
                 except ConnectorError as error:
                     record(Step.VERIFY_BINDING, started, False, error.code)
-                else:
-                    back_again = undoes and REPLACED_DETAIL in again.details
-                    if (
-                        back_again
-                        or _same_object(again, default)
-                        or (added and again.object_name is None)
-                    ):
-                        verified = BINDING_VERIFIED
-                    record(Step.VERIFY_BINDING, started, verified is not None)
+                    return False
+                back = (
+                    (undoes and REPLACED_DETAIL in again.details)
+                    or _same_object(again, default)
+                    or (added and again.object_name is None)
+                )
+                record(Step.VERIFY_BINDING, started, back)
+                return back
+
+            verified: str | None = None
+            if restores and not checks and await put_back():
+                # As a push without an SSL Check address (WP-3b B-2).
+                verified = BINDING_VERIFIED
 
             # WP-4p: the place now has the certificate from before the push again. It may be
             # another version of the binding's own, which is then rightly served.
@@ -721,7 +732,13 @@ class Agent:
                 )
                 rightful = frozenset() if place is None else place.public_keys
                 check.postcheck = await check_until_gone(
-                    check.where, absent, remove.postcheck, deps.tools(), rightful
+                    check.where,
+                    absent,
+                    remove.postcheck,
+                    deps.tools(),
+                    rightful,
+                    # A management interface refuses handshakes while it restarts.
+                    until_refused=remove.service != MANAGEMENT_SERVICE,
                 )
 
             if checks:
@@ -733,25 +750,30 @@ class Agent:
                 }
                 for check in checks:
                     code = failures.get(check.after)
+                    if check.postcheck is not None and refused(check.postcheck.attempts[-1]):
+                        code = REMOVE_REFUSED
                     record(Step.POSTCHECK, started, code is None, code, check.detail)
                 # M5 WP-4m: a server that did not answer before the change either does not
                 # count, unless no server confirms the removal.
                 silent = [c for c in checks if c.before is c.after is Verdict.UNREACHABLE]
                 counted = [c for c in checks if c not in silent] or checks
                 left = {c.after for c in counted} - {Verdict.MATCH}
+                if Verdict.MISMATCH in left:
+                    return result(Outcome.UNCONFIRMED, REMOVE_STILL_SERVED)
                 if left:
-                    code = failures[
-                        Verdict.MISMATCH if Verdict.MISMATCH in left else Verdict.UNREACHABLE
-                    ]
-                    return result(Outcome.UNCONFIRMED, code)
-                if silent:
+                    # M5 WP-4s (S-1): no certificate for the domain any more may well mean no
+                    # answer (FortiADC with Client SNI Required), so the setting decides.
+                    if not await put_back():
+                        return result(Outcome.UNCONFIRMED, REMOVE_NOT_CONFIRMED)
+                    verified = BINDING_VERIFIED
+                if left or silent:
                     warnings.append(CONFIRM_SERVER_UNREACHABLE)
 
             started = deps.clock()
             try:
                 deleted = list(
                     await connector.cleanup(
-                        _with_default_pin(target, current),
+                        after,
                         remove.service,
                         [default, *_devices(remove.also_keep)],
                     )
@@ -763,7 +785,7 @@ class Agent:
                 warnings.append(CLEANUP_FAILED)
             if undoes:
                 inventory = await self._read_again(connector, target)
-            if checks:
+            if checks and verified is None:
                 return result(Outcome.SUCCESS)
             return result(Outcome.WRITTEN_UNCONFIRMED, verified)
         except Exception as exc:

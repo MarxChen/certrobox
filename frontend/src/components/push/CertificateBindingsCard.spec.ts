@@ -82,6 +82,13 @@ const lines = (title: string) =>
     [...(td?.querySelectorAll('div[title]') ?? [])].map((div) => div.textContent),
   )
 
+const bold = (title: string) =>
+  column(title).flatMap((td) =>
+    [...(td?.querySelectorAll<HTMLElement>('div[title]') ?? [])]
+      .filter((div) => div.style.fontWeight === '600')
+      .map((div) => div.textContent),
+  )
+
 afterEach(() => {
   app?.unmount()
   el.remove()
@@ -97,6 +104,11 @@ describe('M5 WP-4m the bindings of a certificate', () => {
       ['Virtual Server', 'www-vs (vd1)'],
     ])
     expect(lines('SSL Profile')).toEqual([['—'], ['Client SSL', 'p1'], ['Client SSL', 'p2']])
+    // WP-4s S-11: the names stand out.
+    expect([bold('服務'), bold('SSL Profile')]).toEqual([
+      ['www-vs (root)', 'www-vs (vd1)'],
+      ['p1', 'p2'],
+    ])
     expect(cells('SSL Check 狀態')).toEqual(['一致', '未設定', '連不到'])
     expect(cells('SSL Check 位址')).toEqual(['（留空）10.16.0.249:8006', '未設定', 'a.example:443'])
   })

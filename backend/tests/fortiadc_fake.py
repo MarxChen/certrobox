@@ -362,11 +362,15 @@ class FakeFortiADC:
             "_noneditable": int(built_in),
         }
 
+    def _fits(self, name: str) -> bool:
+        """64 characters are kept with virtual domains (write probe 11); the handbook says 35."""
+        return 0 < len(name) <= (64 if self.vdom_admin else 35)
+
     def _import_local(self, body: Any, view: View) -> int:
         if not isinstance(body, _Multipart) or body.form.get("type") != "CertKey":
             return REFUSED
         name, password = body.form.get("mkey", ""), body.form.get("passwd", "")
-        if not name or len(name) > 35:
+        if not self._fits(name):
             return REFUSED
         if self._named("local", name):
             return EXISTS
@@ -390,7 +394,7 @@ class FakeFortiADC:
         if not isinstance(body, _Multipart):
             return REFUSED
         name = body.form.get("mkey", "")
-        if not name or len(name) > 35:
+        if not self._fits(name):
             return REFUSED
         if self._named("cas", name):
             return EXISTS
@@ -770,9 +774,12 @@ class FakeFortiADC:
                     return ssl.ALERT_DESCRIPTION_HANDSHAKE_FAILURE
                 sslobj.context = self._find(self.serve_vdom, view.dns["certificate"]).context
                 return None
-            if name is None and view.client_sni.get(view.servers[VIRTUAL_SERVER]) == "enable":
+            serving = self.serving(name)
+            if view.client_sni.get(view.servers[VIRTUAL_SERVER]) == "enable" and (
+                name is None or not _is_for(serving.leaf, name)
+            ):
                 return ssl.ALERT_DESCRIPTION_HANDSHAKE_FAILURE
-            sslobj.context = self.serving(name).context
+            sslobj.context = serving.context
             return None
 
         api, https = self._front(), self._front()

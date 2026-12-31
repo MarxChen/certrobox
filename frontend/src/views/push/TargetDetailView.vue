@@ -51,7 +51,7 @@ import {
   useTableColumns,
   type TableColumnDef,
 } from '@/components/table-columns/useTableColumns'
-import { cellLines } from '@/components/cellLines'
+import { cellLines, namedLines } from '@/components/cellLines'
 import { tableButton } from '@/components/tableButton'
 import { tableLink } from '@/components/TableLink'
 import { canCheck } from '@/composables/bindingCheck'
@@ -466,7 +466,7 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
     title: t('bindings.virtualServer.sslProfile'),
     defaultVisible: true,
     defaultWidth: 220,
-    render: (row) => cellLines(pushLabels.rowProfile(row)),
+    render: (row) => namedLines(pushLabels.rowProfile(row)),
   },
   {
     key: 'client_sni',
@@ -503,13 +503,13 @@ const serverColumns = (): TableColumnDef<BindingRow>[] => [
  * profile has one row, with the virtual servers that use it below each other (M5 WP-4n). */
 function serverCell({ binding, server }: BindingRow) {
   const service = pushLabels.service(binding.service)
-  if (server !== null) return cellLines([service, `(${server.name})`])
+  if (server !== null) return namedLines([service, `(${server.name})`])
   const through = servedThrough(binding.service)
   if (through === null) return service
   const byGroup = binding.service === BY_VIRTUAL_SERVER
   const users = byGroup ? [] : (binding.usage?.used_by ?? []).map((n) => `(${serverName(n).name})`)
-  const first = cellLines([service, ...(byGroup ? [`(${pushLabels.place(binding)})`] : users)])
-  if (users.length > 0) return first
+  if (users.length > 0) return namedLines([service, ...users])
+  const first = cellLines(byGroup ? [service, `(${pushLabels.place(binding)})`] : [service])
   const [type, why] = binding.usage
     ? (['warning', t(`bindings.inventory.${through.unused}`)] as const)
     : (['default', t('bindings.virtualServer.unread')] as const)
