@@ -69,6 +69,7 @@ vi.mock('@/api/certificates', () => ({
             current_version: {
               subject_dn: 'O=Example',
               san: [{ type: 'dns', value: '*.example.org' }],
+              server_auth: false,
             },
           },
         ],
@@ -895,7 +896,20 @@ describe('M5 WP-4n settings that name a certificate themselves', () => {
     expect(text()).toContain('沒有 DNS over TLS 或 DNS over HTTPS 的憑證設定')
   })
 
-  it('picks the only DNS setting by itself, with an optional SSL Check address', async () => {
+  /** The one SSL Check address of a service without virtual servers. */
+  const checkField = () => {
+    const input = el.querySelector<HTMLInputElement>('input[placeholder*="@"]')
+    if (!input) throw new Error('no address')
+    return input
+  }
+  async function typeCheck(value: string): Promise<void> {
+    const input = checkField()
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+    await settle()
+  }
+
+  it('picks the only DNS setting by itself and fills in the SSL Check address', async () => {
     reads({ dns_tls: [setting('root', { dot: '8853' })] })
     await adding('dns_tls')
     expect(optionsOf(1)).toEqual([
@@ -904,7 +918,9 @@ describe('M5 WP-4n settings that name a certificate themselves', () => {
     expect(text()).not.toContain('可以先放好憑證')
     expect(text()).toContain('DNS over TLS 填 網域@IP:853')
     expect(text()).not.toContain('憑證放在')
+    expect(checkField().value).toBe('10.16.0.164:8853')
     await pick(2, 'c-other')
+    expect(checkField().value).toBe('other.example.com@10.16.0.164:8853')
     expect(text()).toContain('推送時不會附上中繼憑證')
     expect(text()).not.toContain('用戶端驗證')
     await save('新增')
@@ -912,20 +928,63 @@ describe('M5 WP-4n settings that name a certificate themselves', () => {
       service: 'dns_tls',
       scope: { vdom: 'root' },
       certificate_id: 'c-other',
-      confirm: null,
+      confirm: 'other.example.com@10.16.0.164:8853',
     })
   })
 
-  it('asks for the VDOM of the DNS setting, and says when nothing is switched on', async () => {
-    reads({ dns_tls: [setting('root'), setting('vd1')] })
+  it('keeps a typed DNS address, and leaves out one of another service', async () => {
+    reads({ dns_tls: [setting('root', { dot: '853' })], server_ssl: [profile] })
+    await adding('dns_tls')
+    await typeCheck('dns.example.com@172.16.0.9:853')
+    await pick(2, 'c-other')
+    expect(checkField().value).toBe('dns.example.com@172.16.0.9:853')
+    await typeCheck('')
+    await save('新增')
+    expect(createBinding.mock.calls[0]?.[1]).toMatchObject({ confirm: null })
+  })
+
+  it('refuses a certificate that is not for servers', async () => {
+    reads({ dns_tls: [setting('root', { dot: '853' })] })
+    await adding('dns_tls')
+    await pick(2, 'c-wild')
+    expect(text()).toContain('沒有「伺服器驗證」用途')
+    await save('新增')
+    expect(createBinding).not.toHaveBeenCalled()
+    await pick(2, 'c-other')
+    expect(text()).not.toContain('沒有「伺服器驗證」用途')
+  })
+
+  it('keeps the address of the DNS binding a setting already has', async () => {
+    const confirm = 'dns.example.com@172.16.0.9:853'
+    const bound = {
+      ...BOUND,
+      service: 'dns_tls',
+      scope: { vdom: 'root' },
+      checks: [],
+      confirm,
+    } as Binding
+    // Switched off since: the binding can still be changed.
+    reads({ dns_tls: [setting('root')] })
+    await adding('dns_tls', [bound])
+    expect(checkField().value).toBe(confirm)
+    await pick(2, 'c-other')
+    await save('儲存')
+    expect(updateBinding).toHaveBeenCalledWith('b1', { certificate_id: 'c-other', confirm })
+  })
+
+  it('asks for the VDOM of the DNS setting, and adds nothing while DNS is off there', async () => {
+    reads({ dns_tls: [setting('root', { dot: '853' }), setting('vd1')] })
     await adding('dns_tls')
     await pick(2, 'c-other')
     await save('新增')
     await vi.waitFor(() => expect(text()).toContain('請先選擇 DNS 設定的位置'))
     expect(createBinding).not.toHaveBeenCalled()
     await pick(1, key({ vdom: 'vd1' }))
-    expect(text()).toContain('推送會停止，設備不變更')
+    expect(text()).toContain('所以不能新增綁定')
     await save('新增')
-    expect(createBinding.mock.calls[0]?.[1]).toMatchObject({ scope: { vdom: 'vd1' } })
+    expect(createBinding).not.toHaveBeenCalled()
+    await pick(1, key({ vdom: 'root' }))
+    await save('新增')
+    expect(createBinding.mock.calls[0]?.[1]).toMatchObject({ scope: { vdom: 'root' } })
   })
 })

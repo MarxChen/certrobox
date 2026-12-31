@@ -144,7 +144,7 @@ async def test_self_signed_certificate(
     assert version["version_no"] == 1
     assert version["key_reused"] is False
     assert version["chain_length"] == 0
-    assert version["client_auth"] is True
+    assert version["server_auth"] is version["client_auth"] is True
     assert version["subject_dn"] == version["issuer_dn"] == "CN=www.example.com,O=Example,C=TW"
     assert version["san"] == [
         {"type": "dns", "value": "www.example.com"},
@@ -228,7 +228,10 @@ async def test_request_shape_is_validated(world: World) -> None:
 async def test_self_signed_version(
     world: World, factory: Factory, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
-    cert_id = (await _self_signed(world.admin, "lab")).json()["certificate"]["id"]
+    first = (await _self_signed(world.admin, "lab")).json()
+    cert_id = first["certificate"]["id"]
+    # M5 WP-4n3: the binding form tells the two apart.
+    assert (first["version"]["server_auth"], first["version"]["client_auth"]) == (True, False)
     spec = {**SPEC, "algorithm": "rsa2048", "validity_days": 30}
     response = await world.admin.post(
         f"/api/certificates/{cert_id}/versions/self-signed", json=spec

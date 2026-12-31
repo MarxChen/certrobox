@@ -30,6 +30,8 @@ export interface CertVersion {
   san: SanEntry[]
   /** Intermediates stored with the version (the root is never stored). */
   chain_length: number
+  /** May be shown as a server's certificate (M5 WP-4n3); null when unknown. */
+  server_auth?: boolean | null
   /** May be shown as a client's certificate: no extended key usage, or one that allows it (M5
    * WP-4n); null when unknown. */
   client_auth?: boolean | null

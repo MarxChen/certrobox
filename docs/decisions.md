@@ -4923,3 +4923,15 @@ R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能�
 - 欄位：服務（Real Server SSL 的第二行是 Profile 名稱）、使用狀況（DNS 是兩個服務的埠號或未開啟；Real Server SSL 是使用它的 Virtual Server）、VDOM（設備有 VDOM 時預設顯示）、使用中憑證、狀態。
 - DNS over TLS 與 DNS over HTTPS 都沒開時，狀態是「要先在設備開啟」，因為這時設備不保留憑證，推送會停止（WP-4n）。
 - 資料在 WP-4n 已經讀到，這次只有前端：`TargetInventoryCard.vue`、`directServices.ts`、`usePushLabels.ts`、`DirectPlacePicker.vue`、文字。後端、API、migration 都沒有改。
+
+結果：PR #117（2026-12-31）。
+
+## M5 WP-4n3：DNS over TLS／HTTPS 綁定的事先檢查與 SSL Check 位址
+
+範圍：專案負責人 2026-12-31 12:41 的意見（不能用的要在新增前就擋下；選了 DNS over TLS 時自動帶入 `網域@IP:853`）。分支 `feat/m5-wp4n3-dns-binding-form`，接在 WP-4n2 之後。
+
+- 當時推送停止的原因是設備上 DNS over TLS 與 DNS over HTTPS 都沒開（WP-4n），不是憑證不支援。DNS over TLS 沒有專用的憑證，一般伺服器憑證都可以。
+- **新增前檢查**：上次讀取時兩個服務都沒開，表單不能新增綁定，並說明要先在設備開啟再按「從設備讀取」。憑證沒有「伺服器驗證」用途或已過期時也不能新增。已經存在的綁定仍可修改；手動填寫位置時不知道設備的狀況，由推送檢查。缺少中繼憑證維持提醒，因為設備本來就不能附上。
+- **SSL Check 位址**：新增時帶入 `<憑證的第一個網域>@<管理位址的 IP>:<埠>`。埠用 DNS over TLS 的埠，沒開時用 DNS over HTTPS 的埠，讀不到時是 853。人工改過的內容不覆蓋。設備不告知 DNS 在哪個介面提供服務，所以 DNS 在別的介面時要自己改。`root` 以外的 VDOM、或埠與管理介面相同時不帶入，因為那個位址一定不對。
+- 從位置開啟既有的 DNS 綁定時，表單顯示它原本的 SSL Check 位址；之前是空白，儲存會清掉。
+- API 的憑證版本多一個唯讀欄位 `server_auth`（和 `client_auth` 相同的做法，由憑證內容即時判斷，讀不到時是 null）。沒有 migration；檢查在表單，API 的新增綁定沒有另外擋。

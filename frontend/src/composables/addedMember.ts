@@ -80,7 +80,7 @@ export function firstDomain(domains: readonly string[]): string | null {
   return domains.find((d) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(d) && !isIp(d)) ?? null
 }
 
-const isIp = (host: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')
+export const isIp = (host: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')
 
 function matches(domain: string, host: string): boolean {
   const [pattern, asked] = [domain, host].map((n) => n.toLowerCase().replace(/\.$/, '')) as [

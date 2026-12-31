@@ -1747,7 +1747,7 @@ export default {
       sslvpn: 'SSL VPN 在 FortiGate「VPN → SSL-VPN 設定」的監聽埠，例如 vpn.example.com:10443。',
       auth: '防火牆認證的頁面（1003 埠）平常不開放，只有跳出認證畫面時才連得到，建議留空：推送後會讀回設備的設定確認。',
       cert_group: '選了 Virtual Server 會自動帶入它的 IP 與埠，請在前面補上網域，例如 www.example.com{\'@\'}172.16.0.163:443。群組裡有多張憑證時，網域要對應這個成員的憑證。',
-      dns_tls: 'DNS over TLS 填 網域{\'@\'}IP:853，DNS over HTTPS 填 網域{\'@\'}IP:443（設備上改過埠時，填改過的埠）。IP 是 FortiADC 提供 DNS 服務的介面 IP。留空時，推送後會讀回設備的設定確認。',
+      dns_tls: 'DNS over TLS 填 網域{\'@\'}IP:853，DNS over HTTPS 填 網域{\'@\'}IP:443（設備上改過埠時，填改過的埠）。IP 是 FortiADC 提供 DNS 服務的介面 IP；新增時先帶入管理位址的 IP，DNS 在別的介面提供時請自己改。留空時，推送後會讀回設備的設定確認。',
     },
     direct: {
       place: {
@@ -1769,7 +1769,9 @@ export default {
       },
       portOn: '{name}：埠 {port}',
       portOff: '{name}：未開啟',
-      dnsOff: '設備上的 DNS over TLS 與 DNS over HTTPS 都沒有開，這時設備不會保留憑證，推送會停止，設備不變更。請先在設備上選一張憑證（例如 Factory）並開啟其中一個，再推送；CertRoboX 不會替你開啟。',
+      dnsOff: '設備上的 DNS over TLS 與 DNS over HTTPS 都沒有開，這時不論選哪一張憑證，設備都不會保留，所以不能新增綁定，推送也會停止。請先在設備上選一張憑證（例如 Factory）並開啟其中一個，再按「從設備讀取」；CertRoboX 不會替你開啟。',
+      notForServers: '這張憑證沒有「伺服器驗證」用途，DNS over TLS 與 DNS over HTTPS 的用戶端會拒絕連線。請改選有這個用途的憑證。',
+      expired: '這張憑證已經過期，DNS over TLS 與 DNS over HTTPS 的用戶端會拒絕連線。請改選有效的憑證。',
       bound: '這個位置已經綁定憑證「{certificate}」。按「儲存」會修改這個綁定，不會另外新增。',
       manual: '手動填寫位置',
       manualHint: '讀不到設備時才需要。',
