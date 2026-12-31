@@ -23,8 +23,10 @@ from app.agent.protocol import (
     Step,
 )
 from app.agent.runner import (
+    BINDING_VERIFIED,
     CONFIRM_NAME_NOT_COVERED,
     CONFIRM_NAME_TAKEN,
+    CONFIRM_SERVER_UNREACHABLE,
     ENTRY_TAKEN,
 )
 from app.connectors.base import DEVICE_API_ERROR, DEVICE_REJECTED, ConnectorError, TargetInfo
@@ -39,6 +41,7 @@ from tests.fortiadc_fake import (
     GROUP,
     MARKER,
     NO_DEFAULT,
+    PROFILE,
     ROOT,
     FakeFortiADC,
     member,
@@ -344,6 +347,22 @@ async def test_remove_deletes_only_the_added_member(shop: FakeFortiADC, versions
         assert untouched(shop)
         assert set(shop.root.local) == {"shop"}
         assert shop.root.ca_groups == {}
+
+
+async def test_remove_with_client_sni_required(shop: FakeFortiADC, versions: Versions) -> None:
+    """WP-4s: without a certificate for the domain the device refuses the handshake. The member
+    is gone, so the certificate is deleted all the same."""
+    name = await pushed(versions, shop)
+    shop.root.client_sni[PROFILE] = "enable"
+    message = removal(versions, shop, [name], confirm=shop.confirm())
+    result = await agent().run_remove(message)
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert (result.deleted, result.warnings) == ([name], [CONFIRM_SERVER_UNREACHABLE])
+    # S-2: one refusal is enough.
+    assert result.postcheck is not None
+    assert len(result.postcheck.attempts) == 1
+    assert untouched(shop)
+    assert set(shop.root.local) == {"shop"}
 
 
 async def test_remove_leaves_a_member_that_was_changed_since(

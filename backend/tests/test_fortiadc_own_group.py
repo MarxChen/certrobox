@@ -35,9 +35,10 @@ from app.connectors.devices import DeviceDefinition, validate_scope
 from app.connectors.fortiadc import (
     CERT_GROUP,
     DEFINITION,
-    GROUP_NAME_MAX,
     UNSUPPORTED_OCSP,
     UNSUPPORTED_SHARED_PROFILE,
+    VDOM_NAME_MAX,
+    ca_names,
     group_name,
     object_name,
     profile_group_name,
@@ -173,7 +174,7 @@ def test_the_group_has_the_vdom_in_its_name() -> None:
     long = profile_group_name("a-client-ssl-profile-with-a-long-name", cases[2][1])
     assert re.fullmatch(rf"crx-a-client-ssl-p[a-z]*-[0-9a-f]{{4}}_{cases[2][1]}_certgrp", long)
     for name in (*names, long):
-        assert len(name) <= GROUP_NAME_MAX
+        assert len(name) <= VDOM_NAME_MAX
         assert validate_scope(DEFINITION, CERT_GROUP, {"group": name, "member": 1})
         assert name.startswith("crx-")
         assert name.endswith("_certgrp")
@@ -454,22 +455,24 @@ async def test_the_added_certificate_creates_the_group(
 
 
 async def test_the_certificate_in_global(shared: FakeFortiADC, versions: Versions) -> None:
-    """O-7: the group is still the VDOM's; its certificate and chain are in ``global``, under
-    the plain name, and the removal deletes them there."""
+    """O-7: the group is still the VDOM's; its certificate and intermediate are in ``global``,
+    the group of the intermediate in the VDOM too (WP-4s S-6), and the removal deletes them all."""
     message = with_target(job(versions, shared, scope=SCOPE), shared_store=True)
     result = await agent().run(message)
     assert result.outcome is Outcome.SUCCESS, result
-    name = object_name(cert_material(versions.material()))
+    name = vdom_object_name(cert_material(versions.material()), GLOBAL)
     view, everywhere = shared.views[VDOM], shared.views[GLOBAL]
-    chain = group_name(name, GLOBAL)
+    chain, [ca] = group_name(name, VDOM), ca_names(name, 1, GLOBAL)
     assert view.groups[OWN].members["1"] == member(name, chain)
-    assert (view.local, view.cas, view.ca_groups) == ({}, {}, {})
+    assert (view.local, view.cas, view.ca_groups) == ({}, {}, {chain: {"1": ca}})
     assert everywhere.local[name].comments == MARKER
-    assert set(everywhere.ca_groups) == {chain}
-    assert chain.startswith("g_")
+    assert (set(everywhere.cas), everywhere.ca_groups) == ({ca}, {})
+    assert name.startswith("g_")
+    assert ca.startswith("g_")
+    assert chain.endswith(f"_{VDOM}_chaincagrp")
 
     # A second place uses the same copy; neither cleanup takes it from the other.
-    everywhere.groups[SHARED].members["1"].update(member(name, chain))
+    everywhere.groups[SHARED].members["1"].update(member(name))
     c = connector()
     kept = TargetInfo(**{**vars(target(shared, SCOPE)), "shared_store": True})
     view.profiles[PROFILE] = SHARED
@@ -484,6 +487,53 @@ async def test_the_certificate_in_global(shared: FakeFortiADC, versions: Version
     assert as_before(shared)
     assert set(everywhere.local) == {FACTORY, OLD, "shop"}
     assert (everywhere.cas, everywhere.ca_groups) == ({}, {})
+    assert (view.cas, view.ca_groups) == ({}, {})
+
+
+async def test_two_vdoms_use_one_certificate_in_global(
+    shared: FakeFortiADC, versions: Versions
+) -> None:
+    """S-6: each VDOM has its own group of the one intermediate. The first removal leaves what
+    the other one uses; the last cleanup finds the groups in both."""
+    name = vdom_object_name(cert_material(versions.material()), GLOBAL)
+    everywhere = shared.views[GLOBAL]
+    c = connector()
+    places = {}
+    for vdom in (ROOT, VDOM):
+        scope = {**SCOPE, "group": profile_group_name(PROFILE, vdom), "vdom": vdom}
+        places[vdom] = TargetInfo(**{**vars(target(shared, scope)), "shared_store": True})
+        obj = await c.upload(places[vdom], CERT_GROUP, cert_material(versions.material()))
+        await c.bind(places[vdom], CERT_GROUP, obj)
+        assert set(shared.views[vdom].ca_groups) == {group_name(name, vdom)}
+    assert len(shared.imported) == 1
+    assert len(everywhere.cas) == 1
+
+    shared.views[ROOT].profiles[PROFILE] = SHARED
+    del shared.views[ROOT].groups[profile_group_name(PROFILE, ROOT)]
+    assert await c.cleanup(places[ROOT], CERT_GROUP, []) == []
+    shared.views[VDOM].profiles[PROFILE] = SHARED
+    del shared.views[VDOM].groups[OWN]
+    assert await c.cleanup(places[ROOT], CERT_GROUP, []) == [name]
+    assert (everywhere.cas, everywhere.ca_groups) == ({}, {})
+    assert [shared.views[v].ca_groups for v in (ROOT, VDOM)] == [{}, {}]
+
+
+async def test_a_group_of_before_wp4s_in_global(shared: FakeFortiADC, versions: Versions) -> None:
+    """S-6, S-8: the certificate pushed before keeps its name, the next push gives it a group in
+    the VDOM, and the one in ``global`` goes with the certificate."""
+    plain = object_name(cert_material(versions.material()))
+    everywhere, view = shared.views[GLOBAL], shared.views[VDOM]
+    shared.add_local(plain, versions.new, versions.new_key, comments=MARKER, vdom=GLOBAL)
+    [ca] = ca_names(plain, 1, GLOBAL)
+    everywhere.cas[ca] = versions.pki.inter
+    everywhere.ca_groups[group_name(plain, GLOBAL)] = {"1": ca}
+    place = TargetInfo(**{**vars(target(shared, SCOPE)), "shared_store": True})
+    c = connector()
+    obj = await c.upload(place, CERT_GROUP, cert_material(versions.material()))
+    assert (obj.object_name, shared.imported) == (plain, [])
+    assert view.ca_groups == {group_name(plain, VDOM): {"1": ca}}
+    assert await c.cleanup(place, CERT_GROUP, []) == [plain]
+    assert (view.ca_groups, everywhere.ca_groups, everywhere.cas) == ({}, {}, {})
 
 
 def test_where_a_certificate_may_be_kept() -> None:

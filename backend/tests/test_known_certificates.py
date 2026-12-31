@@ -63,6 +63,7 @@ async def test_matches_the_certificate_and_its_version(
     stranger = hierarchy().leaf
     target = await new_target(admin, site, "fadc")
     other_day = f"www-{h.leaf.not_valid_after_utc + timedelta(days=1):%Y%m%d}"
+    in_vdom = f"www_804-vd1_{renewed.leaf.not_valid_after_utc:%Y%m%d}"
     await store_read(
         factory,
         target,
@@ -72,6 +73,8 @@ async def test_matches_the_certificate_and_its_version(
             option("by-hand", h.leaf, 3),
             option(device_name(stranger), stranger, 4),
             option(other_day, h.leaf, 5),
+            # In a VDOM of FortiADC (M5 WP-4s).
+            option(in_vdom, renewed.leaf, 7),
             # A kind that does not report the key.
             {"scope": {"group": "g", "member": 6}, "details": {"certificate": "x"}, "used_by": []},
         ),
@@ -82,6 +85,7 @@ async def test_matches_the_certificate_and_its_version(
     assert {name: c["version_no"] for name, c in known.items()} == {
         device_name(h.leaf): 1,
         device_name(renewed.leaf): 2,
+        in_vdom: 2,
         # The name does not tell which version; the certificate is known.
         "by-hand": None,
     }
