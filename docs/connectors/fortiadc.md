@@ -51,7 +51,7 @@
 
 推送時依序：
 
-1. 建立群組 `crx-<Profile 名稱>_certgrp`；開了 VDOM 時是 `crx-<Profile 名稱>_<VDOM>_certgrp`，一律建在 Virtual Server 所在的 VDOM，憑證放在 Global 時也一樣（O-6、M5 WP-4r R-1）。名稱超過 35 字或含其他字元時，截短 Profile 名稱並加 4 碼識別碼，`_<VDOM>_certgrp` 保留完整（VDOM 最多 10 字）。WP-4r 之前建立的群組（`crx-<Profile 名稱>-<VDOM>_certgrp` 或不含 VDOM）不改名，照常使用。
+1. 建立群組 `crx-<Profile 名稱>_certgrp`；開了 VDOM 時是 `crx-<Profile 名稱>_<VDOM>_certgrp`，一律建在 Virtual Server 所在的 VDOM，憑證放在 Global 時也一樣（O-6、M5 WP-4r R-1）。名稱超過 63 字（沒開 VDOM 時 35 字）或含其他字元時，截短 Profile 名稱並加識別碼，`_<VDOM>_certgrp` 一定完整。WP-4r 之前建立的群組（`crx-<Profile 名稱>-<VDOM>_certgrp` 或不含 VDOM）不改名，照常使用。
 2. 放入成員。原本是內建群組時只有新憑證（成員 1，設為預設）。原本是其他群組時帶著同樣的成員、編號與預設憑證，只把選到的那個成員換成新憑證，其他網域不會失去憑證（O-3）。
 3. 把 Profile 的 `local_certificate_group` 改成這個群組。只改這一個欄位；到這一步之前，對外的憑證都不變。原本的群組與使用它的其他 Virtual Server 不受影響。
 
@@ -164,7 +164,7 @@
   2. 較長：年份改兩位數，例如 `crx-renewal-certs-270110_chaincagrp`。
   3. 仍放不下：截短簡稱並加 4 碼識別碼，例如 `wp5-aia-crx-e408-270202_chaincagrp`。
 
-  開了 VDOM 時，名稱標出位置（M5 WP-4r），長度規則相同，標記保留完整：
+  開了 VDOM 時，名稱標出位置（M5 WP-4r），群組最長 63 字，一般不必截短：
 
   | 憑證放在 | 中繼群組 | 中繼 CA |
   | --- | --- | --- |
@@ -172,7 +172,7 @@
   | Global | `g_www-20270304_chaincagrp` | `g_www-20270304_chainca` |
 
   同一張中繼會以不同名稱出現多次。名稱已被別的內容使用時（鏈換過，或有人手動建立），不覆蓋，改用依內容命名的舊格式。WP-4d 與 WP-4r 之前建立的物件不改名，綁定仍可使用；再推送時改用新名稱，清理時新舊名稱都認得。
-- 35 字是憑證名稱確認過的上限；群組的上限還沒有確認，先照 35 字。
+- **群組名稱最長 63 字**：憑證群組與中繼群組、Global 與 VDOM 都一樣，超過的部分設備直接切掉，不回錯誤（寫入探測 8，2026-12-31，8.0.4）。中繼 CA 的上限沒有探測，仍照憑證名稱的 35 字，所以長名稱的中繼 CA 會比它的群組短，例如群組 `wp4-crx-dev-test-20270304_804-vd1_chaincagrp`、中繼 `wp4-…-270304_804-vd1_chainca`；VDOM 在中繼 CA 最多 10 字。
 - 換管理介面憑證後，HTTPS 服務可能重啟。做法同 FortiWeb：先等 10 秒，再每 2 秒讀一次設定，連續兩次讀得到才往下，最多再等 90 秒，逾時回 `device_timeout`；連不上而什麼都還沒送出時，同樣在 90 秒內重試。
 
 ## 憑證身分的判斷

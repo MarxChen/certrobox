@@ -6,6 +6,7 @@ The four scenarios of ``.claude/rules/connectors.md`` run for the push that crea
 "unreachable before the push" does not depend on the scope and is in ``test_fortiadc_connector``.
 """
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -30,11 +31,11 @@ from app.connectors.base import (
     ConnectorError,
     TargetInfo,
 )
-from app.connectors.devices import DeviceDefinition
+from app.connectors.devices import DeviceDefinition, validate_scope
 from app.connectors.fortiadc import (
     CERT_GROUP,
     DEFINITION,
-    NAME_MAX,
+    GROUP_NAME_MAX,
     UNSUPPORTED_OCSP,
     UNSUPPORTED_SHARED_PROFILE,
     group_name,
@@ -167,11 +168,13 @@ def test_the_group_has_the_vdom_in_its_name() -> None:
     ]
     names = [profile_group_name(profile, vdom) for profile, vdom in cases]
     assert len(set(names)) == len(cases)
-    # Too long: only the profile's name is cut.
-    assert names[0].startswith("crx-v804-crx-l-")
-    assert names[0].endswith("_804-vd1_certgrp")
-    for name in names:
-        assert len(name) <= NAME_MAX
+    assert names[0] == "crx-v804-crx-lab-ssl_804-vd1_certgrp"
+    # Longer than 63: only the profile's name is cut.
+    long = profile_group_name("a-client-ssl-profile-with-a-long-name", cases[2][1])
+    assert re.fullmatch(rf"crx-a-client-ssl-p[a-z]*-[0-9a-f]{{4}}_{cases[2][1]}_certgrp", long)
+    for name in (*names, long):
+        assert len(name) <= GROUP_NAME_MAX
+        assert validate_scope(DEFINITION, CERT_GROUP, {"group": name, "member": 1})
         assert name.startswith("crx-")
         assert name.endswith("_certgrp")
         assert " " not in name

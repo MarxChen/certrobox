@@ -23,6 +23,7 @@ from app.connectors.base import (
 )
 from app.connectors.fortiadc import (
     GROUP_DETAIL,
+    GROUP_NAME_MAX,
     NAME_MAX,
     ca_names,
     group_name,
@@ -127,11 +128,15 @@ def test_the_groups_tell_their_place() -> None:
     ]
     # Without virtual domains as before.
     assert group_name("www-20270304") == "www-20270304_chaincagrp"
-    # Too long: a two-digit year, then the short name is cut and gets an identifier. The place
-    # stays whole, up to ten characters.
-    assert group_name("shop-main-804-vd1-20270304", "804-vd1") == (
-        "shop-main-270304_804-vd1_chaincagrp"
+    # The name of a certificate cut for its VDOM: its identifier stays.
+    assert group_name("wp4-crx-dev-804-vd1-8f3a-20270304", "804-vd1") == (
+        "wp4-crx-dev-8f3a-20270304_804-vd1_chaincagrp"
     )
+    # A group may have 63 characters (probe 8), an intermediate 35: there a two-digit year, then
+    # the short name is cut and gets an identifier, and up to ten characters of the place stay.
+    shop = "shop-main-804-vd1-20270304"
+    assert group_name(shop, "804-vd1") == "shop-main-20270304_804-vd1_chaincagrp"
+    assert ca_names(shop, 1, "804-vd1") == ["shop-main-270304_804-vd1_chainca"]
     cases = [
         (f"wp4-crx-dev-test-{end}-20270304", place)
         for end in ("02dd56", "02dd57")
@@ -139,12 +144,15 @@ def test_the_groups_tell_their_place() -> None:
     ]
     groups = [group_name(*case) for case in cases]
     assert len(set(groups)) == len(cases)
-    assert groups[0].endswith("-270304_804-vd1_chaincagrp")
-    assert groups[1].startswith("g_wp4-crx-")
-    assert groups[2].endswith("-270304_customer-w_chaincagrp")
-    for (certificate, place), group in zip(cases, groups, strict=True):
-        assert len(group) <= NAME_MAX
-        assert all(len(ca) <= NAME_MAX for ca in ca_names(certificate, 12, place))
+    assert groups[0] == "wp4-crx-dev-test-02dd56-20270304_804-vd1_chaincagrp"
+    assert groups[1] == "g_wp4-crx-dev-test-02dd56-20270304_chaincagrp"
+    assert groups[2].endswith("-270304_customer-with-a-long-name-aaaaa_chaincagrp")
+    intermediates = [ca_names(certificate, 12, place) for certificate, place in cases]
+    assert len({ca for names in intermediates for ca in names}) == 12 * len(cases)
+    assert intermediates[2][0].endswith("-270304_customer-w_chainca1")
+    for group, names in zip(groups, intermediates, strict=True):
+        assert len(group) <= GROUP_NAME_MAX
+        assert all(len(ca) <= NAME_MAX for ca in names)
 
 
 # --- one certificate in several places ------------------------------------------------------------

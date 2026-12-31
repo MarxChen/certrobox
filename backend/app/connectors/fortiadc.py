@@ -69,9 +69,9 @@ of its VDOM and back; a group in use is not deleted (-23).
 A certificate in a VDOM is named ``<short name>-<vdom>-<yyyymmdd>`` (O-8); one in ``global`` has
 its place in the name only when the plain name is taken elsewhere. An object of ours under either
 name is used again. The groups tell their place (WP-4r): in a VDOM they end with
-``_<vdom>_certgrp`` and ``_<vdom>_chaincagrp``, in ``global`` they start with ``g_``; the
-intermediates are named like their group. Groups made before keep their names, and are found,
-used and cleaned up under those.
+``_<vdom>_certgrp`` and ``_<vdom>_chaincagrp``, in ``global`` they start with ``g_``, and may have
+63 characters; the intermediates are named like their group, within 35. Groups made before keep
+their names, and are found, used and cleaned up under those.
 
 **Not verified on a device**: changing ``https-server-cert`` (from the documentation), a push whose
 group or certificate is in a VDOM (its calls are, by the write probes) and an HA cluster (F-8). The
@@ -80,7 +80,7 @@ console on 7.6.8, 2026-12-26; its name was not recorded).
 
 Objects on the device: the certificate ``<short name>-<yyyymmdd>`` with the marker in
 ``comments`` (F-9); its intermediates ``<certificate>_chainca`` (``_chainca1``, ... when there
-are several) and their group ``<certificate>_chaincagrp`` (M5 WP-4d; names stay within 35
+are several) and their group ``<certificate>_chaincagrp`` (M5 WP-4d; within 35
 characters, the only limit documented, see ``chain_base``). Before WP-4d, and still when such a
 name is taken by something else, they are named after their content: ``crx-ca-<SHA-256>`` and
 ``crx-<SHA-256 of the chain>_chaincagrp``. An existing object is used again only when it is
@@ -170,8 +170,6 @@ CA_PREFIX = "crx-ca-"
 GROUP_PREFIX = "crx-"
 GROUP_SUFFIX = "_chaincagrp"
 CA_SUFFIX = "_chainca"
-# Room for a certificate's name in those of its intermediates and their group (WP-4d).
-BASE_MAX = NAME_MAX - len(GROUP_SUFFIX)
 # ``DeviceBinding.details`` key: the intermediate CA group bound with the certificate (F-10).
 GROUP_DETAIL = "intermediate_group"
 # The local certificate group created for a client SSL profile (WP-4b S-6): its name's end, and
@@ -179,8 +177,12 @@ GROUP_DETAIL = "intermediate_group"
 PROFILE_GROUP_SUFFIX = "_certgrp"
 _PROFILE_ROOM = NAME_MAX - len(GROUP_PREFIX) - len(PROFILE_GROUP_SUFFIX)
 # With virtual domains the name of a group tells its place (WP-4r): what it starts with in
-# ``global``, and how much of a VDOM's name fits at its end.
+# ``global``. Such a name may be longer than a certificate's: both kinds of group keep 63
+# characters, in ``global`` and in a VDOM, and are cut without an error beyond (8.0.4, write
+# probe 8 of 2026-12-31). Without virtual domains names stay as they were. An intermediate's limit
+# was not probed: within ``NAME_MAX``, with this much of a VDOM's name.
 GLOBAL_PREFIX = "g_"
+GROUP_NAME_MAX = 63
 PLACE_MAX = 10
 CREATED_MEMBER = 1
 ROOT_VDOM = "root"
@@ -249,8 +251,7 @@ _VDOM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$")
 _PLAIN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 # ``content_group_name``, with and without the marks of its place.
 _OUR_GROUP_RE = re.compile(
-    rf"^({GLOBAL_PREFIX})?{GROUP_PREFIX}([0-9a-f]{{16}}|[0-9a-f]{{8}}_[A-Za-z0-9._-]+)"
-    rf"{GROUP_SUFFIX}$"
+    rf"^({GLOBAL_PREFIX})?{GROUP_PREFIX}[0-9a-f]{{16}}(_[A-Za-z0-9._-]+)?{GROUP_SUFFIX}$"
 )
 MEMBER_ID_MAX = 1_000_000
 
@@ -349,27 +350,30 @@ def vdom_object_name(material: CertMaterial, vdom: str) -> str:
     return f"{short}-{place}-{digest}-{date}"
 
 
-def _marks(store: str) -> tuple[str, str]:
+def _marks(store: str, longest: int = NAME_MAX) -> tuple[str, str]:
     """What the names of a place's groups start and end with (WP-4r): ``g_`` in ``global``,
-    ``_<vdom>`` in a VDOM, nothing while virtual domains are off (``store`` empty)."""
+    ``_<vdom>`` in a VDOM, nothing while virtual domains are off (``store`` empty). ``longest``:
+    how long such a name may be; a VDOM's is cut only within ``NAME_MAX``."""
     if store == GLOBAL:
         return GLOBAL_PREFIX, ""
-    return "", f"_{store[:PLACE_MAX].rstrip('-._')}" if store else ""
+    place = store if longest > NAME_MAX else store[:PLACE_MAX].rstrip("-._")
+    return "", f"_{place}" if place else ""
 
 
-def chain_base(name: str, store: str = "") -> str:
+def chain_base(name: str, store: str = "", longest: int = NAME_MAX) -> str:
     """What the intermediates of certificate object ``name`` and their group are named after
     (WP-4d N-2): the name itself when it fits; else with a two-digit year; else the short name
     is cut too and gets an identifier, so two certificates never share one.
 
     ``store``: the VDOM (or ``global``) they are in, empty while virtual domains are off. It
     marks the name (``_marks``), so the VDOM in the certificate's own name is left out."""
-    before, after = _marks(store)
-    room = BASE_MAX - len(before) - len(after)
+    before, after = _marks(store, longest)
+    room = longest - len(GROUP_SUFFIX) - len(before) - len(after)
     short, date = name[:-9], name[-8:]  # "<short name>-<yyyymmdd>"
     if after:
-        short = short.removesuffix(f"-{store}")
-    if store == GLOBAL or len(store) <= PLACE_MAX:
+        # As ``vdom_object_name`` writes it: an identifier may follow.
+        short = re.sub(rf"-{re.escape(store)}(-[0-9a-f]{{4}})?$", r"\1", short)
+    if after in ("", f"_{store}"):
         for day in (date, date[2:]):
             if len(short) + 1 + len(day) <= room:
                 return f"{before}{short}-{day}{after}"
@@ -385,8 +389,9 @@ def ca_names(name: str, count: int, store: str = "") -> list[str]:
 
 
 def group_name(name: str, store: str = "") -> str:
-    """The intermediate CA group of certificate object ``name``."""
-    return chain_base(name, store) + GROUP_SUFFIX
+    """The intermediate CA group of certificate object ``name``; longer than its intermediates'
+    names may be when it tells its place."""
+    return chain_base(name, store, GROUP_NAME_MAX if store else NAME_MAX) + GROUP_SUFFIX
 
 
 def content_ca_name(cert: x509.Certificate, store: str = "") -> str:
@@ -404,9 +409,9 @@ def content_group_name(chain: Sequence[x509.Certificate], store: str = "") -> st
     content = "".join(_sha256(c) for c in chain)
     if store:
         content = f"{store}:{content}"
-    before, after = _marks(store)
-    digest = hashlib.sha256(content.encode()).hexdigest()[: 8 if after else 16]
-    return f"{before}{GROUP_PREFIX}{digest}{after}{GROUP_SUFFIX}"
+    before, after = _marks(store, GROUP_NAME_MAX)
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    return f"{before}{GROUP_PREFIX}{digest[:16]}{after}{GROUP_SUFFIX}"
 
 
 def _our_ca(name: str, base: str | None) -> bool:
@@ -423,15 +428,15 @@ def profile_group_name(profile: str, vdom: str = "") -> str:
     with other characters is cut and gets an identifier, so two profiles never share one.
 
     ``vdom`` when virtual domains are enabled (WP-4p O-6): profiles of two VDOMs may have one
-    name, certificate groups may not. It is at the end (WP-4r), whole unless it is longer than
-    ``PLACE_MAX``. ``_created_names`` has the names of before."""
+    name, certificate groups may not. It is at the end (WP-4r), always whole, and the name may be
+    longer (``GROUP_NAME_MAX``). ``_created_names`` has the names of before."""
     if vdom:
         name = f"{profile}_{vdom}"
-        if len(name) > _PROFILE_ROOM or not _PLAIN_RE.fullmatch(name):
+        room = GROUP_NAME_MAX - NAME_MAX + _PROFILE_ROOM
+        if len(name) > room or not _PLAIN_RE.fullmatch(name):
             digest = hashlib.sha256(f"{vdom}:{profile}".encode()).hexdigest()[:4]
-            _, place = _marks(vdom)
-            cut = profile[: _PROFILE_ROOM - len(digest) - len(place) - 1].rstrip("-._ ")
-            name = _plain(f"{cut}-{digest}{place}")
+            cut = profile[: room - len(digest) - len(vdom) - 2].rstrip("-._ ")
+            name = _plain(f"{cut}-{digest}_{vdom}")
         return f"{GROUP_PREFIX}{name}{PROFILE_GROUP_SUFFIX}"
     if len(profile) > _PROFILE_ROOM or not _PLAIN_RE.fullmatch(profile):
         digest = hashlib.sha256(profile.encode("utf-8")).hexdigest()[:8]
