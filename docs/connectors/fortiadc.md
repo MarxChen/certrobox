@@ -1,24 +1,28 @@
 # FortiADC Connector
 
-程式：`backend/app/connectors/fortiadc.py`（M5 WP-4 到 WP-4r）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）、「M5 WP-4d」（N-1～N-10）、「M5 WP-4g」（G-1～G-7）、「M5 WP-4i」（J-1～J-7）、「M5 WP-4k」（K-1～K-9）、「M5 WP-4p」（O-1～O-9）與「M5 WP-4r」（R-1～R-12）。
+程式：`backend/app/connectors/fortiadc.py`（M5 WP-4 到 WP-4r、WP-4n）。設計與決定見 `docs/decisions.md`「M5 WP-4：FortiADC Connector」（F-1～F-10）、「M5 WP-4b」（S-1～S-11、V-1～V-6）、「M5 WP-4c」（T-1～T-10）、「M5 WP-4d」（N-1～N-10）、「M5 WP-4g」（G-1～G-7）、「M5 WP-4i」（J-1～J-7）、「M5 WP-4k」（K-1～K-9）、「M5 WP-4p」（O-1～O-9）、「M5 WP-4r」（R-1～R-12）與「M5 WP-4n」（N-1～N-14）。
 
-> **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 的完整流程已在 7.6.8 由專案負責人手動確認（2026-12-26）：換群組成員、自動建立群組、SSL Check 不符時回滾、從設備移除並換回推送前的設定。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。VDOM 的 API 行為在 8.0.4 以兩次寫入探測確認（2026-12-26，見「VDOM」）。推送到全域的憑證群組已在 8.0.4 確認（2026-12-29，專案負責人的手動檢查）。**未實機驗證**：換管理介面憑證、憑證與群組放在 VDOM 的完整推送（M5 WP-4p）、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
+> **實機驗證狀態：讀取、匯入、換群組成員、建立群組、改 Client SSL Profile 的群組、刪除已用腳本在兩台實驗室 FortiADC 確認；Connector 的完整流程已在 7.6.8 由專案負責人手動確認（2026-12-26）：換群組成員、自動建立群組、SSL Check 不符時回滾、從設備移除並換回推送前的設定。** 2026-12-25～26 在 7.6.8（build0711，10.16.0.163）與 8.0.4（build0136，10.16.0.164）跑唯讀診斷與三次寫入探測（只建立 `crx-probe-*` 測試物件，結束時全部刪除），兩台結果相同。Virtual Server → Client SSL Profile → 群組的對應在 7.6.8 的「新增綁定」畫面確認正確（2026-12-26）。VDOM 的 API 行為在 8.0.4 以兩次寫入探測確認（2026-12-26，見「VDOM」）。推送到全域的憑證群組已在 8.0.4 確認（2026-12-29，專案負責人的手動檢查）。**未實機驗證**：換管理介面憑證、憑證與群組放在 VDOM 的完整推送（M5 WP-4p）、Real Server SSL Profile 與 DNS over TLS／HTTPS 的完整推送（M5 WP-4n）、HA 叢集。自動測試用程式內的模擬 FortiADC（`backend/tests/fortiadc_fake.py`），依探測結果撰寫。
 
 ## 範圍
 
-一個目標＝一台 FortiADC。兩種服務：
+一個目標＝一台 FortiADC。四種服務：
 
 | 服務 | 換的是 | 參數（綁定的 scope） | 從設備移除 |
 | --- | --- | --- | --- |
 | `management` | 管理介面（GUI 與 REST API）的憑證，`system_global` 的 `https-server-cert` | 無（`management_service`，推送會改變釘選的指紋） | 換回出廠 `Factory`（F-7） |
 | `cert_group` | Local Certificate Group 一個成員的憑證與中繼 CA 群組（F-2） | `group`：群組名稱；`member`：成員編號；`vdom`：選填，預設 `root`（F-5），全域的群組是 `global`（J-1） | 還在使用這張憑證時，先換回推送前的設定；再於設備上沒有任何地方使用時刪除（見「從設備移除」） |
+| `server_ssl` | Real Server SSL Profile 的憑證，FortiADC 連後端時出示（M5 WP-4n） | `profile`：Profile 名稱；`vdom`：選填，預設 `root`，不能是 `global` | 同 `cert_group`；推送前沒有憑證就改回空白 |
+| `dns_tls` | DNS over TLS 與 DNS over HTTPS 共用的憑證（M5 WP-4n） | `vdom`：選填，預設 `root`，不能是 `global` | 同上 |
 
-業務憑證的路徑是 Virtual Server → Client SSL Profile → Local Certificate Group → 成員 → 憑證。推送只換成員，Profile 與 Virtual Server 不動；**使用同一個群組的 Virtual Server 會全部換成新憑證**。要讓一個 Virtual Server 獨立，就為它建立自己的憑證群組（見下方）；這時會改 Profile 的群組欄位。
+`server_ssl` 與 `dns_tls` 的細節見「直接選一張憑證的設定」。業務憑證的路徑是 Virtual Server → Client SSL Profile → Local Certificate Group → 成員 → 憑證。推送只換成員，Profile 與 Virtual Server 不動；**使用同一個群組的 Virtual Server 會全部換成新憑證**。要讓一個 Virtual Server 獨立，就為它建立自己的憑證群組（見下方）；這時會改 Profile 的群組欄位。
 
 不支援（回 `device_unsupported`，不改設備）：
 
 - 內建群組（`LOCAL_CERT_GROUP`、`HTTP2_CERT_GROUP`，設備不給改，F-3）：請先建立自己的群組，並在自己的 Client SSL Profile 選用它；或在新增綁定時打開「為這個 Virtual Server 建立自己的憑證群組」。
 - 有第二張憑證的成員（RSA／ECDSA 雙憑證）或設了 OCSP Stapling 的成員（F-4）：OCSP 設定跟著憑證，只換憑證會對不上。
+- 內建的 Real Server SSL Profile（N-4）：請先在設備上複製一份，讓 Real Server Pool 改用它。
+- 沒有 DNS 憑證設定的版本（N-14）：讀取設備時不列出，其他服務不受影響。
 
 ## 目標設定
 
@@ -30,7 +34,7 @@
 | 埠 | HTTPS 管理埠（預設 443） |
 | 參數 | 無。WP-4b 的 `create_group` 已取消，先前存的值不再使用（T-3） |
 | 帳密 | `api_token`：REST API 管理員的 Token（只能寫入，不會顯示） |
-| 綁定 | `cert_group` 的 SSL Check 位址，每個使用這個群組的 Virtual Server 各填一個（例如 `www.example.com@172.16.0.163:443`，M5 WP-4m）；選了 Virtual Server 會自動帶入 IP 與埠，網域要自己補。群組有多張憑證時，網域要對應這個成員的憑證。推送前會比對，見「推送前比對 SSL Check 位址」 |
+| 綁定 | `cert_group` 的 SSL Check 位址，每個使用這個群組的 Virtual Server 各填一個（例如 `www.example.com@172.16.0.163:443`，M5 WP-4m）；選了 Virtual Server 會自動帶入 IP 與埠，網域要自己補。群組有多張憑證時，網域要對應這個成員的憑證。推送前會比對，見「推送前比對 SSL Check 位址」。`dns_tls` 填 `網域@IP:853` 或 `網域@IP:443`，留空時讀回設備的設定；`server_ssl` 不能填 |
 
 建好目標後先釘選管理介面的指紋（「讀取目前指紋」）。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
 
@@ -86,7 +90,7 @@
 - 存在綁定的 `shared_store`（migration `0025`），建立後不能改；要換位置請刪除綁定再新增（O-9）。
 - 設備上已有的物件不改名。同一張憑證以舊名稱存在時沿用它，下次推送新版本才用新名稱。
 
-### 從設備移除（`cert_group`，M5 WP-4c）
+### 從設備移除（`cert_group`，M5 WP-4c；`server_ssl`、`dns_tls` 相同，M5 WP-4n）
 
 刪除綁定時可勾選「也從設備移除這張憑證」，預設不勾。移除工作依設備當時的狀態決定：
 
@@ -139,6 +143,9 @@
 | `GET system_certificate_local_cert_group`、`..._child_group_member?pkey=` | 群組與成員：`local_cert`、`intermediate_cag`、`extra_local_cert`、`OCSP_stapling`、`_noneditable` | 已驗證 |
 | `GET load_balance_client_ssl_profile` | `local_certificate_group`、`_noneditable`（內建的 Profile）、`client_sni_required`（`enable`／`disable`，M5 WP-4l） | 已驗證（`client_sni_required` 在 7.6.8 只看過 `disable`） |
 | `GET load_balance_virtual_server` | 使用群組的 Virtual Server。取名稱含 `ssl`、值是某個 Client SSL Profile 名稱的欄位 | 已驗證（7.6.8；欄位名稱沒有記錄） |
+| `GET load_balance_real_server_ssl_profile` | `local_cert`、`_noneditable`（內建的 Profile）；每個 VDOM 各有一份 | 已驗證 |
+| `GET load_balance_pool`、`load_balance_pool_child_pool_member?pkey=` | 哪些 Real Server Pool 使用 Profile，再從 `load_balance_virtual_server` 找到 Virtual Server。以欄位的值比對，只供顯示 | 已驗證（欄位 `rs_profile`） |
+| `GET global_dns_server_general`（7.6.8）、`global_dns_server_security`（8.0.4） | `certificate`、`dot_status`、`dot_port`、`dohs_status`、`dohs_port`。用第一個有 `certificate` 欄位的 | 已驗證 |
 | 上列憑證、中繼、群組與 Profile 的清單，不帶 `?vdom=` | 開啟 VDOM 時的全域物件（V-2、G-1） | 寫入探測（Profile 除外） |
 
 ### 寫入
@@ -154,7 +161,9 @@
 | `rollback`（建立群組；從設備移除也用它） | 讀兩個群組的成員，有推送前的群組沒有的憑證就拒絕；`PUT load_balance_client_ssl_profile?mkey=` 改回推送前的群組，再 `DELETE` 成員與群組 | 寫入探測 |
 | `bind`（加一張憑證，WP-4k） | `POST ..._child_group_member?pkey=` `{"mkey", "local_cert", "intermediate_cag", "default": "disable"}`，之後重新讀取確認；-154 不是失敗 | 寫入探測（8.0.4） |
 | `rollback`（加一張憑證；從設備移除也用它） | `DELETE ..._child_group_member?pkey=&mkey=`，之後重新讀取確認；-154 不是失敗 | 寫入探測（8.0.4） |
-| `bind`／`rollback`（管理介面） | `PUT system_global` `{"https-server-cert", "default-intermediate-ca-group"}` | **文件** |
+| `bind`／`rollback`（`server_ssl`） | `PUT load_balance_real_server_ssl_profile?mkey=` `{"local_cert"}`，空字串是沒有憑證；之後重新讀取確認 | 寫入探測 |
+| `bind`／`rollback`（`dns_tls`） | `PUT global_dns_server_general?mkey=-1`（7.6.8）、`PUT global_dns_server_security?mkey=-1`（8.0.4）`{"certificate"}`；沒有 `mkey` 或是空的回 HTTP 400。之後重新讀取確認 | 寫入探測 |
+| `bind`／`rollback`（管理介面） | `PUT system_global` `{"https-server-cert", "default-intermediate-ca-group"}` | **文件**；同一個呼叫寫入主機名稱已用寫入探測確認，不需要 `mkey`（2026-12-31） |
 | `commit` | —（設定即時生效） | |
 | `cleanup` | `DELETE system_certificate_local?mkey=`，再刪這些憑證名稱對應的群組與中繼 CA，以及沒人使用的舊名稱（`crx-<16 碼>_chaincagrp`、`crx-ca-…`）。群組裡有其他中繼 CA 時不刪。使用中的物件設備會拒絕刪除（-23） | 寫入探測 |
 
@@ -247,7 +256,7 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 - 推送目標頁的「設備上的 Virtual Server」一個 Virtual Server 一列，欄位是 Virtual Server、Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、成員編號、憑證、狀態；群組有多張憑證（SNI）時每張一列。沒有被 Virtual Server 使用的群組不列出（P-2、P-3、Q-4）。
 - VDOM 一律是 Virtual Server 所在的 VDOM。內部的 `global` 只在手動填寫群組時才需要輸入，其他地方都不顯示（P-5、P-6）。
 - 綁定清單一個 Virtual Server 一列，服務欄第一行寫 `Virtual Server`、第二行寫 `(名稱)`（M5 WP-4q T-4），後面是 Virtual Server IP、SSL Profile、SNI、VDOM、憑證群組、憑證與自己的 SSL Check 狀態；群組有多張憑證（SNI）時每張一列（P-4、M5 WP-4l Q-1～Q-3、M5 WP-4m R-1）。推送目標頁與憑證明細頁相同。內容來自上次讀取設備；還沒讀過時，括號內是憑證群組，下面一行寫「讀取設備後顯示」。
-- SSL Profile 欄第一行寫 `Client SSL`、第二行寫名稱。之後支援 Real Server SSL Profile 時，第一行寫 `Server SSL` 區分（M5 WP-4q T-4，取代 R-2 的括號）。
+- SSL Profile 欄第一行寫 `Client SSL`、第二行寫名稱（M5 WP-4q T-4，取代 R-2 的括號）；Real Server SSL Profile 的第一行寫 `Server SSL`（M5 WP-4n N-7）。
 - 拓撲圖一個 Virtual Server 一張卡片，列出它的每張憑證；群組有兩張以上的憑證時標示「Multi-Cert」，啟用「Client SNI Required」時標示「SNI」（M5 WP-4q T-1～T-3，名稱依 M5 WP-4q2）。
 - 每列都有推送、SSL Check、編輯、刪除。SSL Check 只檢查那一個 Virtual Server；推送、換憑證與刪除會影響共用憑證的每一個，對話框會列出來（R-4）。
 - SNI 欄是「Client SNI Required」的設定。停用只代表不強制用戶端送出網域名稱，不代表設備不會依網域選憑證（Q-3）。
@@ -288,6 +297,34 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 - 兩張憑證有相同的網域時，出示的是編號較小的那一張（只測過一組）。
 - 新成員取最小的空號，也可以指定編號。同一張憑證加兩次會被拒絕（-156），第二個預設憑證也會被拒絕（-155）。
 - 群組沒有指定預設憑證時，新增成員會回 -154，但成員已經加入。
+
+## 直接選一張憑證的設定（M5 WP-4n）
+
+> Real Server SSL Profile 的寫入（換憑證、改回空白、VDOM 的 Profile 使用 Global 的憑證、使用中的憑證不能刪除）已用寫入探測在 7.6.8 與 8.0.4 確認（2026-12-31 09:33）；DNS 憑證的寫入也是（2026-12-31 11:17）。**完整的推送還沒有實機驗證。**
+
+這兩種設定不經過憑證群組，自己選一張憑證。推送只改「選哪一張憑證」這個欄位，之後重新讀取確認；失敗時改回推送前的憑證，原本沒有憑證就改回空白（N-2）。
+
+### Real Server SSL Profile
+
+- 用途：後端要求用戶端憑證（mTLS）時，FortiADC 對後端出示這張憑證。這是依 TLS 的運作方式判斷，[7.4.6 手冊](https://docs.fortinet.com/document/fortiadc/7.4.6/handbook/82814/configuring-real-server-ssl-profiles)的寫法不完全一致，待實機確認。
+- 後端不要求用戶端憑證時，不需要選憑證。
+- 網站訪客看不到這張憑證，所以沒有 SSL Check 位址（填了回 422 `binding_confirm_unseen`），推送結果是「已寫入，設備設定已確認」。後端不接受新憑證時，網站會中斷，而 CertRoboX 看不出來；推送前的對話框會提醒（N-12）。
+- 憑證沒有「用戶端驗證」用途時提醒，不擋（N-11）。公開 CA 正在停發這種憑證，多半要用內部 CA。
+- 只有自己建立的 Profile 會列出。內建的不能改，CertRoboX 也不自動複製（N-4）。
+- 畫面一個 Profile 一列，列出經由 Real Server Pool 使用它的 Virtual Server（N-7）。Profile 可以設在 Pool 或其中的成員。
+
+### DNS over TLS／HTTPS
+
+- 兩者共用一張憑證。CertRoboX 不開關它們，也不改埠與介面（N-5）。
+- **至少要先在設備上開啟一個**。兩個都關閉時，設備對寫入回「成功」卻不保留憑證，所以推送在改動設備之前停下（`device_unsupported`），表單也會提醒。開啟時設備要求一定要選憑證，可以先選 `Factory`。
+- 兩個都關閉時，欄位可能還寫著先前的憑證名稱，但設備不當成使用中，憑證可以刪除；讀取設備時也不列為使用。
+- 開啟時不能改回空白（-56），所以回滾與移除一定是換回推送前的憑證。
+- 一個 VDOM 一列，Virtual Server 與 SSL Profile 欄是「—」（N-8）。
+- SSL Check 位址填 `網域@IP:853`（DNS over TLS）或 `網域@IP:443`（DNS over HTTPS）；表單會顯示設備上已啟用的協定與埠。留空時以讀回設備設定確認（N-10）。
+
+### 中繼憑證
+
+兩種設定都不能附上中繼，所以不匯入（N-13）。Real Server SSL Profile 在 8.0.4 有 `intermediate-ca-group` 欄位，但它屬於 [C3D](https://docs.fortinet.com/document/fortiadc/8.0.0/new-features/385068/advanced-mtls-support-with-enhanced-client-authentication-and-c3d-8-0-1)：沒開 C3D 時設備回「成功」卻沒有存。憑證有中繼時表單會提醒，對方要自己有中繼憑證；DNS 的 SSL Check 也會因此警告憑證鏈不完整。
 
 ## VDOM（F-5）
 
@@ -344,7 +381,7 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 
 ## 已知限制
 
-- 上方「未實機驗證」的三項：換管理介面憑證、憑證與群組放在 VDOM 的完整推送、HA 叢集。
+- 上方「未實機驗證」的四項：換管理介面憑證、憑證與群組放在 VDOM 的完整推送、Real Server SSL Profile 與 DNS over TLS／HTTPS 的完整推送、HA 叢集。
 - 每個 Virtual Server 各自的確認（M5 WP-4m）只用模擬設備測過。使用同一個群組的 Virtual Server 超過 20 個時，畫面只列出前 20 個，也只有它們能各自檢查。
 - 「部分成功」會保留新憑證：沒有換成功的網站可能持續中斷，直到有人處理。
 - 出廠管理憑證每台相同（見「注意」）。
@@ -355,8 +392,9 @@ uv run pytest -m lab tests/test_fortiadc_lab.py -s
 - 加一張憑證（WP-4k）在 7.6.8 還沒有驗證，也還沒有探測依網域選憑證的行為。兩張憑證有相同網域時，設備選哪一張只測過一組，所以 CertRoboX 直接擋下。
 - 沒有填 SSL Check 位址時，自動建立與移除後只確認設備設定，不會確認對外的憑證。
 - 建立綁定後、第一次推送前，如果 Client SSL Profile 被刪除，推送會回 `device_invalid_params`（找不到群組），不改設備。
-- Forward Proxy（SSL 檢查用的簽章 CA）、Virtual Server 以外的用途不支援。
+- Forward Proxy（SSL 檢查用的簽章 CA）、SAML、Health Check 與 Global Load Balance 的憑證不支援。
 - 中繼 CA 與群組沒有註解欄位，只能靠名稱辨認；清理只刪隨憑證一起沒人使用的。
 - 上傳中途失敗時，已匯入的中繼 CA 與群組會留著，下次推送同一條鏈時沿用。
+- `server_ssl` 與 `dns_tls` 不能附上中繼憑證；只由內容路由（Content Routing）指定的 Real Server Pool，不會追到它的 Virtual Server（M5 WP-4n）。
 - HA 只有「次機拒絕寫入」的保護。
 - 私鑰在 Python 記憶體中會有無法覆寫的副本（與其他 Connector 相同）。

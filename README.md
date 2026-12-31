@@ -334,11 +334,12 @@ uv run uvicorn app.main:app --reload      # 本機啟動 API（http://127.0.0.1:
 
 ### FortiADC（M5 WP-4）
 
-說明、權限與 Token 建立步驟見 [docs/connectors/fortiadc.md](docs/connectors/fortiadc.md)（讀取、匯入、換群組成員與建立群組經 7.6.8、8.0.4 的實驗室探測確認，完整的推送、回滾與移除在 7.6.8 確認；推送到全域群組在 8.0.4 確認；換管理介面憑證、憑證與群組放在 VDOM 的完整推送、HA **尚未實機驗證**）。
+說明、權限與 Token 建立步驟見 [docs/connectors/fortiadc.md](docs/connectors/fortiadc.md)（讀取、匯入、換群組成員與建立群組經 7.6.8、8.0.4 的實驗室探測確認，完整的推送、回滾與移除在 7.6.8 確認；推送到全域群組在 8.0.4 確認；換管理介面憑證、憑證與群組放在 VDOM 的完整推送、Real Server SSL Profile 與 DNS over TLS／HTTPS 的完整推送、HA **尚未實機驗證**）。
 
 - 種類 `fortiadc`，一台 FortiADC 一個目標：沒有參數，帳密 `api_token`（REST API 管理員的 Token，Global Admin = Yes，信任主機只填中控台），埠 443。
 - **出廠的管理介面憑證每台都一樣**，只釘選它分不出是哪一台；正式環境先換掉它再釘選、交出 Token。
 - 服務：`management`（管理介面）、`cert_group`（範圍 `group` 群組名稱＋`member` 成員編號，選填 `vdom`，全域的群組是 `global`）。內建群組、雙憑證與 OCSP Stapling 的成員不支援；請先建立自己的 Local Certificate Group，並在 Client SSL Profile 選用。
+- 另外兩種服務（M5 WP-4n）：`server_ssl`（範圍 `profile`，選填 `vdom`）換 Real Server SSL Profile 的憑證，也就是後端要求用戶端憑證時 FortiADC 出示的那一張；`dns_tls`（選填 `vdom`）換 DNS over TLS 與 DNS over HTTPS 共用的憑證。推送只改選哪一張憑證，失敗時改回原本的憑證或空白；不匯入中繼。內建的 Profile 要先在設備上複製一份。網站訪客看不到 `server_ssl` 的憑證，所以沒有 SSL Check，後端不接受新憑證時 CertRoboX 看不出來。
 - 每個 Virtual Server 自己的憑證群組（M5 WP-4b、WP-4c、WP-4p）：Virtual Server 使用內建群組、全域群組或與別人共用的群組時，新增綁定會出現「為這個 Virtual Server 建立自己的憑證群組」開關，預設開啟。推送會在 Virtual Server 所在的 VDOM 建立群組 `crx-<Profile 名稱>_<VDOM>_certgrp`（沒開 VDOM 時不含 VDOM，M5 WP-4r），帶著原本群組的其他憑證，再讓 Client SSL Profile 改用它；失敗時改回原本的群組。內建的 Profile，或多個 Virtual Server 共用的 Profile，要先在設備上複製一份。
 - 憑證放在哪裡（M5 WP-4p）：開了 VDOM 時，新增綁定可以選憑證放在這個 VDOM（預設，名稱加上 VDOM，例如 `www-804-vd1-20270304`）或 Global（所有 VDOM 共用一份，包括私鑰）。建立後不能改。
 - 推送 = 中繼匯入中繼 CA 庫並建立群組 → 憑證與加密的私鑰匯入（標記為 CertRoboX 匯入）→ 換上成員的憑證與中繼群組 → TLS 確認；失敗時綁回推送前的憑證與群組。中繼跟著憑證命名（`<憑證名稱>_chainca`、`<憑證名稱>_chaincagrp`，最長 35 字，M5 WP-4d）；開了 VDOM 時，VDOM 的群組結尾是 `_<VDOM>_chaincagrp`，全域的開頭是 `g_`，群組名稱最長 63 字（M5 WP-4r）。開了 VDOM 時，全域的群組只匯入一份到全域，使用它的所有 VDOM 一起換（M5 WP-4i）；VDOM 自己的群組依綁定的選擇匯入那個 VDOM 或全域（M5 WP-4p）。使用同一個群組的 Virtual Server 會一起換。
