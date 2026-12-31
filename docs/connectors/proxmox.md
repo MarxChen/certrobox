@@ -24,6 +24,8 @@
 
 建好目標後先釘選管理介面的指紋：`POST /api/targets/{id}/pins/fetch` 讀出目前的指紋，與節點上的指紋比對（網頁介面「系統 → 憑證」或 `pvenode cert info`），一致再 `PUT /api/targets/{id}/pins`。沒有釘選的目標，Connector 不會送出 Token（結果 `device_trust_failed`）。
 
+**管理介面換了憑證（M5 WP-4t）：** 釘選過的目標，節點改出示別張憑證時，下一個工作會自動改釘新的指紋並繼續，寫稽核並顯示在通知鈴。能攔截中控台與節點之間連線的人因此可以冒充節點並收到 Token。降低風險的做法：節點防火牆的 8006 只開放中控台與管理者、管理網段獨立、Token 只給最小權限；收到「管理介面憑證已變更」而不是自己換的，立即檢查節點並更換 Token。
+
 ## 使用的 API（`/api2/json`）
 
 | 步驟 | 呼叫 | 說明 |
@@ -46,7 +48,7 @@
 
 查工作狀態需要的權限：依 PVE API 文件，查自己建立的工作不需額外權限，查別人的工作要 `/nodes/<節點>` 的 `Sys.Audit`；上面的角色兩者都滿足。實機尚未另外確認。
 
-從設備移除（M4 WP-7）：刪除綁定時勾選「也從設備移除這張憑證」，agent 以 `rollback` 綁回出廠預設 `pve-ssl.pem`（`DELETE /nodes/{node}/certificates/custom`＋重新載入），再確認 8006 不再出示這張憑證的任何版本。成功後綁定刪除、這張憑證的指紋從釘選中移除；管理介面換回節點自己的憑證，**要重新「讀取目前指紋」比對後釘選**，之後才能再推送。
+從設備移除（M4 WP-7）：刪除綁定時勾選「也從設備移除這張憑證」，agent 以 `rollback` 綁回出廠預設 `pve-ssl.pem`（`DELETE /nodes/{node}/certificates/custom`＋重新載入），再確認 8006 不再出示這張憑證的任何版本。成功後綁定刪除、這張憑證的指紋從釘選中移除；管理介面換回節點自己的憑證，指紋自動改釘那一張（M5 WP-4t）。
 
 認證：`Authorization: PVEAPIToken=<token_id>=<token_secret>`。不寫 log、例外與結果。
 

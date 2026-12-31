@@ -39,6 +39,8 @@
 
 建好目標後先釘選管理介面的指紋：「讀取目前指紋」與 FortiGate 上的憑證比對（網頁介面「系統 → 憑證」），一致再釘選。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
 
+**管理介面換了憑證（M5 WP-4t）：** 釘選過的目標，設備改出示別張憑證時，下一個工作會自動改釘新的指紋並繼續，寫稽核並顯示在通知鈴。能攔截中控台與設備之間連線的人因此可以冒充設備並收到 Token。降低風險的做法：API 管理員的 Trusted Hosts 只填中控台、管理網段獨立、用最小權限的管理員；收到「管理介面憑證已變更」而不是自己換的，立即檢查設備並更換 Token。
+
 ## 使用的 API（`/api/v2`）
 
 下表是 `management` 的呼叫（M4 實機驗證過）。`sslvpn`、`auth` 用同樣的匯入、標記與清理呼叫，只是設定換成 `cmdb/vpn.ssl/settings`（`servercert`）與 `cmdb/user/setting`（`auth-cert`）；不是 `root` 的 VDOM，每個呼叫都加 `vdom=<名稱>`，匯入用 `scope=vdom`。這兩種服務還沒有實機驗證。
@@ -59,7 +61,7 @@
 
 物件名稱：`<憑證簡稱>-<到期日 yyyymmdd>`；FortiOS 的 local 憑證名稱最多 35 字，簡稱過長時截短、保留日期。
 
-從設備移除（M4 WP-7，W6-f）：刪除綁定時勾選「也從設備移除這張憑證」，agent 以 `rollback` 綁回出廠的 `Fortinet_GUI_Server`，再確認管理埠不再出示這張憑證。成功後綁定刪除、指紋從釘選中移除；管理介面換回出廠憑證，**要重新「讀取目前指紋」比對後釘選**。移除後的清理（R-d，M4 收尾 2026-12-10）：`read_binding` 經已釘選的連線下載 `Fortinet_GUI_Server`，把它的指紋放在 `details`（`default_fingerprint`）。移除工作綁回出廠憑證後，`cleanup` 只多信任這一張，所以能刪掉匯入的物件與私鑰；不信任推送後確認看到的其他憑證。下載不到出廠憑證時，維持原本行為：`cleanup` 連不上，警告 `cleanup_failed`，物件留在設備上（已解除綁定、有標記），由之後的延後清理或手動刪除。移除成功後目標仍要由人重新讀取指紋並釘選（R-d 原決定，不自動釘選）。
+從設備移除（M4 WP-7，W6-f）：刪除綁定時勾選「也從設備移除這張憑證」，agent 以 `rollback` 綁回出廠的 `Fortinet_GUI_Server`，再確認管理埠不再出示這張憑證。成功後綁定刪除、指紋從釘選中移除；管理介面換回出廠憑證，指紋自動改釘出廠憑證（M5 WP-4t）。移除後的清理（R-d，M4 收尾 2026-12-10）：`read_binding` 經已釘選的連線下載 `Fortinet_GUI_Server`，把它的指紋放在 `details`（`default_fingerprint`）。移除工作綁回出廠憑證後，`cleanup` 多信任這一張，所以能刪掉匯入的物件與私鑰。下載不到出廠憑證時，改以移除後管理介面出示的憑證為準（M5 WP-4t，取代 R-d 的「由人重新釘選」）；連那張也看不到時，`cleanup` 連不上，警告 `cleanup_failed`，物件留在設備上（已解除綁定、有標記），由之後的延後清理或手動刪除。
 
 認證：`Authorization: Bearer <token>` 標頭；**不用** `access_token` 查詢參數（網址會進 log）。Token 與 PKCS#12 密碼不寫 log、例外與結果。
 
