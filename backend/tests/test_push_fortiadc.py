@@ -237,9 +237,10 @@ async def test_fortiadc_member_and_gui_end_to_end(
 ) -> None:
     admin = await as_user(make_client, "acme-admin")
     [kind] = (await admin.get("/api/device-kinds")).json()
-    assert (kind["kind"], kind["services"]) == ("fortiadc", ["management", "cert_group"])
+    services = ["management", "cert_group", "server_ssl", "dns_tls"]
+    assert (kind["kind"], kind["services"]) == ("fortiadc", services)
     assert kind["management_service"] == "management"
-    assert kind["remove_when_unused"] == ["cert_group"]
+    assert kind["remove_when_unused"] == ["cert_group", "dns_tls", "server_ssl"]
     assert kind["inventory"] is True
 
     response = await create(admin, "www.example.com", [world.site1.id], upload=bundle()[1])

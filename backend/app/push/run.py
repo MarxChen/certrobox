@@ -67,6 +67,7 @@ from app.connectors.base import (
     DEVICE_API_ERROR,
     DEVICE_TIMEOUT,
     DEVICE_UNREACHABLE,
+    EMPTY_DETAIL,
     REPLACED_DETAIL,
     ConnectorRegistry,
 )
@@ -539,7 +540,8 @@ async def setting_before(
     T-5): the ``previous`` of the newest push that found none of ``objects`` (the names the
     binding's pushes uploaded) there. None when no push tells, or when the kind does not put it
     back (``remove_restores``). A record without an object for a binding whose push added its
-    place (``Binding.adds_entry``, WP-4k): there was nothing, so the removal deletes it.
+    place (``Binding.adds_entry``, WP-4k): there was nothing, so the removal deletes it. One with
+    ``EMPTY_DETAIL`` (WP-4n): the setting named no certificate, so the removal empties it.
 
     A push that created the place itself (``REPLACED_DETAIL``) tells it whatever it found: what
     was used before may have had the same object (M5 WP-4p)."""
@@ -567,7 +569,9 @@ async def setting_before(
             if not name:
                 details = {} if replaced is None else {REPLACED_DETAIL: replaced}
                 return BindingRecord(service=binding.service, details=details)
-        elif name and (name not in objects or replaced is not None):
+        elif (name or EMPTY_DETAIL in record.details) and (
+            name not in objects or replaced is not None
+        ):
             return record
     return BindingRecord(service=binding.service) if adds else None
 

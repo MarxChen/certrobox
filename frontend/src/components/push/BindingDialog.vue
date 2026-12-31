@@ -28,6 +28,11 @@
  * (`VirtualServerPicker`), and with VDOMs the certificate goes to the server's VDOM or to
  * `global`, which every VDOM can use; that is fixed once created as well (O-7, O-9).
  *
+ * M5 WP-4n: FortiADC's settings that name a certificate themselves are picked from the read as well
+ * (`DirectPlacePicker`). A real server SSL profile's certificate is only seen by the servers behind
+ * the device, so it has no SSL Check address; what else to know about the certificate is said
+ * below it (N-11, N-13).
+ *
  * A new binding whose place is picked from a read older than ten minutes reads the device by
  * itself, once per opening (M5 WP-4f): the last list stays usable meanwhile, and after a failure.
  */
@@ -58,6 +63,7 @@ import {
 import ActionButton from '@/components/ActionButton.vue'
 import DeviceFormFields from '@/components/push/DeviceFormFields.vue'
 import DevicePlace from '@/components/push/DevicePlace.vue'
+import DirectPlacePicker from '@/components/push/DirectPlacePicker.vue'
 import VirtualServerPicker from '@/components/push/VirtualServerPicker.vue'
 import {
   addedAt,
@@ -69,6 +75,7 @@ import {
   memberToAdd,
 } from '@/composables/addedMember'
 import { storedAddress, targetCheckAddress, usesTargetAddress } from '@/composables/bindingCheck'
+import { SERVER_SSL, certificateNotes, isDirect, isUnseen } from '@/composables/directServices'
 import {
   addressLeftOut,
   confirmsChanged,
@@ -190,6 +197,10 @@ const offersInventory = computed(
 )
 /** FortiADC (M5 WP-4b): the place is picked by virtual server; `manual` shows the fields. */
 const byServer = computed(() => offersInventory.value && service.value === BY_VIRTUAL_SERVER)
+/** FortiADC: a setting that names its certificate itself (M5 WP-4n). */
+const direct = computed(() => offersInventory.value && isDirect(service.value))
+/** Either way the fields stay hidden unless the person asks for them. */
+const picksPlace = computed(() => byServer.value || direct.value)
 const manual = ref(false)
 /** FortiADC: the picked virtual server. */
 const server = ref<string | null>(null)
@@ -257,6 +268,8 @@ const pickFeedback = computed(() => {
   parts.push(t('bindings.inventory.pickHint'))
   return parts.join(' ')
 })
+/** Nothing picked: the hidden fields may be complete all the same (`vdom` has a default). */
+const directMissing = computed(() => direct.value && !manual.value && pickedOption.value === null)
 /** The picked place serves nobody (an SNI configuration or certificate group nothing uses). */
 const unusedWarning = computed(() =>
   unusedOption(service.value, pickedOption.value)
@@ -282,12 +295,12 @@ watch(pickedKey, () => {
     pickedFields = JSON.stringify(scopeValues.value)
   }
   // Hidden fields must not keep the place of a server picked before (WP-4b).
-  else if (byServer.value && !manual.value) scopeValues.value = initialValues(scopeFields.value)
+  else if (picksPlace.value && !manual.value) scopeValues.value = initialValues(scopeFields.value)
 })
 /** The two ways replace each other (the virtual server is not asked for in manual entry): typing
  * starts from what was picked, picking starts over. */
 watch(manual, (on) => {
-  if (!byServer.value) return
+  if (!picksPlace.value) return
   picked.value = null
   adds.value = false
   create.value = false
@@ -300,13 +313,17 @@ watch(manual, (on) => {
 
 /** The picked place's binding: the form then changes it. */
 const bound = computed(() =>
-  byServer.value && !manual.value ? bindingAt(pickedOption.value, props.bindings) : null,
+  picksPlace.value && !manual.value && service.value !== null
+    ? bindingAt(pickedOption.value, props.bindings, service.value)
+    : null,
 )
 /** The binding a save changes; null: it adds one. */
 const existing = computed(() => props.binding ?? bound.value)
 const boundText = computed(() =>
   bound.value
-    ? t('bindings.virtualServer.bound', { certificate: bound.value.certificate_name })
+    ? t(`bindings.${direct.value ? 'direct' : 'virtualServer'}.bound`, {
+        certificate: bound.value.certificate_name,
+      })
     : null,
 )
 /** The certificate the picked place uses now, when it is in the library. */
@@ -391,11 +408,15 @@ const place = computed(() => {
 })
 /** The certificate is picked by domain: added by the form, or by the binding it changes. */
 const byDomain = computed(() => adds.value || existing.value?.adds_entry === true)
-/** The domains of the chosen certificate; null: it is not among those loaded. */
+/** The chosen certificate, when it is among those loaded. */
+const chosen = computed(() => certificates.value.find((c) => c.id === certificateId.value) ?? null)
+/** Its domains; null: not known here. */
 const domains = computed(() => {
-  const chosen = certificates.value.find((c) => c.id === certificateId.value)
-  return chosen?.current_version ? certificateDomains(chosen.current_version) : null
+  const version = chosen.value?.current_version
+  return version ? certificateDomains(version) : null
 })
+const notes = computed(() => certificateNotes(service.value, chosen.value))
+const unseen = computed(() => isUnseen(props.kind, service.value))
 const domain = computed(() => firstDomain(domains.value ?? []))
 /** The virtual server refuses a check without a domain (M5 WP-4r). */
 const needsDomain = (of: string) => refusesWithoutDomain(of, options.value, props.binding)
@@ -422,9 +443,11 @@ watch([servers, () => existing.value?.id, domain, byDomain], ([, id], [, before]
   // A binding that exists shows its own addresses.
   fillAddresses(id === before ? addresses.value : []),
 )
-/** Nothing to ask for until a virtual server is picked. */
+/** Nothing to ask for until a virtual server is picked, or when no client sees the certificate. */
 const asksAddress = computed(
-  () => !(perServer.value && byServer.value && !manual.value && server.value === null),
+  () =>
+    !unseen.value &&
+    !(perServer.value && byServer.value && !manual.value && server.value === null),
 )
 const leftOut = computed(() => addressLeftOut(existing.value, addresses.value))
 function addressWarning(address: ServerAddress): string | null {
@@ -473,6 +496,12 @@ const boundPresent = computed(() =>
     ? groupMembers(options.value, boundPlace.value.scope)
     : [],
 )
+/** Likewise the bound real server SSL profile (M5 WP-4n). */
+const boundProfile = computed(() =>
+  props.binding?.service === SERVER_SSL ? place.value : null,
+)
+/** Where a binding that is not of a virtual server is; '' when there is nothing to tell. */
+const boundScope = computed(() => (props.binding ? pushLabels.placeText(props.binding) : ''))
 
 // --- reading the device (by the button, or by itself: M5 WP-4f) --------------------------------
 
@@ -591,6 +620,7 @@ async function save(): Promise<void> {
   if (service.value === null || certificateId.value === null) return
   tried.value = true
   serverFields.value = []
+  if (directMissing.value) return
   if (props.binding === null && Object.keys(scopeProblems.value).length > 0) return
   saving.value = true
   error.value = null
@@ -598,11 +628,11 @@ async function save(): Promise<void> {
   const confirms = serverConfirms(addresses.value)
   const unchanged = current !== null && !confirmsChanged(current, confirms)
   const checks =
-    confirms.length > 0
-      ? unchanged
-        ? {}
-        : { confirms }
-      : { confirm: storedAddress(confirmAddress.value, ownAddress.value) }
+    unseen.value || (confirms.length > 0 && unchanged)
+      ? {}
+      : confirms.length > 0
+        ? { confirms }
+        : { confirm: storedAddress(confirmAddress.value, ownAddress.value) }
   try {
     const saved = current
       ? await targetsApi.updateBinding(current.id, {
@@ -692,12 +722,18 @@ async function save(): Promise<void> {
           : pushLabels.server(mainServer, binding.scope) }}
       </n-form-item>
       <n-form-item
-        v-else-if="binding && Object.keys(binding.scope).length > 0"
+        v-else-if="boundScope"
         :label="t('bindings.scope')"
         :feedback="t('bindings.scopeHint')"
       >
-        {{ pushLabels.scope(binding.scope) }}
+        {{ boundScope }}
       </n-form-item>
+      <device-place
+        v-if="boundProfile"
+        :server="null"
+        :option="boundProfile"
+        :certificates="inventory?.certificates ?? []"
+      />
       <device-place
         v-if="boundPlace && mainServer !== null"
         :server="mainServer"
@@ -705,9 +741,23 @@ async function save(): Promise<void> {
         :certificates="inventory?.certificates ?? []"
         :present="boundPresent"
       />
-      <template v-if="byServer">
+      <template v-if="picksPlace">
+        <direct-place-picker
+          v-if="direct && !manual && service !== null"
+          :key="service"
+          v-model="picked"
+          :service="service"
+          :options="options"
+          :certificates="inventory?.certificates ?? []"
+          :read="inventory?.inventory != null"
+          :read-text="readText"
+          :reading="reading"
+          :truncated="inventory?.inventory?.truncated === true"
+          :missing="tried && directMissing"
+          @read="readNow"
+        />
         <virtual-server-picker
-          v-if="!manual"
+          v-else-if="!manual"
           v-model="picked"
           v-model:server="server"
           v-model:adds="adds"
@@ -729,11 +779,11 @@ async function save(): Promise<void> {
         >
           {{ boundText }}
         </n-alert>
-        <n-form-item :label="t('bindings.virtualServer.manual')">
+        <n-form-item :label="t(`bindings.${direct ? 'direct' : 'virtualServer'}.manual`)">
           <div class="switch-row">
             <n-switch v-model:value="manual" />
             <n-text depth="3">
-              {{ t('bindings.virtualServer.manualHint') }}
+              {{ t(`bindings.${direct ? 'direct' : 'virtualServer'}.manualHint`) }}
             </n-text>
           </div>
         </n-form-item>
@@ -769,7 +819,7 @@ async function save(): Promise<void> {
         {{ unusedWarning }}
       </n-alert>
       <device-form-fields
-        v-if="!binding && scopeFields.length > 0 && (!byServer || manual)"
+        v-if="!binding && scopeFields.length > 0 && (!picksPlace || manual)"
         v-model="scopeValues"
         :fields="scopeFields"
         :problems="scopeProblems"
@@ -787,6 +837,23 @@ async function save(): Promise<void> {
           filterable
         />
       </n-form-item>
+      <n-alert
+        v-for="note in notes"
+        :key="note"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t(`bindings.direct.${note}`) }}
+      </n-alert>
+      <n-alert
+        v-if="unseen"
+        type="info"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('bindings.direct.unseen') }}
+      </n-alert>
       <n-form-item
         v-if="home"
         :label="t('bindings.home.label')"

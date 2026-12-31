@@ -23,6 +23,16 @@ Name or SAN matches, else the default member, else the first one; "Client SNI Re
 client SSL profile plays no part. A rollback of the first push and a removal delete that member
 only. A member whose certificate is not ours is never changed.
 
+Settings that name one certificate themselves (WP-4n): ``server_ssl`` (a real server SSL profile,
+scope ``profile`` + optional ``vdom``), the certificate FortiADC presents to back ends that ask
+for one, and ``dns_tls`` (scope optional ``vdom``), the one DNS over TLS and DNS over HTTPS share.
+Only the field that names the certificate is written, then read again. A profile's may be empty
+before a push (``EMPTY_DETAIL``): a rollback and a removal then empty it again. While neither DNS
+protocol is enabled the device answers 0 and keeps no certificate, and with one enabled the field
+cannot be empty (write probe 10, both versions, 2026-12-31): a push is refused until one is on.
+Neither setting can name intermediates, so none are imported (N-13). Built-in profiles are never
+changed or copied (N-4).
+
 The REST API (``/api/<resource>``) takes a REST API administrator's token in the header
 ``APITOKEN`` (F-1; ``Authorization: Bearer`` is refused). It is sent only to a pinned
 management certificate. Every FortiADC VM presents the same ``Factory`` certificate (lab,
@@ -130,6 +140,7 @@ from app.connectors.base import (
     DEVICE_TRUST_FAILED,
     DEVICE_UNREACHABLE,
     DEVICE_UNSUPPORTED,
+    EMPTY_DETAIL,
     FACTORY_KEY_DETAIL,
     INVENTORY_MAX,
     PUBLIC_KEY_DETAIL,
@@ -153,7 +164,12 @@ from app.connectors.pinned_http import PinMismatch, PinnedTransport, url_host
 KIND = "fortiadc"
 MANAGEMENT = "management"
 CERT_GROUP = "cert_group"
-SERVICES = (MANAGEMENT, CERT_GROUP)
+# Settings that name one certificate themselves (WP-4n): a real server SSL profile, and the DNS
+# service's DNS over TLS and DNS over HTTPS, which share one.
+SERVER_SSL = "server_ssl"
+DNS_TLS = "dns_tls"
+DIRECT = (SERVER_SSL, DNS_TLS)
+SERVICES = (MANAGEMENT, CERT_GROUP, *DIRECT)
 DEFAULT_PORT = 443
 # The factory certificate of the administrative GUI.
 FACTORY_CERT = "Factory"
@@ -196,6 +212,10 @@ PROFILES_MAX = 200
 ADDRESSES_MAX = 200
 # How ``used_by`` names the GUI setting: its label in the GUI.
 GUI_SETTING = "HTTPS Server Cert"
+# How it names the settings of WP-4n.
+SERVER_SSL_LABEL = "Real Server SSL Profile"
+DNS_LABEL = "DNS over TLS/HTTPS"
+DNS_OFF = "enable DNS over TLS or DNS over HTTPS on the device first: it keeps no certificate now"
 # Why a scope option would be refused (``ScopeOption.unsupported``).
 UNSUPPORTED_BUILT_IN = "built_in"
 UNSUPPORTED_MULTIPLE = "multiple_certificates"
@@ -225,6 +245,18 @@ _CARRIED_FIELDS = ("local_cert", "intermediate_cag", "default")
 _PROFILE_GROUP = "local_certificate_group"
 _PROFILE_SNI = "client_sni_required"
 _VIRTUAL_SERVER = "load_balance_virtual_server"
+_SERVER_PROFILE = "load_balance_real_server_ssl_profile"
+_SERVER_PROFILE_CERT = "local_cert"
+_POOL = "load_balance_pool"
+_POOL_MEMBER = "load_balance_pool_child_pool_member"
+# The DNS service's settings: 7.6.8 has the certificate in the first, 8.0.4 in the second, where
+# the first is there without it (write probe 9 of 2026-12-31).
+_DNS_SETTINGS = ("global_dns_server_general", "global_dns_server_security")
+_DNS_CERT = "certificate"
+# There is one per VDOM, without a name; a PUT without this is refused (HTTP 400, write probe 10).
+_DNS_KEY = "-1"
+# What the binding form shows of the DNS service: the port of each protocol that is enabled.
+_DNS_PORTS = {"dot": ("dot_status", "dot_port"), "dohs": ("dohs_status", "dohs_port")}
 
 # FortiADC's answers in ``payload`` (``GET platform/errMsg``, 7.6.8 and 8.0.4).
 _REFUSED = {
@@ -292,11 +324,50 @@ class CertGroupScope(BaseModel):
     @field_validator("vdom")
     @classmethod
     def _vdom(cls, value: str) -> str:
-        value = value.strip() or ROOT_VDOM
-        if not _VDOM_RE.fullmatch(value):
-            raise ValueError("invalid VDOM name")
+        return _vdom_name(value)
+
+
+def _vdom_name(value: str) -> str:
+    value = value.strip() or ROOT_VDOM
+    if not _VDOM_RE.fullmatch(value):
+        raise ValueError("invalid VDOM name")
+    return value
+
+
+class DnsTlsScope(BaseModel):
+    """The DNS service of a VDOM (WP-4n): ``global`` has none (8.0.4)."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    vdom: str = ROOT_VDOM
+
+    @field_validator("vdom")
+    @classmethod
+    def _vdom(cls, value: str) -> str:
+        value = _vdom_name(value)
+        if value == GLOBAL:
+            raise ValueError("this setting belongs to a VDOM")
         return value
 
+
+class ServerSslScope(DnsTlsScope):
+    """A real server SSL profile of a VDOM (WP-4n); ``global`` has none (8.0.4)."""
+
+    profile: str
+
+    @field_validator("profile")
+    @classmethod
+    def _profile(cls, value: str) -> str:
+        if not _OBJECT_RE.fullmatch(value):
+            raise ValueError("invalid real server SSL profile name")
+        return value
+
+
+_SCOPES: Mapping[str, type[CertGroupScope] | type[DnsTlsScope]] = {
+    CERT_GROUP: CertGroupScope,
+    SERVER_SSL: ServerSslScope,
+    DNS_TLS: DnsTlsScope,
+}
 
 DEFINITION = DeviceDefinition(
     kind=KIND,
@@ -313,13 +384,15 @@ DEFINITION = DeviceDefinition(
     # has no factory certificate, so its certificate is deleted only when nothing uses it, after
     # the member (or the client SSL profile) got back what it used before the push (WP-4c T-5).
     factory_objects={MANAGEMENT: FACTORY_CERT},
-    scopes={CERT_GROUP: CertGroupScope},
+    scopes=_SCOPES,
     inventory=True,
-    remove_when_unused=(CERT_GROUP,),
-    remove_restores=(CERT_GROUP,),
+    remove_when_unused=(CERT_GROUP, *DIRECT),
+    remove_restores=(CERT_GROUP, *DIRECT),
     checks_per_server=(CERT_GROUP,),
     adds_entry={CERT_GROUP: "member"},
-    shared_places={CERT_GROUP: ("vdom", GLOBAL)},
+    shared_places={service: ("vdom", GLOBAL) for service in (CERT_GROUP, *DIRECT)},
+    # FortiADC is the client there: only the back end sees the certificate.
+    unseen=(SERVER_SSL,),
 )
 
 
@@ -600,6 +673,36 @@ def _client_sni(profile: Mapping[str, Any]) -> str:
     return value if value in ("enable", "disable") else ""
 
 
+def _certificate_details(
+    certificate: str, local: Mapping[str, Mapping[str, Any]]
+) -> dict[str, str]:
+    """The certificate a place uses now and its public key, marked when it is ``Factory``."""
+    details: dict[str, str] = {}
+    if certificate:
+        details["certificate"] = certificate[:DETAIL_VALUE_MAX]
+        if pin := _text(local.get(certificate, {}).get("pin-sha256")):
+            details[PUBLIC_KEY_DETAIL] = pin[:DETAIL_VALUE_MAX]
+            if certificate == FACTORY_CERT:
+                details[FACTORY_KEY_DETAIL] = "1"
+    return details
+
+
+def _dns_certificate(entry: Mapping[str, Any]) -> str | None:
+    """The certificate DNS over TLS and DNS over HTTPS use; ``None`` while neither is enabled:
+    the field may then still name one, which the device does not count as a use."""
+    if not any(_enabled(entry.get(status)) for status, _ in _DNS_PORTS.values()):
+        return None
+    return _text(entry.get(_DNS_CERT))
+
+
+def _named_in(
+    entries: Sequence[Mapping[str, Any]], names: Mapping[str, Any], hint: str
+) -> list[str]:
+    """Those of ``names`` that a field of ``entries`` with ``hint`` in its name holds."""
+    values = (_text(v) for e in entries for k, v in e.items() if hint in k.lower())
+    return list(dict.fromkeys(v for v in values if v in names))
+
+
 def _member_details(
     member: Mapping[str, Any],
     profiles: Sequence[str],
@@ -612,13 +715,7 @@ def _member_details(
     Check address (WP-4e): where its virtual servers listen and the certificate's public key,
     marked when it is ``Factory``, the same on every FortiADC (WP-4h). For the lists (WP-4l):
     whether each virtual server requires SNI."""
-    details: dict[str, str] = {}
-    if certificate := _text(member.get("local_cert")):
-        details["certificate"] = certificate[:DETAIL_VALUE_MAX]
-        if pin := _text(local.get(certificate, {}).get("pin-sha256")):
-            details[PUBLIC_KEY_DETAIL] = pin[:DETAIL_VALUE_MAX]
-            if certificate == FACTORY_CERT:
-                details[FACTORY_KEY_DETAIL] = "1"
+    details = _certificate_details(_text(member.get("local_cert")), local)
     if any(addresses):
         details[ADDRESSES_DETAIL] = _segments(addresses)
     if any(client_sni):
@@ -718,6 +815,19 @@ class _Place:
     replaces: str = ""
     carried: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     leftover: bool = False
+
+
+@dataclass(frozen=True)
+class _Setting:
+    """A setting that names one certificate itself (WP-4n), as it is now."""
+
+    path: str
+    query: Mapping[str, str]
+    # The field that names the certificate; the only one ever written.
+    field: str
+    certificate: str
+    # Whether the device keeps a certificate there now.
+    active: bool = True
 
 
 class _LostResponse(Exception):
@@ -880,11 +990,14 @@ class FortiADCConnector:
             raise ConnectorError(DEVICE_UNSUPPORTED, "service not offered for FortiADC")
 
     @staticmethod
-    def _scope(target: TargetInfo) -> CertGroupScope:
+    def _scope_as[S: BaseModel](target: TargetInfo, model: type[S]) -> S:
         try:
-            return CertGroupScope.model_validate(dict(target.scope))
+            return model.model_validate(dict(target.scope))
         except ValueError:
             raise ConnectorError(DEVICE_INVALID_PARAMS, "invalid scope") from None
+
+    def _scope(self, target: TargetInfo) -> CertGroupScope:
+        return self._scope_as(target, CertGroupScope)
 
     async def _settings(
         self, target: TargetInfo, leaf: list[str] | None = None
@@ -900,7 +1013,7 @@ class FortiADCConnector:
         group (WP-4i): that is the global view."""
         if service == MANAGEMENT:
             return None
-        vdom = self._scope(target).vdom
+        vdom = self._scope_as(target, _SCOPES[service]).vdom
         if _enabled(settings.get("vdom-admin")):
             return None if vdom == GLOBAL else vdom
         if vdom != ROOT_VDOM:
@@ -944,13 +1057,97 @@ class FortiADCConnector:
             taken |= set(_by_key(await self._list(target, path, view)))
         return taken - set(await self._own(target, path, vdom))
 
+    async def _vdom_exists(self, target: TargetInfo, vdom: str | None) -> None:
+        # 8.0.4 answers for a VDOM it does not have with the global objects, not with an error.
+        if vdom is not None and vdom not in await self._vdoms(target):
+            raise ConnectorError(DEVICE_INVALID_PARAMS, f"VDOM {vdom!r} not found on the device")
+
+    async def _setting(self, target: TargetInfo, service: str, vdom: str | None) -> _Setting:
+        """The setting a WP-4n service names, if this Connector may change it."""
+        await self._vdom_exists(target, vdom)
+        if service == DNS_TLS:
+            found = await self._dns(target, vdom)
+            if found is None:
+                raise ConnectorError(
+                    DEVICE_UNSUPPORTED, "this FortiADC has no certificate for DNS over TLS/HTTPS"
+                )
+            path, entry = found
+            certificate = _dns_certificate(entry)
+            return _Setting(
+                path, {"mkey": _DNS_KEY}, _DNS_CERT, certificate or "", certificate is not None
+            )
+        name = self._scope_as(target, ServerSslScope).profile
+        profile = _by_key(await self._list(target, _SERVER_PROFILE, vdom)).get(name)
+        if profile is None:
+            raise ConnectorError(DEVICE_INVALID_PARAMS, "real server SSL profile not found")
+        if _built_in(profile):
+            raise ConnectorError(
+                DEVICE_UNSUPPORTED, "the real server SSL profile is built in and cannot be changed"
+            )
+        if vdom is not None and name in await self._global(target, _SERVER_PROFILE):
+            raise ConnectorError(
+                DEVICE_UNSUPPORTED, "the real server SSL profile belongs to every VDOM"
+            )
+        return _Setting(
+            _SERVER_PROFILE,
+            {"mkey": name},
+            _SERVER_PROFILE_CERT,
+            _text(profile.get(_SERVER_PROFILE_CERT)),
+        )
+
+    async def _dns(
+        self, target: TargetInfo, vdom: str | None
+    ) -> tuple[str, Mapping[str, Any]] | None:
+        """(path, setting) of the DNS service's certificate; ``None`` on a version without."""
+        for path in _DNS_SETTINGS:
+            try:
+                payload = await self._request(target, "GET", path, vdom=vdom)
+            except ConnectorError as error:
+                if error.code in (DEVICE_REJECTED, DEVICE_UNSUPPORTED):
+                    continue
+                raise
+            entry = payload[0] if isinstance(payload, list) and payload else payload
+            if isinstance(entry, Mapping) and _DNS_CERT in entry:
+                return path, entry
+        return None
+
+    async def _set_direct(
+        self, target: TargetInfo, service: str, vdom: str | None, certificate: str
+    ) -> None:
+        """WP-4n (N-2): the setting names ``certificate`` (empty: none). The answer may be lost;
+        reading again tells. One that names neither the new nor the former certificate gets the
+        former one back."""
+        before = await self._setting(target, service, vdom)
+        if not before.active:
+            if not certificate:
+                return
+            raise ConnectorError(DEVICE_UNSUPPORTED, DNS_OFF)
+
+        async def put(name: str) -> None:
+            with contextlib.suppress(_LostResponse):
+                await self._call(
+                    target,
+                    "PUT",
+                    before.path,
+                    vdom=vdom,
+                    query=before.query,
+                    body={before.field: name},
+                )
+
+        await put(certificate)
+        now = (await self._setting(target, service, vdom)).certificate
+        if now == certificate:
+            return
+        if now != before.certificate:
+            with contextlib.suppress(ConnectorError):
+                await put(before.certificate)
+        raise ConnectorError(DEVICE_API_ERROR, "the device did not take the certificate")
+
     async def _place(self, target: TargetInfo, vdom: str | None) -> _Place:
         """The member the scope names, if this Connector may change it, or the group it will
         create there."""
         scope = self._scope(target)
-        # 8.0.4 answers for a VDOM it does not have with the global objects, not with an error.
-        if vdom is not None and vdom not in await self._vdoms(target):
-            raise ConnectorError(DEVICE_INVALID_PARAMS, f"VDOM {vdom!r} not found on the device")
+        await self._vdom_exists(target, vdom)
         groups = _by_key(await self._list(target, _LOCAL_GROUP, vdom))
         shared = await self._global(target, _LOCAL_GROUP) if vdom is not None else set()
         if scope.group in shared:
@@ -1049,6 +1246,8 @@ class FortiADCConnector:
                 _text(settings.get("https-server-cert")),
                 _text(settings.get("default-intermediate-ca-group")),
             )
+        if service in DIRECT:
+            return (await self._setting(target, service, vdom)).certificate, ""
         member = (await self._place(target, vdom)).member
         return _text(member.get("local_cert")), _text(member.get("intermediate_cag"))
 
@@ -1057,6 +1256,9 @@ class FortiADCConnector:
             await self._set_gui(target, certificate, group)
             return
         vdom = self._view(target, service, await self._settings(target))
+        if service in DIRECT:
+            await self._set_direct(target, service, vdom, certificate)
+            return
         place = await self._place(target, vdom)
         if place.profile:
             await self._create_group(target, vdom, place, certificate, group)
@@ -1487,6 +1689,12 @@ class FortiADCConnector:
             default = await self._factory_fingerprint(target, vdom, certificate, fingerprint)
             if default is not None:
                 details[DEFAULT_FINGERPRINT_DETAIL] = default
+        elif service in DIRECT:
+            certificate, group = await self._bound(target, service, vdom)
+            if not certificate:
+                details[EMPTY_DETAIL] = "1"
+            if service not in DEFINITION.unseen:
+                details[SERVES_DETAIL] = SERVES_LISTED
         else:
             # No SHA-256 from the device: the agent's TLS check tells what is served.
             place = await self._place(target, vdom)
@@ -1570,6 +1778,9 @@ class FortiADCConnector:
         # The scope must exist and be one this Connector handles before anything is written.
         if service == CERT_GROUP:
             await self._not_taken(target, vdom, await self._place(target, vdom))
+        elif service in DIRECT:
+            if not (await self._setting(target, service, vdom)).active:
+                raise ConnectorError(DEVICE_UNSUPPORTED, DNS_OFF)
         else:
             await self._bound(target, service, vdom)
         leaf = _load(material.leaf_pem)
@@ -1580,6 +1791,10 @@ class FortiADCConnector:
             for pem in material.chain_pem
             if (c := _load(pem)) is not None and not _is_self_signed(c)
         ]
+        if service in DIRECT:
+            # Neither setting can name intermediates (N-13): the group field of the profile is
+            # for C3D only, and is not kept without it (8.0.4, write probe 9).
+            chain = []
         name, existing = await self._name(target, home, store, material, leaf, len(chain))
         group = await self._chain(target, home, store, name, chain) if chain else ""
         if not existing:
@@ -1607,6 +1822,9 @@ class FortiADCConnector:
             return
         if target.adds_entry is not None and previous.object_name is None:
             await self._take_back(target)
+            return
+        if service in DIRECT and EMPTY_DETAIL in previous.details:
+            await self._set(target, service, "", "")
             return
         if not previous.object_name:
             raise ConnectorError(DEVICE_UNSUPPORTED, "previous certificate unknown")
@@ -1641,7 +1859,8 @@ class FortiADCConnector:
             if _text(entry.get("comments")) == MARKER
         }
         if home is None and ours - kept and _enabled(settings.get("vdom-admin")):
-            # A VDOM's group may use a global certificate (O-7, or put there by hand).
+            # A VDOM's group, real server SSL profile or DNS service may use a global certificate
+            # (O-7, or put there by hand).
             certificates, used_groups = await self._used_by_vdoms(target)
             kept |= certificates
             groups |= used_groups
@@ -1656,10 +1875,15 @@ class FortiADCConnector:
         return deleted
 
     async def _used_by_vdoms(self, target: TargetInfo) -> tuple[set[str], set[str]]:
-        """(certificates, intermediate CA groups) the certificate groups of any VDOM use."""
+        """(certificates, intermediate CA groups) the certificate groups and the settings of
+        WP-4n use in any VDOM."""
         certificates: set[str] = set()
         groups: set[str] = set()
         for view in await self._vdoms(target):
+            for profile in await self._list(target, _SERVER_PROFILE, view):
+                certificates.add(_text(profile.get(_SERVER_PROFILE_CERT)))
+            if (dns := await self._dns(target, view)) is not None:
+                certificates.add(_dns_certificate(dns[1]) or "")
             for group in _by_key(await self._list(target, _LOCAL_GROUP, view)):
                 for member in await self._members(target, _LOCAL_GROUP, view, group):
                     for extra in ("", "extra_"):
@@ -1718,6 +1942,64 @@ class FortiADCConnector:
                     users.setdefault(profile, {})[name] = _server_address(entry)
         return dict(sorted(users.items()))
 
+    async def _server_profiles(
+        self, target: TargetInfo, vdom: str | None, local: Mapping[str, Mapping[str, Any]]
+    ) -> list[ScopeOption]:
+        """The administrator's own real server SSL profiles (N-4: the built-in ones cannot be
+        changed), with the virtual servers that reach a real server through them and, in
+        ``pools``, the real server pools that use them. A pool only content routing names is
+        not traced to its virtual servers."""
+        prefix = "" if vdom is None else f"{vdom}: "
+        profiles = _by_key(await self._list(target, _SERVER_PROFILE, vdom))
+        shared = await self._global(target, _SERVER_PROFILE) if vdom is not None else set()
+        own = {
+            name: entry
+            for name, entry in profiles.items()
+            if not _built_in(entry) and name not in shared and _OBJECT_RE.fullmatch(name)
+        }
+        if not own:
+            return []
+        # Profile -> pools; a profile is set on the pool or on one of its members. The fields are
+        # found by their value.
+        pools: dict[str, list[str]] = {}
+        every = _by_key(await self._list(target, _POOL, vdom))
+        for pool, entry in every.items():
+            members = await self._list(target, _POOL_MEMBER, vdom, {"pkey": pool})
+            for name in _named_in([entry, *members], own, "prof"):
+                pools.setdefault(name, []).append(pool)
+        servers: dict[str, list[str]] = {}
+        for server, entry in _by_key(await self._list(target, _VIRTUAL_SERVER, vdom)).items():
+            for pool in _named_in([entry], every, "pool"):
+                servers.setdefault(pool, []).append(f"{prefix}{server}")
+        options: list[ScopeOption] = []
+        for name, entry in own.items():
+            details = _certificate_details(_text(entry.get(_SERVER_PROFILE_CERT)), local)
+            using = pools.get(name, [])
+            if using:
+                details["pools"] = ", ".join(using)[:PROFILES_MAX]
+            options.append(
+                ScopeOption(
+                    scope={"profile": name, "vdom": vdom or ROOT_VDOM},
+                    details=details,
+                    used_by=_names([s for pool in using for s in servers.get(pool, [])]),
+                )
+            )
+        return options
+
+    async def _dns_option(
+        self, target: TargetInfo, vdom: str | None, local: Mapping[str, Mapping[str, Any]]
+    ) -> list[ScopeOption]:
+        """The DNS service's certificate, with the port of each protocol that uses it now."""
+        found = await self._dns(target, vdom)
+        if found is None:
+            return []
+        entry = found[1]
+        details = _certificate_details(_dns_certificate(entry) or "", local)
+        for name, (status, port) in _DNS_PORTS.items():
+            if _enabled(entry.get(status)) and _text(entry.get(port)).isdigit():
+                details[name] = _text(entry.get(port))
+        return [ScopeOption(scope={"vdom": vdom or ROOT_VDOM}, details=details)]
+
     async def inventory(self, target: TargetInfo) -> DeviceInventory:
         """The members of every local certificate group (with the virtual servers using the
         group) and the certificates with what uses them; in every VDOM when virtual domains are
@@ -1742,6 +2024,7 @@ class FortiADCConnector:
         store: dict[str, Mapping[str, Any]] = {}
         # Global group -> who uses it, in any VDOM.
         global_use: dict[str, _GroupUse] = {}
+        direct: dict[str, list[ScopeOption]] = {service: [] for service in DIRECT}
         for view in views:
             prefix = "" if view is None else f"{view}: "
             groups = _by_key(await self._list(target, _LOCAL_GROUP, view))
@@ -1804,6 +2087,16 @@ class FortiADCConnector:
                         )
                     )
             _add_users(users, prefix, members_of)
+            for service, found in (
+                (SERVER_SSL, await self._server_profiles(target, view, local)),
+                (DNS_TLS, await self._dns_option(target, view, local)),
+            ):
+                direct[service] += found
+                for option in found:
+                    named = option.scope.get("profile")
+                    label = DNS_LABEL if named is None else f"{SERVER_SSL_LABEL}: {named}"
+                    if held_there := option.details.get("certificate"):
+                        users.setdefault(held_there, []).append(f"{prefix}{label}")
             # Left by an interrupted push: listed above as the group to create.
             own = {name: entry for name, entry in own.items() if name not in to_create}
             options += _member_options(view or ROOT_VDOM, own, members_of, use, local)
@@ -1823,8 +2116,9 @@ class FortiADCConnector:
             )
             for name, entry in list(store.items())[:INVENTORY_MAX]
         ]
+        scopes = {CERT_GROUP: options, **direct}
         return DeviceInventory(
-            scopes={CERT_GROUP: options[:INVENTORY_MAX]},
+            scopes={service: found[:INVENTORY_MAX] for service, found in scopes.items()},
             objects=objects,
-            truncated=max(len(options), len(store)) > INVENTORY_MAX,
+            truncated=max(len(store), *map(len, scopes.values())) > INVENTORY_MAX,
         )

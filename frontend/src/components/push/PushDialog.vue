@@ -12,6 +12,7 @@ import { useRouter } from 'vue-router'
 import { certificatesApi, type CertVersion } from '@/api/certificates'
 import { pushApi, type PushBinding } from '@/api/pushJobs'
 import ActionButton from '@/components/ActionButton.vue'
+import { SERVER_SSL } from '@/composables/directServices'
 import { useApiError } from '@/composables/useApiError'
 import { useLabels } from '@/composables/useLabels'
 import { usePushLabels } from '@/composables/usePushLabels'
@@ -113,6 +114,14 @@ async function send(): Promise<void> {
         class="gap"
       >
         {{ t(`push.dialog.${binding?.adds_entry ? 'sharedAdd' : 'shared'}`, { names: sharing }) }}
+      </n-alert>
+      <n-alert
+        v-if="binding?.service === SERVER_SSL"
+        type="warning"
+        :show-icon="false"
+        class="gap"
+      >
+        {{ t('push.dialog.serverProfile') }}
       </n-alert>
       <n-alert
         v-if="error"

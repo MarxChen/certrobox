@@ -9,6 +9,9 @@ service presents its certificate. Left empty (decided 2026-12-09 11:02):
 - any other service is not checked ("not set"): its certificate is served elsewhere (another
   port or address) and checking the management port would compare the wrong certificate.
 
+A certificate no client of the device sees (``DeviceDefinition.unseen``, M5 WP-4n) has no address
+and is never checked.
+
 A certificate that several servers of the device present (``DeviceDefinition.checks_per_server``,
 FortiADC virtual servers; M5 WP-4m) has an address and a last check for each in ``binding_check``,
 and ``binding.confirm`` is empty.
@@ -61,6 +64,8 @@ def check_address(
     binding: Binding, target: Target, definition: DeviceDefinition | None
 ) -> str | None:
     """The address a push's checks and "SSL Check now" use, or None for not set."""
+    if definition is not None and binding.service in definition.unseen:
+        return None
     if binding.confirm:
         return binding.confirm
     if definition is not None and definition.management_service == binding.service:

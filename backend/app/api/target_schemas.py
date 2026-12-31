@@ -278,6 +278,8 @@ class DeviceKindOut(BaseModel):
     # Services whose bindings may keep their certificate in a place the whole device can use
     # (M5 WP-4p): the scope field that names places and the value of the shared one.
     shared_places: dict[str, tuple[str, str]] = {}
+    # Services whose certificate no client of the device sees: no SSL Check address (M5 WP-4n).
+    unseen: list[str] = []
     # The device's scope options can be read from it (M5 WP-2b, W2b-a).
     inventory: bool = False
 
@@ -339,5 +341,7 @@ class RemovalCheckOut(BaseModel):
     # last read says, because the removal decides on the device.
     restore_object: str | None = None
     restore_group: str | None = None
+    # The setting named no certificate before the push: the removal empties it (M5 WP-4n).
+    restore_empty: bool = False
     scope_found: bool | None = None
     objects: list[RemovalObjectOut] = []

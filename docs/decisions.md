@@ -4825,3 +4825,46 @@ R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能�
 - 已存的綁定不會自動補上網域：編輯時看到提醒，沒有改就推送會停在改動設備之前。
 
 內容：`backend/app/connectors/fortiadc.py`（名稱、清理）、`backend/app/agent/address_guard.py`、`runner.py`（推送前的檢查）；前端 `serverAddresses.ts`、`BindingDialog.vue`、文字；`docs/connectors/fortiadc.md`、`status.md`、README。沒有 migration，沒有增減 Connector 的方法，沒有改工作協定與 API；回滾的判斷不變，清理多認得新的名稱。
+
+結果：PR #114（2026-12-31 09:03 合併，main `b5e4c39`）。crx-dev 實測結果待回報。手動檢查（2026-12-31 11:16）：第 5、7、8、11 項通過；第 4、9 項從設備移除後「無法確認」，憑證留在設備上（Client SNI Required 開著，移除後設備拒絕這個網域的連線，被當成連不到），由 WP-4s 處理；第 10 項取消，因為憑證群組都放在各自的 VDOM，沒有共用 Global 群組的情況，只由自動測試涵蓋。
+
+## M5 WP-4n：Real Server SSL Profile 與 DNS over TLS／HTTPS 的憑證
+
+範圍：專案負責人 2026-12-26 20:25、20:27 的意見：趁有實驗室設備，把 FortiADC 其他會用到憑證的功能一起做。計畫 2026-12-31 09:33 核准（「兩項都做」）。分支 `feat/m5-wp4n-fortiadc-direct-certs`，從 main `b5e4c39` 開。
+
+| 編號 | 決定 |
+| --- | --- |
+| N-1 | 新增兩種服務：`server_ssl`（Real Server SSL Profile）與 `dns_tls`（DNS over TLS／HTTPS）。Connector 的介面方法不增減 |
+| N-2 | 推送：匯入憑證、只改「選哪一張憑證」的欄位、讀回確認。失敗時改回原本的憑證；原本沒有憑證就改回空白 |
+| N-3 | 憑證可選放在 Global 或該 VDOM，名稱規則同 WP-4p、WP-4r |
+| N-4 | 不改內建的 Profile，也不自動複製；表單說明要先在設備上複製一份，並讓 Real Server Pool 改用它 |
+| N-5 | 不開關 DNS over TLS／HTTPS，不改埠與介面 |
+| N-6 | 從設備移除：先放回推送前的憑證（或空白），沒有其他設定使用時才刪除 |
+| N-7 | 綁定清單一個 Profile 一列，SSL Profile 欄寫 `Server SSL` 與名稱，Virtual Server 欄列出經由 Real Server Pool 使用它的 Virtual Server |
+| N-8 | DNS 一台設備（或一個 VDOM）一列，Virtual Server 與 SSL Profile 欄是「—」 |
+| N-9 | 新增綁定用清單選 Profile，並顯示使用它的 Pool 與 Virtual Server |
+| N-10 | DNS 的 SSL Check 位址是 `網域@IP:853` 或 `網域@IP:443`；留空以讀回設備設定確認 |
+| N-11 | 綁到 Real Server SSL Profile 的憑證沒有「用戶端驗證」用途時提醒，不擋 |
+| N-12 | 推送 Real Server SSL Profile 前提醒：後端不接受新憑證時網站會中斷，CertRoboX 看不出來 |
+| N-13 | 這兩種服務不匯入中繼（設備沒有地方放）；憑證有中繼時提醒。核准時的寫法是「8.0.4 附上中繼」，2026-12-31 依寫入探測 9 修改 |
+| N-14 | 設備沒有 DNS 憑證設定時，不列出這個服務，其他服務不受影響 |
+
+寫入探測 9（2026-12-31 09:33，8.0.4 與 7.6.8）：
+
+- `load_balance_real_server_ssl_profile` 的 `local_cert` 可以換、可以改回空白；VDOM 的 Profile 可以使用 Global 的憑證；使用中的憑證不能刪除（-23）。
+- 8.0.4 的 `intermediate-ca-group` 屬於 C3D，設備回「成功」但沒有存；7.6.8 沒有這個欄位。
+- DNS 的憑證在 8.0.4 是 `global_dns_server_security`，在 7.6.8 是 `global_dns_server_general`。
+
+寫入探測 10（2026-12-31 11:17，兩台結果相同）：
+
+- DNS 設定的寫入要帶 `?mkey=-1`；沒有或空的 `mkey` 回 HTTP 400。`PUT system_global` 不需要，管理介面憑證的寫法不必改。
+- DNS over TLS 與 DNS over HTTPS 都關閉時，設備回「成功」卻不保留憑證；開啟時不能把憑證改回空白（-56），使用中的憑證不能刪除（-23）。
+- 因此兩個都關閉時，推送在改動設備之前停下，表單提醒要先開啟（CertRoboX 不代為開啟，N-5）；N-2 的「改回空白」只用在 Real Server SSL Profile。
+
+判讀：
+
+- Real Server SSL Profile 的憑證是 FortiADC 對後端出示的用戶端憑證，依 TLS 的運作方式判斷，待實機確認。
+- 沒有這張憑證的對外位址可以檢查，所以設備定義多一個「看不到的服務」（`DeviceDefinition.unseen`）：填 SSL Check 位址回 422 `binding_confirm_unseen`，結果以讀回設備設定確認。
+- 推送前沒有憑證時，工作協定的前一個狀態帶 `empty`，回滾與移除據此改回空白。
+
+內容：`backend/app/connectors/`（`fortiadc.py`、`base.py`、`devices.py`）、`agent/protocol.py`、`push/run.py`、`push/check_address.py`、`checker/certs.py`、綁定與憑證的 API（憑證版本多 `client_auth`）；前端 `directServices.ts`、`DirectPlacePicker.vue`、綁定表單與清單、推送對話框、拓撲圖、文字；`docs/connectors/fortiadc.md`、`status.md`、README。沒有 migration，沒有增減 Connector 的方法；**回滾多了「改回空白」**。不含 SAML、Health Check、Global Load Balance（WP-4o）。

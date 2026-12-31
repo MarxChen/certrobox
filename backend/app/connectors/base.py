@@ -133,6 +133,11 @@ DEFAULT_FINGERPRINT_DETAIL = "default_fingerprint"
 # binding's place does not exist yet: whatever is served comes from somewhere else.
 REPLACED_DETAIL = "replaced_group"
 
+# ``DeviceBinding.details[EMPTY_DETAIL] == "1"``, with no ``object_name``: the service's setting is
+# there and names no certificate (FortiADC real server SSL profile; M5 WP-4n N-2). ``rollback`` to
+# such a binding empties the setting again; without it a missing name only means "not told".
+EMPTY_DETAIL = "empty"
+
 # Where the certificate of a scope is served, for the SSL Check address (M5 WP-4e). All in
 # ``ScopeOption.details``, left out when the device does not tell.
 # One segment per name in ``used_by``, in its order, separated by ``;``: ``<ip>:<ports>`` with

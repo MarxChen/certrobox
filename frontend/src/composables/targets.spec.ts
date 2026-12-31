@@ -589,6 +589,11 @@ describe('M5 WP-2b what the device offers', () => {
     expect(removalNote({ ...added, ...group })).toBe('takeBackGroup')
     expect(removalNote({ ...gone, ...group })).toBe('group_gone')
     expect(removalNote(check({ removable: null, ...before }))).toBe('unknownRestore')
+    // Nothing was there before the push (M5 WP-4n).
+    const empty = { restore_empty: true }
+    expect(removalNote(check({ mode: 'restore', ...empty }))).toBe('restoreEmpty')
+    expect(removalNote(check({ removable: null, ...empty }))).toBe('unknownEmpty')
+    expect(removalNote(check(empty))).toBe('removable')
     expect(removalNote(check(before))).toBe('removable')
     expect(removalNote(check({ removable: null }))).toBe('unknown')
     expect(removalNote(check({ removable: false, reason: 'still_bound' }))).toBe('still_bound')

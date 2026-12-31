@@ -123,6 +123,18 @@ describe('M5 WP-2e serviceUsage', () => {
     expect(idle?.text).toContain('topology.node.unusedGroup')
   })
 
+  it('names the virtual servers of a real server SSL profile (M5 WP-4n)', () => {
+    const service = 'server_ssl'
+    const scope = { vdom: 'vd1', profile: 'backend' }
+    const read = (used_by: string[]) =>
+      serviceUsage(serviceNode({ service, scope, usage: { used_by, read_at: READ_AT } }), t)
+    expect(read(['vd1: www-vs'])?.warn).toBe(false)
+    expect(read(['vd1: www-vs'])?.text).toContain('www-vs (vd1)')
+    expect(read([])?.warn).toBe(true)
+    expect(read([])?.text).toContain('topology.node.unusedProfile')
+    expect(serviceUsage(serviceNode({ service: 'dns_tls', scope, usage: null }), t)).toBeNull()
+  })
+
   it('shows nothing without a stored read, for other services and other cards', () => {
     expect(serviceUsage(serviceNode({ usage: null }), t)).toBeNull()
     expect(serviceUsage(serviceNode({}), t)).toBeNull()

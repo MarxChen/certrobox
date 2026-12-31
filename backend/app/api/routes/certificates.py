@@ -81,6 +81,7 @@ from app.certs.isolation import (
 from app.certs.limits import ImportLimits
 from app.certs.parse import fingerprint
 from app.certs.scope import can_change, read_filter
+from app.checker.certs import allows_client_auth
 from app.core.context import RequestContext
 from app.egress.aia import AiaResult
 from app.egress.errors import AIA_WAIT_TIMEOUT, EgressError
@@ -128,6 +129,14 @@ def _rejected(findings: tuple[Finding, ...] | list[Finding]) -> HTTPException:
     )
 
 
+def _client_auth(leaf_der: bytes) -> bool | None:
+    """None rather than an error: one stored version nobody can read must not break the list."""
+    try:
+        return allows_client_auth(x509.load_der_x509_certificate(leaf_der))
+    except ValueError:
+        return None
+
+
 def _version_out(version: CertVersion, current_id: uuid.UUID | None) -> VersionOut:
     return VersionOut(
         id=version.id,
@@ -141,6 +150,7 @@ def _version_out(version: CertVersion, current_id: uuid.UUID | None) -> VersionO
         not_after=version.not_after,
         san=version.san,
         chain_length=len(version.chain_der),
+        client_auth=_client_auth(version.leaf_der),
         source=str(version.source),
         key_reused=version.key_reused,
         created_at=version.created_at,

@@ -144,6 +144,7 @@ async def test_self_signed_certificate(
     assert version["version_no"] == 1
     assert version["key_reused"] is False
     assert version["chain_length"] == 0
+    assert version["client_auth"] is True
     assert version["subject_dn"] == version["issuer_dn"] == "CN=www.example.com,O=Example,C=TW"
     assert version["san"] == [
         {"type": "dns", "value": "www.example.com"},

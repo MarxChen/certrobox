@@ -57,6 +57,8 @@ export interface DeviceKind {
   /** Services whose bindings may keep their certificate where the whole device can use it (M5
    * WP-4p): the scope field that names places, and the value of the shared one. */
   shared_places?: Record<string, [string, string]>
+  /** Services whose certificate no client sees (M5 WP-4n): they take no SSL Check address. */
+  unseen?: string[]
 }
 
 /** One scope a binding may take, as the device reported it (M5 WP-2b). */
@@ -136,6 +138,8 @@ export interface RemovalCheck {
    * when the push created the group (FortiADC), the group it replaced. */
   restore_object: string | null
   restore_group: string | null
+  /** The place had no certificate before the push: the removal leaves it without one (M5 WP-4n). */
+  restore_empty?: boolean
   scope_found: boolean | null
   objects: { name: string; present: boolean; references: number | null; used_by: string[] }[]
 }

@@ -90,8 +90,17 @@ class DeviceDefinition:
     # one the scope names (``TargetInfo.shared_store``; M5 WP-4p, approved 2026-12-30): the key of
     # the scope that names places, and the shared one's name. A binding there has no choice.
     shared_places: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    # Services whose certificate no client connecting to the device ever sees (FortiADC: the one
+    # it shows a back end that asks for a client certificate; M5 WP-4n, approved 2026-12-31). An
+    # SSL Check would compare some other certificate and undo a push that worked, so their
+    # bindings have no address: what a push did is read back from the device.
+    unseen: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if not set(self.unseen) <= set(self.services) - {self.management_service}:
+            raise ValueError(f"{self.kind}: unseen names an unknown or the management service")
+        if set(self.unseen) & set(self.checks_per_server):
+            raise ValueError(f"{self.kind}: an unseen service has no checks per server")
         for service, (key, _) in self.shared_places.items():
             model = self.scopes.get(service)
             if model is None or key not in model.model_fields:

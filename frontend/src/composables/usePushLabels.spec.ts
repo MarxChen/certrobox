@@ -77,6 +77,24 @@ describe('M5 WP-4j where a FortiADC binding is', () => {
     expect(['p1', null].map(labels.sslProfileLines)).toEqual([['Client SSL', 'p1'], ['—']])
   })
 
+  it('names a real server SSL profile and the DNS setting (M5 WP-4n)', () => {
+    const profile = {
+      service: 'server_ssl',
+      scope: { vdom: 'vd1', profile: 'backend' },
+    } as unknown as Binding
+    const dns = { service: 'dns_tls', scope: { vdom: 'root' } } as unknown as Binding
+    const rows = bindingRows([profile, dns])
+    expect(rows.map(labels.row)).toEqual([
+      'Real Server SSL（backend (vd1)）',
+      'DNS over TLS/HTTPS',
+    ])
+    expect(rows.map(labels.rowLines)).toEqual([
+      ['Real Server SSL', 'backend (vd1)'],
+      ['DNS over TLS/HTTPS'],
+    ])
+    expect(rows.map(labels.rowProfile)).toEqual([['Server SSL', 'backend'], ['—']])
+  })
+
   it('tells the entered SSL Check address from the right one (M5 WP-4m2)', () => {
     const wrong = (detail: string) => labels.stepDetail({ code: 'confirm_wrong_address', detail })
     expect(wrong('vd1: www-vs · 10.16.0.64:443 ≠ 172.16.0.164:443')).toBe(

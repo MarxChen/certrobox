@@ -325,15 +325,15 @@ def test_registered_with_its_definition() -> None:
     assert default_devices().get("fortiadc") is DEFINITION
     assert default_connectors().get("fortiadc") is not None
     assert DEFINITION.default_port == 443
-    assert DEFINITION.services == ("management", "cert_group")
+    assert DEFINITION.services == ("management", "cert_group", "server_ssl", "dns_tls")
     assert DEFINITION.management_service == "management"
     # F-7: the GUI certificate is taken off by binding the factory one again; a member's
     # certificate is deleted only when nothing uses it.
     assert DEFINITION.factory_objects == {"management": FACTORY_CERT}
-    assert DEFINITION.remove_when_unused == ("cert_group",)
+    assert DEFINITION.remove_when_unused == ("cert_group", "server_ssl", "dns_tls")
     assert DEFINITION.inventory
     assert not DEFINITION.rollback_by_reupload
-    assert set(DEFINITION.scopes) == {"cert_group"}
+    assert set(DEFINITION.scopes) == {"cert_group", "server_ssl", "dns_tls"}
 
 
 def test_params_credential_and_scope() -> None:
@@ -430,7 +430,7 @@ async def test_read_binding(adc: FakeFortiADC, versions: Versions) -> None:
         fingerprint=None,
         details={GROUP_DETAIL: "old-group", SERVES_DETAIL: SERVES_LISTED},
     )
-    assert await c.services(target(adc)) == ["management", "cert_group"]
+    assert await c.services(target(adc)) == list(DEFINITION.services)
     assert all(authorized for _, _, _, authorized in adc.requests)
     # Without virtual domains no request names one, as probed in the lab.
     assert views_asked(adc) == {None}

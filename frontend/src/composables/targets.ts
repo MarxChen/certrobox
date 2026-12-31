@@ -330,6 +330,8 @@ export function scopeKey(scope: BindingScope): string {
 const SERVED_THROUGH: Record<string, { usedBy: string | null; unused: string }> = {
   sni: { usedBy: 'usedBy', unused: 'unused' },
   cert_group: { usedBy: null, unused: 'unusedGroup' },
+  // A real server SSL profile through the real server pools of virtual servers (M5 WP-4n).
+  server_ssl: { usedBy: 'usedByServers', unused: 'unusedProfile' },
 }
 
 /** The text keys of a service served through something else, or null for the others. */
@@ -462,7 +464,7 @@ export function profileOf(server: string, option: ScopeOption): string | null {
 
 /** One step of the way from a virtual server to the certificate it serves, outermost first. */
 export interface PlaceStep {
-  kind: 'server' | 'profile' | 'group' | 'member' | 'certificate'
+  kind: 'server' | 'profile' | 'group' | 'member' | 'pool' | 'serverProfile' | 'certificate'
   /** Null when the device did not tell. */
   name: string | null
   /** `create`: a push creates it; `add`: a push adds it (M5 WP-4k); `default`: the group's default
@@ -538,8 +540,10 @@ export function removalNote(check: RemovalCheck | null | undefined): string | nu
       // The push created the group too, and nothing else needs it (M5 WP-4p).
       return check?.restore_group ? 'takeBackGroup' : 'takeBack'
     case 'restore':
+      if (check?.restore_empty) return 'restoreEmpty'
       return check?.restore_group ? 'restoreGroup' : 'restore'
     case 'unknown':
+      if (check?.restore_empty) return 'unknownEmpty'
       return check?.restore_object ? 'unknownRestore' : 'unknown'
     case 'blocked':
       return check?.reason === 'previous_gone' && check.restore_group
