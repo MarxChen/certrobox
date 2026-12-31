@@ -38,7 +38,7 @@
 
 建好目標後先釘選管理介面的指紋（「讀取目前指紋」）。沒有釘選的目標，Connector 不會送出 Token（`device_trust_failed`）。
 
-### 每個 Virtual Server 自己的憑證群組（M5 WP-4b、WP-4c、WP-4p）
+### 每個 Virtual Server 自己的憑證群組（M5 WP-4b、WP-4c、WP-4p、WP-4u）
 
 > WP-4p 的部分（從共用群組分出、帶著成員、憑證位置）只用模擬設備測過，設備的行為已用寫入探測 7 確認（8.0.4，2026-12-30）；完整的推送、回滾與移除**還沒有實機驗證**。
 
@@ -46,7 +46,9 @@
 
 - 內建群組；
 - `global` 的群組；
-- 不只一個 Virtual Server 使用的群組。
+- 使用其他 Client SSL Profile 的 Virtual Server 也在使用的群組（M5 WP-4u U-3）。
+
+多個 Virtual Server 使用同一個 Client SSL Profile 時，一個 Profile 建立一個群組，這些 Virtual Server 一起改用（M5 WP-4u，還沒有實機驗證）。開關的文字變成「為共用 Client SSL Profile 的 N 個 Virtual Server 建立憑證群組」，下面列出名稱。
 
 開關的作用：
 
@@ -60,7 +62,9 @@
 3. 把 Profile 的 `local_certificate_group` 改成這個群組。只改這一個欄位；到這一步之前，對外的憑證都不變。原本的群組與使用它的其他 Virtual Server 不受影響。
 
 - 只列出有 Virtual Server 使用的 Profile。
-- **同一個 VDOM 裡有別的 Virtual Server 使用同一個 Profile 時不建立**（O-4，`device_unsupported`），說明列出是哪些。請先在設備上複製一份 Profile，讓這個 Virtual Server 改用它。CertRoboX 不複製 Profile，也不改 Virtual Server。
+- 使用同一個 Profile 的 Virtual Server 一定一起換，因為群組設在 Profile。要讓其中一個使用不同的憑證，請在設備上複製一份 Profile 給它使用。CertRoboX 不複製 Profile，也不改 Virtual Server（取代 WP-4p O-4 的「共用時不建立」）。
+- 之後才在設備上改用這個 Profile 的 Virtual Server 也會使用同一張憑證；重新讀取設備後出現在清單，可以補上它的 SSL Check 位址。
+- 超過 100 個 Virtual Server 使用同一個 Profile 時不建立（`too_many_servers`），因為無法列出全部受影響的 Virtual Server。
 - 原本的群組有雙憑證或 OCSP Stapling 的成員時不建立。
 - 帶過來的憑證不會自動更新：之後要由 CertRoboX 更新的，請各自新增綁定。
 - 加一張憑證（SNI）也可以同時建立群組：新群組有原本的成員，再加上新的一張。原本是內建群組時不行，先推送第一張再加。
@@ -206,7 +210,7 @@
 
 ## 推送前比對 SSL Check 位址（M5 WP-4e）
 
-SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送後的確認卻看不到，結果整個回滾。所以推送前先用設備當下的設定比對，不對就停下，不改設備。只適用 `cert_group`：
+SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送後的確認卻看不到，結果整個回滾。所以推送前先用設備當下的設定比對，不對就停下，不改設備。只適用 `cert_group`。多個 Virtual Server 共用憑證時照樣比對並記下結果，但不停下（M5 WP-4u，見下一節）：
 
 | SSL Check 的 IP 與埠 | 位址出示的憑證 | 結果 |
 | --- | --- | --- |
@@ -228,18 +232,22 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 
 推送前比對（上一節）對每個位址各做一次，而且要對到自己的 Virtual Server：
 
-- 填到同一個群組的另一個 Virtual Server 也算填錯（`confirm_wrong_address`），即使兩個出示同一張憑證。任何一個填錯就停下，不改設備，步驟寫出是哪一個。
+- 填到同一個群組的另一個 Virtual Server 也算填錯（`confirm_wrong_address`），即使兩個出示同一張憑證。步驟寫出是哪一個。
 - 設備上已經不使用這個群組的 Virtual Server 不再檢查，加註 `confirm_server_gone`。
 
-推送後同時檢查每個位址。回滾會把所有 Virtual Server 的新憑證一起換回，所以只有全部都沒有換成功時才回滾（專案負責人 2026-12-26 選定）：
+**共用憑證時 SSL Check 只供參考**（M5 WP-4u，專案負責人 2026-12-31 決定；取代 WP-4m 的「至少一個確認成功才保留」）。設備的清單顯示不只一個 Virtual Server 使用這個群組時，規則與強制推送相同；讀不到清單時，依綁定有幾個 Virtual Server 的位址判斷：
 
-| 推送後 | 結果 |
+| 階段 | 做法 |
 | --- | --- |
-| 全部是新憑證 | `success` 成功 |
-| 有的是新憑證，其他的推送前後都連不到 | `success`，加註 `confirm_server_unreachable`，標示是哪一個 |
-| 有的是新憑證，另一個推送前或推送後連得到，但沒有確認到新憑證 | `partly_confirmed` 部分成功：保留新憑證、不回滾，標示是哪一個，通知鈴也會列出 |
-| 都不是新憑證，推送前至少一個連得到 | 回滾。推送前連得到的都要換回原本的憑證才是 `rolled_back`，否則 `rollback_failed` |
-| 都不是新憑證，推送前全部連不到 | 與單一位址相同（`unconfirmed` 或 `failed_not_rolled_back`），不回滾 |
+| 推送前 | 先連到設備並讀出目前使用的憑證，連不到、登入失敗或讀不到就停止。位址填錯、缺網域、網域不符只記在步驟，不擋下推送 |
+| 推送後 | 從設備再讀一次。序號、SHA-1 與公鑰 SHA-256 都和新憑證相同才算完成；不同就回滾，設備沒有提供時是「無法確認」 |
+| SSL Check 都通過 | `success` 成功。推送前後都連不到的加註 `confirm_server_unreachable` |
+| SSL Check 有的沒通過 | `written_unconfirmed`，代碼 `binding_verified`（畫面是「已寫入，設備設定已確認」），警告 `shared_check_failed` 並標示是哪一個。保留新憑證，不回滾 |
+
+- 代價：新憑證本身有問題時，CertRoboX 不會因為 SSL Check 失敗而換回，要看警告並自己測試網站。
+- 這種結果不列在通知鈴；綁定清單上，每個 Virtual Server 仍顯示自己的 SSL Check 狀態。
+- 只有一個 Virtual Server 使用時不變：SSL Check 失敗會停下或回滾，要忽略就打開「強制推送」。
+- `partly_confirmed`（部分成功）只剩 WP-4u 之前的推送紀錄會出現。
 
 - 從設備移除時，也逐一確認新憑證不再出現。連不到的加註警告。有一個還在出示時，結果是未確認，綁定保留；移除後才連不到，或全部都連不到時，以讀回設備設定確認（M5 WP-4s，見「從設備移除」）。
 - 升級時，綁定原有的位址移到 IP 與埠相符的 Virtual Server（依上次讀取設備的結果；群組只有一個 Virtual Server 時就是它）。對不出來的留在綁定上，照以前的方式只檢查那一個位址，直到編輯綁定、改填各自的位址。
@@ -248,11 +256,11 @@ SSL Check 填到別的 Virtual Server 時，新憑證其實換成功了，推送
 
 `inventory()` 只用 GET，先做 HA 保護：列出每個 Local Certificate Group 的成員、目前的憑證、使用這個群組的 Virtual Server，以及憑證被哪些成員或管理介面（`HTTPS Server Cert`）使用。開啟 VDOM 時逐一讀每個 VDOM，使用者名稱前面加上 `<VDOM>: `。全域的群組只列一次，範圍的 `vdom` 是 `global`；`used_by`、`details.addresses` 與 `details.profile` 包含所有 VDOM 的（`profile` 也加上 `<VDOM>: `，J-1、J-3、J-4）。
 
-`unsupported`：`built_in`（內建群組）、`multiple_certificates`（第二張憑證）、`ocsp_stapling`、`shared_profile`（多個 Virtual Server 使用同一個 Client SSL Profile，不能建立群組，O-4）。
+`unsupported`：`built_in`（內建群組）、`multiple_certificates`（第二張憑證）、`ocsp_stapling`、`too_many_servers`（超過 100 個 Virtual Server 使用同一個 Client SSL Profile，不能建立群組，M5 WP-4u）。WP-4u 之前讀取的清單可能還有 `shared_profile`，重新讀取設備後就會消失。
 
 另外列出推送可以建立的群組（一律列出，要不要用由新增綁定的開關決定），每個會帶過去的成員一項：`details.replaced_group` 是 Profile 目前使用的群組，`details.certificate` 是那個成員目前的憑證（內建群組是目前的預設憑證）。
 
-`details.addresses` 是使用這個群組的 Virtual Server 位址，順序與 `used_by` 相同，以 `;` 分隔，例如 `172.16.0.63:443;172.16.0.64:80-90 100`；讀不到位址的留空，超過 200 字時截斷並以 `...` 結尾。`details.public_key` 是憑證公鑰的 SHA-256；憑證是 `Factory` 時另有 `details.factory_key`（值固定 `1`，M5 WP-4h）。這些用在 SSL Check 位址的帶入、提醒與推送前比對（M5 WP-4e）。
+`details.addresses` 是使用這個群組的 Virtual Server 位址，順序與 `used_by` 相同，以 `;` 分隔，例如 `172.16.0.63:443;172.16.0.64:80-90 100`；讀不到位址的留空，超過 8000 字時截斷並以 `...` 結尾（M5 WP-4u 之前是 200 字，約 12 個 Virtual Server）。`used_by` 最多 100 個。`details.public_key` 是憑證公鑰的 SHA-256；憑證是 `Factory` 時另有 `details.factory_key`（值固定 `1`，M5 WP-4h）。這些用在 SSL Check 位址的帶入、提醒與推送前比對（M5 WP-4e）。
 
 設備沒有參照數，所以「沒人使用才刪除」依上面讀到的使用者判斷；清單看不到的使用，由設備拒絕刪除（-23）擋下。
 
@@ -297,7 +305,7 @@ FortiADC 沒有獨立的 SNI 設定：在一個 Local Certificate Group 放多�
 - **SSL Check 位址要有新憑證的網域**（K-5），否則確認到的是別張憑證。表單自動帶入憑證的第一個網域；只有萬用字元網域時由使用者填寫。儲存時檢查（422 `binding_confirm_name`），推送前再檢查一次（`confirm_name_not_covered`）。
 - **網域已經有憑證**：推送前用這個網域連線，出示的是群組裡另一張也涵蓋這個網域的憑證時停下（`confirm_name_taken`），因為設備不會選到新的那一張（K-6）。連不到或沒有填位址時不檢查。
 - **回滾與從設備移除**：只刪除 CertRoboX 新增的成員，再刪除憑證；其他成員不動。成員已經被改用別的憑證時不動它（K-7）。
-- 使用同一個群組的 Virtual Server 都會多這一張，各自 SSL Check；結果的判斷與換憑證相同（WP-4m）。
+- 使用同一個群組的 Virtual Server 都會多這一張，各自 SSL Check；結果的判斷與換憑證相同（WP-4m、WP-4u）。
 - 清單每張憑證一列，群組的預設憑證另外標示（K-8）。
 - 修改綁定可以換這個成員的憑證，不能把「加一張」改成「更換」；要改請刪除再新增（K-9）。
 - 群組要在上次讀取設備的清單裡，手動填寫的位置不提供這個開關（422 `binding_entry_list_unknown`）。內建群組不能加，取代內建群組的新群組也要等推送過才能加；取代其他群組的新群組可以（WP-4p）。
