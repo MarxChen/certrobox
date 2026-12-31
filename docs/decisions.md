@@ -4868,3 +4868,41 @@ R-4 的理由：放在 Global 的群組每個 VDOM 都能選用，而且不能�
 - 推送前沒有憑證時，工作協定的前一個狀態帶 `empty`，回滾與移除據此改回空白。
 
 內容：`backend/app/connectors/`（`fortiadc.py`、`base.py`、`devices.py`）、`agent/protocol.py`、`push/run.py`、`push/check_address.py`、`checker/certs.py`、綁定與憑證的 API（憑證版本多 `client_auth`）；前端 `directServices.ts`、`DirectPlacePicker.vue`、綁定表單與清單、推送對話框、拓撲圖、文字；`docs/connectors/fortiadc.md`、`status.md`、README。沒有 migration，沒有增減 Connector 的方法；**回滾多了「改回空白」**。不含 SAML、Health Check、Global Load Balance（WP-4o）。
+
+結果：PR #115（2026-12-31 12:00 合併，main `a29c1c3`）。crx-dev 實測 10 項通過（2026-12-31 12:08）；手動檢查 10 項待執行。
+
+## M5 WP-4s：從設備移除的確認、FortiADC 的物件名稱、SNI 開關
+
+範圍：專案負責人 2026-12-31 11:16、11:19 的手動檢查意見。計畫 2026-12-31 11:50 核准（「照計畫，全部都做」）。分支 `feat/m5-wp4s-fortiadc-removal-names`，從 main `a29c1c3` 開。
+
+原因：移除後，開著 Client SNI Required 的 Virtual Server 沒有這個網域的憑證，設備拒絕 TLS 握手。agent 把它當成連不到，重試到時間結束後判定「無法確認」，並停在刪除憑證之前。
+
+| 編號 | 決定 |
+| --- | --- |
+| S-1 | 移除後連不到 SSL Check 位址時，讀回設備設定。已換回推送前的設定就算移除完成：`written_unconfirmed`、代碼 `binding_verified`（「已寫入，設備設定已確認」），並繼續清理。補充 WP-7 R-c 與 WP-4c T-8 |
+| S-2 | 設備拒絕 TLS 握手時不再重試，步驟代碼 `remove_refused` |
+| S-3 | 位址仍出示這張憑證，或設定沒有換回時，維持 `unconfirmed`，不刪除憑證 |
+| S-4 | 開了 VDOM 時，Global 的憑證命名為 `g_<憑證簡稱>-<到期日>` |
+| S-5 | VDOM 的憑證命名為 `<憑證簡稱>_<VDOM>_<到期日>`（取代 WP-4p O-8 的格式） |
+| S-6 | 中繼群組跟著憑證群組：憑證放在 Global、憑證群組在 VDOM 時，中繼群組建在那個 VDOM，中繼 CA 留在 Global。管理介面與全域的憑證群組例外，中繼群組在 Global |
+| S-7 | 開了 VDOM 時，名稱最長 63 字；仍放不下時截短憑證簡稱，識別碼緊跟在簡稱後面 |
+| S-8 | 設備上已有的物件不改名，照常沿用、清理與移除 |
+| S-9 | 新增綁定的開關在前，後面接「SNI-加一張其他網域憑證」，說明在開關下方 |
+| S-10 | 同一張表單的「建立自己的憑證群組」「手動填寫」用同樣的排法 |
+| S-11 | 綁定清單與「設備上的 Virtual Server」裡，Virtual Server 與 SSL Profile 的名稱用粗體 |
+
+寫入探測 11（2026-12-31 11:53，8.0.4，`804-vd1`）：
+
+- VDOM 的中繼群組可以放 Global 的中繼 CA，並給 VDOM 的憑證群組使用；使用中的憑證、中繼 CA 與中繼群組都不能刪除（-23）。
+- 憑證與中繼 CA 的名稱 64 字仍完整保留，在 Global 與 VDOM 都一樣，也能放進憑證群組。手冊寫的是 35 字。
+
+判讀：
+
+- S-2 不用在管理介面：換憑證後 HTTPS 服務會重啟，那時也會拒絕握手，所以照舊重試。
+- S-1 適用所有設備，因為判斷在 agent；讀回設定用的是 Connector 既有的 `read_binding()`。
+- 沒有開 VDOM 的設備沒有探測過較長的名稱，維持 35 字與原本的格式。
+- 名稱上限取 63 而不是 64，與群組一致。
+- 憑證名稱已被設備上的其他憑證使用時拒絕，不再改用 `-global-` 的名稱（WP-4g）：Global 的名稱已有自己的開頭。
+- 同名的中繼群組裡已經是同一組中繼時直接沿用，所以 WP-4s 之前的中繼不會重複匯入。
+
+內容：`backend/app/agent/`（`runner.py`、`confirm.py`）、`backend/app/connectors/fortiadc.py`（名稱、中繼群組、清理）、`backend/app/push/last_read.py`（從名稱認出到期日）；前端 `SwitchField.vue`、`cellLines.ts`、綁定表單與清單、文字；`docs/connectors/fortiadc.md`、`status.md`、README。沒有 migration，沒有增減 Connector 的方法，沒有改工作協定；**改了從設備移除的判斷與清理的範圍**。
