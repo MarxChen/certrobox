@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.agent.protocol import Fault, Outcome, ScopeOptionRecord
+from app.agent.runner import BINDING_VERIFIED
 from app.connectors.base import (
     ADDRESSES_DETAIL,
     CLIENT_SNI_DETAIL,
@@ -322,15 +323,23 @@ def share_group(adc: FakeFortiADC, *vdoms: str) -> None:
 async def test_a_global_group_changes_every_vdom_at_once(
     adc: FakeFortiADC, versions: Versions
 ) -> None:
-    """J-2, J-5: one import for all of them; rolled back, pushed, then taken off."""
+    """J-2, J-5: one import for all of them; pushed, then taken off. WP-4u: the device's setting
+    decides, not the SSL Check."""
     adc.enable_vdoms(VDOM, OTHER)
     share_group(adc, ROOT, VDOM)
     entry = adc.member(GLOBAL, SHARED)
     faults = [Fault.POSTCHECK_MISMATCH]
     result = await agent().run(job(versions, adc, scope=SHARED_SCOPE, faults=faults))
-    assert result.outcome is Outcome.ROLLED_BACK, result
-    assert entry == member(FACTORY)
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert result.uploaded is not None
+    assert entry["local_cert"] == result.uploaded.object_name
 
+    entry.update(member(FACTORY))
+    removed = await agent().run_remove(
+        remove_unused_job(adc, versions, [str(result.uploaded.object_name)], scope=SHARED_SCOPE)
+    )
+    assert removed.outcome is Outcome.SUCCESS, removed
+    adc.requests.clear()
     adc.imported.clear()
     name = await pushed(adc, versions, SHARED_SCOPE)
     assert name == vdom_object_name(cert_material(versions.material()), GLOBAL)

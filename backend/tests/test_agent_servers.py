@@ -1,5 +1,6 @@
 """Pushes and removals of a certificate that several servers of the device present, each checked
-on its own address (M5 WP-4m, S-4..S-8, approved 2026-12-26). The servers are TLS services on
+on its own address (M5 WP-4m, S-4..S-8, approved 2026-12-26). Since WP-4u (2026-12-31) the setting
+read back from the device decides about a push, not the checks. The servers are TLS services on
 127.0.0.1, one port each, that follow what the fake device binds."""
 
 import json
@@ -35,6 +36,7 @@ from app.agent.protocol import (
     Verdict,
 )
 from app.agent.runner import (
+    BINDING_NOT_NEW,
     BINDING_VERIFIED,
     CONFIRM_NOT_COMPARED,
     CONFIRM_SERVER_GONE,
@@ -43,6 +45,7 @@ from app.agent.runner import (
     REMOVE_NOT_CONFIRMED,
     REMOVE_REFUSED,
     REMOVE_STILL_SERVED,
+    SHARED_CHECK_FAILED,
 )
 from app.agent.secrets import REVEAL, Secret
 from app.certs.parse import fingerprint, public_key_pin
@@ -99,7 +102,8 @@ class SharedConnector(FakeConnector):
 
     async def read_binding(self, target: TargetInfo, service: str) -> DeviceBinding:
         binding = await super().read_binding(target, service)
-        return DeviceBinding(service, binding.object_name, None, {SERVES_DETAIL: SERVES_LISTED})
+        details = {**binding.details, SERVES_DETAIL: SERVES_LISTED}
+        return DeviceBinding(service, binding.object_name, None, details)
 
     async def bind(self, target: TargetInfo, service: str, obj: UploadedObject) -> None:
         try:
@@ -135,7 +139,10 @@ async def shared(tmp_path: Path, versions: Versions) -> AsyncIterator[SharedConn
     first, second = Device(tmp_path, versions), Device(tmp_path, versions)
     async with first.serve(), second.serve():
         yield SharedConnector(
-            device, servers={A: first, B: second}, bound_key=public_key_pin(versions.old)
+            device,
+            servers={A: first, B: second},
+            bound_key=public_key_pin(versions.old),
+            tells="values",
         )
 
 
@@ -302,7 +309,9 @@ async def test_one_server_without_it_keeps_the_new_certificate(
 ) -> None:
     getattr(shared, how).add(A)
     result = await push(versions, shared)
-    assert result.outcome is Outcome.PARTLY_CONFIRMED, result
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert result.warnings == [SHARED_CHECK_FAILED]
+    assert steps(result, Step.VERIFY_BINDING) == [(True, None, None)]
     assert "rollback" not in shared.calls
     assert shared.device.bound != "old-object"
     code = "mismatch" if how == "stuck" else "unreachable"
@@ -312,30 +321,60 @@ async def test_one_server_without_it_keeps_the_new_certificate(
     leaves = [a.leaf for a in result.postcheck.attempts[-1].addresses if a.leaf]
     assert leaves[0] == fingerprint(versions.new)
 
-    # Pushed again once the server is all right.
-    getattr(shared, how).clear()
-    shared.servers[A].up = True
-    result = await push(versions, shared)
-    # One that has the certificate again without a push needs none.
-    assert result.outcome is (Outcome.SUCCESS if how == "stuck" else Outcome.ALREADY_CURRENT)
+    # Pushed again: the device says it has the certificate already.
+    assert (await push(versions, shared)).outcome is Outcome.ALREADY_CURRENT
 
 
-async def test_no_server_with_it_rolls_back(shared: SharedConnector, versions: Versions) -> None:
-    shared.bind_wrong = True
-    result = await push(versions, shared)
-    assert result.outcome is Outcome.ROLLED_BACK, result
-    assert steps(result, Step.ROLLBACK_CHECK) == [(True, None, A), (True, None, B)]
-    assert {s.bound for s in shared.servers.values()} == {"old-object"}
-
-
-async def test_a_rollback_needs_every_server_back(
-    shared: SharedConnector, versions: Versions
+@pytest.mark.parametrize("silent", [False, True])
+async def test_no_server_with_it_keeps_it_too(
+    shared: SharedConnector, versions: Versions, silent: bool
 ) -> None:
-    shared.bind_wrong = True
+    """WP-4u U-4: only what the device says counts, whatever the SSL Checks see."""
+    if silent:
+        for server in shared.servers.values():
+            server.up = False
+    else:
+        shared.stuck = {A, B}
+    result = await push(versions, shared)
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert result.warnings == [SHARED_CHECK_FAILED]
+    code = "unreachable" if silent else "mismatch"
+    assert steps(result, Step.POSTCHECK) == [(False, code, A), (False, code, B)]
+    assert "rollback" not in shared.calls
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_device_uses_another_certificate(
+    shared: SharedConnector, versions: Versions, fails: bool
+) -> None:
+    """The setting read back is not the certificate pushed: rolled back for every server, judged by
+    the setting again."""
+    shared.bind_wrong, shared.rollback_noop = True, fails
     shared.drops = {B}
     result = await push(versions, shared)
-    assert result.outcome is Outcome.ROLLBACK_FAILED, result
-    assert steps(result, Step.ROLLBACK_CHECK) == [(True, None, A), (False, "unreachable", B)]
+    expected = Outcome.ROLLBACK_FAILED if fails else Outcome.ROLLED_BACK
+    assert (result.outcome, result.code) == (expected, BINDING_NOT_NEW), result
+    assert steps(result, Step.POSTCHECK) == steps(result, Step.ROLLBACK_CHECK) == []
+    if not fails:
+        assert {s.bound for s in shared.servers.values()} == {"old-object"}
+
+
+async def test_one_server_left_is_judged_by_its_check(
+    shared: SharedConnector, versions: Versions
+) -> None:
+    """Nobody else is held back by it, so WP-4m and M4 apply as before."""
+    shared.used_by = (A,)
+    to = confirms(shared)[:1]
+    result = await push(versions, shared, to=to, faults=[Fault.POSTCHECK_MISMATCH])
+    assert result.outcome is Outcome.ROLLED_BACK, result
+    assert steps(result, Step.ROLLBACK_CHECK) == [(True, None, A)]
+
+
+async def test_one_address_of_a_shared_place(shared: SharedConnector, versions: Versions) -> None:
+    """The device tells how many servers there are, not how many have an address."""
+    to = confirms(shared)[:1]
+    result = await push(versions, shared, to=to, faults=[Fault.POSTCHECK_MISMATCH])
+    assert (result.outcome, result.warnings) == (Outcome.WRITTEN_UNCONFIRMED, [SHARED_CHECK_FAILED])
 
 
 async def test_silent_before_the_push(shared: SharedConnector, versions: Versions) -> None:
@@ -351,24 +390,28 @@ async def test_silent_before_the_push(shared: SharedConnector, versions: Version
     assert len(silent.attempts) == 1
 
 
-async def test_silent_ones_are_not_part_of_a_rollback(
-    shared: SharedConnector, versions: Versions
-) -> None:
-    shared.servers[B].up = False
-    result = await push(versions, shared, faults=[Fault.POSTCHECK_MISMATCH])
-    assert result.outcome is Outcome.ROLLED_BACK, result
-    assert steps(result, Step.ROLLBACK_CHECK) == [(True, None, A)]
-
-
-async def test_a_wrong_address_stops_the_push(shared: SharedConnector, versions: Versions) -> None:
-    """S-4: B's address entered for A. Nothing is changed and the result names A."""
+async def test_a_wrong_address(shared: SharedConnector, versions: Versions) -> None:
+    """S-4: B's address entered for A. The result names A; the push stops only when no other
+    server would be held back (WP-4u)."""
     b = shared.servers[B].confirm()
     to = [ServerConfirm(server=A, address=b), ServerConfirm(server=B, address=b)]
     result = await push(versions, shared, to=to)
+    assert result.outcome is Outcome.SUCCESS, result
+    [found] = [s for s in result.steps if s.code == CONFIRM_WRONG_ADDRESS]
+    assert (found.step, found.ok) == (Step.PRECHECK, False)
+    assert found.detail == f"{A} · {b} ≠ 127.0.0.1:{shared.servers[A].port}"
+
+
+async def test_a_wrong_address_of_the_only_server_stops_the_push(
+    shared: SharedConnector, versions: Versions
+) -> None:
+    b = shared.servers[B].confirm()
+    shared.used_by = (A,)
+    shared.servers[B].bound = "stranger"
+    result = await push(versions, shared, to=[ServerConfirm(server=A, address=b)])
     assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, CONFIRM_WRONG_ADDRESS)
     assert "upload" not in shared.calls
     last = result.steps[-1]
-    assert (last.step, last.ok, last.code) == (Step.PRECHECK, False, CONFIRM_WRONG_ADDRESS)
     assert last.detail == f"{A} · {b} ≠ 127.0.0.1:{shared.servers[A].port}"
 
 

@@ -29,6 +29,7 @@ from app.agent.runner import (
     CONFIRM_SERVER_UNREACHABLE,
     ENTRY_TAKEN,
     FORCED_CHECK_FAILED,
+    SHARED_CHECK_FAILED,
 )
 from app.connectors.base import (
     DEVICE_API_ERROR,
@@ -351,7 +352,15 @@ async def test_the_address_needs_a_domain_of_the_certificate(
             Outcome.FAILED_UNCHANGED,
             CONFIRM_NAME_NOT_COVERED,
         ), result
-    assert shop.requests == []
+    assert writes(shop) == []
+
+    # Another virtual server shares the group: the address does not hold it back (WP-4u).
+    shop.root.servers["second-vs"] = PROFILE
+    result = await agent().run(job(versions, shop, confirm=address))
+    assert (result.outcome, result.warnings) == (
+        Outcome.WRITTEN_UNCONFIRMED,
+        [SHARED_CHECK_FAILED],
+    ), result
 
 
 async def test_a_binding_that_replaces_still_needs_its_member(

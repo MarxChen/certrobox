@@ -22,12 +22,13 @@ from app.agent.protocol import (
     ServerConfirm,
     Step,
 )
-from app.agent.runner import CONFIRM_NEEDS_NAME
+from app.agent.runner import BINDING_VERIFIED, CONFIRM_NEEDS_NAME, SHARED_CHECK_FAILED
 from app.connectors.base import (
     DEVICE_INVALID_PARAMS,
     DEVICE_REJECTED,
     DEVICE_UNSUPPORTED,
     REPLACED_DETAIL,
+    USED_BY_MAX,
     ConnectorError,
     TargetInfo,
 )
@@ -36,7 +37,7 @@ from app.connectors.fortiadc import (
     CERT_GROUP,
     DEFINITION,
     UNSUPPORTED_OCSP,
-    UNSUPPORTED_SHARED_PROFILE,
+    UNSUPPORTED_TOO_MANY,
     VDOM_NAME_MAX,
     ca_names,
     group_name,
@@ -48,6 +49,7 @@ from tests import cert_fixtures as cf
 from tests import test_fortiadc_connector as base
 from tests.agent_fixtures import Versions
 from tests.fortiadc_fake import (
+    BUILT_IN_GROUP,
     FACTORY,
     GLOBAL,
     MARKER,
@@ -583,24 +585,112 @@ async def test_what_the_read_offers(shared: FakeFortiADC) -> None:
     assert exc.value.code == DEVICE_INVALID_PARAMS
 
 
-async def test_a_profile_of_two_servers(shared: FakeFortiADC, versions: Versions) -> None:
-    """O-4: refused before any change, with the virtual servers' names."""
-    shared.views[VDOM].servers["second-vs"] = PROFILE
-    result = await agent().run(job(versions, shared, scope=SCOPE))
+# --- a profile of several virtual servers (WP-4u) -------------------------------------------------
+
+SECOND = "second-vs"
+
+
+@pytest.fixture
+def two(shared: FakeFortiADC) -> FakeFortiADC:
+    """A second virtual server of the VDOM uses the profile; it listens elsewhere."""
+    shared.views[VDOM].servers[SECOND] = PROFILE
+    shared.views[VDOM].listens[SECOND] = {"address": "172.16.0.166", "port": "443"}
+    return shared
+
+
+async def test_one_group_for_a_shared_profile(two: FakeFortiADC, versions: Versions) -> None:
+    """U-1, U-5: created once, used by both, and given back for both."""
+    both = tuple(sorted(f"{VDOM}: {name}" for name in (VIRTUAL_SERVER, SECOND)))
+    found = await connector().inventory(target(two, {}))
+    offered = [o for o in found.scopes[CERT_GROUP] if o.scope["group"] == OWN]
+    assert [(tuple(sorted(o.used_by)), o.unsupported) for o in offered] == [(both, None)] * 2
+    # The virtual server of ``root`` has a profile of the same name, not the same profile.
+    assert users(found, profile_group_name(PROFILE, ROOT)) == [(f"{ROOT}: {VIRTUAL_SERVER}",)] * 2
+
+    result = await agent().run(job(versions, two, scope=SCOPE))
+    assert result.outcome is Outcome.SUCCESS, result
+    view = two.views[VDOM]
+    assert (view.profiles, set(view.groups)) == ({PROFILE: OWN}, {OWN})
+    assert view.servers == {VIRTUAL_SERVER: PROFILE, SECOND: PROFILE}
+    assert two.root.profiles == {PROFILE: SHARED}
+    assert result.inventory is not None
+    assert [tuple(sorted(u)) for u in users(result.inventory, OWN)] == [both] * 2
+
+    assert result.uploaded is not None
+    name = str(result.uploaded.object_name)
+    done = await agent().run_remove(removal(two, versions, [name], result.previous))
+    assert (done.outcome, done.deleted) == (Outcome.SUCCESS, [name]), done
+    assert as_before(two)
+
+
+async def test_the_built_in_group_of_a_shared_profile(
+    adc: FakeFortiADC, versions: Versions
+) -> None:
+    """The case of 2026-12-31: before WP-4u no binding was possible at all."""
+    adc.enable_vdoms(VDOM)
+    adc.serve_vdom = VDOM
+    view = adc.views[VDOM]
+    view.profiles[PROFILE] = BUILT_IN_GROUP
+    view.servers[SECOND] = PROFILE
+    found = await connector().inventory(target(adc, {}))
+    [option] = [o for o in found.scopes[CERT_GROUP] if o.scope["group"] == OWN]
+    assert (len(option.used_by), option.unsupported) == (2, None)
+    result = await agent().run(job(versions, adc, scope=SCOPE))
+    assert result.outcome is Outcome.SUCCESS, result
+    assert view.profiles[PROFILE] == OWN
+
+
+async def test_the_ssl_check_does_not_undo_it(two: FakeFortiADC, versions: Versions) -> None:
+    """U-4: neither a check that sees another certificate nor an address that can never be
+    confirmed holds the profile's servers back."""
+    faults = [Fault.POSTCHECK_MISMATCH]
+    result = await agent().run(job(versions, two, scope=SCOPE, faults=faults))
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert SHARED_CHECK_FAILED in result.warnings
+    assert two.views[VDOM].profiles == {PROFILE: OWN}
+    assert result.inventory is not None
+
+    two.views[VDOM].groups.pop(OWN)
+    two.views[VDOM].profiles[PROFILE] = SHARED
+    two.views[VDOM].client_sni[PROFILE] = "enable"
+    message = job(versions, two, scope=SCOPE)
+    plain = f"127.0.0.1:{two.service_port}"
+    made = message.push.model_copy(update={"confirm": plain})
+    result = await agent().run(message.model_copy(update={"push": made}))
+    assert (result.outcome, result.code) == (Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED), result
+    assert CONFIRM_NEEDS_NAME in {s.code for s in result.steps}
+
+
+async def test_a_shared_profile_is_put_back(two: FakeFortiADC, versions: Versions) -> None:
+    """U-5: what the agent calls when the setting read back is not the new certificate."""
+    c, where = connector(), target(two, SCOPE)
+    before = await c.read_binding(where, CERT_GROUP)
+    obj = await c.upload(where, CERT_GROUP, cert_material(versions.material()))
+    await c.bind(where, CERT_GROUP, obj)
+    assert two.views[VDOM].profiles == {PROFILE: OWN}
+    await c.rollback(where, CERT_GROUP, before)
+    assert as_before(two)
+
+
+async def test_more_servers_than_can_be_named(two: FakeFortiADC, versions: Versions) -> None:
+    """U-7: the person could not see every server that would change."""
+    view = two.views[VDOM]
+    for number in range(USED_BY_MAX - 2):
+        view.servers[f"vs-{number}"] = PROFILE
+
+    async def offered() -> list[tuple[int, str | None]]:
+        found = await connector().inventory(target(two, {}))
+        options = [o for o in found.scopes[CERT_GROUP] if o.scope["group"] == OWN]
+        return [(len(o.used_by), o.unsupported) for o in options]
+
+    assert await offered() == [(USED_BY_MAX, None)] * 2
+    view.servers["one-more"] = PROFILE
+    assert await offered() == [(USED_BY_MAX, UNSUPPORTED_TOO_MANY)] * 2
+    result = await agent().run(job(versions, two, scope=SCOPE))
     assert (result.outcome, result.code) == (Outcome.FAILED_UNCHANGED, DEVICE_UNSUPPORTED), result
     [step] = [s for s in result.steps if s.step is Step.READ_BINDING]
-    assert f"{VIRTUAL_SERVER}, second-vs" in (step.detail or "")
-    found = await connector().inventory(target(shared, {}))
-    offered = [o for o in found.scopes[CERT_GROUP] if o.scope["group"] == OWN]
-    assert [o.unsupported for o in offered] == [UNSUPPORTED_SHARED_PROFILE] * 2
-    assert {len(o.used_by) for o in offered} == {2}
-    # The virtual server of ``root`` has a profile of the same name, not the same profile.
-    root = profile_group_name(PROFILE, ROOT)
-    assert [o.unsupported for o in found.scopes[CERT_GROUP] if o.scope["group"] == root] == [
-        None,
-        None,
-    ]
-    assert writes(shared) == []
+    assert f"{USED_BY_MAX + 1} virtual servers" in (step.detail or "")
+    assert writes(two) == []
 
 
 async def test_a_member_that_cannot_be_taken_over(shared: FakeFortiADC) -> None:

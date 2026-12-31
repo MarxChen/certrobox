@@ -9,6 +9,7 @@ results, errors or details.
 
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from app.agent.protocol import (
     RemoveJobMessage,
     RemovePayload,
     ResultMessage,
+    ScopeOptionRecord,
     Step,
     TargetSpec,
 )
@@ -64,8 +66,10 @@ from app.connectors.base import (
     DEVICE_UNSUPPORTED,
     FACTORY_KEY_DETAIL,
     PUBLIC_KEY_DETAIL,
+    SEGMENTS_MAX,
     SERVES_DETAIL,
     SERVES_LISTED,
+    USED_BY_MAX,
     CertMaterial,
     ConnectorError,
     ConnectorRegistry,
@@ -1364,10 +1368,18 @@ async def test_the_addresses_a_virtual_server_reports(adc: FakeFortiADC) -> None
         adc.root.servers[f"vs-{number}"] = PROFILE
         adc.root.listens[f"vs-{number}"] = {"address": "" if number == 0 else "172.16.0.64"}
     assert await listed() == f"172.16.0.63:443;;172.16.0.64:{adc.service_port}"
-    # Too many to report: cut at a whole entry, and marked.
-    for number in range(2, 30):
+    # As many as ``used_by`` can name are told whole (WP-4u).
+    for number in range(2, USED_BY_MAX - 1):
         adc.root.servers[f"vs-{number}"] = PROFILE
         adc.root.listens[f"vs-{number}"] = {"address": f"172.16.0.{100 + number}"}
-    text = await listed() or ""
-    assert len(text) <= 200
-    assert text.endswith(f":{adc.service_port};{ADDRESSES_CUT}")
+    found = await connector().inventory(target(adc, {}))
+    [option] = [o for o in found.scopes["cert_group"] if o.scope == SCOPE]
+    record = ScopeOptionRecord.model_validate(asdict(option))
+    assert len(record.used_by) == USED_BY_MAX
+    segments = record.details[ADDRESSES_DETAIL].split(";")
+    listens = dict(zip(record.used_by, segments, strict=True))
+    assert listens["vs-50"] == f"172.16.0.150:{adc.service_port}"
+    # Too long to report: cut at a whole entry, and marked.
+    text = fortiadc._segments(["x" * 99] * 90)
+    assert len(text) <= SEGMENTS_MAX
+    assert text.endswith(f"x;{ADDRESSES_CUT}")

@@ -8,7 +8,9 @@ device's response text or an exception message in the result; unexpected errors 
 type only. The secrets in the job are wiped when it ends.
 
 Several servers sharing the certificate may each have an address (``confirms``, M5 WP-4m): all
-are checked, at the same time, before and after; ``app.agent.decision`` has the rules.
+are checked, at the same time, before and after. What the checks say is reported, but the setting
+read back from the device decides, as in a forced push (WP-4u): one server that cannot be
+confirmed does not hold back the others.
 
 Deadline: checked before the upload, the first step that changes the device. Once the device
 may have changed, the job runs to the end (a rollback is never skipped for time); each
@@ -119,6 +121,7 @@ from app.connectors.base import (
     InventoryObject,
     TargetInfo,
     UploadedObject,
+    find_option,
     inventory_of,
 )
 from app.probe import Target, parse_target
@@ -205,10 +208,12 @@ FORCED_CHECK_FAILED = "forced_check_failed"
 # agent trusted it for this job and reports it.
 PINS_UPDATED = "pins_updated"
 
-# Outcomes of a forced push whose SSL Check passed, for at least one server (T-4).
-_CHECK_PASSED = frozenset(
-    {Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE, Outcome.PARTLY_CONFIRMED}
-)
+# M5 WP-4u, warning: several servers use the place, and the SSL Check did not pass for one of them
+# that answered. Like a forced push's it was not counted: the device's setting decides.
+SHARED_CHECK_FAILED = "shared_check_failed"
+
+# Outcomes that say the SSL Check passed, when the setting decides (T-4).
+_CHECK_PASSED = frozenset({Outcome.SUCCESS, Outcome.SUCCESS_UNVERIFIED_BEFORE})
 
 Clock = Callable[[], datetime]
 
@@ -336,6 +341,15 @@ class _Run:
     # What the service uses at the end, read from the device (WP-4t, T-14).
     current: DeviceBinding | None = None
     repinned: PinRecord | None = None
+    # Several servers use the place this push changes, by the device's own list (WP-4u).
+    shared: bool = False
+
+    @property
+    def by_setting(self) -> bool:
+        """The setting read back from the device decides; the SSL Check is made and reported,
+        but neither stops nor rolls back the push: the person forced it (WP-4t), or one server
+        that cannot be confirmed would hold back all that share the certificate (WP-4u)."""
+        return self.job.push.force or self.shared
 
     @property
     def active(self) -> list[_Check]:
@@ -1052,12 +1066,6 @@ class Agent:
         target = _target_info(push.target, address)
         material = _cert_material(push.material)
         new = {material.fingerprint}
-        if (
-            target.adds_entry is not None
-            and not push.force
-            and self._names_not_covered(run, material)
-        ):
-            return run.result(Outcome.FAILED_UNCHANGED, CONFIRM_NAME_NOT_COVERED)
 
         # Precheck: TLS, then the binding.
         async def before(check: _Check) -> None:
@@ -1117,17 +1125,25 @@ class Agent:
         run.record(Step.READ_BINDING, started, True)
         creates = REPLACED_DETAIL in run.previous.details
         leaf = x509.load_pem_x509_certificate(material.leaf_pem.encode())
-        if push.force:
+        found = await self._read_places(run, connector, target) if run.checks else None
+        run.shared = self._is_shared(run, target, found)
+        if run.by_setting:
             # Only the device's own values say so, never the address (T-15).
             current = uses(run.previous, leaf) is True
         if current and not creates and (there is not None or target.adds_entry is None):
             run.current = run.previous
             return already_current()
 
+        if (
+            target.adds_entry is not None
+            and not run.by_setting
+            and self._names_not_covered(run, material)
+        ):
+            return run.result(Outcome.FAILED_UNCHANGED, CONFIRM_NAME_NOT_COVERED)
         wrong: str | None = None
         if run.checks:
-            wrong = await self._check_places(run, connector, target, material)
-            if wrong is not None and not push.force:
+            wrong = self._check_places(run, target, material, found)
+            if wrong is not None and not run.by_setting:
                 return run.result(Outcome.FAILED_UNCHANGED, wrong)
 
         if deps.clock() >= run.job.deadline:
@@ -1140,21 +1156,21 @@ class Agent:
             unchanged = False
             if failed_step in (Step.UPLOAD, Step.BIND):
                 unchanged = await self._binding_unchanged(run, connector, target)
-            if push.force and not unchanged:
+            if run.by_setting and not unchanged:
                 return await self._rollback_by_setting(run, connector, target, change_error.code)
             decision = after_error(run.reached, unchanged)
             if decision is Next.ROLLBACK:
                 return await self._rollback(run, connector, target, change_error.code)
             return run.result(decision, change_error.code)
 
-        if push.force:
+        if run.by_setting:
             stopped = await self._forced(run, connector, target, leaf)
             if stopped is not None:
                 return stopped
 
         if not run.active:
             # B-2: nothing to measure over TLS; the device's own setting is the next best thing.
-            verified = push.force or await self._binding_written(run, connector, target, leaf)
+            verified = run.by_setting or await self._binding_written(run, connector, target, leaf)
             if creates:
                 run.inventory = await self._read_again(connector, target)
             return run.result(Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED if verified else None)
@@ -1167,8 +1183,8 @@ class Agent:
             if check.before is Verdict.UNREACHABLE or wrong is not None:
                 # M5 WP-3b (B-5): the address did not answer before the change either (a
                 # captive portal that is not open): one try after the first wait, so the device
-                # is not held for minutes of retries. Nor, in a forced push, for an address that
-                # is not this place's (WP-4t).
+                # is not held for minutes of retries. Nor, when the setting decides, for an
+                # address that is not this place's (WP-4t).
                 plan = PostcheckPlan(first_wait=plan.first_wait, intervals=[])
             check.postcheck = await check_until_match(check.where, new, plan, deps.tools())
 
@@ -1187,10 +1203,10 @@ class Agent:
             run.warn(CHAIN_INCOMPLETE)
         decision = after_push_servers([(c.before, seen(c)) for c in run.active])
         code: str | None = None
-        if push.force and decision not in _CHECK_PASSED:
-            # T-2, T-4: the setting read back holds the new certificate; the SSL Check is only
-            # reported.
-            run.warn(FORCED_CHECK_FAILED)
+        if run.by_setting and decision not in _CHECK_PASSED:
+            # T-2, T-4, U-4: the setting read back holds the new certificate; the SSL Check is
+            # only reported.
+            run.warn(SHARED_CHECK_FAILED if run.shared else FORCED_CHECK_FAILED)
             decision, code = Outcome.WRITTEN_UNCONFIRMED, BINDING_VERIFIED
         if decision is Next.ROLLBACK:
             return await self._rollback(run, connector, target, None)
@@ -1199,7 +1215,7 @@ class Agent:
             run.warn(CONFIRM_SERVER_UNREACHABLE)
         if creates:
             run.inventory = await self._read_again(connector, target)
-        if not push.force:
+        if not run.by_setting:
             await self._read_current(run, connector, target)
         return run.result(decision, code)
 
@@ -1213,9 +1229,10 @@ class Agent:
     async def _forced(
         self, run: _Run, connector: Connector, target: TargetInfo, leaf: x509.Certificate
     ) -> ResultMessage | None:
-        """M5 WP-4t (T-15): after a forced push the certificate values read back from the device
-        decide. ``None`` when the service uses the new certificate; otherwise the job's result:
-        rolled back when it uses another one, unconfirmed when the device does not tell."""
+        """M5 WP-4t (T-15): after a forced push, or one to a shared place (WP-4u), the
+        certificate values read back from the device decide. ``None`` when the service uses the
+        new certificate; otherwise the job's result: rolled back when it uses another one,
+        unconfirmed when the device does not tell."""
         started = self._deps.clock()
         try:
             run.current = await connector.read_binding(target, run.job.push.service)
@@ -1236,8 +1253,8 @@ class Agent:
     async def _rollback_by_setting(
         self, run: _Run, connector: Connector, target: TargetInfo, code: str
     ) -> ResultMessage:
-        """Roll back a forced push. Its SSL Check does not count, so the setting read back tells
-        whether the previous certificate is in use again (WP-4t, T-2, T-15)."""
+        """Roll back a push the setting decides. Its SSL Check does not count, so the setting
+        read back tells whether the previous certificate is in use again (WP-4t, T-2, T-15)."""
         await self._put_back(run, connector, target)
         started = self._deps.clock()
         try:
@@ -1293,14 +1310,44 @@ class Agent:
             run.record(Step.PRECHECK, self._deps.clock(), False, CONFIRM_NAME_NOT_COVERED, said)
         return bool(wrong)
 
-    async def _check_places(
-        self, run: _Run, connector: Connector, target: TargetInfo, material: CertMaterial
+    @staticmethod
+    async def _read_places(
+        run: _Run, connector: Connector, target: TargetInfo
+    ) -> DeviceInventory | None:
+        """What the device offers, when that tells whose the SSL Check addresses are and how many
+        servers use the place. ``None`` without an answer: the check after the push decides."""
+        previous = run.previous
+        if (
+            previous is None
+            or previous.fingerprint is not None
+            or previous.details.get(SERVES_DETAIL) != SERVES_LISTED
+            or (reader := inventory_of(connector)) is None
+        ):
+            return None
+        with contextlib.suppress(ConnectorError):
+            return await reader.inventory(target)
+        return None
+
+    @staticmethod
+    def _is_shared(run: _Run, target: TargetInfo, found: DeviceInventory | None) -> bool:
+        """M5 WP-4u: several servers use the place. By the device's list; without it, by the
+        servers the job names."""
+        if found is not None:
+            options = found.scopes.get(run.job.push.service, ())
+            place = find_option(options, target.scope, target.adds_entry)
+            if place is not None:
+                return len(place.used_by) > 1
+        return sum(c.server is not None for c in run.checks) > 1
+
+    def _check_places(
+        self, run: _Run, target: TargetInfo, material: CertMaterial, found: DeviceInventory | None
     ) -> str | None:
         """M5 WP-4e: the code to stop with when an SSL Check address is not the place this push
-        changes, else ``None``. Only reads. With an address per server (WP-4m) each must be its
-        own server's; a server that left the place is not checked any further. For a certificate
-        added beside others also when one of them already has the address's domain (WP-4k); for a
-        server that refuses clients without SNI when the address has no domain (WP-4r)."""
+        changes, else ``None``. ``found``: ``_read_places``. With an address per server (WP-4m)
+        each must be its own server's; a server that left the place is not checked any further.
+        For a certificate added beside others also when one of them already has the address's
+        domain (WP-4k); for a server that refuses clients without SNI when the address has no
+        domain (WP-4r)."""
         service = run.job.push.service
         previous = run.previous
         if previous is None:
@@ -1319,14 +1366,9 @@ class Agent:
         ]
         if not checks:
             return None
+        if previous.fingerprint is None and serves != SERVES_LISTED:
+            return None  # The device does not tell what it uses now.
         started = self._deps.clock()
-        found: DeviceInventory | None = None
-        if previous.fingerprint is None:
-            if serves != SERVES_LISTED or (reader := inventory_of(connector)) is None:
-                return None  # The device does not tell what it uses now.
-            # Without an answer, as before this check: the one after the push decides.
-            with contextlib.suppress(ConnectorError):
-                found = await reader.inventory(target)
         first: str | None = None
         for check in checks:
             if check.precheck is None:
